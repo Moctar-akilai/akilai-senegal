@@ -1,1 +1,60 @@
-@AGENTS.md
+# AkilAI Sénégal — instructions pour Claude Code
+
+## Le projet
+
+- Plateforme SaaS (marque AkilAI, NEOSEN GROUP SAS) : un assistant IA configurable répond aux clients des entreprises sur WhatsApp, avec CRM, agenda, tickets et factures.
+- Deux espaces : le dashboard client (`/dashboard/*`) et le backoffice interne (`/admin/*`, réservé à `profils.est_admin = true`).
+- WhatsApp passe par Twilio (AkilAI est WhatsApp Tech Provider, inscription des clients par Embedded Signup en coexistence).
+- Objectif : devenir une plateforme multi-canal (messageries, commentaires, publication, accompagnement IA, prospection).
+- **Référence fonctionnelle complète : [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).** Le lire avant toute nouvelle fonctionnalité.
+
+## Stack et conventions observées dans le code
+
+- **Next.js 16, App Router**, React 19, TypeScript strict, Tailwind CSS v4 (couleurs nommées en français : `encre`, `argile-forte`, `bordure`, `texte-secondaire`…). Alias `@/*` → `src/*`.
+- **Code et noms en français** : fonctions, variables, routes, colonnes (`gestionnaire_id`, `ecrireDashboard`, `getGestionnaireActuel`). Commentaires en français. Garder ce style.
+- Un « compte client » = un utilisateur Supabase Auth = une ligne `profils` (même `id`), appelé **gestionnaire**. Toutes les tables métier portent `gestionnaire_id`. Pas encore d'équipes ni de multi-utilisateurs.
+- **Clients Supabase** (`src/lib/supabase/`) :
+  - `server.ts` (`createClient`) : client anon + cookies, sert surtout à lire la session ;
+  - `service.ts` (`createServiceClient`) : clé `service_role`, **contourne la RLS**, utilisé presque partout côté serveur ;
+  - `client.ts` : client navigateur, utilisé seulement pour la connexion.
+- **Patron d'accès aux données** : le gestionnaire courant vient TOUJOURS de `getGestionnaireActuel()` (session) ou `getAdminActuel()` (session + `est_admin`), jamais d'une valeur envoyée par le navigateur. Chaque requête avec `createServiceClient()` doit filtrer explicitement par `.eq("gestionnaire_id", gestionnaire.id)`.
+- **Écritures du dashboard** : passent par une route unique `POST /api/dashboard/write` (`{ action, ...payload }`, appelée via `ecrireDashboard()` dans `src/lib/dashboard/ecrire.ts`) ; idem `POST /api/admin/write` pour le backoffice. Ajouter une nouvelle action = un `case` avec validation des entrées et vérification d'appartenance.
+- **Réponses API** : `{ ok: true, data } | { ok: false, error }` avec un statut HTTP adapté ; messages d'erreur en français pour l'utilisateur ; `console.error("[module] contexte…", erreur)` pour les journaux serveur.
+- Clients externes (OpenAI, Twilio) instanciés paresseusement au premier appel, jamais au chargement du module (sinon le build casse).
+- `src/middleware.ts` protège `/dashboard`, `/admin` et `/login`, **pas `/api/*`** : chaque route API vérifie elle-même l'authentification ou une signature.
+- SQL : fichiers `supabase/migration_NNN_*.sql` joués à la main. Les migrations 012 à 014 et les colonnes `est_admin`, `notes`, `whatsapp_waba_id`, `whatsapp_phone_number_id`, `whatsapp_mode_connexion` n'existent pas dans le dépôt : vérifier le schéma réel avant de supposer quoi que ce soit.
+- Le dossier `.claude/` (skills Claude Code) est exclu du lint et du déploiement Vercel.
+- Code hérité de l'ancien produit de gestion locative (`/dashboard/biens`, tables `biens`, `locataires`, `baux`, `paiements`, routes `/api/whatsapp/quittance`, `/api/whatsapp/relance`, `/api/cron/relances-quotidiennes`) : ne pas l'étendre.
+
+## Règles obligatoires
+
+1. **Toute nouvelle table du schéma `public`** reçoit dans la même migration ses `GRANT` explicites (`anon`, `authenticated`, `service_role` selon le besoin), `enable row level security` et ses policies. Une table réservée au backoffice : RLS activée sans policy pour les clients, et aucun `GRANT` à `anon`/`authenticated`. Les fonctions `security definer` : `revoke execute … from public, anon, authenticated`.
+2. **Aucun secret, clé ou jeton dans le code ni côté navigateur** : tout passe par les variables d'environnement Vercel. Seuls les identifiants publics peuvent être en `NEXT_PUBLIC_*`. Les jetons d'accès des clients (Meta, Google, etc.) sont **chiffrés en base** avec `src/lib/integrations/chiffrement.ts` (AES-256-GCM, `ENCRYPTION_KEY`) et ne sont jamais renvoyés au navigateur.
+3. **Chaque webhook entrant vérifie la signature du fournisseur** (Twilio : `validerSignatureTwilio`, Meta : `X-Hub-Signature-256`), **répond immédiatement** (200) et traite le reste en asynchrone (file d'attente / tâche de fond), avec dédoublonnage sur l'identifiant du message du fournisseur.
+4. **L'app Meta 26979608948403278 est réservée à WhatsApp** : ne jamais y ajouter d'autres produits ou permissions. Messenger, Instagram et Pages iront sur une app Meta n°2.
+5. **Jamais de message WhatsApp hors fenêtre de 24 h sans modèle approuvé.** Pas de WhatsApp à froid.
+6. **Toutes les pages doivent fonctionner sur mobile** (la majorité des commerçants utilisent un smartphone) : tester à 390 px de large.
+7. **Interface en français.**
+8. Un échange de code OAuth contre un jeton se fait **toujours côté serveur**, jamais dans le navigateur ; toute donnée renvoyée par un flux côté navigateur (ex. `waba_id`) est revérifiée côté serveur avant d'être enregistrée.
+
+## Commandes
+
+Scripts de `package.json` :
+
+```bash
+npm run dev      # serveur de développement
+npm run build    # build de production (Turbopack)
+npm run lint     # ESLint
+```
+
+Pas de script dédié pour ces deux-là :
+
+```bash
+npx tsc --noEmit   # vérification des types
+```
+
+```bash
+npx supabase gen types typescript --project-id <id> > src/types/supabase.ts   # aucun type Supabase généré n'existe encore dans le dépôt
+```
+
+Le build a besoin des variables listées dans `.env.example` (sinon il échoue sur la création du client Supabase).
