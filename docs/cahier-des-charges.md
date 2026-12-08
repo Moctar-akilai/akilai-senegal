@@ -32,6 +32,14 @@ Toutes les validations Meta et Twilio pour WhatsApp sont obtenues ; il reste à 
 
 **Configuration Embedded Signup** : variante « Inscription intégrée WhatsApp », produit WhatsApp Cloud API uniquement, token de 60 jours, permissions whatsapp\_business\_management et whatsapp\_business\_messaging. Le token sert uniquement pendant l'inscription ; ensuite tout passe par les API Twilio.
 
+**Un sous-compte Twilio par client (consigne Twilio, 8 déc. 2026) :** à la fin de l'Embedded Signup, la plateforme crée un sous-compte Twilio pour le client s'il n'en a pas encore, puis enregistre son numéro WhatsApp comme Sender dans ce sous-compte avec l'API Senders (sender\_id « whatsapp:+numéro », waba\_id reçu de l'inscription).
+
+- Pourquoi : consommation séparée par client (facturation et crédits plus simples), un problème sur un client ne touche pas les autres ; tout reste facturé sur le compte principal NEOSEN.
+- Stockage par client : SID du sous-compte, SID du Sender, numéro, waba\_id, phone\_number\_id, statut du Sender (affiché dans le dashboard). Pas d'auth token de sous-compte en base sauf nécessité, et alors chiffré, jamais loggé ni envoyé côté client.
+- Webhook entrant du Sender vers la route WhatsApp existante, avec vérification de la signature Twilio (gérer le cas des requêtes venant d'un sous-compte).
+- Routage inchangé par le numéro « To » ; les réponses partent via le sous-compte du client.
+- Le numéro d'AkilAI (+33 7 58 73 44 84) reste sur le compte principal.
+
 **Stack et environnements**
 
 - Code : dépôt GitHub Moctar-akilai/akilai-senegal (Next.js).
@@ -51,7 +59,7 @@ Toutes les validations Meta et Twilio pour WhatsApp sont obtenues ; il reste à 
 
 **Prochaines étapes immédiates**
 
-1. Brancher l'Embedded Signup avec coexistence (prompt Claude Code prêt) et la création automatique du Sender Twilio du client.
+1. Brancher l'Embedded Signup avec coexistence (prompt Claude Code prêt), puis pour chaque nouveau client : création de son sous-compte Twilio et enregistrement de son numéro comme Sender dans ce sous-compte (complément de prompt prêt).
 2. Ajouter le domaine du dashboard dans Meta (Facebook Login for Business → Paramètres : domaines autorisés et URI de redirection).
 3. Tester de bout en bout avec un numéro WhatsApp Business autre que celui d'AkilAI : message reçu sur le téléphone et dans AkilAI, réponse de l'assistant visible sur le téléphone, message envoyé depuis le téléphone visible dans AkilAI.
 4. Brancher le premier client.
@@ -66,14 +74,15 @@ La cible va des TPE/PME aux grandes entreprises. Le petit commerçant y trouve u
 
 **Un seul assistant pour tous les canaux.** L'assistant se configure une fois (prompt, ton, langues, outils, connaissances, CRM) et répond partout : WhatsApp, Messenger, Instagram, commentaires. Le canal n'est qu'une porte d'entrée ; seule la mise en forme de la réponse s'adapte aux règles de chaque réseau (longueur, boutons, fenêtre de réponse).
 
-La plateforme réunit quatre modules qui partagent ce même assistant, le même CRM et le même compte :
+La plateforme réunit cinq modules qui partagent ce même assistant, le même CRM et le même compte :
 
 | Module | Ce qu'il fait | Pour qui |
 | --- | --- | --- |
-| 1. Boîte de réception unifiée | Tous les messages et commentaires au même endroit, l'assistant unique qui répond, automatisations façon ManyChat | Tous les clients |
+| 1. Boîte de réception unifiée | Tous les messages et commentaires au même endroit, l'assistant unique qui répond, passage de main à un humain, campagnes WhatsApp, automatisations façon ManyChat | Tous les clients |
 | 2. Publication et calendrier | Planning visuel, programmation et publication automatique sur plusieurs réseaux, circuit de validation | Tous les clients |
 | 3. Accompagnement IA (option) | Stratégie, calendrier proposé, rédaction des posts, visuels générés | Ceux qui le souhaitent, petites structures comme équipes marketing |
 | 4. Prospection par agent IA | Trouve des prospects, les contacte par e-mail, qualifie les réponses et prend les rendez-vous ; les échanges arrivent dans la boîte unifiée | Entreprises qui vendent à d'autres entreprises, agences, indépendants |
+| 5. Assistant vocal (option) | Le même assistant répond au téléphone et aux appels WhatsApp, prend les rendez-vous et les commandes, transfère à un humain ; chaque appel arrive résumé dans la boîte unifiée | Commerces et services qui reçoivent beaucoup d'appels : restaurants, salons, cliniques, agences immobilières |
 
 WhatsApp reste le premier canal en production. Les autres canaux s'ajoutent par connecteurs, sans réécrire l'assistant ni le CRM.
 
@@ -111,7 +120,7 @@ Toutes les conversations arrivent dans une seule liste, quel que soit le canal, 
 **Fonctions de la boîte :**
 
 - Vue par conversation avec l'icône du canal, filtres par canal, statut (ouvert, en attente, résolu) et étiquettes.
-- Reprise en main humaine : un bouton coupe l'IA sur une conversation, une alerte prévient quand l'IA ne sait pas répondre.
+- Passage de main à un humain : l'assistant transfère la conversation à un membre de l'équipe quand il ne sait pas répondre, quand le client demande à parler à quelqu'un, ou sur les sujets définis comme sensibles (réclamation, remboursement, gros montant). L'équipe est prévenue (notification dans le dashboard et, en option, sur WhatsApp), l'IA se met en pause sur cette conversation et reprend quand l'humain la clôt. Un bouton permet aussi de couper ou de relancer l'IA à la main.
 - Fiche contact unique : un même client vu sur WhatsApp et Instagram est rattaché au même contact CRM quand c'est possible (numéro, nom, rapprochement manuel).
 - Historique complet, notes internes, assignation à un membre de l'équipe.
 
@@ -123,6 +132,17 @@ Toutes les conversations arrivent dans une seule liste, quel que soit le canal, 
 - Commentaire vers message privé : un commentaire sous un post déclenche une réponse publique courte et un message privé (une seule réponse privée par commentaire, règle Meta).
 - Scénarios simples : suite de messages avec boutons, collecte d'informations (nom, date, commande), puis enregistrement dans le CRM ou l'agenda.
 - Relances : uniquement avec un modèle de message approuvé hors de la fenêtre de 24 heures (WhatsApp) ; pas de relance hors fenêtre sur Messenger et Instagram, sauf exceptions prévues par Meta.
+
+**Campagnes WhatsApp :** envoi d'un message à une liste de contacts (promotion, nouveauté, rappel, relance de panier ou de crédit).
+
+- Uniquement avec un modèle de message approuvé par Meta (catégorie marketing ou utilitaire) et uniquement aux contacts qui ont donné leur accord (opt-in enregistré dans le CRM, avec date et source).
+- Ciblage par étiquettes, segments CRM ou import de liste ; variables personnalisées (prénom, montant, date).
+- Programmation à une date et une heure, envoi progressif pour respecter les limites de messages de Meta (250, puis 2 000 destinataires par 24 h au départ).
+- Désinscription en un mot (« STOP ») : le contact passe en liste d'exclusion et ne reçoit plus de campagnes.
+- Statistiques : envoyés, délivrés, lus, réponses, désinscriptions. Les réponses arrivent dans la boîte unifiée et l'assistant les traite comme les autres messages.
+- Le coût des messages de campagne est facturé par Meta à chaque envoi : il est décompté en crédits et affiché avant l'envoi.
+
+**Suivi des publicités « clic vers WhatsApp / Messenger / Instagram » :** quand un client arrive par une publicité Meta, la conversation est marquée avec la publicité d'origine (identifiant et nom de la pub, transmis par Meta dans le premier message). Le dashboard montre combien de conversations, de rendez-vous et de ventes chaque publicité a apportés. Ce suivi prépare un futur module Meta Ads (création des campagnes et pixel), pas encore inclus.
 
 ## Module 2 — Publication et calendrier
 
@@ -218,6 +238,33 @@ L'agent trouve des prospects, leur écrit, relance, qualifie les réponses et pr
 **Tableau de bord du module :** prospects trouvés, envoyés, ouverts, réponses, intéressés, rendez-vous pris, clients signés ; par campagne et par période.
 
 **Base existante :** un agent de prospection a déjà été construit pour AkilAI (Apify, scoring, séquences J0/J+3/J+7, Airtable, fonctions Netlify). Il peut servir de référence pour la logique, mais le module doit être réécrit dans la nouvelle plateforme (Supabase, Vercel). En attendant, cet agent sert à trouver les premiers clients d'AkilAI.
+
+## Module 5 — Assistant vocal (option)
+
+Le même assistant que sur les messageries répond aussi à la voix. Il a la même configuration, les mêmes informations sur l'entreprise, les mêmes outils (agenda, commandes, CRM) : le client ne configure rien deux fois.
+
+**Canaux :**
+
+- Appels téléphoniques classiques sur un numéro dédié fourni par AkilAI, ou par renvoi d'appel depuis le numéro existant de l'entreprise (renvoi si occupé, si pas de réponse, ou permanent).
+- Appels WhatsApp reçus sur le numéro connecté, si l'API d'appels WhatsApp Business est disponible pour le pays et le compte.
+
+**Ce que fait l'assistant au téléphone :**
+
+- Décroche, se présente comme l'assistant de l'entreprise, comprend la demande et répond : horaires, prix, disponibilités, suivi de commande.
+- Prend un rendez-vous ou une commande directement dans l'agenda ou le CRM, puis envoie la confirmation par WhatsApp ou SMS.
+- Transfère l'appel à un humain (numéro de l'équipe) quand le client le demande ou quand il ne sait pas répondre ; si personne ne décroche, il prend un message.
+- Chaque appel arrive dans la boîte unifiée sous forme de conversation : résumé, transcription complète, enregistrement audio si activé, actions réalisées.
+- Appels sortants (rappel d'un rendez-vous, rappel d'un client qui a laissé un message) uniquement vers des contacts qui ont donné leur accord.
+
+**Langues :** français dès le départ ; wolof à tester (compréhension et voix) avant de le proposer ; détection automatique de la langue de l'appelant quand c'est possible.
+
+**Réglages dans le dashboard :** voix (choix parmi quelques voix), message d'accueil, horaires où l'assistant décroche, numéros de transfert, sujets à transférer obligatoirement, durée maximale d'un appel.
+
+**Technique :** moteur vocal temps réel à choisir après tests (Vapi, ElevenLabs Conversational AI ou OpenAI Realtime). La téléphonie passe par une **couche d'abstraction** (un connecteur « opérateur ») : le code est développé et testé avec un numéro Twilio de test, puis on branche plus tard Twilio, un fournisseur SIP ou un opérateur local sans réécrire l'assistant. Nouvelle table d'appels (durée, coût, transcription, résumé, enregistrement, contact, issue, opérateur). Les minutes d'appel sont décomptées en crédits, avec un coût affiché par minute.
+
+**Conformité :** l'assistant annonce au début de l'appel qu'il est une IA ; si l'appel est enregistré, l'appelant en est informé ; les enregistrements suivent les mêmes règles de conservation et de suppression que les messages.
+
+**Décision (8 déc. 2026) :** on développe d'abord le code de l'assistant vocal ; la faisabilité côté opérateurs (numéros sénégalais chez Twilio ou chez Orange, Free, Expresso, coût par minute) est traitée ensuite par Mohamed, sans bloquer le développement. **Restent à trancher :** opérateur retenu, qualité réelle du wolof à l'oral, fournisseur vocal retenu, prix de revient par minute.
 
 ## Équipes et entreprises
 
@@ -362,15 +409,16 @@ On termine WhatsApp et on pose l'architecture multi-canal d'abord ; les validati
 
 | Phase | Contenu | Condition pour passer à la suite |
 | --- | --- | --- |
-| 0. WhatsApp en production | Partner Solution Twilio, Embedded Signup en coexistence, premiers clients branchés | Un client réel connecté et servi par l'assistant |
-| 1. Socle multi-canal | Connecteurs, format commun, boîte de réception unifiée, nouvelles tables, WhatsApp migré dessus | WhatsApp fonctionne à l'identique sur le nouveau socle |
+| 0. WhatsApp en production | Partner Solution Twilio, Embedded Signup en coexistence, sous-compte Twilio et Sender par client, premiers clients branchés | Un client réel connecté et servi par l'assistant |
+| 1. Socle multi-canal | Connecteurs, format commun, boîte de réception unifiée, nouvelles tables, WhatsApp migré dessus, passage de main à un humain | WhatsApp fonctionne à l'identique sur le nouveau socle |
 | 2. Calendrier et publication | Calendrier, éditeur, bibliothèque de médias, planificateur ; Facebook et Instagram en premier | App Meta n°2 approuvée pour la publication |
-| 3. Community manager IA | Profil de marque, assistant stratégie, calendrier proposé, visuels fal.ai, déclinaison des formats, quotas | Coûts réels mesurés et système de crédits en place |
-| 4. Messenger, DM et commentaires Instagram/Facebook | Connecteurs messagerie Meta et e-mail (Gmail, Outlook, IMAP), automatisations commentaire vers message privé, mots-clés | App Meta n°2 approuvée pour la messagerie |
-| 5. TikTok et LinkedIn | Publication TikTok (avec confirmation), LinkedIn profil puis page | Audit TikTok passé, accès LinkedIn obtenu |
+| 3. Community manager IA | Profil de marque, assistant stratégie, calendrier proposé, visuels fal.ai, déclinaison des formats | Coûts réels mesurés et système de crédits en place |
+| 4. Messenger, DM et commentaires Instagram/Facebook | Connecteurs messagerie Meta et e-mail (Gmail, Outlook, IMAP), automatisations commentaire vers message privé, mots-clés, campagnes WhatsApp, suivi des publicités clic vers WhatsApp | App Meta n°2 approuvée pour la messagerie |
+| 5. TikTok et LinkedIn | Publication TikTok (avec confirmation), LinkedIn page entreprise | Audit TikTok passé, accès LinkedIn obtenu |
 | 6. Analyse et optimisation | Statistiques par post, bilan mensuel IA, calendrier suivant ajusté | — |
 | 7. Équipes, entreprises et agences | Rôles avancés, circuit de validation, multi-marques, statistiques consolidées, journal des actions, espace agence avec plusieurs comptes clients | Peut démarrer dès la phase 2 si un grand compte est signé |
 | 8. Prospection par agent IA | Recherche et enrichissement, scoring, séquences e-mail, boîtes dédiées, qualification des réponses par l'assistant, tableau de bord | Boîte unifiée et CRM en place (phase 1) ; service d'envoi d'e-mails choisi |
+| 9. Assistant vocal | Tests des moteurs vocaux (français puis wolof), numéros, renvoi d'appel, transfert à un humain, appels dans la boîte unifiée, appels WhatsApp si disponibles | Boîte unifiée en place (phase 1) ; code testé avec un numéro de test ; opérateur et moteur vocal choisis ensuite (faisabilité opérateurs gérée par Mohamed) |
 
 **À lancer dès la phase 1, sans attendre :**
 
