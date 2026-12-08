@@ -2,22 +2,16 @@
 
 import { useState } from "react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { WhatsappEmbeddedSignup } from "./WhatsappEmbeddedSignup";
 
 export function CompteForm({
   nomInitial,
   telephoneInitial,
-  numeroWhatsappInitial,
-  whatsappModeConnexionInitial,
 }: {
   nomInitial: string;
   telephoneInitial: string;
-  numeroWhatsappInitial: string | null;
-  whatsappModeConnexionInitial: "manuel" | "embedded_signup";
 }) {
   const [nom, setNom] = useState(nomInitial);
   const [telephone, setTelephone] = useState(telephoneInitial);
-  const [numeroWhatsapp, setNumeroWhatsapp] = useState(numeroWhatsappInitial ?? "");
   const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(
     null
   );
@@ -33,7 +27,6 @@ export function CompteForm({
     const resultat = await ecrireDashboard("compte.update", {
       nom,
       telephone,
-      numeroWhatsapp: numeroWhatsapp.trim() || null,
     });
 
     setMessage(
@@ -64,26 +57,6 @@ export function CompteForm({
           className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
         />
       </div>
-      <div>
-        <label className="mb-1 block text-sm font-medium text-encre">
-          Numéro WhatsApp Twilio
-        </label>
-        <input
-          value={numeroWhatsapp}
-          onChange={(e) => setNumeroWhatsapp(e.target.value)}
-          placeholder="whatsapp:+221771234567"
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
-        />
-        <p className="mt-1 text-xs text-texte-secondaire">
-          Numéro utilisé pour identifier les messages destinés à ce compte (affiché en lecture
-          seule dans WhatsApp &amp; IA). Rempli automatiquement en mode Embedded Signup ci-dessous.
-        </p>
-        <WhatsappEmbeddedSignup
-          modeConnexionInitial={whatsappModeConnexionInitial}
-          numeroWhatsappInitial={numeroWhatsappInitial}
-        />
-      </div>
-
       {message && (
         <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>
           {message.texte}

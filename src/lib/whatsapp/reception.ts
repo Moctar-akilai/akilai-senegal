@@ -2,13 +2,16 @@ import { createHash } from "node:crypto";
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
-import { compteDepuisAccountSid, validerSignatureTwilio } from "./twilio";
+import { cleDeSignature, validerSignatureTwilio, type CompteTwilio } from "./twilio";
+import { lireAuthTokenSousCompte, resoudreCompteWebhook, type LecteurJetonSousCompte } from "./sous-comptes";
 import { traiterEvenementWebhook } from "./traitement";
 
 // ============================================================================
 // Réception des webhooks Twilio (messages entrants et rappels de statut).
 // Règles n° 3 et 7 de CLAUDE.md :
-//   1. vérifier la signature Twilio ;
+//   1. identifier le compte (AccountSid : compte principal ou sous-compte
+//      d'un client enregistré ; inconnu → refusé) et vérifier la signature
+//      Twilio avec la clé de ce compte ;
 //   2. enregistrer l'événement brut dans webhook_events (un doublon est
 //      ignoré sans erreur grâce à la contrainte unique) ;
 //   3. répondre 200 immédiatement avec un TwiML vide ;
@@ -62,12 +65,21 @@ export type DependancesReception = {
   supabase: () => SupabaseClient;
   planifier: (tache: () => Promise<unknown>) => void;
   traiter: (evenementId: string) => Promise<unknown>;
+  // Identification du compte et lecture du jeton d'un sous-compte
+  // (remplaçables dans les tests).
+  resoudreCompte: (
+    accountSid: string | undefined,
+    supabase: SupabaseClient
+  ) => Promise<{ connu: true; compte: CompteTwilio } | { connu: false }>;
+  lireJetonSousCompte: LecteurJetonSousCompte;
 };
 
 const dependancesParDefaut: DependancesReception = {
   supabase: () => createServiceClient(),
   planifier: (tache) => after(tache),
   traiter: (id) => traiterEvenementWebhook(id),
+  resoudreCompte: resoudreCompteWebhook,
+  lireJetonSousCompte: lireAuthTokenSousCompte,
 };
 
 function twimlVide() {
@@ -91,17 +103,39 @@ export async function recevoirWebhookTwilio(
     return Response.json({ ok: false, error: "Corps de requête invalide." }, { status: 400 });
   }
 
-  const compte = compteDepuisAccountSid(params.AccountSid);
+  const supabase = deps.supabase();
+
+  let compte: CompteTwilio;
+  try {
+    const resolution = await deps.resoudreCompte(params.AccountSid, supabase);
+    if (!resolution.connu) {
+      console.error("[webhook] AccountSid inconnu, requête refusée");
+      return Response.json({ ok: false, error: "Compte Twilio inconnu." }, { status: 403 });
+    }
+    compte = resolution.compte;
+  } catch (erreur) {
+    console.error("[webhook] Identification du compte impossible", (erreur as Error).name);
+    return Response.json({ ok: false, error: "Erreur temporaire." }, { status: 500 });
+  }
+
+  let cle: string | null;
+  try {
+    cle = await cleDeSignature(compte, deps.lireJetonSousCompte);
+  } catch (erreur) {
+    // Twilio renverra la requête (500) : le jeton n'a pas pu être relu.
+    console.error("[webhook] Clé de signature indisponible", { compte: compte.type, erreur: (erreur as Error).name });
+    return Response.json({ ok: false, error: "Erreur temporaire." }, { status: 500 });
+  }
+
   const signature = request.headers.get("x-twilio-signature");
-  if (!validerSignatureTwilio(signature, urlPubliqueRequete(request), params, compte)) {
+  if (!validerSignatureTwilio(signature, urlPubliqueRequete(request), params, cle)) {
     console.error("[webhook] Signature Twilio invalide", { compte: compte.type });
     return Response.json({ ok: false, error: "Signature Twilio invalide." }, { status: 403 });
   }
 
   const { type, identifiant } = classerRequeteTwilio(params);
 
-  const { data, error } = await deps
-    .supabase()
+  const { data, error } = await supabase
     .from("webhook_events")
     .upsert(
       {

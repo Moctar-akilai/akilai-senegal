@@ -3,6 +3,7 @@ import {
   COMPTE_PRINCIPAL,
   getClientTwilio,
   numeroAvecPrefixeWhatsApp,
+  numeroSansPrefixeWhatsApp,
   type CompteTwilio,
 } from "./twilio";
 
@@ -10,9 +11,11 @@ import {
 // Envoi WhatsApp sortant — point de passage UNIQUE pour tout message envoyé
 // via l'API Twilio (règle n° 7 de CLAUDE.md : plus de réponse TwiML).
 //
-// - Le compte Twilio est un paramètre : aujourd'hui le compte principal,
-//   demain le sous-compte du client (identifiants du compte principal + SID
-//   du sous-compte dans l'URL, aucun jeton de sous-compte stocké).
+// - Le compte Twilio est un paramètre. Sans compte explicite, il est déduit
+//   du numéro qui envoie : sous-compte du client pour un numéro connecté
+//   (channel_accounts), compte principal pour le numéro d'AkilAI et la
+//   sandbox. Appel avec les identifiants du compte principal + SID du
+//   sous-compte dans l'URL (API Messages v2010), aucun jeton stocké.
 // - Fenêtre de 24 h (règle n° 5) : un message en texte libre est refusé si le
 //   dernier message entrant du contact date de plus de 24 h. Les modèles
 //   approuvés (seuls autorisés hors fenêtre) viendront plus tard.
@@ -150,12 +153,28 @@ function codeErreur(erreur: unknown) {
   return erreur instanceof Error ? erreur.name : "inconnue";
 }
 
+// Compte Twilio propriétaire d'un numéro WhatsApp : le sous-compte du client
+// si le numéro est connecté via channel_accounts, sinon le compte principal.
+export async function compteEmetteur(supabase: SupabaseClient, numero: string): Promise<CompteTwilio> {
+  const e164 = numeroSansPrefixeWhatsApp(numero.trim());
+  if (!e164) return COMPTE_PRINCIPAL;
+  const { data, error } = await supabase
+    .from("channel_accounts")
+    .select("twilio_sous_compte_sid")
+    .eq("canal", "whatsapp")
+    .eq("numero_e164", e164)
+    .neq("statut", "deconnecte")
+    .maybeSingle();
+  if (error) throw new Error(`Lecture du compte émetteur impossible (${error.code ?? "?"})`);
+  const sid = (data as { twilio_sous_compte_sid: string | null } | null)?.twilio_sous_compte_sid;
+  return sid ? { type: "sous_compte", accountSid: sid } : COMPTE_PRINCIPAL;
+}
+
 // Envoie un message en texte libre (hors modèle) à un contact.
 // Lève ErreurHorsFenetre24h si la fenêtre de 24 h est fermée : rien n'est
 // alors envoyé ni enregistré.
 export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre, deps: DependancesEnvoi = {}) {
   const { supabase, gestionnaireId, contactId } = demande;
-  const compte = demande.compte ?? COMPTE_PRINCIPAL;
   const envoyer = deps.envoyer ?? envoyerMessageTwilio;
   const maintenant = deps.maintenant ?? (() => new Date());
 
@@ -196,6 +215,7 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
 
   let resultat: { sid: string; statut: string };
   try {
+    const compte = demande.compte ?? (await compteEmetteur(supabase, demande.from));
     resultat = await envoyer(compte, {
       from: demande.from,
       to: demande.to,

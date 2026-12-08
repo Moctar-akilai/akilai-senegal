@@ -1,13 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+
+// ============================================================================
+// Connexion du numéro WhatsApp Business du client (Embedded Signup Meta en
+// coexistence, puis sous-compte et Sender Twilio côté serveur).
+//
+// Navigateur : choix de l'assistant + acceptation des règles de la
+// coexistence → FB.login. Au retour, on attend le code (callback FB.login)
+// ET les informations de session (événement WA_EMBEDDED_SIGNUP), puis on les
+// envoie à /api/integrations/whatsapp-embedded/finaliser. Aucun jeton ne
+// transite par le navigateur : seul le code à usage unique (5 minutes).
+// Doc : developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation
+// ============================================================================
 
 declare global {
   interface Window {
     fbAsyncInit?: () => void;
     FB?: {
-      init: (params: { appId: string; xfbml?: boolean; version: string }) => void;
+      init: (params: { appId: string; autoLogAppEvents?: boolean; xfbml?: boolean; version: string }) => void;
       login: (
         callback: (response: { authResponse?: { code?: string } | null; status?: string }) => void,
         params: Record<string, unknown>
@@ -16,134 +29,267 @@ declare global {
   }
 }
 
-// Non renseignées tant que la démarche Meta (Configuration ID) et
-// l'approbation Twilio Tech Provider ne sont pas terminées — voir §5 de la
-// tâche qui a créé ce fichier : tant qu'elles sont absentes, le bouton
-// reste masqué (voir `disponible` plus bas) et rien de ce fichier ne
-// s'exécute, pour éviter un bouton cassé en attendant les vraies valeurs.
 const META_APP_ID = process.env.NEXT_PUBLIC_META_APP_ID;
 const META_CONFIG_ID = process.env.NEXT_PUBLIC_META_CONFIG_ID;
-const SDK_VERSION = "v21.0";
+// Partner Solution « AkilAI <> Twilio » (identifiant public, cahier des charges).
+const META_SOLUTION_ID = process.env.NEXT_PUBLIC_META_SOLUTION_ID || "1188662563624465";
+const VERSION_GRAPH = "v27.0";
 
-type ModeConnexion = "manuel" | "embedded_signup";
+export type ConnexionWhatsapp = {
+  id: string;
+  numero: string | null;
+  statut: "en_cours" | "en_attente_verification" | "en_ligne" | "hors_ligne" | "erreur" | "deconnecte";
+  derniereErreur: string | null;
+  automatisationId: string | null;
+  mode: "coexistence" | "api_seule" | null;
+};
+
+export type AssistantOption = { id: string; nom: string };
+
+const REGLES_COEXISTENCE = [
+  "Gardez l'application WhatsApp Business à jour sur votre téléphone et ouvrez-la au moins une fois toutes les deux semaines.",
+  "Les groupes ne passent pas par l'assistant.",
+  "Les listes de diffusion de l'application sont désactivées : utilisez les envois groupés d'AkilAI (modèles approuvés).",
+  "Messages éphémères, vue unique et position en direct sont désactivés.",
+  "Les appels restent gérés sur votre téléphone.",
+  "L'historique de vos discussions ne peut être importé qu'une seule fois, à la connexion.",
+];
+
+const LIBELLES_STATUT: Record<ConnexionWhatsapp["statut"], { texte: string; classe: string }> = {
+  en_cours: { texte: "Connexion en cours", classe: "bg-attention-pastel text-attention-pastel-texte" },
+  en_attente_verification: { texte: "Vérification requise", classe: "bg-attention-pastel text-attention-pastel-texte" },
+  en_ligne: { texte: "En ligne", classe: "bg-succes-pastel text-succes-pastel-texte" },
+  hors_ligne: { texte: "Hors ligne", classe: "bg-erreur-pastel text-erreur-pastel-texte" },
+  erreur: { texte: "Erreur", classe: "bg-erreur-pastel text-erreur-pastel-texte" },
+  deconnecte: { texte: "Déconnecté", classe: "bg-neutre-pastel text-neutre-pastel-texte" },
+};
+
+const ETAPES_ANNULATION: Record<string, string> = {
+  PHONE_NUMBER_SETUP: "configuration du numéro",
+  PHONE_NUMBER_VERIFICATION: "vérification du numéro",
+  WABA_PHONE_PROFILE_PICKER: "choix du compte",
+  BUSINESS_ACCOUNT_SELECTION: "choix de l'entreprise",
+};
 
 let sdkChargement: Promise<void> | null = null;
 
-// Charge le SDK Facebook JS à la demande (jamais au chargement de toute
-// l'app — seulement quand ce composant est monté, c-à-d sur cette page),
-// une seule fois par session de navigation.
+// SDK Facebook chargé à la demande, sur cette page seulement, une fois.
 function chargerSdkFacebook(): Promise<void> {
   if (window.FB) return Promise.resolve();
   if (sdkChargement) return sdkChargement;
-
-  sdkChargement = new Promise((resolve) => {
+  sdkChargement = new Promise((resolve, reject) => {
     window.fbAsyncInit = () => {
-      window.FB!.init({ appId: META_APP_ID!, xfbml: false, version: SDK_VERSION });
+      window.FB!.init({ appId: META_APP_ID!, autoLogAppEvents: true, xfbml: false, version: VERSION_GRAPH });
       resolve();
     };
     const script = document.createElement("script");
     script.src = "https://connect.facebook.net/fr_FR/sdk.js";
     script.async = true;
     script.defer = true;
+    script.crossOrigin = "anonymous";
+    script.onerror = () => {
+      sdkChargement = null;
+      reject(new Error("sdk"));
+    };
     document.body.appendChild(script);
   });
   return sdkChargement;
 }
 
+type InfosSession = {
+  evenement: string;
+  wabaId: string | null;
+  phoneNumberId: string | null;
+};
+
 export function WhatsappEmbeddedSignup({
-  modeConnexionInitial,
-  numeroWhatsappInitial,
+  connexions,
+  assistants,
 }: {
-  modeConnexionInitial: ModeConnexion;
-  numeroWhatsappInitial: string | null;
+  connexions: ConnexionWhatsapp[];
+  assistants: AssistantOption[];
 }) {
   const router = useRouter();
-  const [modeConnexion, setModeConnexion] = useState<ModeConnexion>(modeConnexionInitial);
-  const [numeroWhatsapp, setNumeroWhatsapp] = useState(numeroWhatsappInitial);
-  const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [avertissement, setAvertissement] = useState<string | null>(null);
-
-  // Garde-fou §5 : Configuration ID / App ID pas encore obtenus →
-  // n'affiche que le champ manuel (CompteForm), rien ici.
   const disponible = Boolean(META_APP_ID && META_CONFIG_ID);
 
+  const [formulaireOuvert, setFormulaireOuvert] = useState(false);
+  const [assistantChoisi, setAssistantChoisi] = useState(assistants[0]?.id ?? "");
+  const [reglesAcceptees, setReglesAcceptees] = useState(false);
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  const codeRef = useRef<string | null>(null);
+  const sessionRef = useRef<InfosSession | null>(null);
+  const envoiRef = useRef(false);
+  const assistantRef = useRef(assistantChoisi);
+  useEffect(() => {
+    assistantRef.current = assistantChoisi;
+  }, [assistantChoisi]);
+
+  const reinitialiser = () => {
+    codeRef.current = null;
+    sessionRef.current = null;
+    envoiRef.current = false;
+  };
+
+  const finaliserSiPret = useCallback(async () => {
+    const code = codeRef.current;
+    const session = sessionRef.current;
+    if (!code || !session || envoiRef.current) return;
+    envoiRef.current = true;
+    setInfo("Vérification de votre numéro et enregistrement chez notre opérateur…");
+    try {
+      const reponse = await fetch("/api/integrations/whatsapp-embedded/finaliser", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          evenement: session.evenement,
+          waba_id: session.wabaId,
+          phone_number_id: session.phoneNumberId,
+          automatisation_id: assistantRef.current,
+          regles_acceptees: true,
+        }),
+      });
+      const corps = await reponse.json().catch(() => null);
+      if (!reponse.ok || !corps?.ok) {
+        setErreur(corps?.error ?? "Impossible de finaliser la connexion.");
+        setInfo(null);
+        return;
+      }
+      setFormulaireOuvert(false);
+      setInfo(
+        corps.data.statut === "en_ligne"
+          ? "Votre numéro est en ligne."
+          : corps.data.statut === "erreur"
+            ? null
+            : "Numéro enregistré. La mise en ligne peut prendre quelques minutes : cette page se met à jour toute seule."
+      );
+      if (corps.data.statut === "erreur") setErreur(corps.data.derniereErreur ?? "La connexion a échoué.");
+      router.refresh();
+    } catch {
+      setErreur("Impossible de contacter le serveur. Vérifiez votre connexion puis réessayez.");
+      setInfo(null);
+    } finally {
+      setEnCours(false);
+      reinitialiser();
+    }
+  }, [router]);
+
+  // Événements de session envoyés par la fenêtre Meta.
   useEffect(() => {
     if (!disponible) return;
-
-    async function finaliser(wabaId: string, phoneNumberId: string) {
-      setChargement(true);
-      setErreur(null);
-      setAvertissement(null);
-      try {
-        const reponse = await fetch("/api/integrations/whatsapp-embedded/finaliser", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ waba_id: wabaId, phone_number_id: phoneNumberId }),
-        });
-        const corps = await reponse.json().catch(() => null);
-        if (!reponse.ok || !corps?.ok) {
-          setErreur(corps?.error ?? "Impossible de finaliser la connexion.");
-          return;
-        }
-        setModeConnexion(corps.data.modeConnexion);
-        if (corps.data.numeroWhatsapp) setNumeroWhatsapp(corps.data.numeroWhatsapp);
-        if (corps.data.avertissement) setAvertissement(corps.data.avertissement);
-        router.refresh();
-      } catch {
-        setErreur("Impossible de contacter le serveur.");
-      } finally {
-        setChargement(false);
-      }
-    }
-
-    // Messages postMessage envoyés par la popup Meta pendant/après le flow
-    // d'Embedded Signup (doc Meta) — filtrés par origine et par type avant
-    // d'en extraire waba_id/phone_number_id. Logués pour debug en attendant
-    // les vrais tests avec un compte Meta Tech Provider approuvé.
     function gererMessage(event: MessageEvent) {
-      if (event.origin !== "https://www.facebook.com" && event.origin !== "https://web.facebook.com") {
-        return;
-      }
-      let data: unknown;
+      let origine: URL;
       try {
-        data = JSON.parse(event.data);
+        origine = new URL(event.origin);
       } catch {
         return;
       }
-      if (typeof data !== "object" || data === null || (data as { type?: string }).type !== "WA_EMBEDDED_SIGNUP") {
+      if (origine.protocol !== "https:" || !(origine.hostname === "facebook.com" || origine.hostname.endsWith(".facebook.com"))) {
         return;
       }
+      let data: { type?: string; event?: string; data?: Record<string, unknown> };
+      try {
+        data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+      if (!data || data.type !== "WA_EMBEDDED_SIGNUP") return;
+      const details = data.data ?? {};
 
-      console.log("[whatsapp-embedded-signup] Message WA_EMBEDDED_SIGNUP reçu:", data);
-
-      const details = (data as { data?: { waba_id?: string; phone_number_id?: string } }).data;
-      if (details?.waba_id && details?.phone_number_id) {
-        finaliser(details.waba_id, details.phone_number_id);
+      if (data.event === "CANCEL") {
+        const etape = typeof details.current_step === "string" ? details.current_step : "";
+        setErreur(
+          `Connexion annulée${etape ? ` (étape : ${ETAPES_ANNULATION[etape] ?? etape.toLowerCase()})` : ""}. Vous pouvez recommencer quand vous voulez.`
+        );
+        setInfo(null);
+        setEnCours(false);
+        reinitialiser();
+        return;
+      }
+      if (data.event === "ERROR") {
+        const message = typeof details.error_message === "string" ? details.error_message : "";
+        setErreur(`Meta a signalé une erreur${message ? ` : « ${message} »` : ""}. Corrigez puis recommencez.`);
+        setInfo(null);
+        setEnCours(false);
+        reinitialiser();
+        return;
+      }
+      if (typeof data.event === "string" && data.event.startsWith("FINISH")) {
+        sessionRef.current = {
+          evenement: data.event,
+          wabaId: typeof details.waba_id === "string" ? details.waba_id : null,
+          phoneNumberId: typeof details.phone_number_id === "string" ? details.phone_number_id : null,
+        };
+        void finaliserSiPret();
       }
     }
-
     window.addEventListener("message", gererMessage);
     return () => window.removeEventListener("message", gererMessage);
-  }, [disponible, router]);
+  }, [disponible, finaliserSiPret]);
 
-  async function connecter() {
+  // Suivi automatique tant qu'une connexion est en cours.
+  const suiviNecessaire = connexions.some((c) => c.statut === "en_cours" || c.statut === "en_attente_verification");
+  useEffect(() => {
+    if (!suiviNecessaire) return;
+    const minuterie = window.setInterval(() => router.refresh(), 20_000);
+    return () => window.clearInterval(minuterie);
+  }, [suiviNecessaire, router]);
+
+  async function lancerMeta() {
     if (!META_APP_ID || !META_CONFIG_ID) return;
+    if (!assistantChoisi) {
+      setErreur("Choisissez l'assistant qui répondra sur ce numéro.");
+      return;
+    }
+    if (!reglesAcceptees) {
+      setErreur("Lisez et acceptez les règles de la coexistence.");
+      return;
+    }
     setErreur(null);
-    await chargerSdkFacebook();
+    setInfo(null);
+    setEnCours(true);
+    reinitialiser();
+    try {
+      await chargerSdkFacebook();
+    } catch {
+      setErreur("Impossible de charger Facebook. Désactivez un éventuel bloqueur de publicités puis réessayez.");
+      setEnCours(false);
+      return;
+    }
     window.FB?.login(
       (response) => {
-        console.log("[whatsapp-embedded-signup] Réponse FB.login:", response);
+        const code = response.authResponse?.code;
+        if (!code) {
+          // Fenêtre fermée sans terminer (l'événement CANCEL, s'il arrive,
+          // précise l'étape).
+          setEnCours(false);
+          if (!sessionRef.current) {
+            setErreur((e) => e ?? "Connexion interrompue avant la fin. Vous pouvez recommencer.");
+          }
+          return;
+        }
+        codeRef.current = code;
+        void finaliserSiPret();
+        // Si l'événement de session n'arrive pas, on ne peut pas finaliser.
+        window.setTimeout(() => {
+          if (codeRef.current && !sessionRef.current && !envoiRef.current) {
+            setErreur("Meta n'a pas renvoyé les informations du numéro. Recommencez la connexion.");
+            setEnCours(false);
+            reinitialiser();
+          }
+        }, 15_000);
       },
       {
         config_id: META_CONFIG_ID,
+        auth_type: "rerequest",
         response_type: "code",
         override_default_response_type: true,
         extras: {
-          setup: {},
-          // Demande le mode coexistence (garde l'historique existant du
-          // client sur l'app WhatsApp Business) plutôt qu'une migration
-          // complète vers l'API Cloud.
+          setup: { solutionID: META_SOLUTION_ID },
+          // Coexistence : le client garde l'application WhatsApp Business.
           featureType: "whatsapp_business_app_onboarding",
           sessionInfoVersion: "3",
         },
@@ -152,38 +298,208 @@ export function WhatsappEmbeddedSignup({
   }
 
   return (
-    <div className="mt-3 space-y-2">
-      <span
-        className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-          modeConnexion === "embedded_signup"
-            ? "bg-succes-pastel text-succes-pastel-texte"
-            : "bg-neutre-pastel text-neutre-pastel-texte"
-        }`}
-      >
-        {modeConnexion === "embedded_signup"
-          ? `Connecté via Embedded Signup${numeroWhatsapp ? ` (${numeroWhatsapp.replace(/^whatsapp:/, "")})` : ""}`
-          : "Configuré manuellement"}
-      </span>
+    <div className="space-y-4">
+      {connexions.length === 0 && (
+        <p className="text-sm text-texte-secondaire">
+          Aucun numéro connecté. Connectez votre numéro WhatsApp Business : vous continuez à utiliser
+          l&apos;application sur votre téléphone, et votre assistant répond à vos clients.
+        </p>
+      )}
 
-      {disponible && (
-        <div>
-          <button
-            type="button"
-            onClick={connecter}
-            disabled={chargement}
-            className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
-          >
-            {chargement ? "Finalisation..." : "Connecter mon numéro WhatsApp Business"}
-          </button>
-          <p className="mt-1 text-xs text-texte-secondaire">
-            Recommandé : connexion officielle Meta, garde l&apos;historique de votre numéro (mode
-            coexistence).
+      {connexions.map((c) => (
+        <CarteConnexion key={c.id} connexion={c} assistants={assistants} />
+      ))}
+
+      {erreur && (
+        <p role="alert" className="rounded-lg bg-erreur-pastel/50 px-3 py-2 text-sm text-erreur-pastel-texte">
+          {erreur}
+        </p>
+      )}
+      {info && <p className="text-sm text-texte-secondaire">{info}</p>}
+
+      {!disponible ? (
+        <p className="text-sm text-texte-secondaire">La connexion WhatsApp sera bientôt disponible.</p>
+      ) : !formulaireOuvert ? (
+        <button
+          type="button"
+          onClick={() => {
+            setFormulaireOuvert(true);
+            setErreur(null);
+          }}
+          className="w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile sm:w-auto"
+        >
+          {connexions.length > 0 ? "Connecter un autre numéro WhatsApp" : "Connecter mon WhatsApp"}
+        </button>
+      ) : (
+        <div className="space-y-4 rounded-xl border border-bordure p-4">
+          {assistants.length === 0 ? (
+            <p className="text-sm text-texte-secondaire">
+              Créez d&apos;abord un assistant (menu Assistants) : c&apos;est lui qui répondra sur ce numéro.
+            </p>
+          ) : (
+            <div>
+              <label htmlFor="assistant-whatsapp" className="mb-1 block text-sm font-medium text-encre">
+                Assistant qui répondra sur ce numéro
+              </label>
+              <select
+                id="assistant-whatsapp"
+                value={assistantChoisi}
+                onChange={(e) => setAssistantChoisi(e.target.value)}
+                className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:max-w-sm sm:text-sm"
+              >
+                {assistants.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nom}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <p className="mb-2 text-sm font-medium text-encre">Règles de la coexistence</p>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-texte-secondaire">
+              {REGLES_COEXISTENCE.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+            <label className="mt-3 flex items-start gap-2 text-sm text-encre">
+              <input
+                type="checkbox"
+                checked={reglesAcceptees}
+                onChange={(e) => setReglesAcceptees(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+              />
+              J&apos;ai lu ces règles et je les accepte.
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              onClick={lancerMeta}
+              disabled={enCours || assistants.length === 0 || !reglesAcceptees}
+              className="w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+            >
+              {enCours ? "Connexion en cours…" : "Continuer avec Facebook"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFormulaireOuvert(false);
+                setErreur(null);
+              }}
+              disabled={enCours}
+              className="w-full rounded-lg border border-bordure px-4 py-2.5 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto"
+            >
+              Annuler
+            </button>
+          </div>
+          <p className="text-xs text-texte-secondaire">
+            Une fenêtre Meta s&apos;ouvre : choisissez votre entreprise et saisissez le numéro de votre
+            application WhatsApp Business. Gardez l&apos;application ouverte sur votre téléphone pendant la
+            connexion.
           </p>
         </div>
       )}
+    </div>
+  );
+}
 
-      {erreur && <p className="text-xs text-erreur">{erreur}</p>}
-      {avertissement && <p className="text-xs text-attention-pastel-texte">{avertissement}</p>}
+function CarteConnexion({ connexion, assistants }: { connexion: ConnexionWhatsapp; assistants: AssistantOption[] }) {
+  const router = useRouter();
+  const [assistant, setAssistant] = useState(connexion.automatisationId ?? "");
+  const [chargement, setChargement] = useState<"relance" | "assistant" | null>(null);
+  const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(null);
+  const libelle = LIBELLES_STATUT[connexion.statut];
+
+  async function relancer() {
+    setChargement("relance");
+    setMessage(null);
+    const resultat = await ecrireDashboard("whatsapp.relancer", { channelId: connexion.id });
+    setChargement(null);
+    if (!resultat.ok) setMessage({ type: "erreur", texte: resultat.error });
+    router.refresh();
+  }
+
+  async function changerAssistant() {
+    setChargement("assistant");
+    setMessage(null);
+    const resultat = await ecrireDashboard("whatsapp.changerAssistant", {
+      channelId: connexion.id,
+      automatisationId: assistant,
+    });
+    setChargement(null);
+    setMessage(
+      resultat.ok ? { type: "succes", texte: "Assistant mis à jour." } : { type: "erreur", texte: resultat.error }
+    );
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-bordure p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs text-texte-secondaire">Numéro connecté</p>
+          <p className="font-medium text-encre">{connexion.numero ?? "—"}</p>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${libelle.classe}`}>{libelle.texte}</span>
+      </div>
+
+      {connexion.statut === "en_cours" && (
+        <p className="text-sm text-texte-secondaire">
+          Enregistrement chez notre opérateur : cela prend en général quelques minutes.
+        </p>
+      )}
+      {connexion.derniereErreur && connexion.statut !== "en_ligne" && (
+        <p className="text-sm text-erreur-pastel-texte">{connexion.derniereErreur}</p>
+      )}
+
+      {assistants.length > 0 && connexion.statut !== "deconnecte" && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <label htmlFor={`assistant-${connexion.id}`} className="mb-1 block text-xs text-texte-secondaire">
+              Assistant qui répond
+            </label>
+            <select
+              id={`assistant-${connexion.id}`}
+              value={assistant}
+              onChange={(e) => setAssistant(e.target.value)}
+              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+            >
+              {!assistant && <option value="">Choisir…</option>}
+              {assistants.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nom}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={changerAssistant}
+            disabled={!assistant || assistant === connexion.automatisationId || chargement !== null}
+            className="rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
+          >
+            {chargement === "assistant" ? "Enregistrement…" : "Changer"}
+          </button>
+        </div>
+      )}
+
+      {(connexion.statut === "erreur" || connexion.statut === "hors_ligne") && (
+        <button
+          type="button"
+          onClick={relancer}
+          disabled={chargement !== null}
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto"
+        >
+          {chargement === "relance" ? "Nouvel essai…" : "Réessayer"}
+        </button>
+      )}
+
+      {message && (
+        <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>{message.texte}</p>
+      )}
     </div>
   );
 }

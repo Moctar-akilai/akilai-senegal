@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { createClient as createClientSession } from "@/lib/supabase/server";
+import { dependancesConnexionParDefaut, ErreurConnexion, relancerConnexion } from "@/lib/whatsapp/connexion";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { revoquerToken, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
 
@@ -59,34 +61,33 @@ export async function POST(request: Request) {
       if (!estString(body.nom) || !estString(body.telephone)) {
         return erreur("Nom et téléphone sont requis.");
       }
-      const numeroWhatsapp =
-        body.numeroWhatsapp === null || body.numeroWhatsapp === undefined
-          ? null
-          : String(body.numeroWhatsapp).trim() || null;
-
-      const [{ error: erreurProfil }, { error: erreurParametres }] = await Promise.all([
-        supabase
-          .from("profils")
-          .update({ nom: body.nom, telephone: body.telephone })
-          .eq("id", gestionnaire.id),
-        supabase
-          .from("parametres_compte")
-          .update({ numero_whatsapp: numeroWhatsapp })
-          .eq("gestionnaire_id", gestionnaire.id),
-      ]);
-      const err = erreurProfil || erreurParametres;
+      const { error: err } = await supabase
+        .from("profils")
+        .update({ nom: body.nom, telephone: body.telephone })
+        .eq("id", gestionnaire.id);
       if (err) return erreur(err.message, 500);
       return ok(undefined);
     }
 
     case "compte.updatePassword": {
-      if (!estString(body.motDePasse) || body.motDePasse.length < 6) {
-        return erreur("Le mot de passe doit contenir au moins 6 caractères.");
+      if (!estString(body.motDePasse) || body.motDePasse.length < 8) {
+        return erreur("Le mot de passe doit contenir au moins 8 caractères.");
       }
-      const { error: err } = await supabase.auth.admin.updateUserById(gestionnaire.id, {
-        password: body.motDePasse,
-      });
-      if (err) return erreur(err.message, 500);
+      // Changement fait AVEC la session de l'utilisateur (cookies), pas via
+      // l'API admin : Supabase Auth révoque alors les autres sessions mais
+      // garde celle en cours. L'API admin (updateUserById) les révoquait
+      // toutes, ce qui laissait le navigateur avec des cookies morts.
+      const supabaseSession = await createClientSession();
+      const { error: err } = await supabaseSession.auth.updateUser({ password: body.motDePasse });
+      if (err) {
+        if (err.code === "same_password") return erreur("Choisissez un mot de passe différent de l'actuel.");
+        if (err.code === "weak_password") return erreur("Mot de passe trop faible : allongez-le ou variez les caractères.");
+        if (err.code === "reauthentication_needed" || err.status === 401) {
+          return erreur("Pour des raisons de sécurité, reconnectez-vous puis recommencez.", 401);
+        }
+        console.error("[dashboard/write] Changement de mot de passe impossible", { code: err.code });
+        return erreur("Impossible de changer le mot de passe pour le moment.", 500);
+      }
       return ok(undefined);
     }
 
@@ -131,12 +132,11 @@ export async function POST(request: Request) {
         return erreur("Champs manquants.");
       }
       const prompt = typeof body.prompt === "string" ? body.prompt : "";
-      const numeroWhatsapp =
-        body.numeroWhatsapp === null || body.numeroWhatsapp === undefined
-          ? null
-          : String(body.numeroWhatsapp).trim() || null;
 
-      // L'assistant ciblé doit appartenir au gestionnaire.
+      // L'assistant ciblé doit appartenir au gestionnaire. Le numéro WhatsApp
+      // n'est PAS modifiable ici : il vient uniquement d'une connexion
+      // vérifiée (Paramètres → WhatsApp), sinon un client pourrait détourner
+      // les messages d'un numéro qui n'est pas le sien.
       const { data: automatisation } = await supabase
         .from("automatisations")
         .select("id")
@@ -145,21 +145,6 @@ export async function POST(request: Request) {
         .maybeSingle();
       if (!automatisation) return erreur("Assistant introuvable.", 404);
 
-      // Garde-fou §5 : un numéro WhatsApp doit être unique tous
-      // gestionnaires confondus, puisque c'est ce qui route les messages
-      // entrants (voir le webhook). La contrainte unique en base couvre
-      // déjà ce cas, mais on vérifie ici pour renvoyer un message clair
-      // plutôt qu'une erreur Postgres brute.
-      if (numeroWhatsapp) {
-        const { data: conflit } = await supabase
-          .from("automatisations")
-          .select("id")
-          .eq("numero_whatsapp", numeroWhatsapp)
-          .neq("id", body.id)
-          .maybeSingle();
-        if (conflit) return erreur("Ce numéro WhatsApp est déjà utilisé par un autre assistant.");
-      }
-
       const { error: err } = await supabase
         .from("automatisations")
         .update({
@@ -167,7 +152,6 @@ export async function POST(request: Request) {
           langue: body.langue,
           prompt,
           ton,
-          numero_whatsapp: numeroWhatsapp,
           outil_faq_actif: Boolean(body.outil_faq_actif),
           outil_prise_rdv_actif: Boolean(body.outil_prise_rdv_actif),
           outil_transfert_humain_actif: Boolean(body.outil_transfert_humain_actif),
@@ -175,13 +159,71 @@ export async function POST(request: Request) {
         })
         .eq("id", body.id)
         .eq("gestionnaire_id", gestionnaire.id);
-      if (err) {
-        // Filet de sécurité si deux requêtes concurrentes passent la
-        // vérification ci-dessus en même temps — la contrainte unique en
-        // base tranche dans tous les cas.
-        if (err.code === "23505") return erreur("Ce numéro WhatsApp est déjà utilisé par un autre assistant.");
-        return erreur(err.message, 500);
+      if (err) return erreur(err.message, 500);
+      return ok(undefined);
+    }
+
+    case "whatsapp.relancer": {
+      // Reprend la connexion d'un numéro là où elle s'est arrêtée
+      // (sous-compte, Sender, rattachement) — sans repasser par Meta.
+      if (!estString(body.channelId)) return erreur("Requête invalide.");
+      try {
+        const resultat = await relancerConnexion(
+          body.channelId,
+          gestionnaire.id,
+          dependancesConnexionParDefaut(supabase)
+        );
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurConnexion) return erreur(e.message, e.statutHttp);
+        console.error("[dashboard/write] Relance WhatsApp impossible", { erreur: (e as Error).name });
+        return erreur("Relance impossible pour le moment.", 500);
       }
+    }
+
+    case "whatsapp.changerAssistant": {
+      if (!estString(body.channelId) || !estString(body.automatisationId)) return erreur("Requête invalide.");
+      const [{ data: canal }, { data: assistant }] = await Promise.all([
+        supabase
+          .from("channel_accounts")
+          .select("id, numero_e164, etape")
+          .eq("id", body.channelId)
+          .eq("gestionnaire_id", gestionnaire.id)
+          .eq("canal", "whatsapp")
+          .maybeSingle(),
+        supabase
+          .from("automatisations")
+          .select("id")
+          .eq("id", body.automatisationId)
+          .eq("gestionnaire_id", gestionnaire.id)
+          .maybeSingle(),
+      ]);
+      if (!canal || !assistant) return erreur("Numéro ou assistant introuvable.", 404);
+
+      const variantes = [`whatsapp:${canal.numero_e164}`, canal.numero_e164 as string];
+      const { error: erreurRetrait } = await supabase
+        .from("automatisations")
+        .update({ numero_whatsapp: null })
+        .eq("gestionnaire_id", gestionnaire.id)
+        .in("numero_whatsapp", variantes);
+      if (erreurRetrait) return erreur("Changement d'assistant impossible.", 500);
+
+      // Le numéro n'est routé vers l'assistant qu'une fois le parcours
+      // terminé ; avant, seul le choix est mémorisé.
+      if (canal.etape === "termine") {
+        const { error: erreurRattachement } = await supabase
+          .from("automatisations")
+          .update({ numero_whatsapp: `whatsapp:${canal.numero_e164}`, statut: "actif" })
+          .eq("id", body.automatisationId)
+          .eq("gestionnaire_id", gestionnaire.id);
+        if (erreurRattachement) return erreur("Changement d'assistant impossible.", 500);
+      }
+      const { error: err } = await supabase
+        .from("channel_accounts")
+        .update({ automatisation_id: body.automatisationId })
+        .eq("id", body.channelId)
+        .eq("gestionnaire_id", gestionnaire.id);
+      if (err) return erreur("Changement d'assistant impossible.", 500);
       return ok(undefined);
     }
 

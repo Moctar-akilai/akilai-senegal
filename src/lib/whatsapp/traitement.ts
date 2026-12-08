@@ -15,7 +15,6 @@ import {
   statutsRemplacablesPar,
 } from "./envoi";
 import {
-  compteDepuisAccountSid,
   numeroSansPrefixeWhatsApp,
   telechargerMediaTwilio,
   variantesNumeroWhatsApp,
@@ -381,10 +380,10 @@ async function traiterMessageEntrant(
     return;
   }
 
-  const compte = compteDepuisAccountSid(params.AccountSid ?? evenement.compte_fournisseur);
+  // Le compte Twilio émetteur est déduit du numéro (envoi.ts) : sous-compte
+  // du client pour ses numéros, compte principal pour AkilAI et la sandbox.
   const envoi = {
     supabase,
-    compte,
     gestionnaireId,
     contactId: contact.id,
     from: params.To ?? "",

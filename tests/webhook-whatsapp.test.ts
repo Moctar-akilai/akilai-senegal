@@ -13,13 +13,15 @@ import { creerFauxSupabase } from "./faux-supabase";
 const JETON = "jeton-de-test-0123456789abcdef";
 const SID_COMPTE = "AC00000000000000000000000000000000";
 const URL_WEBHOOK = "https://app.akilai.sn/api/whatsapp/webhook";
+const SID_SOUS_COMPTE = "AC11111111111111111111111111111111";
+const JETON_SOUS_COMPTE = "jeton-sous-compte-fedcba9876543210";
 
 beforeAll(() => {
   process.env.TWILIO_ACCOUNT_SID = SID_COMPTE;
   process.env.TWILIO_AUTH_TOKEN = JETON;
 });
 
-function requeteTwilio(params: Record<string, string>, signature?: string) {
+function requeteTwilio(params: Record<string, string>, signature?: string, jeton = JETON) {
   const corps = new URLSearchParams(params).toString();
   return new Request(URL_WEBHOOK, {
     method: "POST",
@@ -27,7 +29,7 @@ function requeteTwilio(params: Record<string, string>, signature?: string) {
       "content-type": "application/x-www-form-urlencoded",
       host: "app.akilai.sn",
       "x-forwarded-proto": "https",
-      "x-twilio-signature": signature ?? twilio.getExpectedTwilioSignature(JETON, URL_WEBHOOK, params),
+      "x-twilio-signature": signature ?? twilio.getExpectedTwilioSignature(jeton, URL_WEBHOOK, params),
     },
     body: corps,
   });
@@ -56,12 +58,10 @@ describe("signature Twilio", () => {
     expect(validerSignatureTwilio(signature, URL_WEBHOOK, { ...MESSAGE_ENTRANT, Body: "autre" })).toBe(false);
   });
 
-  it("refuse (pour l'instant) une requête d'un sous-compte, faute de clé", () => {
-    const params = { ...MESSAGE_ENTRANT, AccountSid: "AC99999999999999999999999999999999" };
+  it("refuse la signature d'un sous-compte faite avec la clé du compte principal", () => {
+    const params = { ...MESSAGE_ENTRANT, AccountSid: SID_SOUS_COMPTE };
     const signature = twilio.getExpectedTwilioSignature(JETON, URL_WEBHOOK, params);
-    expect(
-      validerSignatureTwilio(signature, URL_WEBHOOK, params, { type: "sous_compte", accountSid: params.AccountSid })
-    ).toBe(false);
+    expect(validerSignatureTwilio(signature, URL_WEBHOOK, params, JETON_SOUS_COMPTE)).toBe(false);
   });
 
   it("le webhook répond 403 sans rien enregistrer si la signature est invalide", async () => {
@@ -74,6 +74,92 @@ describe("signature Twilio", () => {
     expect(reponse.status).toBe(403);
     expect(appels).toHaveLength(0);
     expect(planifier).not.toHaveBeenCalled();
+  });
+});
+
+describe("sous-comptes Twilio (un par client)", () => {
+  const MESSAGE_SOUS_COMPTE = {
+    ...MESSAGE_ENTRANT,
+    AccountSid: SID_SOUS_COMPTE,
+    MessageSid: "SM77777777777777777777777777777777",
+    To: "whatsapp:+221770009999",
+  };
+
+  it("accepte une requête d'un sous-compte connu, signée avec la clé de ce sous-compte", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => {
+      if (appel.table === "sous_comptes_twilio") return { data: { account_sid: SID_SOUS_COMPTE } };
+      if (appel.table === "webhook_events") return { data: [{ id: "evt-sc" }] };
+      return {};
+    });
+    const lireJetonSousCompte = vi.fn().mockResolvedValue(JETON_SOUS_COMPTE);
+    const planifier = vi.fn();
+    const reponse = await recevoirWebhookTwilio(requeteTwilio(MESSAGE_SOUS_COMPTE, undefined, JETON_SOUS_COMPTE), {
+      supabase: () => client,
+      planifier,
+      lireJetonSousCompte,
+    });
+    expect(reponse.status).toBe(200);
+    expect(lireJetonSousCompte).toHaveBeenCalledWith(SID_SOUS_COMPTE);
+    const insertion = appels.find((a) => a.table === "webhook_events");
+    expect(insertion?.valeurs).toMatchObject({ compte_fournisseur: SID_SOUS_COMPTE });
+    expect(planifier).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuse (403) une requête d'un sous-compte connu signée avec la clé du compte principal", async () => {
+    const { client, appels } = creerFauxSupabase((appel) =>
+      appel.table === "sous_comptes_twilio" ? { data: { account_sid: SID_SOUS_COMPTE } } : {}
+    );
+    const reponse = await recevoirWebhookTwilio(requeteTwilio(MESSAGE_SOUS_COMPTE), {
+      supabase: () => client,
+      planifier: vi.fn(),
+      lireJetonSousCompte: vi.fn().mockResolvedValue(JETON_SOUS_COMPTE),
+    });
+    expect(reponse.status).toBe(403);
+    expect(appels.some((a) => a.table === "webhook_events")).toBe(false);
+  });
+
+  it("refuse (403) un AccountSid inconnu, sans lire de jeton ni rien enregistrer", async () => {
+    const { client, appels } = creerFauxSupabase(() => ({ data: null }));
+    const lireJetonSousCompte = vi.fn();
+    const planifier = vi.fn();
+    const params = { ...MESSAGE_ENTRANT, AccountSid: "AC22222222222222222222222222222222" };
+    const reponse = await recevoirWebhookTwilio(requeteTwilio(params), {
+      supabase: () => client,
+      planifier,
+      lireJetonSousCompte,
+    });
+    expect(reponse.status).toBe(403);
+    expect(lireJetonSousCompte).not.toHaveBeenCalled();
+    expect(appels.some((a) => a.table === "webhook_events")).toBe(false);
+    expect(planifier).not.toHaveBeenCalled();
+  });
+
+  it("envoie depuis le sous-compte du client quand le numéro lui appartient", async () => {
+    const { client } = creerFauxSupabase((appel) => {
+      if (appel.table === "channel_accounts") return { data: { twilio_sous_compte_sid: SID_SOUS_COMPTE } };
+      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
+        return { data: { created_at: "2026-12-08T11:30:00Z" } };
+      }
+      if (appel.operation === "insert") return { data: { id: "conv-sc" } };
+      return {};
+    });
+    const envoyer = vi.fn().mockResolvedValue({ sid: "SM88888888888888888888888888888888", statut: "queued" });
+    await envoyerTexteLibreWhatsApp(
+      {
+        supabase: client,
+        gestionnaireId: "g-2",
+        contactId: "c-2",
+        from: "whatsapp:+221770009999",
+        to: "whatsapp:+221770000001",
+        corps: "Bonjour",
+        auteur: "ia",
+      },
+      { envoyer, maintenant: () => new Date("2026-12-08T12:00:00Z") }
+    );
+    expect(envoyer).toHaveBeenCalledWith(
+      { type: "sous_compte", accountSid: SID_SOUS_COMPTE },
+      expect.objectContaining({ from: "whatsapp:+221770009999" })
+    );
   });
 });
 

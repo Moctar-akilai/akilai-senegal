@@ -2,10 +2,13 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { traiterEvenementWebhook, MAX_TENTATIVES } from "@/lib/whatsapp/traitement";
+import { dependancesConnexionParDefaut, suivreConnexionsEnCours } from "@/lib/whatsapp/connexion";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
-// (migration 021), uniquement quand il y a quelque chose à reprendre.
+// (migrations 021 et 022), uniquement quand il y a quelque chose à faire.
+// Suit aussi les numéros WhatsApp clients en cours d'enregistrement chez
+// Twilio (statut du Sender jusqu'à « en ligne », reprise d'une étape échouée).
 //
 // Authentification : « Authorization: Bearer <secret> ». Le secret est
 // généré dans le Vault Supabase et vérifié par la base
@@ -74,8 +77,16 @@ async function reprendre(request: NextRequest) {
     if (!progression || liste.length < LOT) break;
   }
 
-  if (bilan.traites + bilan.echecs > 0) console.info("[reprise] Bilan", bilan);
-  return NextResponse.json({ ok: true, data: bilan });
+  // Numéros clients en cours d'enregistrement (Sender Twilio).
+  let connexions = 0;
+  try {
+    connexions = (await suivreConnexionsEnCours(dependancesConnexionParDefaut(supabase))).suivies;
+  } catch (erreur) {
+    console.error("[reprise] Suivi des connexions WhatsApp impossible", { erreur: (erreur as Error).name });
+  }
+
+  if (bilan.traites + bilan.echecs + connexions > 0) console.info("[reprise] Bilan", { ...bilan, connexions });
+  return NextResponse.json({ ok: true, data: { ...bilan, connexions } });
 }
 
 export async function POST(request: NextRequest) {

@@ -48,6 +48,8 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: historiqueBrut },
     { data: factures },
     { data: abonnement },
+    { data: sousCompteTwilio },
+    { data: connexionsWhatsapp },
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
     supabase.from("parametres_compte").select("plan, limite_assistants").eq("gestionnaire_id", id).maybeSingle(),
@@ -80,6 +82,15 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .eq("gestionnaire_id", id)
       .order("date_emission", { ascending: false }),
     supabase.from("abonnements").select("date_prochain_paiement").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("sous_comptes_twilio").select("account_sid, nom_convivial").eq("gestionnaire_id", id).maybeSingle(),
+    supabase
+      .from("channel_accounts")
+      .select(
+        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at",
+      )
+      .eq("gestionnaire_id", id)
+      .eq("canal", "whatsapp")
+      .order("created_at", { ascending: false }),
   ]);
 
   const email = authUser?.user?.email ?? "";
@@ -152,6 +163,67 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
             <p className="mt-2 font-display text-3xl font-semibold text-encre tabular-nums">{kpi.valeur}</p>
           </div>
         ))}
+      </div>
+
+      <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
+        <h2 className="font-display text-lg font-semibold text-encre">WhatsApp (Twilio)</h2>
+        <p className="mt-1 text-sm text-texte-secondaire break-all">
+          Sous-compte :{" "}
+          {sousCompteTwilio ? (
+            <span className="font-mono text-encre">{sousCompteTwilio.account_sid}</span>
+          ) : (
+            "aucun"
+          )}
+          {sousCompteTwilio?.nom_convivial && ` · ${sousCompteTwilio.nom_convivial}`}
+        </p>
+        {(connexionsWhatsapp ?? []).length === 0 ? (
+          <p className="mt-3 text-sm text-texte-secondaire">Aucun numéro WhatsApp connecté.</p>
+        ) : (
+          <ul className="mt-3 space-y-3">
+            {(connexionsWhatsapp ?? []).map((c) => (
+              <li key={c.id} className="rounded-md border border-bordure p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-encre tabular-nums">{c.numero_e164}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                      c.statut === "en_ligne"
+                        ? "bg-succes-pastel text-succes-pastel-texte"
+                        : c.statut === "erreur" || c.statut === "hors_ligne"
+                          ? "bg-erreur-pastel text-erreur-pastel-texte"
+                          : "bg-neutre-pastel text-neutre-pastel-texte"
+                    }`}
+                  >
+                    {c.statut}
+                    {c.statut_fournisseur && ` (${c.statut_fournisseur})`}
+                  </span>
+                </div>
+                <dl className="mt-2 grid gap-1 text-xs text-texte-secondaire sm:grid-cols-2">
+                  <div className="break-all">
+                    <dt className="inline">Sender : </dt>
+                    <dd className="inline font-mono">{c.twilio_sender_sid ?? "—"}</dd>
+                  </div>
+                  <div className="break-all">
+                    <dt className="inline">Sous-compte : </dt>
+                    <dd className="inline font-mono">{c.twilio_sous_compte_sid ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline">Mode : </dt>
+                    <dd className="inline">{c.mode}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline">Étape : </dt>
+                    <dd className="inline">
+                      {c.etape} · {c.tentatives} tentative(s) · maj {formatDate(c.updated_at)}
+                    </dd>
+                  </div>
+                </dl>
+                {c.derniere_erreur && (
+                  <p className="mt-2 text-xs text-erreur-pastel-texte">Dernière erreur : {c.derniere_erreur}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <ClientTabs

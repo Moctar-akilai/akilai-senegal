@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 
@@ -108,15 +109,16 @@ export function AssistantConfigForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-sm font-medium text-encre">Numéro WhatsApp (Twilio)</label>
-        <input
-          value={parametres.numeroWhatsapp ?? ""}
-          onChange={(e) => set("numeroWhatsapp", e.target.value || null)}
-          placeholder="whatsapp:+221..."
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
-        />
+        <p className="mb-1 block text-sm font-medium text-encre">Numéro WhatsApp</p>
+        <p className="text-sm text-encre">
+          {parametres.numeroWhatsapp ? parametres.numeroWhatsapp.replace(/^whatsapp:/, "") : "Aucun numéro relié"}
+        </p>
         <p className="mt-1 text-xs text-texte-secondaire">
-          Doit être unique — c&apos;est ce numéro qui détermine quel assistant répond aux messages entrants.
+          Le numéro se connecte et se relie à un assistant dans{" "}
+          <Link href="/dashboard/parametres#whatsapp" className="underline">
+            Paramètres → WhatsApp
+          </Link>
+          .
         </p>
       </div>
 

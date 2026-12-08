@@ -28,7 +28,7 @@ export function SecuriteForm() {
     setMessage(
       !resultat.ok
         ? { type: "erreur", texte: resultat.error }
-        : { type: "succes", texte: "Mot de passe mis à jour." }
+        : { type: "succes", texte: "Mot de passe mis à jour. Vous restez connecté sur cet appareil." }
     );
     if (resultat.ok) {
       setMotDePasse("");
@@ -46,7 +46,7 @@ export function SecuriteForm() {
         <input
           required
           type="password"
-          minLength={6}
+          minLength={8}
           value={motDePasse}
           onChange={(e) => setMotDePasse(e.target.value)}
           className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
@@ -59,7 +59,7 @@ export function SecuriteForm() {
         <input
           required
           type="password"
-          minLength={6}
+          minLength={8}
           value={confirmation}
           onChange={(e) => setConfirmation(e.target.value)}
           className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
