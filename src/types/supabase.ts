@@ -1,5 +1,5 @@
 // Types générés depuis le schéma réel de la prod (projet Supabase « Akilai »,
-// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après les migrations 020 et 021. Ne pas modifier à la main :
+// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après la migration 022. Ne pas modifier à la main :
 // régénérer avec
 //   npx supabase gen types typescript --project-id yzcrpwbnpgkyadnspvuo > src/types/supabase.ts
 // (puis remettre ce commentaire en tête).
@@ -121,6 +121,97 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "automatisations_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_accounts: {
+        Row: {
+          automatisation_id: string | null
+          canal: string
+          created_at: string
+          derniere_erreur: string | null
+          derniere_verification_le: string | null
+          en_ligne_le: string | null
+          etape: string
+          fournisseur: string
+          gestionnaire_id: string
+          id: string
+          jeton_chiffre: string | null
+          jeton_expire_le: string | null
+          mode: string | null
+          numero_e164: string | null
+          phone_number_id: string | null
+          statut: string
+          statut_fournisseur: string | null
+          tentatives: number
+          twilio_sender_sid: string | null
+          twilio_sous_compte_sid: string | null
+          updated_at: string
+          waba_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          automatisation_id?: string | null
+          canal: string
+          created_at?: string
+          derniere_erreur?: string | null
+          derniere_verification_le?: string | null
+          en_ligne_le?: string | null
+          etape?: string
+          fournisseur: string
+          gestionnaire_id: string
+          id?: string
+          jeton_chiffre?: string | null
+          jeton_expire_le?: string | null
+          mode?: string | null
+          numero_e164?: string | null
+          phone_number_id?: string | null
+          statut?: string
+          statut_fournisseur?: string | null
+          tentatives?: number
+          twilio_sender_sid?: string | null
+          twilio_sous_compte_sid?: string | null
+          updated_at?: string
+          waba_id?: string | null
+        }
+        Update: {
+          automatisation_id?: string | null
+          canal?: string
+          created_at?: string
+          derniere_erreur?: string | null
+          derniere_verification_le?: string | null
+          en_ligne_le?: string | null
+          etape?: string
+          fournisseur?: string
+          gestionnaire_id?: string
+          id?: string
+          jeton_chiffre?: string | null
+          jeton_expire_le?: string | null
+          mode?: string | null
+          numero_e164?: string | null
+          phone_number_id?: string | null
+          statut?: string
+          statut_fournisseur?: string | null
+          tentatives?: number
+          twilio_sender_sid?: string | null
+          twilio_sous_compte_sid?: string | null
+          updated_at?: string
+          waba_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_accounts_automatisation_id_fkey"
+            columns: ["automatisation_id"]
+            isOneToOne: false
+            referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_accounts_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -482,7 +573,6 @@ export type Database = {
           id: string
           langue: string
           limite_assistants: number
-          numero_whatsapp: string | null
           outil_faq_actif: boolean
           outil_infos_pratiques_actif: boolean
           outil_prise_rdv_actif: boolean
@@ -505,7 +595,6 @@ export type Database = {
           id?: string
           langue?: string
           limite_assistants?: number
-          numero_whatsapp?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
@@ -527,7 +616,6 @@ export type Database = {
           id?: string
           langue?: string
           limite_assistants?: number
-          numero_whatsapp?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
@@ -611,6 +699,36 @@ export type Database = {
             columns: ["automatisation_id"]
             isOneToOne: false
             referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sous_comptes_twilio: {
+        Row: {
+          account_sid: string
+          created_at: string
+          gestionnaire_id: string
+          nom_convivial: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_sid: string
+          created_at?: string
+          gestionnaire_id: string
+          nom_convivial: string
+        }
+        Update: {
+          account_sid?: string
+          created_at?: string
+          gestionnaire_id?: string
+          nom_convivial?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sous_comptes_twilio_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: true
+            referencedRelation: "profils"
             referencedColumns: ["id"]
           },
         ]
@@ -780,6 +898,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      travail_whatsapp_en_attente: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
       }
       verifier_secret_reprise_webhooks: {
         Args: { p_secret: string }
