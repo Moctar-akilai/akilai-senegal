@@ -1,5 +1,5 @@
 // Types générés depuis le schéma réel de la prod (projet Supabase « Akilai »,
-// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après la migration 022. Ne pas modifier à la main :
+// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après la migration 023. Ne pas modifier à la main :
 // régénérer avec
 //   npx supabase gen types typescript --project-id yzcrpwbnpgkyadnspvuo > src/types/supabase.ts
 // (puis remettre ce commentaire en tête).
@@ -139,14 +139,26 @@ export type Database = {
           etape: string
           fournisseur: string
           gestionnaire_id: string
+          historique_progression: number | null
+          historique_statut: string | null
           id: string
           jeton_chiffre: string | null
           jeton_expire_le: string | null
+          meta_abonnement_erreur: string | null
+          meta_abonnement_le: string | null
+          meta_connecte_le: string | null
+          meta_synchro_limite_le: string | null
           mode: string | null
           numero_e164: string | null
           phone_number_id: string | null
           statut: string
           statut_fournisseur: string | null
+          synchro_contacts_erreur: string | null
+          synchro_contacts_le: string | null
+          synchro_contacts_requete: string | null
+          synchro_historique_erreur: string | null
+          synchro_historique_le: string | null
+          synchro_historique_requete: string | null
           tentatives: number
           twilio_sender_sid: string | null
           twilio_sous_compte_sid: string | null
@@ -164,14 +176,26 @@ export type Database = {
           etape?: string
           fournisseur: string
           gestionnaire_id: string
+          historique_progression?: number | null
+          historique_statut?: string | null
           id?: string
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
+          meta_abonnement_erreur?: string | null
+          meta_abonnement_le?: string | null
+          meta_connecte_le?: string | null
+          meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
           phone_number_id?: string | null
           statut?: string
           statut_fournisseur?: string | null
+          synchro_contacts_erreur?: string | null
+          synchro_contacts_le?: string | null
+          synchro_contacts_requete?: string | null
+          synchro_historique_erreur?: string | null
+          synchro_historique_le?: string | null
+          synchro_historique_requete?: string | null
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null
@@ -188,14 +212,26 @@ export type Database = {
           etape?: string
           fournisseur?: string
           gestionnaire_id?: string
+          historique_progression?: number | null
+          historique_statut?: string | null
           id?: string
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
+          meta_abonnement_erreur?: string | null
+          meta_abonnement_le?: string | null
+          meta_connecte_le?: string | null
+          meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
           phone_number_id?: string | null
           statut?: string
           statut_fournisseur?: string | null
+          synchro_contacts_erreur?: string | null
+          synchro_contacts_le?: string | null
+          synchro_contacts_requete?: string | null
+          synchro_historique_erreur?: string | null
+          synchro_historique_le?: string | null
+          synchro_historique_requete?: string | null
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null
@@ -225,6 +261,7 @@ export type Database = {
           email: string | null
           gestionnaire_id: string
           id: string
+          importe: boolean
           nom: string | null
           notes: string | null
           premiere_interaction: string
@@ -237,6 +274,7 @@ export type Database = {
           email?: string | null
           gestionnaire_id: string
           id?: string
+          importe?: boolean
           nom?: string | null
           notes?: string | null
           premiere_interaction?: string
@@ -248,6 +286,7 @@ export type Database = {
           email?: string | null
           gestionnaire_id?: string
           id?: string
+          importe?: boolean
           nom?: string | null
           notes?: string | null
           premiere_interaction?: string
@@ -276,6 +315,7 @@ export type Database = {
           gestionnaire_id: string
           id: string
           identifiant_fournisseur: string | null
+          importe: boolean
           statut_livraison: string | null
           type_message: string
         }
@@ -291,6 +331,7 @@ export type Database = {
           gestionnaire_id: string
           id?: string
           identifiant_fournisseur?: string | null
+          importe?: boolean
           statut_livraison?: string | null
           type_message?: string
         }
@@ -305,6 +346,7 @@ export type Database = {
           gestionnaire_id?: string
           id?: string
           identifiant_fournisseur?: string | null
+          importe?: boolean
           statut_livraison?: string | null
           type_message?: string
         }
