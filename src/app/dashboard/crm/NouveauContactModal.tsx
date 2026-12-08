@@ -31,11 +31,8 @@ export function NouveauContactModal() {
     setChargement(true);
     setErreur(null);
 
-    // ⚠️ Contournement temporaire de l'authentification — écrit via
-    // /api/dashboard/write (service_role côté serveur), RLS-bloqué sinon
-    // tant que le bypass est actif. Voir le commentaire en haut de cette
-    // route API. Le gestionnaire cible vient de getGestionnaireActuel()
-    // côté serveur, pas d'un id transmis par le client.
+    // Écriture via /api/dashboard/write (service_role côté serveur) : le
+    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
     const resultat = await ecrireDashboard("contact.create", {
       nom: nom.trim() || null,
       telephone: telephone.trim(),

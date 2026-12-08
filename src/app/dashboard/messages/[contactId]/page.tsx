@@ -18,12 +18,9 @@ export default async function ConversationPage({
   params: Promise<{ contactId: string }>;
 }) {
   const { contactId } = await params;
-  // ⚠️ Auth temporairement contournée — client service_role (contourne le
-  // RLS) au lieu du client anon, le temps que le bypass reste actif.
-  // Détails complets dans src/lib/auth/gestionnaire-actuel.ts. Ça vaut
-  // aussi pour createSignedUrl() plus bas : la policy Storage du bucket
-  // "audios-whatsapp" est gated sur auth.uid(), donc bloquée elle aussi
-  // tant que le bypass est actif.
+  // Client service_role : la session est vérifiée par getGestionnaireActuel()
+  // et chaque requête filtre explicitement par gestionnaire_id.
+  // (y compris createSignedUrl() sur le bucket « factures »)
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 

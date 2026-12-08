@@ -38,10 +38,8 @@ export function NotificationBell({
 
   const nonLues = notifications.filter((n) => !n.lu).length;
 
-  // ⚠️ Contournement temporaire de l'authentification — écrit via
-  // /api/dashboard/write (service_role côté serveur), RLS-bloqué sinon
-  // tant que le bypass est actif. Voir le commentaire en haut de cette
-  // route API.
+  // Écriture via /api/dashboard/write (service_role côté serveur) : le
+  // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
   async function ouvrirNotification(n: NotificationDashboard) {
     setOuvert(false);
     if (!n.lu) {

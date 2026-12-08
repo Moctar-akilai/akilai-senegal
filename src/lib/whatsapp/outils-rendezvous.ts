@@ -197,10 +197,9 @@ async function synchroniserCrmExterneSiActif(
     const cleApi = dechiffrerCleApi(integration.cle_api_chiffree);
     await synchroniserContactNotion(cleApi, config, contact);
   } catch (erreur) {
-    console.error(
-      "[outils-rendezvous] Échec de la synchronisation du contact vers le CRM externe (Notion) :",
-      erreur
-    );
+    console.error("[outils-rendezvous] Synchronisation Notion du contact impossible", {
+      erreur: erreur instanceof Error ? erreur.name : "inconnue",
+    });
   }
 }
 
@@ -240,7 +239,7 @@ async function mettreAJourContactSiUtile(
       .eq("id", contactId)
       .eq("gestionnaire_id", gestionnaireId);
     if (error) {
-      console.error("[outils-rendezvous] Échec de la mise à jour de la fiche contact:", error);
+      console.error("[outils-rendezvous] Mise à jour de la fiche contact impossible", { code: error.code });
     }
   }
 
@@ -373,7 +372,10 @@ export async function executerOutilRendezVous(
         return JSON.stringify({ succes: false, erreur: "Outil inconnu." });
     }
   } catch (erreur) {
-    console.error("[outils-rendezvous] Échec de l'appel à Google Calendar (outil=", nom, "):", erreur);
+    console.error("[outils-rendezvous] Appel Google Calendar impossible", {
+      outil: nom,
+      erreur: erreur instanceof Error ? erreur.name : "inconnue",
+    });
     return JSON.stringify({ succes: false, erreur: "Impossible de contacter Google Calendar pour le moment." });
   }
 }

@@ -44,23 +44,9 @@ export function MarquerPayeForm({ paiementId }: { paiementId: string }) {
       return;
     }
 
-    const reponse = await fetch("/api/whatsapp/quittance", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paiement_id: paiementId }),
-    });
-
-    if (!reponse.ok) {
-      const corps = await reponse.json().catch(() => null);
-      setErreur(
-        `Paiement enregistré, mais l'envoi de la quittance WhatsApp a échoué${
-          corps?.erreur ? ` (${corps.erreur})` : ""
-        }.`
-      );
-      setChargement(false);
-      return;
-    }
-
+    // L'envoi automatique de la quittance WhatsApp (route héritée
+    // /api/whatsapp/quittance) a été supprimé : texte libre hors fenêtre de
+    // 24 h, interdit par la règle n° 5 de CLAUDE.md.
     setChargement(false);
     setOuvert(false);
     router.refresh();

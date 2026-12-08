@@ -1,6 +1,6 @@
 // Petit client pour /api/dashboard/write — voir le commentaire en haut de
-// ce fichier de route pour le contexte complet (contournement temporaire
-// de l'authentification).
+// ce fichier de route pour le contexte complet (écritures en service_role
+// côté serveur, gestionnaire résolu depuis la session).
 export type ResultatEcriture<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
 export async function ecrireDashboard<T = undefined>(

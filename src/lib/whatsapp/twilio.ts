@@ -1,68 +1,117 @@
 import twilio from "twilio";
 
-// Le client n'est instancié qu'au premier appel réel (jamais au chargement
-// du module) : Next.js exécute le module au moment du build ("Collecting
-// page data"), où TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN ne sont pas
-// garanties disponibles de la même façon qu'à l'exécution. Un
-// `twilio(...)` au niveau du module ferait échouer le build dès que le SID
-// est absent ou mal formé, même quand les identifiants sont bien
-// configurés à l'exécution.
-let client: ReturnType<typeof twilio> | null = null;
+// ============================================================================
+// Accès à Twilio : choix du compte, client REST, signature des webhooks,
+// téléchargement des médias.
+//
+// « Quel compte » : aujourd'hui tout passe par le compte principal
+// d'AkilAI. Demain, chaque client aura son sous-compte Twilio (règle n° 6
+// de CLAUDE.md). On l'appellera avec les identifiants du compte PRINCIPAL et
+// le SID du sous-compte dans l'URL (/2010-04-01/Accounts/{SID sous-compte}/…),
+// ce que Twilio autorise pour les ressources v2010 comme Messages
+// (https://www.twilio.com/docs/iam/api/subaccounts, section Authentication) :
+// aucun auth token de sous-compte n'est donc stocké.
+// ============================================================================
 
-function getTwilioClient() {
-  if (!client) client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+export type CompteTwilio = { type: "principal" } | { type: "sous_compte"; accountSid: string };
+
+export const COMPTE_PRINCIPAL: CompteTwilio = { type: "principal" };
+
+function identifiantsPrincipaux() {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
+  const authToken = process.env.TWILIO_AUTH_TOKEN;
+  if (!accountSid || !authToken) {
+    throw new Error("TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN non configurées.");
+  }
+  return { accountSid, authToken };
+}
+
+// Les clients ne sont instanciés qu'au premier appel réel (jamais au
+// chargement du module), sinon le build Next.js échoue quand les variables
+// ne sont pas disponibles au moment de « Collecting page data ».
+const clients = new Map<string, ReturnType<typeof twilio>>();
+
+export function getClientTwilio(compte: CompteTwilio = COMPTE_PRINCIPAL) {
+  const { accountSid, authToken } = identifiantsPrincipaux();
+  const cle = compte.type === "principal" ? accountSid : compte.accountSid;
+  let client = clients.get(cle);
+  if (!client) {
+    client =
+      compte.type === "principal"
+        ? twilio(accountSid, authToken)
+        : twilio(accountSid, authToken, { accountSid: compte.accountSid });
+    clients.set(cle, client);
+  }
   return client;
 }
 
-// Numéro d'envoi unique hérité de l'ancien produit (gestion locative),
-// utilisé uniquement par envoyerMessageWhatsApp ci-dessous pour les
-// quittances/relances (src/lib/whatsapp/notifications.ts, non utilisées par
-// AkilAI). Le webhook AkilAI (src/app/api/whatsapp/webhook/route.ts) ne
-// passe pas par cette fonction : il répond via TwiML, qui utilise
-// automatiquement le numéro WhatsApp Business exact du compte concerné
-// (le "To" du message entrant) — un seul numéro global n'aurait plus de
-// sens puisque chaque gestionnaire a le sien (parametres_compte.numero_whatsapp).
-const FROM = process.env.TWILIO_WHATSAPP_FROM!;
+// Déduit le compte à partir de l'AccountSid reçu dans un webhook. Cette
+// valeur n'est pas encore authentifiée : elle sert seulement à choisir la
+// clé de vérification de la signature, qui doit ensuite être valide.
+export function compteDepuisAccountSid(accountSid: string | undefined | null): CompteTwilio {
+  const principal = process.env.TWILIO_ACCOUNT_SID;
+  if (!accountSid || accountSid === principal) return COMPTE_PRINCIPAL;
+  return { type: "sous_compte", accountSid };
+}
 
-function toWhatsApp(numero: string) {
-  const propre = numero.replace(/[\s.-]/g, "");
-  return propre.startsWith("whatsapp:") ? propre : `whatsapp:${propre}`;
+// Clé utilisée pour vérifier X-Twilio-Signature.
+// - Compte principal : son auth token (comportement inchangé).
+// - Sous-compte : Twilio signe par défaut avec l'auth token « du compte »
+//   (https://www.twilio.com/docs/usage/webhooks/webhooks-security), c'est-à-dire
+//   vraisemblablement celui du sous-compte, que l'on ne stocke pas. La voie
+//   prévue est une « shared key » Twilio (en-tête
+//   X-Twilio-Webhooks-Signature-Settings, https://www.twilio.com/docs/usage/webhooks/webhook-shared-keys),
+//   à brancher ici avec la session « sous-comptes ». D'ici là, une requête
+//   d'un sous-compte est refusée.
+function cleDeSignature(compte: CompteTwilio): string | null {
+  if (compte.type === "principal") return process.env.TWILIO_AUTH_TOKEN ?? null;
+  return null;
+}
+
+// Vérifie la signature Twilio d'une requête webhook entrante.
+// `url` doit être l'URL publique exacte appelée par Twilio (schéma https et
+// chaîne de requête compris), et `params` les champs form-encoded du corps.
+export function validerSignatureTwilio(
+  signature: string | null,
+  url: string,
+  params: Record<string, string>,
+  compte: CompteTwilio = COMPTE_PRINCIPAL
+) {
+  if (!signature) return false;
+  const cle = cleDeSignature(compte);
+  if (!cle) return false;
+  return twilio.validateRequest(cle, signature, url, params);
 }
 
 export function numeroSansPrefixeWhatsApp(numero: string) {
   return numero.replace(/^whatsapp:/, "");
 }
 
-// Utilisée uniquement par le flux hérité (quittances/relances) — le
-// webhook AkilAI ne l'appelle pas, voir le commentaire sur FROM ci-dessus.
-export async function envoyerMessageWhatsApp(numeroDestinataire: string, corps: string) {
-  return getTwilioClient().messages.create({
-    from: FROM,
-    to: toWhatsApp(numeroDestinataire),
-    body: corps,
-  });
+export function numeroAvecPrefixeWhatsApp(numero: string) {
+  const propre = numero.replace(/[\s.-]/g, "");
+  return propre.startsWith("whatsapp:") ? propre : `whatsapp:${propre}`;
 }
 
-// Vérifie la signature Twilio d'une requête webhook entrante.
-// `url` doit être l'URL publique exacte configurée dans la console Twilio
-// (schéma https compris), et `params` les champs form-encoded du corps.
-export function validerSignatureTwilio(
-  signature: string | null,
-  url: string,
-  params: Record<string, string>
-) {
-  if (!signature) return false;
-  return twilio.validateRequest(process.env.TWILIO_AUTH_TOKEN!, signature, url, params);
+// Les deux écritures possibles d'un même numéro (avec et sans « whatsapp: »),
+// pour retrouver un numéro enregistré dans automatisations.numero_whatsapp
+// quelle que soit sa forme.
+export function variantesNumeroWhatsApp(numero: string) {
+  const sans = numeroSansPrefixeWhatsApp(numero.trim());
+  return Array.from(new Set([`whatsapp:${sans}`, sans]));
 }
 
-// Télécharge un média Twilio (ex: message vocal) en utilisant l'authentification
-// Basic du compte — les URLs de médias Twilio ne sont pas accessibles publiquement.
+// Télécharge un média Twilio (ex. message vocal). Les URL de médias Twilio
+// ne sont pas publiques : authentification Basic avec le compte principal
+// (valable aussi pour les médias des sous-comptes, ressources v2010).
 export async function telechargerMediaTwilio(mediaUrl: string) {
-  const identifiants = Buffer.from(
-    `${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`
-  ).toString("base64");
+  const url = new URL(mediaUrl);
+  if (url.protocol !== "https:" || url.hostname !== "api.twilio.com") {
+    throw new Error("URL de média inattendue (hôte non Twilio).");
+  }
+  const { accountSid, authToken } = identifiantsPrincipaux();
+  const identifiants = Buffer.from(`${accountSid}:${authToken}`).toString("base64");
 
-  const reponse = await fetch(mediaUrl, {
+  const reponse = await fetch(url, {
     headers: { Authorization: `Basic ${identifiants}` },
   });
   if (!reponse.ok) throw new Error(`Échec du téléchargement du média Twilio (${reponse.status})`);
@@ -70,34 +119,4 @@ export async function telechargerMediaTwilio(mediaUrl: string) {
   const contentType = reponse.headers.get("content-type") ?? "application/octet-stream";
   const buffer = Buffer.from(await reponse.arrayBuffer());
   return { buffer, contentType };
-}
-
-export function messageQuittance(params: {
-  locataireNom: string;
-  mois: string; // ex: "septembre 2026"
-  montant: number;
-  adresseBien: string;
-}) {
-  return (
-    `Bonjour ${params.locataireNom},\n\n` +
-    `Nous confirmons la réception de votre loyer de ${params.montant.toLocaleString("fr-FR")} FCFA ` +
-    `pour ${params.mois}, concernant le logement situé au ${params.adresseBien}.\n\n` +
-    `Merci pour votre paiement.\n\n` +
-    `— Quittance générée automatiquement`
-  );
-}
-
-export function messageRelance(params: {
-  locataireNom: string;
-  mois: string;
-  montant: number;
-  adresseBien: string;
-}) {
-  return (
-    `Bonjour ${params.locataireNom},\n\n` +
-    `Nous n'avons pas encore reçu votre loyer de ${params.montant.toLocaleString("fr-FR")} FCFA ` +
-    `pour ${params.mois} (logement : ${params.adresseBien}).\n\n` +
-    `Merci de bien vouloir régulariser dans les meilleurs délais, ou de nous contacter en cas de difficulté.\n\n` +
-    `Cordialement.`
-  );
 }

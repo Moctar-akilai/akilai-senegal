@@ -3,9 +3,8 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { AssistantsListe } from "./AssistantsListe";
 
 export default async function AssistantsPage() {
-  // ⚠️ Auth temporairement contournée — client service_role (contourne le
-  // RLS) au lieu du client anon, le temps que le bypass reste actif.
-  // Détails complets dans src/lib/auth/gestionnaire-actuel.ts.
+  // Client service_role : la session est vérifiée par getGestionnaireActuel()
+  // et chaque requête filtre explicitement par gestionnaire_id.
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 

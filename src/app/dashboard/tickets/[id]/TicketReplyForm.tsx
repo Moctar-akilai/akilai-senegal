@@ -19,10 +19,8 @@ export function TicketReplyForm({ ticketId }: { ticketId: string }) {
     setChargement(true);
     setErreur(null);
 
-    // ⚠️ Contournement temporaire de l'authentification — écrit via
-    // /api/dashboard/write (service_role côté serveur), RLS-bloqué sinon
-    // tant que le bypass est actif. Voir le commentaire en haut de cette
-    // route API.
+    // Écriture via /api/dashboard/write (service_role côté serveur) : le
+    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
     const resultat = await ecrireDashboard("ticket.addMessage", {
       ticketId,
       contenu: contenu.trim(),

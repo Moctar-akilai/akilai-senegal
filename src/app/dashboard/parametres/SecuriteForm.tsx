@@ -21,13 +21,8 @@ export function SecuriteForm() {
     }
 
     setChargement(true);
-    // ⚠️ Contournement temporaire de l'authentification — sans vraie
-    // session, supabase.auth.updateUser() côté navigateur n'a personne à
-    // mettre à jour. Passe par /api/dashboard/write, qui utilise l'API
-    // admin de Supabase Auth (auth.admin.updateUserById, disponible avec
-    // service_role) pour changer le mot de passe du compte de test ciblé
-    // par getGestionnaireActuel(). Voir le commentaire en haut de cette
-    // route API.
+    // Écriture via /api/dashboard/write (service_role côté serveur) : le
+    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
     const resultat = await ecrireDashboard("compte.updatePassword", { motDePasse });
 
     setMessage(

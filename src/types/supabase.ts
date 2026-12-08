@@ -1,5 +1,5 @@
 // Types générés depuis le schéma réel de la prod (projet Supabase « Akilai »,
-// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026. Ne pas modifier à la main :
+// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après les migrations 020 et 021. Ne pas modifier à la main :
 // régénérer avec
 //   npx supabase gen types typescript --project-id yzcrpwbnpgkyadnspvuo > src/types/supabase.ts
 // (puis remettre ce commentaire en tête).
@@ -176,33 +176,45 @@ export type Database = {
       conversations_whatsapp: {
         Row: {
           audio_url: string | null
+          auteur: string | null
           contact_id: string
           contenu: string | null
           created_at: string
           direction: string
+          erreur_livraison: string | null
           gestionnaire_id: string
           id: string
+          identifiant_fournisseur: string | null
+          statut_livraison: string | null
           type_message: string
         }
         ComputedFields: never
         Insert: {
           audio_url?: string | null
+          auteur?: string | null
           contact_id: string
           contenu?: string | null
           created_at?: string
           direction: string
+          erreur_livraison?: string | null
           gestionnaire_id: string
           id?: string
+          identifiant_fournisseur?: string | null
+          statut_livraison?: string | null
           type_message?: string
         }
         Update: {
           audio_url?: string | null
+          auteur?: string | null
           contact_id?: string
           contenu?: string | null
           created_at?: string
           direction?: string
+          erreur_livraison?: string | null
           gestionnaire_id?: string
           id?: string
+          identifiant_fournisseur?: string | null
+          statut_livraison?: string | null
           type_message?: string
         }
         Relationships: [
@@ -691,12 +703,88 @@ export type Database = {
           },
         ]
       }
+      webhook_events: {
+        Row: {
+          charge_utile: NonNullable<Json>
+          compte_fournisseur: string | null
+          derniere_erreur: string | null
+          fournisseur: string
+          id: string
+          identifiant_fournisseur: string
+          mis_a_jour_le: string
+          recu_le: string
+          statut: string
+          tentatives: number
+          traite_le: string | null
+          type_evenement: string
+        }
+        ComputedFields: never
+        Insert: {
+          charge_utile: NonNullable<Json>
+          compte_fournisseur?: string | null
+          derniere_erreur?: string | null
+          fournisseur: string
+          id?: string
+          identifiant_fournisseur: string
+          mis_a_jour_le?: string
+          recu_le?: string
+          statut?: string
+          tentatives?: number
+          traite_le?: string | null
+          type_evenement: string
+        }
+        Update: {
+          charge_utile?: NonNullable<Json>
+          compte_fournisseur?: string | null
+          derniere_erreur?: string | null
+          fournisseur?: string
+          id?: string
+          identifiant_fournisseur?: string
+          mis_a_jour_le?: string
+          recu_le?: string
+          statut?: string
+          tentatives?: number
+          traite_le?: string | null
+          type_evenement?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      evenements_webhook_a_reprendre: {
+        Args: { p_limite?: number; p_max_tentatives?: number }
+        Returns: string[]
+      }
+      reserver_evenement_webhook: {
+        Args: { p_id: string; p_max_tentatives?: number }
+        Returns: {
+          charge_utile: NonNullable<Json>
+          compte_fournisseur: string | null
+          derniere_erreur: string | null
+          fournisseur: string
+          id: string
+          identifiant_fournisseur: string
+          mis_a_jour_le: string
+          recu_le: string
+          statut: string
+          tentatives: number
+          traite_le: string | null
+          type_evenement: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "webhook_events"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      verifier_secret_reprise_webhooks: {
+        Args: { p_secret: string }
+        Returns: boolean
+      }
     }
     Enums: {
       [_ in never]: never

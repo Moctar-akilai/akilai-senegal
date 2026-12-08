@@ -28,11 +28,8 @@ export function CompteForm({
     setChargement(true);
     setMessage(null);
 
-    // ⚠️ Contournement temporaire de l'authentification — écrit via
-    // /api/dashboard/write (service_role côté serveur) au lieu du client
-    // Supabase anon, RLS-bloqué tant que le bypass est actif. Voir le
-    // commentaire en haut de cette route API. userId n'est pas transmis :
-    // le gestionnaire cible vient de getGestionnaireActuel() côté serveur.
+    // Écriture via /api/dashboard/write (service_role côté serveur) : le
+    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
     const resultat = await ecrireDashboard("compte.update", {
       nom,
       telephone,

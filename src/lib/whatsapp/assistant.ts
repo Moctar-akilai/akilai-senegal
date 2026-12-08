@@ -127,14 +127,12 @@ export async function genererReponseAssistant(
         ...(outilsDisponibles ? { tools: outilsDisponibles } : {}),
       });
     } catch (erreur) {
-      console.error(
-        "[assistant] Échec de l'appel OpenAI chat.completions.create (modèle:",
-        MODEL,
-        ", nb messages historique:",
-        messagesHistorique.length,
-        "):",
-        erreur
-      );
+      console.error("[assistant] Échec de l'appel OpenAI", {
+        modele: MODEL,
+        nb_messages_historique: messagesHistorique.length,
+        erreur: erreur instanceof Error ? erreur.name : "inconnue",
+        statut: (erreur as { status?: number } | null)?.status,
+      });
       throw erreur;
     }
 
@@ -159,12 +157,10 @@ export async function genererReponseAssistant(
     }
 
     if (!choix?.message?.content?.trim()) {
-      console.error(
-        "[assistant] Réponse OpenAI vide ou inattendue, finish_reason:",
-        choix?.finish_reason,
-        "completion complète:",
-        JSON.stringify(completion)
-      );
+      console.error("[assistant] Réponse OpenAI vide ou inattendue", {
+        finish_reason: choix?.finish_reason,
+        completion_id: completion.id,
+      });
     }
 
     return choix?.message?.content?.trim() || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?";
@@ -190,14 +186,11 @@ export async function transcrireAudio(
     });
     return transcription.text?.trim() || null;
   } catch (erreur) {
-    console.error(
-      "[assistant] Échec de la transcription audio Whisper (fichier:",
-      nomFichier,
-      ", contentType:",
+    console.error("[assistant] Échec de la transcription Whisper", {
       contentType,
-      "):",
-      erreur
-    );
+      erreur: erreur instanceof Error ? erreur.name : "inconnue",
+      statut: (erreur as { status?: number } | null)?.status,
+    });
     return null;
   }
 }

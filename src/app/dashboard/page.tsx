@@ -33,13 +33,8 @@ function formatJourCourt(jourISOStr: string) {
 }
 
 export default async function DashboardPage() {
-  // ⚠️ Auth temporairement contournée — voir src/lib/auth/gestionnaire-actuel.ts
-  // Client service_role (contourne le RLS) au lieu du client anon : sans
-  // vraie session, auth.uid() est null côté base et les policies RLS
-  // bloqueraient toute lecture même avec un gestionnaire_id valide. Le
-  // filtrage par gestionnaire est fait explicitement ci-dessous. Remettre
-  // le client anon (@/lib/supabase/server) + auth.getUser() une fois
-  // l'authentification réelle réactivée.
+  // Client service_role : la session est vérifiée par getGestionnaireActuel()
+  // et chaque requête filtre explicitement par gestionnaire_id.
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 

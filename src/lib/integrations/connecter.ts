@@ -5,8 +5,8 @@ export type ResultatConnexion =
   | { ok: false; error: string };
 
 // Client pour /api/integrations/connecter — voir le commentaire en haut de
-// ce fichier de route pour le contexte complet (contournement temporaire
-// de l'authentification, chiffrement de la clé côté serveur).
+// ce fichier de route pour le contexte complet (session vérifiée côté
+// serveur, chiffrement de la clé côté serveur).
 export async function connecterIntegration(
   fournisseur: Fournisseur,
   cleApi: string

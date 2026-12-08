@@ -52,12 +52,8 @@ export function AssistantConfigForm({
     setChargement(true);
     setMessage(null);
 
-    // ⚠️ Contournement temporaire de l'authentification — écrit via
-    // /api/dashboard/write (service_role côté serveur), RLS-bloqué sinon
-    // tant que le bypass est actif. Voir le commentaire en haut de cette
-    // route API. gestionnaireId n'est pas transmis : le gestionnaire cible
-    // vient de getGestionnaireActuel() côté serveur, l'appartenance de cet
-    // assistant précis est revérifiée côté serveur via assistantId.
+    // Écriture via /api/dashboard/write (service_role côté serveur) : le
+    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
     const resultat = await ecrireDashboard("assistant.updateConfig", {
       id: assistantId,
       ...parametres,
