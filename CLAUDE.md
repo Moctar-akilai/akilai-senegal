@@ -22,20 +22,23 @@
 - **Réponses API** : `{ ok: true, data } | { ok: false, error }` avec un statut HTTP adapté ; messages d'erreur en français pour l'utilisateur ; `console.error("[module] contexte…", erreur)` pour les journaux serveur.
 - Clients externes (OpenAI, Twilio) instanciés paresseusement au premier appel, jamais au chargement du module (sinon le build casse).
 - `src/middleware.ts` protège `/dashboard`, `/admin` et `/login`, **pas `/api/*`** : chaque route API vérifie elle-même l'authentification ou une signature.
-- SQL : fichiers `supabase/migration_NNN_*.sql` joués à la main. Les migrations 012 à 014 et les colonnes `est_admin`, `notes`, `whatsapp_waba_id`, `whatsapp_phone_number_id`, `whatsapp_mode_connexion` n'existent pas dans le dépôt : vérifier le schéma réel avant de supposer quoi que ce soit.
+- **Base de prod : projet Supabase « Akilai », ref `yzcrpwbnpgkyadnspvuo`.** Instantané du schéma réel au 8 décembre 2026 (avant la migration 019) : `supabase/reference/000_schema_reference_prod_2026-12-08.sql` (référence en lecture, ne jamais le rejouer sur la prod). Types générés : `src/types/supabase.ts`.
+- SQL : fichiers `supabase/migration_NNN_*.sql` joués à la main ou via le MCP Supabase ; les nouvelles migrations suivent la même convention (prochaine : `migration_020_*`). Les anciennes migrations du dépôt ne reflètent pas tout le schéma réel (012 à 014 reconstituées après coup depuis l'historique de la prod) : partir de l'instantané de référence et du schéma de la base, pas des anciens fichiers.
 - Le dossier `.claude/` (skills Claude Code) est exclu du lint et du déploiement Vercel.
 - Code hérité de l'ancien produit de gestion locative (`/dashboard/biens`, tables `biens`, `locataires`, `baux`, `paiements`, routes `/api/whatsapp/quittance`, `/api/whatsapp/relance`, `/api/cron/relances-quotidiennes`) : ne pas l'étendre.
 
 ## Règles obligatoires
 
-1. **Toute nouvelle table du schéma `public`** reçoit dans la même migration ses `GRANT` explicites (`anon`, `authenticated`, `service_role` selon le besoin), `enable row level security` et ses policies. Une table réservée au backoffice : RLS activée sans policy pour les clients, et aucun `GRANT` à `anon`/`authenticated`. Les fonctions `security definer` : `revoke execute … from public, anon, authenticated`.
+1. **Toute nouvelle table du schéma `public`** reçoit dans la même migration ses `GRANT` explicites (`anon`, `authenticated`, `service_role` selon le besoin), `enable row level security` et ses policies. Une table réservée au backoffice : RLS activée sans policy pour les clients, et aucun `GRANT` à `anon`/`authenticated`. Les fonctions `security definer` : `revoke execute … from public, anon, authenticated`. Depuis la migration 019 : `anon` n'a aucun droit sur les tables métier, `authenticated` n'a que `SELECT` sur ses propres lignes (aucune écriture depuis le navigateur), les privilèges par défaut ne donnent plus rien à `anon`/`authenticated` (sans `GRANT`, une nouvelle table est inaccessible au client), et des déclencheurs refusent au client toute modification de `profils.est_admin`/`notes`, de `parametres_compte.plan`/`limite_assistants`/`numero_whatsapp`/`whatsapp_*`, de `automatisations.numero_whatsapp` et tout `ticket_messages` dont l'auteur n'est pas `client`.
 2. **Aucun secret, clé ou jeton dans le code ni côté navigateur** : tout passe par les variables d'environnement Vercel. Seuls les identifiants publics peuvent être en `NEXT_PUBLIC_*`. Les jetons d'accès des clients (Meta, Google, etc.) sont **chiffrés en base** avec `src/lib/integrations/chiffrement.ts` (AES-256-GCM, `ENCRYPTION_KEY`) et ne sont jamais renvoyés au navigateur.
 3. **Chaque webhook entrant vérifie la signature du fournisseur** (Twilio : `validerSignatureTwilio`, Meta : `X-Hub-Signature-256`), **répond immédiatement** (200) et traite le reste en asynchrone (file d'attente / tâche de fond), avec dédoublonnage sur l'identifiant du message du fournisseur.
 4. **L'app Meta 26979608948403278 est réservée à WhatsApp** : ne jamais y ajouter d'autres produits ou permissions. Messenger, Instagram et Pages iront sur une app Meta n°2.
-5. **Jamais de message WhatsApp hors fenêtre de 24 h sans modèle approuvé.** Pas de WhatsApp à froid.
-6. **Toutes les pages doivent fonctionner sur mobile** (la majorité des commerçants utilisent un smartphone) : tester à 390 px de large.
-7. **Interface en français.**
-8. Un échange de code OAuth contre un jeton se fait **toujours côté serveur**, jamais dans le navigateur ; toute donnée renvoyée par un flux côté navigateur (ex. `waba_id`) est revérifiée côté serveur avant d'être enregistrée.
+5. **Jamais de message WhatsApp hors fenêtre de 24 h sans modèle approuvé.** Pas de WhatsApp à froid : les campagnes ne partent que vers des contacts dont l'opt-in est enregistré.
+6. **WhatsApp : un sous-compte Twilio par client.** Le numéro d'AkilAI reste sur le compte Twilio principal. Aucun auth token de sous-compte en base sauf nécessité ; dans ce cas il est chiffré, jamais écrit dans les logs ni envoyé au navigateur.
+7. **Les réponses WhatsApp partent via l'API Twilio** (plus de réponse TwiML). Le webhook répond 200 immédiatement, traite en asynchrone et dédoublonne par `MessageSid`.
+8. **Toutes les pages doivent fonctionner sur mobile** (la majorité des commerçants utilisent un smartphone) : tester à 390 px de large.
+9. **Interface en français.**
+10. Un échange de code OAuth contre un jeton se fait **toujours côté serveur**, jamais dans le navigateur ; toute donnée renvoyée par un flux côté navigateur (ex. `waba_id`) est revérifiée côté serveur avant d'être enregistrée.
 
 ## Commandes
 
@@ -54,7 +57,7 @@ npx tsc --noEmit   # vérification des types
 ```
 
 ```bash
-npx supabase gen types typescript --project-id <id> > src/types/supabase.ts   # aucun type Supabase généré n'existe encore dans le dépôt
+npx supabase gen types typescript --project-id yzcrpwbnpgkyadnspvuo > src/types/supabase.ts   # régénérer après chaque migration
 ```
 
 Le build a besoin des variables listées dans `.env.example` (sinon il échoue sur la création du client Supabase).
