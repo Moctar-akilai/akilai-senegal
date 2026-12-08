@@ -19,9 +19,11 @@ import {
   telechargerMediaTwilio,
   variantesNumeroWhatsApp,
 } from "./twilio";
+import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
 
 // ============================================================================
-// Traitement en arrière-plan des événements Twilio enregistrés dans
+// Traitement en arrière-plan des événements Twilio (et Meta, délégués à
+// meta-traitement.ts) enregistrés dans
 // webhook_events (voir reception.ts). Chaque événement est d'abord
 // « réservé » (statut en_cours, tentatives + 1), puis traité selon son type :
 //
@@ -50,12 +52,13 @@ import {
 const NB_MESSAGES_CONTEXTE = 20;
 export const MAX_TENTATIVES = 3;
 
-export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre";
+export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta;
 
 type Params = Record<string, string>;
 
 export type EvenementWebhook = {
   id: string;
+  fournisseur?: string;
   type_evenement: string;
   identifiant_fournisseur: string;
   compte_fournisseur: string | null;
@@ -162,6 +165,10 @@ export async function traiterEvenementReserve(
   evenement: EvenementWebhook,
   deps: DependancesTraitement
 ): Promise<TypeEvenementFinal> {
+  // Événements Meta de la coexistence (échos, historique, contacts,
+  // compte) : jamais d'IA ni d'envoi, voir meta-traitement.ts.
+  if (evenement.fournisseur === "meta") return traiterEvenementMeta(evenement, deps.supabase);
+
   const params = evenement.charge_utile ?? {};
 
   if (evenement.type_evenement === "statut") {

@@ -86,7 +86,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     supabase
       .from("channel_accounts")
       .select(
-        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at",
+        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_requete, synchro_contacts_erreur, synchro_historique_le, synchro_historique_requete, synchro_historique_erreur, historique_statut, historique_progression",
       )
       .eq("gestionnaire_id", id)
       .eq("canal", "whatsapp")
@@ -219,6 +219,37 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
                 </dl>
                 {c.derniere_erreur && (
                   <p className="mt-2 text-xs text-erreur-pastel-texte">Dernière erreur : {c.derniere_erreur}</p>
+                )}
+                {c.mode === "coexistence" && (
+                  <dl className="mt-2 grid gap-1 border-t border-bordure pt-2 text-xs text-texte-secondaire sm:grid-cols-2">
+                    <div>
+                      <dt className="inline">Connexion Meta : </dt>
+                      <dd className="inline">
+                        {c.meta_connecte_le ? formatDate(c.meta_connecte_le) : "—"}
+                        {c.meta_synchro_limite_le && ` · limite ${new Date(c.meta_synchro_limite_le).toLocaleString("fr-FR", { timeZone: "UTC" })} UTC`}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline">Abonnement WABA : </dt>
+                      <dd className="inline">{c.meta_abonnement_le ? "fait" : c.meta_abonnement_erreur ?? "non fait"}</dd>
+                    </div>
+                    <div className="break-all">
+                      <dt className="inline">Synchro contacts : </dt>
+                      <dd className="inline">
+                        {c.synchro_contacts_le
+                          ? `lancée (${c.synchro_contacts_requete ?? "sans request_id"})`
+                          : c.synchro_contacts_erreur ?? "non lancée"}
+                      </dd>
+                    </div>
+                    <div className="break-all">
+                      <dt className="inline">Synchro historique : </dt>
+                      <dd className="inline">
+                        {c.synchro_historique_le
+                          ? `lancée (${c.synchro_historique_requete ?? "sans request_id"}) · ${c.historique_statut ?? "en_attente"}${c.historique_progression !== null ? ` ${c.historique_progression} %` : ""}`
+                          : c.synchro_historique_erreur ?? "non lancée"}
+                      </dd>
+                    </div>
+                  </dl>
                 )}
               </li>
             ))}

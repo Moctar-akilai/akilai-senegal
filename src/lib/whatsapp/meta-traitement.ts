@@ -1,0 +1,414 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+// ============================================================================
+// Traitement des événements Meta de la coexistence (enregistrés par
+// meta-reception.ts, réservés par traitement.ts). Aucun de ces traitements
+// ne déclenche l'IA ni n'envoie de message.
+//
+// - echo       (smb_message_echoes) : message tapé par le commerçant dans
+//                l'application WhatsApp Business → conversations_whatsapp,
+//                sortant, auteur « humain », rattaché au contact ;
+// - historique (history) : historique importé une seule fois à la
+//                connexion → messages marqués importe = true, dédoublonnés
+//                par wamid ; refus du commerçant (code 2593109) noté ;
+// - contacts   (smb_app_state_sync) : contacts de l'application → contacts
+//                créés (importe = true) ou nom complété ; une suppression
+//                dans l'application ne supprime rien dans le CRM ;
+// - compte     (account_update) : PARTNER_REMOVED / ACCOUNT_OFFBOARDED →
+//                numéro marqué hors ligne et commerçant prévenu.
+//
+// Le client est retrouvé par phone_number_id (ou à défaut waba_id) dans
+// channel_accounts ; un WABA inconnu est ignoré (l'événement reste
+// enregistré). Journaux : identifiants techniques seulement.
+// ============================================================================
+
+export type ResultatMeta = "echo" | "historique" | "contacts" | "compte" | "autre";
+
+export class ErreurTraitementMeta extends Error {
+  constructor(message: string, public code?: string) {
+    super(message);
+    this.name = "ErreurTraitementMeta";
+  }
+}
+
+type Objet = Record<string, unknown>;
+const objet = (v: unknown): Objet => (v && typeof v === "object" && !Array.isArray(v) ? (v as Objet) : {});
+const liste = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const chaine = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+const TAILLE_LOT = 500;
+
+export type CanalMeta = { id: string; gestionnaire_id: string; historique_progression: number | null };
+
+export async function trouverCanalMeta(
+  supabase: SupabaseClient,
+  ids: { phoneNumberId?: string | null; wabaId?: string | null }
+): Promise<CanalMeta | null> {
+  const colonnes = "id, gestionnaire_id, historique_progression";
+  for (const [colonne, valeur] of [
+    ["phone_number_id", ids.phoneNumberId],
+    ["waba_id", ids.wabaId],
+  ] as const) {
+    if (!valeur) continue;
+    const { data, error } = await supabase
+      .from("channel_accounts")
+      .select(colonnes)
+      .eq("canal", "whatsapp")
+      .eq(colonne, valeur)
+      .neq("statut", "deconnecte")
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new ErreurTraitementMeta("Lecture du numéro connecté impossible", error.code);
+    if (data) return data as CanalMeta;
+  }
+  return null;
+}
+
+// Numéro WhatsApp Meta (chiffres seuls) → format des contacts (« +221… »).
+export function telephoneDepuisMeta(numero: unknown): string | null {
+  const chiffres = typeof numero === "string" ? numero.replace(/\D/g, "") : "";
+  return chiffres.length >= 8 && chiffres.length <= 15 ? `+${chiffres}` : null;
+}
+
+function dateDepuisTimestamp(ts: unknown): string | null {
+  const n = Number(ts);
+  return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : null;
+}
+
+const LIBELLES_MEDIA: Record<string, string> = {
+  image: "image",
+  video: "vidéo",
+  audio: "message vocal",
+  document: "document",
+  sticker: "autocollant",
+  location: "position",
+  contacts: "contact",
+};
+
+// Texte enregistré pour un message Meta (texte, légende, ou libellé du média).
+export function contenuMessageMeta(message: Objet): string {
+  const type = chaine(message.type) ?? "inconnu";
+  if (type === "text") return chaine(objet(message.text).body) ?? "";
+  const legende = chaine(objet(message[type]).caption);
+  if (legende) return legende;
+  if (type === "media_placeholder") return "(média)";
+  return `(${LIBELLES_MEDIA[type] ?? type} envoyé depuis WhatsApp Business)`;
+}
+
+function statutLivraisonHistorique(statut: unknown): string | null {
+  switch (statut) {
+    case "delivered":
+      return "livre";
+    case "read":
+    case "played":
+      return "lu";
+    case "sent":
+      return "envoye";
+    case "error":
+      return "echec";
+    case "pending":
+      return "en_attente";
+    default:
+      return null;
+  }
+}
+
+// Contacts d'un gestionnaire par téléphone ; les absents sont créés
+// (importe = true pour ceux venus de l'application WhatsApp Business).
+async function contactsParTelephone(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  demandes: Map<string, { nom?: string | null; premiere?: string | null; derniere?: string | null }>,
+  importe: boolean
+): Promise<Map<string, string>> {
+  const telephones = [...demandes.keys()];
+  const resultat = new Map<string, string>();
+
+  const lire = async (lot: string[]) => {
+    const { data, error } = await supabase
+      .from("contacts")
+      .select("id, telephone, nom")
+      .eq("gestionnaire_id", gestionnaireId)
+      .in("telephone", lot);
+    if (error) throw new ErreurTraitementMeta("Lecture des contacts impossible", error.code);
+    return (data ?? []) as { id: string; telephone: string; nom: string | null }[];
+  };
+
+  for (let i = 0; i < telephones.length; i += 200) {
+    const lot = telephones.slice(i, i + 200);
+    const existants = await lire(lot);
+    for (const c of existants) resultat.set(c.telephone, c.id);
+
+    // Nom complété seulement s'il est vide dans le CRM.
+    for (const c of existants) {
+      const nom = demandes.get(c.telephone)?.nom;
+      if (nom && !c.nom) {
+        const { error } = await supabase.from("contacts").update({ nom }).eq("id", c.id);
+        if (error) console.error("[meta] Nom du contact non complété", { contact: c.id, code: error.code });
+      }
+    }
+
+    const manquants = lot.filter((t) => !resultat.has(t));
+    if (manquants.length === 0) continue;
+    const maintenant = new Date().toISOString();
+    const { error } = await supabase.from("contacts").upsert(
+      manquants.map((telephone) => {
+        const d = demandes.get(telephone) ?? {};
+        return {
+          gestionnaire_id: gestionnaireId,
+          telephone,
+          nom: d.nom ?? null,
+          importe,
+          premiere_interaction: d.premiere ?? maintenant,
+          derniere_interaction: d.derniere ?? maintenant,
+        };
+      }),
+      { onConflict: "gestionnaire_id,telephone", ignoreDuplicates: true }
+    );
+    if (error) throw new ErreurTraitementMeta("Création des contacts impossible", error.code);
+    for (const c of await lire(manquants)) resultat.set(c.telephone, c.id);
+  }
+  return resultat;
+}
+
+async function insererMessages(supabase: SupabaseClient, lignes: Objet[]) {
+  for (let i = 0; i < lignes.length; i += TAILLE_LOT) {
+    const { error } = await supabase
+      .from("conversations_whatsapp")
+      .upsert(lignes.slice(i, i + TAILLE_LOT), { onConflict: "identifiant_fournisseur", ignoreDuplicates: true });
+    if (error) throw new ErreurTraitementMeta("Enregistrement des messages impossible", error.code);
+  }
+}
+
+// --- Écho : message envoyé depuis l'application WhatsApp Business ------------
+
+export async function traiterEchoMeta(evenementId: string, charge: Objet, supabase: SupabaseClient): Promise<ResultatMeta> {
+  const metadata = objet(charge.metadata);
+  const message = objet(charge.message);
+  const wamid = chaine(message.id);
+  const canal = await trouverCanalMeta(supabase, {
+    phoneNumberId: chaine(metadata.phone_number_id),
+    wabaId: chaine(charge.waba_id),
+  });
+  if (!canal) {
+    console.info("[meta] Écho d'un WABA inconnu : ignoré", { evenement: evenementId });
+    return "autre";
+  }
+  const telephone = telephoneDepuisMeta(message.to) ?? telephoneDepuisMeta(objet(liste(charge.contacts)[0]).wa_id);
+  if (!wamid || !telephone) {
+    // Destinataire identifié seulement par son identifiant Meta (BSUID) :
+    // impossible de le rattacher à un contact du CRM.
+    console.info("[meta] Écho sans numéro de destinataire : ignoré", { evenement: evenementId });
+    return "autre";
+  }
+
+  const date = dateDepuisTimestamp(message.timestamp) ?? new Date().toISOString();
+  const contacts = await contactsParTelephone(
+    supabase,
+    canal.gestionnaire_id,
+    new Map([[telephone, { premiere: date, derniere: date }]]),
+    false
+  );
+  const contactId = contacts.get(telephone);
+  if (!contactId) throw new ErreurTraitementMeta("Contact introuvable pour l'écho");
+
+  await insererMessages(supabase, [
+    {
+      gestionnaire_id: canal.gestionnaire_id,
+      contact_id: contactId,
+      direction: "sortant",
+      auteur: "humain",
+      type_message: "texte",
+      contenu: contenuMessageMeta(message),
+      identifiant_fournisseur: wamid,
+      statut_livraison: "envoye",
+      created_at: date,
+    },
+  ]);
+  const { error } = await supabase.from("contacts").update({ derniere_interaction: date }).eq("id", contactId);
+  if (error) console.error("[meta] derniere_interaction non mise à jour", { contact: contactId, code: error.code });
+  return "echo";
+}
+
+// --- Historique importé -------------------------------------------------------
+
+export async function traiterHistoriqueMeta(
+  evenementId: string,
+  charge: Objet,
+  supabase: SupabaseClient
+): Promise<ResultatMeta> {
+  const metadata = objet(charge.metadata);
+  const canal = await trouverCanalMeta(supabase, {
+    phoneNumberId: chaine(metadata.phone_number_id),
+    wabaId: chaine(charge.waba_id),
+  });
+  if (!canal) {
+    console.info("[meta] Historique d'un WABA inconnu : ignoré", { evenement: evenementId });
+    return "autre";
+  }
+  const numeroEntreprise = (chaine(metadata.display_phone_number) ?? "").replace(/\D/g, "");
+
+  let refuse = false;
+  let progression: number | null = null;
+  const demandesContacts = new Map<string, { premiere?: string | null; derniere?: string | null }>();
+  const messages: { telephone: string; message: Objet }[] = [];
+
+  for (const bloc of liste(charge.history)) {
+    const b = objet(bloc);
+    if (liste(b.errors).some((e) => objet(e).code === 2593109)) refuse = true;
+    const p = Number(objet(b.metadata).progress);
+    if (Number.isFinite(p)) progression = Math.max(progression ?? 0, Math.min(100, Math.max(0, Math.round(p))));
+
+    for (const fil of liste(b.threads)) {
+      const f = objet(fil);
+      const telephone = telephoneDepuisMeta(objet(f.context).wa_id) ?? telephoneDepuisMeta(f.id);
+      if (!telephone) continue; // utilisateur sans numéro (identifiant Meta seulement)
+      for (const m of liste(f.messages)) {
+        const message = objet(m);
+        if (!chaine(message.id)) continue;
+        const date = dateDepuisTimestamp(message.timestamp);
+        const demande = demandesContacts.get(telephone) ?? {};
+        if (date) {
+          if (!demande.premiere || date < demande.premiere) demande.premiere = date;
+          if (!demande.derniere || date > demande.derniere) demande.derniere = date;
+        }
+        demandesContacts.set(telephone, demande);
+        messages.push({ telephone, message });
+      }
+    }
+  }
+  // Les webhooks « history » qui ne décrivent que le média d'un message déjà
+  // reçu (message_echoes) n'ajoutent rien : le message est déjà enregistré.
+
+  if (messages.length > 0) {
+    const contacts = await contactsParTelephone(supabase, canal.gestionnaire_id, demandesContacts, true);
+    const lignes: Objet[] = [];
+    for (const { telephone, message } of messages) {
+      const contactId = contacts.get(telephone);
+      if (!contactId) continue;
+      const depuisEntreprise = numeroEntreprise !== "" && String(message.from ?? "").replace(/\D/g, "") === numeroEntreprise;
+      lignes.push({
+        gestionnaire_id: canal.gestionnaire_id,
+        contact_id: contactId,
+        direction: depuisEntreprise ? "sortant" : "entrant",
+        auteur: depuisEntreprise ? "humain" : null,
+        type_message: "texte",
+        contenu: contenuMessageMeta(message),
+        identifiant_fournisseur: chaine(message.id),
+        statut_livraison: depuisEntreprise
+          ? statutLivraisonHistorique(objet(message.history_context).status)
+          : "recu",
+        importe: true,
+        created_at: dateDepuisTimestamp(message.timestamp) ?? new Date().toISOString(),
+      });
+    }
+    await insererMessages(supabase, lignes);
+  }
+
+  const maj: Objet = {};
+  if (refuse) maj.historique_statut = "refuse";
+  else if (progression !== null) {
+    const nouvelle = Math.max(progression, canal.historique_progression ?? 0);
+    maj.historique_progression = nouvelle;
+    maj.historique_statut = nouvelle >= 100 ? "termine" : "en_cours";
+  }
+  if (Object.keys(maj).length > 0) {
+    const { error } = await supabase.from("channel_accounts").update(maj).eq("id", canal.id);
+    if (error) throw new ErreurTraitementMeta("Avancement de l'historique non enregistré", error.code);
+  }
+  console.info("[meta] Historique importé", {
+    evenement: evenementId,
+    canal: canal.id,
+    messages: messages.length,
+    progression,
+    refuse,
+  });
+  return "historique";
+}
+
+// --- Contacts de l'application ------------------------------------------------
+
+export async function traiterContactsMeta(
+  evenementId: string,
+  charge: Objet,
+  supabase: SupabaseClient
+): Promise<ResultatMeta> {
+  const metadata = objet(charge.metadata);
+  const canal = await trouverCanalMeta(supabase, {
+    phoneNumberId: chaine(metadata.phone_number_id),
+    wabaId: chaine(charge.waba_id),
+  });
+  if (!canal) {
+    console.info("[meta] Contacts d'un WABA inconnu : ignorés", { evenement: evenementId });
+    return "autre";
+  }
+  const demandes = new Map<string, { nom?: string | null }>();
+  for (const element of liste(charge.state_sync)) {
+    const e = objet(element);
+    if (e.type !== "contact" || e.action !== "add") continue; // « remove » : rien n'est supprimé du CRM
+    const contact = objet(e.contact);
+    const telephone = telephoneDepuisMeta(contact.phone_number);
+    if (!telephone) continue;
+    demandes.set(telephone, { nom: chaine(contact.full_name) ?? chaine(contact.first_name) });
+  }
+  if (demandes.size > 0) await contactsParTelephone(supabase, canal.gestionnaire_id, demandes, true);
+  console.info("[meta] Contacts synchronisés", { evenement: evenementId, canal: canal.id, nombre: demandes.size });
+  return "contacts";
+}
+
+// --- Changement de compte -----------------------------------------------------
+
+const RAISONS_DECONNEXION: Record<string, string> = {
+  PRIMARY_INACTIVITY: "l'application WhatsApp Business n'a pas été ouverte depuis environ 14 jours",
+  COMPANION_INACTIVITY: "un appareil lié est resté inactif environ 30 jours",
+  CHANGE_NUMBER: "le numéro a été changé",
+  USER_RE_REGISTERED: "le compte a été réinstallé sur un autre téléphone",
+  BUSINESS_DOWNGRADE: "le numéro est passé sur l'application WhatsApp classique",
+  ACCOUNT_DISCONNECTED: "le compte a été déconnecté",
+};
+
+export async function traiterCompteMeta(evenementId: string, charge: Objet, supabase: SupabaseClient): Promise<ResultatMeta> {
+  const evenement = chaine(charge.event);
+  if (evenement !== "PARTNER_REMOVED" && evenement !== "ACCOUNT_OFFBOARDED") return "compte";
+  const canal = await trouverCanalMeta(supabase, { wabaId: chaine(charge.waba_id) });
+  if (!canal) {
+    console.info("[meta] Changement de compte d'un WABA inconnu : ignoré", { evenement: evenementId });
+    return "autre";
+  }
+  const raison = RAISONS_DECONNEXION[chaine(objet(charge.disconnection_info).reason) ?? ""];
+  const message = `WhatsApp Business s'est déconnecté d'AkilAI${raison ? ` : ${raison}` : ""}. Reconnectez votre WhatsApp depuis Paramètres.`;
+  const { error } = await supabase
+    .from("channel_accounts")
+    .update({ statut: "hors_ligne", derniere_erreur: message })
+    .eq("id", canal.id);
+  if (error) throw new ErreurTraitementMeta("Mise à jour du numéro impossible", error.code);
+  const { error: erreurNotif } = await supabase.from("notifications").insert({
+    gestionnaire_id: canal.gestionnaire_id,
+    type: "whatsapp_erreur",
+    titre: "WhatsApp déconnecté",
+    message,
+    lien: "/dashboard/parametres#whatsapp",
+  });
+  if (erreurNotif) console.error("[meta] Notification non créée", { canal: canal.id, code: erreurNotif.code });
+  console.info("[meta] Numéro déconnecté par Meta", { evenement: evenementId, canal: canal.id });
+  return "compte";
+}
+
+export async function traiterEvenementMeta(
+  evenement: { id: string; type_evenement: string; charge_utile: unknown },
+  supabase: SupabaseClient
+): Promise<ResultatMeta> {
+  const charge = objet(evenement.charge_utile);
+  switch (evenement.type_evenement) {
+    case "echo":
+      return traiterEchoMeta(evenement.id, charge, supabase);
+    case "historique":
+      return traiterHistoriqueMeta(evenement.id, charge, supabase);
+    case "contacts":
+      return traiterContactsMeta(evenement.id, charge, supabase);
+    case "compte":
+      return traiterCompteMeta(evenement.id, charge, supabase);
+    default:
+      return "autre";
+  }
+}

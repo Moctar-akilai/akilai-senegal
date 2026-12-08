@@ -3,6 +3,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { CompteForm } from "./CompteForm";
 import { SecuriteForm } from "./SecuriteForm";
 import { WhatsappEmbeddedSignup, type ConnexionWhatsapp } from "./WhatsappEmbeddedSignup";
+import { etatSynchro, type LigneSynchro } from "@/lib/whatsapp/meta-coexistence";
 
 export default async function ParametresPage() {
   // Client service_role : la session est vérifiée par getGestionnaireActuel()
@@ -14,7 +15,9 @@ export default async function ParametresPage() {
     supabase.from("profils").select("nom, telephone").eq("id", user.id).single(),
     supabase
       .from("channel_accounts")
-      .select("id, numero_e164, statut, derniere_erreur, automatisation_id, mode")
+      .select(
+        "id, numero_e164, statut, derniere_erreur, automatisation_id, mode, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression"
+      )
       .eq("gestionnaire_id", user.id)
       .eq("canal", "whatsapp")
       .neq("statut", "deconnecte")
@@ -33,6 +36,7 @@ export default async function ParametresPage() {
     derniereErreur: c.derniere_erreur,
     automatisationId: c.automatisation_id,
     mode: (c.mode as ConnexionWhatsapp["mode"]) ?? null,
+    synchro: etatSynchro(c as Partial<LigneSynchro>),
   }));
 
   return (

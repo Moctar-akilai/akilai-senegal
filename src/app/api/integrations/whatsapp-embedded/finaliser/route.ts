@@ -13,6 +13,7 @@ import {
   verifierWabaEtNumero,
   type EvenementInscription,
 } from "@/lib/whatsapp/meta-inscription";
+import { synchroniserCoexistence, type EtatSynchro } from "@/lib/whatsapp/meta-coexistence";
 
 // ============================================================================
 // Fin de l'Embedded Signup WhatsApp (coexistence), appelée par le navigateur
@@ -24,6 +25,9 @@ import {
 //      → le jeton est ensuite oublié (variable locale, jamais stockée,
 //        jamais loggée, jamais renvoyée) ;
 //   3. refus si le numéro appartient à un autre gestionnaire ;
+//   3 bis. coexistence : abonnement de l'app AkilAI au WABA et lancement de
+//      la synchronisation contacts + historique exigée par Meta sous 24 h
+//      (meta-coexistence.ts), avec ce même jeton, avant qu'il soit oublié ;
 //   4-6. sous-compte Twilio, Sender, rattachement à l'assistant
 //        (poursuivreConnexion, rejouable : reprend à l'étape atteinte).
 // ============================================================================
@@ -31,7 +35,13 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-type Donnees = { channelId: string; numero: string; statut: string; derniereErreur: string | null };
+type Donnees = {
+  channelId: string;
+  numero: string;
+  statut: string;
+  derniereErreur: string | null;
+  synchro: EtatSynchro;
+};
 type Reponse = { ok: true; data: Donnees } | { ok: false; error: string };
 
 const EVENEMENTS: EvenementInscription[] = ["FINISH", "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING", "FINISH_ONLY_WABA"];
@@ -70,21 +80,40 @@ export async function POST(request: Request) {
   const supabase = createServiceClient();
 
   try {
-    // 1-2. Le jeton ne vit que dans ce bloc.
-    const verifie = await (async () => {
+    // 1-3 bis. Le jeton ne vit que dans ce bloc : il n'est ni stocké, ni
+    // journalisé, ni renvoyé.
+    const { verifie, channelId, synchro } = await (async () => {
       const jeton = await echangerCode(code);
-      return verifierWabaEtNumero(jeton, { wabaId, phoneNumberId, evenement });
+      const verifie = await verifierWabaEtNumero(jeton, { wabaId, phoneNumberId, evenement });
+      // 3. Enregistrement (refus si numéro d'un autre gestionnaire).
+      const channelId = await enregistrerNumeroVerifie(supabase, gestionnaire.id, verifie, automatisationId);
+      // 3 bis. Obligations Meta de la coexistence. Un échec n'empêche pas la
+      // suite (Twilio) : il est enregistré et affiché avec « Réessayer ».
+      let synchro: EtatSynchro;
+      try {
+        synchro = await synchroniserCoexistence(jeton, channelId, supabase);
+      } catch (e) {
+        console.error("[whatsapp-embedded/finaliser] Synchronisation Meta non enregistrée", {
+          canal: channelId,
+          erreur: e instanceof Error ? e.name : "inconnue",
+        });
+        synchro = { etat: "erreur", message: "La synchronisation WhatsApp Business n'a pas pu être lancée. Réessayez." };
+      }
+      return { verifie, channelId, synchro };
     })();
-
-    // 3. Enregistrement (refus si numéro d'un autre gestionnaire).
-    const channelId = await enregistrerNumeroVerifie(supabase, gestionnaire.id, verifie, automatisationId);
 
     // 4-6. Sous-compte, Sender, rattachement.
     const resultat = await poursuivreConnexion(channelId, dependancesConnexionParDefaut(supabase));
 
     return NextResponse.json<Reponse>({
       ok: true,
-      data: { channelId, numero: verifie.numeroE164, statut: resultat.statut, derniereErreur: resultat.derniereErreur },
+      data: {
+        channelId,
+        numero: verifie.numeroE164,
+        statut: resultat.statut,
+        derniereErreur: resultat.derniereErreur,
+        synchro,
+      },
     });
   } catch (e) {
     if (e instanceof ErreurInscription || e instanceof ErreurConnexion) return erreur(e.message, e.statutHttp);

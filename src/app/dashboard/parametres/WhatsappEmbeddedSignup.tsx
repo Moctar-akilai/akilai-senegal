@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import type { EtatSynchro } from "@/lib/whatsapp/meta-coexistence";
 
 // ============================================================================
 // Connexion du numéro WhatsApp Business du client (Embedded Signup Meta en
@@ -42,6 +43,8 @@ export type ConnexionWhatsapp = {
   derniereErreur: string | null;
   automatisationId: string | null;
   mode: "coexistence" | "api_seule" | null;
+  // Abonnement Meta + synchronisation contacts/historique (coexistence).
+  synchro: EtatSynchro;
 };
 
 export type AssistantOption = { id: string; nom: string };
@@ -167,6 +170,9 @@ export function WhatsappEmbeddedSignup({
             : "Numéro enregistré. La mise en ligne peut prendre quelques minutes : cette page se met à jour toute seule."
       );
       if (corps.data.statut === "erreur") setErreur(corps.data.derniereErreur ?? "La connexion a échoué.");
+      else if (corps.data.synchro?.etat === "erreur" || corps.data.synchro?.etat === "expiree") {
+        setErreur(corps.data.synchro.message);
+      }
       router.refresh();
     } catch {
       setErreur("Impossible de contacter le serveur. Vérifiez votre connexion puis réessayez.");
@@ -231,22 +237,33 @@ export function WhatsappEmbeddedSignup({
   }, [disponible, finaliserSiPret]);
 
   // Suivi automatique tant qu'une connexion est en cours.
-  const suiviNecessaire = connexions.some((c) => c.statut === "en_cours" || c.statut === "en_attente_verification");
+  const suiviNecessaire = connexions.some(
+    (c) => c.statut === "en_cours" || c.statut === "en_attente_verification" || c.synchro.suivi
+  );
   useEffect(() => {
     if (!suiviNecessaire) return;
     const minuterie = window.setInterval(() => router.refresh(), 20_000);
     return () => window.clearInterval(minuterie);
   }, [suiviNecessaire, router]);
 
-  async function lancerMeta() {
+  // reprise : nouvel essai pour un numéro déjà connecté (synchronisation
+  // Meta échouée ou délai de 24 h dépassé), avec son assistant ; les règles
+  // ont déjà été acceptées. Un nouveau code Meta est nécessaire : le jeton
+  // de la première connexion n'a pas été conservé.
+  async function lancerMeta(reprise?: { assistantId: string }) {
     if (!META_APP_ID || !META_CONFIG_ID) return;
-    if (!assistantChoisi) {
-      setErreur("Choisissez l'assistant qui répondra sur ce numéro.");
-      return;
-    }
-    if (!reglesAcceptees) {
-      setErreur("Lisez et acceptez les règles de la coexistence.");
-      return;
+    if (reprise) {
+      assistantRef.current = reprise.assistantId;
+    } else {
+      if (!assistantChoisi) {
+        setErreur("Choisissez l'assistant qui répondra sur ce numéro.");
+        return;
+      }
+      if (!reglesAcceptees) {
+        setErreur("Lisez et acceptez les règles de la coexistence.");
+        return;
+      }
+      assistantRef.current = assistantChoisi;
     }
     setErreur(null);
     setInfo(null);
@@ -307,7 +324,17 @@ export function WhatsappEmbeddedSignup({
       )}
 
       {connexions.map((c) => (
-        <CarteConnexion key={c.id} connexion={c} assistants={assistants} />
+        <CarteConnexion
+          key={c.id}
+          connexion={c}
+          assistants={assistants}
+          occupe={enCours}
+          onReconnecter={
+            disponible && (c.automatisationId || assistants[0])
+              ? () => lancerMeta({ assistantId: c.automatisationId ?? assistants[0].id })
+              : undefined
+          }
+        />
       ))}
 
       {erreur && (
@@ -377,7 +404,7 @@ export function WhatsappEmbeddedSignup({
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
-              onClick={lancerMeta}
+              onClick={() => lancerMeta()}
               disabled={enCours || assistants.length === 0 || !reglesAcceptees}
               className="w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
             >
@@ -406,7 +433,17 @@ export function WhatsappEmbeddedSignup({
   );
 }
 
-function CarteConnexion({ connexion, assistants }: { connexion: ConnexionWhatsapp; assistants: AssistantOption[] }) {
+function CarteConnexion({
+  connexion,
+  assistants,
+  occupe,
+  onReconnecter,
+}: {
+  connexion: ConnexionWhatsapp;
+  assistants: AssistantOption[];
+  occupe: boolean;
+  onReconnecter?: () => void;
+}) {
   const router = useRouter();
   const [assistant, setAssistant] = useState(connexion.automatisationId ?? "");
   const [chargement, setChargement] = useState<"relance" | "assistant" | null>(null);
@@ -453,6 +490,30 @@ function CarteConnexion({ connexion, assistants }: { connexion: ConnexionWhatsap
       )}
       {connexion.derniereErreur && connexion.statut !== "en_ligne" && (
         <p className="text-sm text-erreur-pastel-texte">{connexion.derniereErreur}</p>
+      )}
+
+      {connexion.synchro.etat !== "non_requise" && connexion.synchro.message && (
+        <div className="space-y-2">
+          <p
+            className={`text-sm ${connexion.synchro.etat === "ok" ? "text-texte-secondaire" : "text-erreur-pastel-texte"}`}
+          >
+            {connexion.synchro.message}
+          </p>
+          {connexion.synchro.etat !== "ok" && onReconnecter && (
+            <button
+              type="button"
+              onClick={onReconnecter}
+              disabled={occupe}
+              className="w-full rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+            >
+              {occupe
+                ? "Connexion en cours…"
+                : connexion.synchro.etat === "expiree"
+                  ? "Reconnecter mon WhatsApp"
+                  : "Réessayer la synchronisation"}
+            </button>
+          )}
+        </div>
       )}
 
       {assistants.length > 0 && connexion.statut !== "deconnecte" && (
