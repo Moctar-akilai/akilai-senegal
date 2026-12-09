@@ -11,6 +11,23 @@ import { etatSynchro, synchroniserCoexistence, type LigneSynchro } from "@/lib/w
 import { creerFauxSupabase, type AppelSupabase } from "./faux-supabase";
 
 const SECRET = "secret-app-meta-de-test";
+
+function conversationFactice() {
+  return {
+    id: "conv-1",
+    gestionnaire_id: "g-1",
+    contact_id: "contact-1",
+    canal: "whatsapp",
+    channel_account_id: "canal-1",
+    statut: "ouvert",
+    ia_active: true,
+    ia_pause_raison: null,
+    ia_pause_le: null,
+    ia_reprise_prevue_le: null,
+    dernier_entrant_le: null,
+    non_lus: 0,
+  };
+}
 const URL_META = "https://app.akilai.sn/api/meta/webhook";
 const WABA = "102290129340398";
 const PHONE_ID = "106540352242922";
@@ -157,15 +174,20 @@ const CHARGE_ECHO = {
 };
 
 describe("webhook Meta : traitement", () => {
-  it("enregistre l'écho comme sortant « humain », rattaché au contact, sans IA ni envoi", async () => {
+  it("enregistre l'écho comme sortant « humain » dans la conversation, met l'IA en pause, sans IA ni envoi", async () => {
     const { client, appels } = creerFauxSupabase((appel) => {
-      if (appel.rpc) return { data: [evenementMeta("echo", CHARGE_ECHO)] };
+      if (appel.rpc === "reserver_evenement_webhook") return { data: [evenementMeta("echo", CHARGE_ECHO)] };
       if (appel.table === "channel_accounts" && appel.operation === "select") {
-        return { data: { id: "canal-1", gestionnaire_id: "g-1", historique_progression: null } };
+        return { data: { id: "canal-1", gestionnaire_id: "g-1", historique_progression: null, automatisation_id: "auto-1" } };
       }
       if (appel.table === "contacts" && appel.operation === "select") {
         return { data: [{ id: "contact-1", telephone: "+221770000001", nom: "Awa" }] };
       }
+      if (appel.table === "conversations" && appel.operation === "select") {
+        return { data: conversationFactice() };
+      }
+      if (appel.table === "messages" && appel.operation === "insert") return { data: { id: "msg-echo" } };
+      if (appel.table === "automatisations") return { data: { delai_reprise_ia_minutes: 90 } };
       return {};
     });
     const genererReponse = vi.fn();
@@ -174,8 +196,9 @@ describe("webhook Meta : traitement", () => {
     expect(await traiterEvenementWebhook("evt-echo", { supabase: client, genererReponse, envoyer })).toBe("traite");
     expect(genererReponse).not.toHaveBeenCalled();
     expect(envoyer).not.toHaveBeenCalled();
-    const message = appels.find((a) => a.table === "conversations_whatsapp");
-    expect((message?.valeurs as Record<string, unknown>[])[0]).toMatchObject({
+    const message = appels.find((a) => a.table === "messages" && a.operation === "insert");
+    expect(message?.valeurs).toMatchObject({
+      conversation_id: "conv-1",
       gestionnaire_id: "g-1",
       contact_id: "contact-1",
       direction: "sortant",
@@ -183,6 +206,15 @@ describe("webhook Meta : traitement", () => {
       contenu: "Je vous rappelle",
       identifiant_fournisseur: "wamid.ECHO1",
     });
+    // Passage de main : l'IA se met en pause, reprise prévue après le délai
+    // de l'assistant (90 min ici).
+    const pause = appels.find((a) => a.table === "conversations" && a.operation === "update");
+    expect(pause?.valeurs).toMatchObject({ ia_active: false, ia_pause_raison: "echo_humain" });
+    const v = pause?.valeurs as { ia_pause_le: string; ia_reprise_prevue_le: string };
+    expect(new Date(v.ia_reprise_prevue_le).getTime() - new Date(v.ia_pause_le).getTime()).toBe(90 * 60_000);
+    // Surveillance : date du dernier écho notée sur le numéro.
+    const surveillance = appels.find((a) => a.table === "channel_accounts" && a.operation === "update");
+    expect(surveillance?.valeurs).toHaveProperty("dernier_echo_meta_le");
     const fin = appels.find((a) => a.table === "webhook_events" && a.operation === "update");
     expect(fin?.valeurs).toMatchObject({ statut: "traite", type_evenement: "echo" });
   });
@@ -194,7 +226,7 @@ describe("webhook Meta : traitement", () => {
       return {};
     });
     expect(await traiterEvenementWebhook("evt-echo", { supabase: client })).toBe("traite");
-    expect(appels.some((a) => a.table === "conversations_whatsapp" || a.table === "contacts")).toBe(false);
+    expect(appels.some((a) => a.table === "messages" || a.table === "contacts")).toBe(false);
     const fin = appels.find((a) => a.table === "webhook_events" && a.operation === "update");
     expect(fin?.valeurs).toMatchObject({ statut: "traite", type_evenement: "autre" });
   });
@@ -227,7 +259,8 @@ describe("webhook Meta : traitement", () => {
     };
     let contactCree = false;
     const { client, appels } = creerFauxSupabase((appel: AppelSupabase) => {
-      if (appel.rpc) return { data: [evenementMeta("historique", charge)] };
+      if (appel.rpc === "reserver_evenement_webhook") return { data: [evenementMeta("historique", charge)] };
+      if (appel.table === "conversations" && appel.operation === "select") return { data: conversationFactice() };
       if (appel.table === "channel_accounts" && appel.operation === "select") {
         return { data: { id: "canal-1", gestionnaire_id: "g-1", historique_progression: 40 } };
       }
@@ -246,9 +279,15 @@ describe("webhook Meta : traitement", () => {
 
     const contacts = appels.find((a) => a.table === "contacts" && a.operation === "upsert");
     expect((contacts?.valeurs as Record<string, unknown>[])[0]).toMatchObject({ telephone: "+221770000002", importe: true });
-    const messages = appels.find((a) => a.table === "conversations_whatsapp")?.valeurs as Record<string, unknown>[];
+    const messages = appels.find((a) => a.table === "messages" && a.operation === "upsert")?.valeurs as Record<string, unknown>[];
     expect(messages).toHaveLength(2);
-    expect(messages[0]).toMatchObject({ direction: "entrant", auteur: null, importe: true, identifiant_fournisseur: "wamid.H1" });
+    expect(messages[0]).toMatchObject({
+      conversation_id: "conv-1",
+      direction: "entrant",
+      auteur: "client",
+      importe: true,
+      identifiant_fournisseur: "wamid.H1",
+    });
     expect(messages[1]).toMatchObject({ direction: "sortant", auteur: "humain", importe: true, statut_livraison: "lu" });
     const avancement = appels.find((a) => a.table === "channel_accounts" && a.operation === "update");
     expect(avancement?.valeurs).toMatchObject({ historique_statut: "termine", historique_progression: 100 });

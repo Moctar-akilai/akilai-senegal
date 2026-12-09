@@ -6,6 +6,8 @@ import {
   numeroSansPrefixeWhatsApp,
   type CompteTwilio,
 } from "./twilio";
+import { enregistrerMessage, lireConversation } from "@/lib/canaux/conversations";
+import type { StatutLivraison } from "@/lib/canaux/types";
 
 // ============================================================================
 // Envoi WhatsApp sortant — point de passage UNIQUE pour tout message envoyé
@@ -17,10 +19,11 @@ import {
 //   sandbox. Appel avec les identifiants du compte principal + SID du
 //   sous-compte dans l'URL (API Messages v2010), aucun jeton stocké.
 // - Fenêtre de 24 h (règle n° 5) : un message en texte libre est refusé si le
-//   dernier message entrant du contact date de plus de 24 h. Les modèles
+//   dernier message entrant de la conversation (conversations.dernier_entrant_le)
+//   date de plus de 24 h. Les modèles
 //   approuvés (seuls autorisés hors fenêtre) viendront plus tard.
-// - Chaque envoi est tracé dans conversations_whatsapp AVANT l'appel à
-//   Twilio (statut « en_attente »), puis complété avec le MessageSid et le
+// - Chaque envoi est tracé dans messages (conversation commune) AVANT
+//   l'appel à Twilio (statut « en_attente »), puis complété avec le MessageSid et le
 //   statut renvoyé ; les rappels de statut le font ensuite évoluer.
 // ============================================================================
 
@@ -28,15 +31,7 @@ export const FENETRE_SERVICE_CLIENT_MS = 24 * 60 * 60 * 1000;
 
 export type AuteurMessageSortant = "ia" | "humain" | "systeme";
 
-export type StatutLivraison =
-  | "recu"
-  | "en_attente"
-  | "en_file"
-  | "envoye"
-  | "livre"
-  | "lu"
-  | "non_livre"
-  | "echec";
+export type { StatutLivraison };
 
 export class ErreurHorsFenetre24h extends Error {
   constructor() {
@@ -131,8 +126,9 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
 export type DemandeEnvoiTexteLibre = {
   supabase: SupabaseClient;
   compte?: CompteTwilio;
-  gestionnaireId: string;
-  contactId: string;
+  // Conversation (table conversations) : la fenêtre de 24 h est calculée sur
+  // son dernier_entrant_le, et le message y est enregistré.
+  conversationId: string;
   // Numéro WhatsApp Business qui envoie (celui qui a reçu le message entrant).
   from: string;
   // Numéro WhatsApp du contact.
@@ -174,44 +170,26 @@ export async function compteEmetteur(supabase: SupabaseClient, numero: string): 
 // Lève ErreurHorsFenetre24h si la fenêtre de 24 h est fermée : rien n'est
 // alors envoyé ni enregistré.
 export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre, deps: DependancesEnvoi = {}) {
-  const { supabase, gestionnaireId, contactId } = demande;
+  const { supabase } = demande;
   const envoyer = deps.envoyer ?? envoyerMessageTwilio;
   const maintenant = deps.maintenant ?? (() => new Date());
 
-  const { data: dernierEntrant, error: erreurLecture } = await supabase
-    .from("conversations_whatsapp")
-    .select("created_at")
-    .eq("gestionnaire_id", gestionnaireId)
-    .eq("contact_id", contactId)
-    .eq("direction", "entrant")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (erreurLecture) {
-    throw new Error(`Lecture du dernier message entrant impossible (${erreurLecture.code ?? "?"})`);
-  }
-  if (!estDansFenetre24h(dernierEntrant?.created_at ?? null, maintenant())) {
+  // Fenêtre de 24 h : dernier message du client dans CETTE conversation.
+  const conversation = await lireConversation(supabase, demande.conversationId);
+  if (!estDansFenetre24h(conversation.dernier_entrant_le, maintenant())) {
     throw new ErreurHorsFenetre24h();
   }
 
-  const { data: ligne, error: erreurInsertion } = await supabase
-    .from("conversations_whatsapp")
-    .insert({
-      gestionnaire_id: gestionnaireId,
-      contact_id: contactId,
-      direction: "sortant",
-      type_message: "texte",
-      contenu: demande.corps,
-      auteur: demande.auteur,
-      statut_livraison: "en_attente",
-    })
-    .select("id")
-    .single();
-
-  if (erreurInsertion || !ligne) {
-    throw new Error(`Enregistrement du message sortant impossible (${erreurInsertion?.code ?? "?"})`);
-  }
+  const { id: messageId } = await enregistrerMessage(supabase, conversation, {
+    canal: conversation.canal,
+    direction: "sortant",
+    auteur: demande.auteur,
+    type: "texte",
+    contenu: demande.corps,
+    statutLivraison: "en_attente",
+    date: maintenant().toISOString(),
+  });
+  if (!messageId) throw new Error("Enregistrement du message sortant impossible");
 
   let resultat: { sid: string; statut: string };
   try {
@@ -224,29 +202,26 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
     });
   } catch (erreur) {
     const code = codeErreur(erreur);
-    await supabase
-      .from("conversations_whatsapp")
-      .update({ statut_livraison: "echec", erreur_livraison: code })
-      .eq("id", ligne.id);
+    await supabase.from("messages").update({ statut_livraison: "echec", erreur_livraison: code }).eq("id", messageId);
     throw new Error(`Envoi Twilio refusé (code ${code})`);
   }
 
   const { error: erreurMaj } = await supabase
-    .from("conversations_whatsapp")
+    .from("messages")
     .update({
       identifiant_fournisseur: resultat.sid,
       statut_livraison: statutLivraisonDepuisTwilio(resultat.statut) ?? "en_file",
     })
-    .eq("id", ligne.id);
+    .eq("id", messageId);
 
   if (erreurMaj) {
     // Le message est parti : on ne relance pas l'envoi, on journalise.
     console.error("[envoi] MessageSid non enregistré", {
-      conversation_id: ligne.id,
+      message_id: messageId,
       message_sid: resultat.sid,
       code: erreurMaj.code,
     });
   }
 
-  return { conversationId: ligne.id as string, messageSid: resultat.sid };
+  return { messageId, messageSid: resultat.sid };
 }

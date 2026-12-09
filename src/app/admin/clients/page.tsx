@@ -13,6 +13,19 @@ function formatDate(date: string) {
   return new Date(date).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+function formatDateHeure(date: string | null) {
+  if (!date) return "jamais";
+  return new Date(date).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+const LIBELLES_STATUT: Record<string, string> = {
+  en_ligne: "en ligne",
+  en_cours: "en cours",
+  en_attente_verification: "vérification",
+  hors_ligne: "hors ligne",
+  erreur: "erreur",
+};
+
 export default async function AdminClientsPage({
   searchParams,
 }: {
@@ -34,17 +47,35 @@ export default async function AdminClientsPage({
 
   const debutMois = debutMoisISO();
 
-  const [{ data: parametresComptes }, { data: automatisations }, { data: contacts }, { data: messagesCeMois }] =
-    await Promise.all([
+  const [
+    { data: parametresComptes },
+    { data: automatisations },
+    { data: contacts },
+    { data: messagesCeMois },
+    { data: numeros },
+  ] = await Promise.all([
       supabase.from("parametres_compte").select("gestionnaire_id, plan").in("gestionnaire_id", idsClients),
       supabase.from("automatisations").select("gestionnaire_id, statut").in("gestionnaire_id", idsClients),
       supabase.from("contacts").select("gestionnaire_id").in("gestionnaire_id", idsClients),
       supabase
-        .from("conversations_whatsapp")
+        .from("messages")
         .select("gestionnaire_id")
         .in("gestionnaire_id", idsClients)
         .gte("created_at", debutMois),
+      // Surveillance des numéros WhatsApp (migration 025).
+      supabase
+        .from("channel_accounts")
+        .select("id, gestionnaire_id, numero_e164, statut, dernier_entrant_twilio_le, dernier_echo_meta_le, alerte_surveillance")
+        .eq("canal", "whatsapp")
+        .neq("statut", "deconnecte")
+        .in("gestionnaire_id", idsClients)
+        .order("created_at", { ascending: true }),
     ]);
+
+  const numerosParId = new Map<string, NonNullable<typeof numeros>>();
+  for (const n of numeros ?? []) {
+    numerosParId.set(n.gestionnaire_id, [...(numerosParId.get(n.gestionnaire_id) ?? []), n]);
+  }
 
   // Emails : pas stockés sur profils, uniquement sur auth.users — un seul
   // appel groupé (jusqu'à 1000 comptes) plutôt qu'un appel par client.
@@ -74,6 +105,7 @@ export default async function AdminClientsPage({
     createdAt: p.created_at,
     nbContacts: contactsParId.get(p.id) ?? 0,
     nbMessagesCeMois: messagesParId.get(p.id) ?? 0,
+    numeros: numerosParId.get(p.id) ?? [],
   }));
 
   if (recherche) {
@@ -149,12 +181,13 @@ export default async function AdminClientsPage({
               <th className="px-4 py-3">Créé le</th>
               <th className="px-4 py-3">Contacts</th>
               <th className="px-4 py-3">Messages (ce mois)</th>
+              <th className="px-4 py-3">Numéros WhatsApp</th>
             </tr>
           </thead>
           <tbody>
             {lignes.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-texte-secondaire">
+                <td colSpan={8} className="px-4 py-8 text-center text-texte-secondaire">
                   Aucun client ne correspond à ces filtres.
                 </td>
               </tr>
@@ -184,6 +217,27 @@ export default async function AdminClientsPage({
                   <td className="px-4 py-3 text-texte-secondaire">{formatDate(l.createdAt)}</td>
                   <td className="px-4 py-3 tabular-nums">{l.nbContacts}</td>
                   <td className="px-4 py-3 tabular-nums">{l.nbMessagesCeMois}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {l.numeros.length === 0 ? (
+                      <span className="text-texte-secondaire">—</span>
+                    ) : (
+                      <ul className="space-y-1">
+                        {l.numeros.map((n) => (
+                          <li
+                            key={n.id}
+                            className={n.alerte_surveillance ? "rounded bg-erreur-pastel px-1.5 py-0.5 text-erreur-pastel-texte" : ""}
+                          >
+                            <span className="font-medium">{n.numero_e164 ?? "—"}</span> · {LIBELLES_STATUT[n.statut] ?? n.statut}
+                            <br />
+                            <span className="text-texte-secondaire">
+                              Entrant : {formatDateHeure(n.dernier_entrant_twilio_le)} · Écho : {formatDateHeure(n.dernier_echo_meta_le)}
+                            </span>
+                            {n.alerte_surveillance && <span className="block font-medium">⚠ Alerte surveillance</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </td>
                 </tr>
               ))
             )}

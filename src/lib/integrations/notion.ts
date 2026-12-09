@@ -173,7 +173,7 @@ export function mapperPageNotionEnContact(page: PageNotion, mapping: MappingInte
 
 // ============================================================================
 // Écriture (synchronisation du contact collecté lors d'une prise de RDV —
-// voir src/lib/whatsapp/outils-rendezvous.ts). Symétrique à
+// voir src/lib/assistant/outils-rendezvous.ts). Symétrique à
 // extraireValeurPropriete côté lecture.
 // ============================================================================
 
@@ -265,7 +265,7 @@ async function creerPageNotion(
 // Crée ou met à jour, dans la base Notion configurée comme CRM actif, la
 // page correspondant à ce téléphone — avec le nom/email les plus à jour
 // connus côté natif. Appelée après une prise de rendez-vous où l'assistant
-// a collecté nom/email (voir src/lib/whatsapp/outils-rendezvous.ts) ;
+// a collecté nom/email (voir src/lib/assistant/outils-rendezvous.ts) ;
 // laisse volontairement remonter ses erreurs, à l'appelant de décider de ne
 // jamais bloquer la prise de RDV dessus.
 export async function synchroniserContactNotion(

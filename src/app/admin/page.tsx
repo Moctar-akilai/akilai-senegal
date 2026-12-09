@@ -70,17 +70,17 @@ export default async function AdminVueEnsemblePage() {
       .select("id", { count: "exact", head: true })
       .in("statut", ["ouvert", "en_cours"]),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id", { count: "exact", head: true })
       .in("gestionnaire_id", idsClients)
       .gte("created_at", debutMois),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("created_at")
       .in("gestionnaire_id", idsClients)
       .gte("created_at", debut30Jours),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("gestionnaire_id")
       .in("gestionnaire_id", idsClients)
       .gte("created_at", cutoffInactivite),

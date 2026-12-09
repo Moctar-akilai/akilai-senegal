@@ -1,6 +1,15 @@
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { OUTILS_RENDEZ_VOUS, executerOutilRendezVous } from "./outils-rendezvous";
+import type { CapacitesCanal } from "@/lib/canaux/types";
+
+// ============================================================================
+// Assistant IA, indépendant du canal : il reçoit l'historique d'une
+// conversation (format commun) et les capacités du canal, et renvoie le
+// texte à envoyer — ou une demande de transfert à un humain. Seule la mise
+// en forme de la réponse dépend du canal (longueur, markdown).
+// ============================================================================
 
 const MODEL = "gpt-4o";
 const MAX_TOURS_OUTILS = 5; // garde-fou contre une boucle d'appels d'outils
@@ -25,12 +34,51 @@ export type ParametresAssistant = {
   outil_prise_rdv_actif: boolean;
   outil_transfert_humain_actif: boolean;
   outil_infos_pratiques_actif: boolean;
+  // Sujets pour lesquels l'assistant passe la main (modifiables par assistant).
+  sujets_sensibles: string[];
 };
 
 export type MessageHistorique = {
   direction: "entrant" | "sortant";
-  type_message: "texte" | "audio";
   contenu: string | null;
+};
+
+// Phrase fixe envoyée au client quand l'assistant passe la main.
+export const MESSAGE_TRANSFERT =
+  "Je transmets votre demande à l'équipe, quelqu'un vous répond rapidement.";
+
+export type RaisonTransfert = "demande_client" | "hors_competence" | "sujet_sensible";
+
+export type ReponseAssistant = {
+  texte: string;
+  transfert?: { raison: RaisonTransfert; resume: string | null };
+};
+
+const NOM_OUTIL_TRANSFERT = "transferer_a_un_humain";
+
+const OUTIL_TRANSFERT: ChatCompletionTool = {
+  type: "function",
+  function: {
+    name: NOM_OUTIL_TRANSFERT,
+    description:
+      "Passe la conversation à un membre de l'équipe. À appeler quand le client demande à parler à une personne, quand tu ne connais pas la réponse, ou quand la demande touche un sujet sensible. Après cet appel, tu ne réponds plus : l'équipe prend le relais.",
+    parameters: {
+      type: "object",
+      properties: {
+        raison: {
+          type: "string",
+          enum: ["demande_client", "hors_competence", "sujet_sensible"],
+          description: "Pourquoi la conversation est transférée.",
+        },
+        resume: {
+          type: "string",
+          description: "Résumé en une phrase de la demande du client, pour l'équipe.",
+        },
+      },
+      required: ["raison", "resume"],
+      additionalProperties: false,
+    },
+  },
 };
 
 export type ContexteAssistant = {
@@ -40,6 +88,7 @@ export type ContexteAssistant = {
   // les outils de rendez-vous ne sont exposés à OpenAI que si Google
   // Calendar est réellement connecté pour ce gestionnaire.
   googleCalendarConnecte: boolean;
+  capacites: CapacitesCanal;
 };
 
 const TON_LABELS: Record<ParametresAssistant["assistant_ton"], string> = {
@@ -51,7 +100,8 @@ const TON_LABELS: Record<ParametresAssistant["assistant_ton"], string> = {
 function construireSystemPrompt(
   parametres: ParametresAssistant,
   contactNom: string | null,
-  googleCalendarConnecte: boolean
+  googleCalendarConnecte: boolean,
+  capacites: CapacitesCanal
 ) {
   const outils: string[] = [];
   if (parametres.outil_faq_actif) {
@@ -67,8 +117,11 @@ function construireSystemPrompt(
     );
   }
   if (parametres.outil_transfert_humain_actif) {
+    const sujets = parametres.sujets_sensibles.map((s) => s.trim()).filter(Boolean);
     outils.push(
-      "- Si la demande dépasse ce que tu peux traiter (réclamation, cas complexe, demande explicite), propose de transférer la conversation à un membre de l'équipe."
+      `- Passe la main à l'équipe avec l'outil ${NOM_OUTIL_TRANSFERT} (sans écrire de réponse toi-même) quand : le client demande à parler à une personne ; tu ne connais pas la réponse ou elle n'est pas dans tes instructions (n'invente jamais) ;${
+        sujets.length > 0 ? ` la demande touche l'un de ces sujets sensibles : ${sujets.join(", ")}.` : " la demande est une réclamation ou un cas complexe."
+      }`
     );
   }
   if (parametres.outil_infos_pratiques_actif) {
@@ -78,7 +131,7 @@ function construireSystemPrompt(
   }
 
   return [
-    `Tu es ${parametres.assistant_nom}, l'assistant WhatsApp d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
+    `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
     contactNom
       ? `Tu échanges avec ${contactNom}.`
       : `Tu ne connais pas encore le nom de la personne à qui tu écris.`,
@@ -89,7 +142,9 @@ function construireSystemPrompt(
     "Outils et comportements activés :",
     outils.length > 0 ? outils.join("\n") : "- Aucun outil spécifique activé : réponds simplement de façon utile et polie.",
     "",
-    "Règles générales : réponds dans la langue utilisée par le client. Reste concis, adapté à une conversation WhatsApp (pas de formatage markdown, pas de listes à puces sauf si vraiment utile, quelques phrases courtes maximum). Ne prétends jamais être un humain si on te le demande directement.",
+    `Règles générales : réponds dans la langue utilisée par le client. Reste concis, adapté à une conversation ${capacites.libelle} (${
+      capacites.markdown ? "markdown simple autorisé" : "pas de formatage markdown"
+    }, pas de listes à puces sauf si vraiment utile, quelques phrases courtes maximum). Ne prétends jamais être un humain si on te le demande directement.`,
   ].join("\n");
 }
 
@@ -98,7 +153,7 @@ export async function genererReponseAssistant(
   contactNom: string | null,
   historique: MessageHistorique[],
   contexte: ContexteAssistant
-): Promise<string> {
+): Promise<ReponseAssistant> {
   const messagesHistorique: ChatCompletionMessageParam[] = historique
     .filter((m) => m.contenu && m.contenu.trim().length > 0)
     .map((m) => ({
@@ -107,12 +162,19 @@ export async function genererReponseAssistant(
     }));
 
   const messages: ChatCompletionMessageParam[] = [
-    { role: "system", content: construireSystemPrompt(parametres, contactNom, contexte.googleCalendarConnecte) },
+    {
+      role: "system",
+      content: construireSystemPrompt(parametres, contactNom, contexte.googleCalendarConnecte, contexte.capacites),
+    },
     ...messagesHistorique,
   ];
 
-  const outilsDisponibles =
-    parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte ? OUTILS_RENDEZ_VOUS : undefined;
+  const outils: ChatCompletionTool[] = [
+    ...(parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte ? OUTILS_RENDEZ_VOUS : []),
+    ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
+  ];
+  const outilsDisponibles = outils.length > 0 ? outils : undefined;
+  const repondre = (texte: string): ReponseAssistant => ({ texte: adapterAuCanal(texte, contexte.capacites) });
 
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
@@ -139,11 +201,17 @@ export async function genererReponseAssistant(
     const choix = completion.choices[0];
     if (choix?.finish_reason === "content_filter") {
       console.error("[assistant] Réponse OpenAI bloquée par le content filter.");
-      return "Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.";
+      return repondre("Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.");
     }
 
     const appelsOutils = choix?.message?.tool_calls;
     if (appelsOutils && appelsOutils.length > 0) {
+      // Transfert à un humain : l'assistant s'arrête là, la phrase envoyée
+      // au client est fixe.
+      const transfert = appelsOutils.find((a) => a.type === "function" && a.function.name === NOM_OUTIL_TRANSFERT);
+      if (transfert && transfert.type === "function") {
+        return { texte: MESSAGE_TRANSFERT, transfert: lireTransfert(transfert.function.arguments) };
+      }
       messages.push(choix.message);
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
@@ -163,11 +231,35 @@ export async function genererReponseAssistant(
       });
     }
 
-    return choix?.message?.content?.trim() || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?";
+    return repondre(choix?.message?.content?.trim() || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");
-  return "Désolé, je rencontre une difficulté technique pour traiter votre demande. Un membre de l'équipe reviendra vers vous rapidement.";
+  return repondre(
+    "Désolé, je rencontre une difficulté technique pour traiter votre demande. Un membre de l'équipe reviendra vers vous rapidement."
+  );
+}
+
+function lireTransfert(argumentsJson: string): NonNullable<ReponseAssistant["transfert"]> {
+  try {
+    const a = JSON.parse(argumentsJson) as { raison?: string; resume?: string };
+    const raison = (["demande_client", "hors_competence", "sujet_sensible"] as const).find((r) => r === a.raison);
+    return {
+      raison: raison ?? "demande_client",
+      resume: typeof a.resume === "string" && a.resume.trim() ? a.resume.trim().slice(0, 500) : null,
+    };
+  } catch {
+    return { raison: "demande_client", resume: null };
+  }
+}
+
+// Mise en forme selon le canal : sans markdown, les marques ** et __ sont
+// retirées ; le texte est coupé à la longueur maximale du canal.
+export function adapterAuCanal(texte: string, capacites: CapacitesCanal) {
+  let resultat = texte;
+  if (!capacites.markdown) resultat = resultat.replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1");
+  if (resultat.length > capacites.longueurMax) resultat = `${resultat.slice(0, capacites.longueurMax - 1)}…`;
+  return resultat;
 }
 
 // Transcrit un message vocal WhatsApp via Whisper (OpenAI) pour que

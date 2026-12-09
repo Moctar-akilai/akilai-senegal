@@ -10,6 +10,25 @@ import {
 } from "@/lib/whatsapp/envoi";
 import { creerFauxSupabase } from "./faux-supabase";
 
+// Conversation renvoyée par le faux Supabase (table conversations).
+function conversationFactice(dernierEntrant: string | null, autres: Record<string, unknown> = {}) {
+  return {
+    id: "conv-1",
+    gestionnaire_id: "g-1",
+    contact_id: "c-1",
+    canal: "whatsapp",
+    channel_account_id: null,
+    statut: "ouvert",
+    ia_active: true,
+    ia_pause_raison: null,
+    ia_pause_le: null,
+    ia_reprise_prevue_le: null,
+    dernier_entrant_le: dernierEntrant,
+    non_lus: 0,
+    ...autres,
+  };
+}
+
 const JETON = "jeton-de-test-0123456789abcdef";
 const SID_COMPTE = "AC00000000000000000000000000000000";
 const URL_WEBHOOK = "https://app.akilai.sn/api/whatsapp/webhook";
@@ -137,18 +156,17 @@ describe("sous-comptes Twilio (un par client)", () => {
   it("envoie depuis le sous-compte du client quand le numéro lui appartient", async () => {
     const { client } = creerFauxSupabase((appel) => {
       if (appel.table === "channel_accounts") return { data: { twilio_sous_compte_sid: SID_SOUS_COMPTE } };
-      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
-        return { data: { created_at: "2026-12-08T11:30:00Z" } };
+      if (appel.table === "conversations" && appel.operation === "select") {
+        return { data: conversationFactice("2026-12-08T11:30:00Z") };
       }
-      if (appel.operation === "insert") return { data: { id: "conv-sc" } };
+      if (appel.operation === "insert") return { data: { id: "msg-sc" } };
       return {};
     });
     const envoyer = vi.fn().mockResolvedValue({ sid: "SM88888888888888888888888888888888", statut: "queued" });
     await envoyerTexteLibreWhatsApp(
       {
         supabase: client,
-        gestionnaireId: "g-2",
-        contactId: "c-2",
+        conversationId: "conv-1",
         from: "whatsapp:+221770009999",
         to: "whatsapp:+221770000001",
         corps: "Bonjour",
@@ -228,8 +246,8 @@ describe("rappel de statut", () => {
           ],
         };
       }
-      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
-        return { data: { id: "conv-1", statut_livraison: "envoye" } };
+      if (appel.table === "messages" && appel.operation === "select") {
+        return { data: { id: "msg-1", statut_livraison: "envoye" } };
       }
       return {};
     });
@@ -241,7 +259,7 @@ describe("rappel de statut", () => {
     expect(resultat).toBe("traite");
     expect(genererReponse).not.toHaveBeenCalled();
     expect(envoyer).not.toHaveBeenCalled();
-    const maj = appels.find((a) => a.table === "conversations_whatsapp" && a.operation === "update");
+    const maj = appels.find((a) => a.table === "messages" && a.operation === "update");
     expect(maj?.valeurs).toMatchObject({ statut_livraison: "livre" });
     const fin = appels.find((a) => a.table === "webhook_events" && a.operation === "update");
     expect(fin?.valeurs).toMatchObject({ statut: "traite", type_evenement: "statut" });
@@ -263,13 +281,13 @@ describe("rappel de statut", () => {
           ],
         };
       }
-      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
-        return { data: { id: "conv-2", statut_livraison: "lu" } };
+      if (appel.table === "messages" && appel.operation === "select") {
+        return { data: { id: "msg-2", statut_livraison: "lu" } };
       }
       return {};
     });
     await traiterEvenementWebhook("evt-2", { supabase: client });
-    expect(appels.some((a) => a.table === "conversations_whatsapp" && a.operation === "update")).toBe(false);
+    expect(appels.some((a) => a.table === "messages" && a.operation === "update")).toBe(false);
   });
 });
 
@@ -281,10 +299,10 @@ describe("fenêtre de 24 h", () => {
     expect(estDansFenetre24h(null, maintenant)).toBe(false);
   });
 
-  it("refuse un envoi en texte libre hors fenêtre : rien n'est enregistré ni envoyé", async () => {
+  it("refuse un envoi en texte libre hors fenêtre (dernier entrant de la conversation) : rien n'est enregistré ni envoyé", async () => {
     const { client, appels } = creerFauxSupabase((appel) => {
-      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
-        return { data: { created_at: "2026-12-06T09:00:00Z" } };
+      if (appel.table === "conversations" && appel.operation === "select") {
+        return { data: conversationFactice("2026-12-06T09:00:00Z") };
       }
       return {};
     });
@@ -293,8 +311,7 @@ describe("fenêtre de 24 h", () => {
       envoyerTexteLibreWhatsApp(
         {
           supabase: client,
-          gestionnaireId: "g-1",
-          contactId: "c-1",
+          conversationId: "conv-1",
           from: "whatsapp:+14155238886",
           to: "whatsapp:+221770000001",
           corps: "Relance",
@@ -309,18 +326,17 @@ describe("fenêtre de 24 h", () => {
 
   it("envoie dans la fenêtre et enregistre le MessageSid", async () => {
     const { client, appels } = creerFauxSupabase((appel) => {
-      if (appel.table === "conversations_whatsapp" && appel.operation === "select") {
-        return { data: { created_at: "2026-12-08T11:30:00Z" } };
+      if (appel.table === "conversations" && appel.operation === "select") {
+        return { data: conversationFactice("2026-12-08T11:30:00Z") };
       }
-      if (appel.operation === "insert") return { data: { id: "conv-3" } };
+      if (appel.operation === "insert") return { data: { id: "msg-3" } };
       return {};
     });
     const envoyer = vi.fn().mockResolvedValue({ sid: "SM55555555555555555555555555555555", statut: "queued" });
     const resultat = await envoyerTexteLibreWhatsApp(
       {
         supabase: client,
-        gestionnaireId: "g-1",
-        contactId: "c-1",
+        conversationId: "conv-1",
         from: "whatsapp:+14155238886",
         to: "whatsapp:+221770000001",
         corps: "Réponse",
@@ -333,7 +349,9 @@ describe("fenêtre de 24 h", () => {
       { type: "principal" },
       expect.objectContaining({ from: "whatsapp:+14155238886", to: "whatsapp:+221770000001" })
     );
-    const maj = appels.find((a) => a.operation === "update");
+    const insertion = appels.find((a) => a.table === "messages" && a.operation === "insert");
+    expect(insertion?.valeurs).toMatchObject({ conversation_id: "conv-1", direction: "sortant", auteur: "ia" });
+    const maj = appels.find((a) => a.table === "messages" && a.operation === "update");
     expect(maj?.valeurs).toMatchObject({
       identifiant_fournisseur: "SM55555555555555555555555555555555",
       statut_livraison: "en_file",
@@ -342,7 +360,7 @@ describe("fenêtre de 24 h", () => {
 });
 
 describe("écho de coexistence (hypothèse)", () => {
-  it("un message envoyé DEPUIS notre numéro est enregistré comme sortant « humain », sans IA", async () => {
+  it("un message envoyé DEPUIS notre numéro est enregistré comme sortant « humain », sans IA, et met l'IA en pause", async () => {
     const { client, appels } = creerFauxSupabase((appel) => {
       if (appel.rpc) {
         return {
@@ -365,12 +383,15 @@ describe("écho de coexistence (hypothèse)", () => {
         };
       }
       if (appel.table === "automatisations") {
-        const numeros = appel.filtres.find(([nom]) => nom === "in")?.[2] as string[];
+        const numeros = appel.filtres.find(([nom]) => nom === "in")?.[2] as string[] | undefined;
+        if (!numeros) return { data: { delai_reprise_ia_minutes: 120 } };
         return numeros.includes("whatsapp:+14155238886")
           ? { data: { id: "auto-1", gestionnaire_id: "g-1", statut: "actif" } }
           : { data: null };
       }
       if (appel.table === "contacts" && appel.operation === "select") return { data: { id: "c-1", nom: null } };
+      if (appel.table === "conversations" && appel.operation === "select") return { data: conversationFactice(null) };
+      if (appel.table === "messages" && appel.operation === "insert") return { data: { id: "msg-echo" } };
       return {};
     });
     const genererReponse = vi.fn();
@@ -379,8 +400,10 @@ describe("écho de coexistence (hypothèse)", () => {
     expect(await traiterEvenementWebhook("evt-echo", { supabase: client, genererReponse, envoyer })).toBe("traite");
     expect(genererReponse).not.toHaveBeenCalled();
     expect(envoyer).not.toHaveBeenCalled();
-    const insertion = appels.find((a) => a.table === "conversations_whatsapp" && a.operation === "insert");
-    expect(insertion?.valeurs).toMatchObject({ direction: "sortant", auteur: "humain" });
+    const insertion = appels.find((a) => a.table === "messages" && a.operation === "insert");
+    expect(insertion?.valeurs).toMatchObject({ direction: "sortant", auteur: "humain", conversation_id: "conv-1" });
+    const pause = appels.find((a) => a.table === "conversations" && a.operation === "update");
+    expect(pause?.valeurs).toMatchObject({ ia_active: false, ia_pause_raison: "echo_humain" });
     const fin = appels.find((a) => a.table === "webhook_events" && a.operation === "update");
     expect(fin?.valeurs).toMatchObject({ type_evenement: "echo" });
   });

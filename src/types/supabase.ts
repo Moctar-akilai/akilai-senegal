@@ -1,9 +1,3 @@
-// Types générés depuis le schéma réel de la prod (projet Supabase « Akilai »,
-// ref yzcrpwbnpgkyadnspvuo) le 8 décembre 2026, après la migration 023. Ne pas modifier à la main :
-// régénérer avec
-//   npx supabase gen types typescript --project-id yzcrpwbnpgkyadnspvuo > src/types/supabase.ts
-// (puis remettre ce commentaire en tête).
-
 export type Json =
   | string
   | number
@@ -68,11 +62,13 @@ export type Database = {
       automatisations: {
         Row: {
           created_at: string
+          delai_reprise_ia_minutes: number
           description: string | null
           gestionnaire_id: string
           id: string
           langue: string
           nom: string
+          notifier_transfert_whatsapp: boolean
           numero_whatsapp: string | null
           outil_faq_actif: boolean
           outil_infos_pratiques_actif: boolean
@@ -80,17 +76,20 @@ export type Database = {
           outil_transfert_humain_actif: boolean
           prompt: string
           statut: string
+          sujets_sensibles: string[]
           ton: string
           type: string
         }
         ComputedFields: never
         Insert: {
           created_at?: string
+          delai_reprise_ia_minutes?: number
           description?: string | null
           gestionnaire_id: string
           id?: string
           langue?: string
           nom: string
+          notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
@@ -98,16 +97,19 @@ export type Database = {
           outil_transfert_humain_actif?: boolean
           prompt?: string
           statut?: string
+          sujets_sensibles?: string[]
           ton?: string
           type?: string
         }
         Update: {
           created_at?: string
+          delai_reprise_ia_minutes?: number
           description?: string | null
           gestionnaire_id?: string
           id?: string
           langue?: string
           nom?: string
+          notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
@@ -115,6 +117,7 @@ export type Database = {
           outil_transfert_humain_actif?: boolean
           prompt?: string
           statut?: string
+          sujets_sensibles?: string[]
           ton?: string
           type?: string
         }
@@ -130,9 +133,13 @@ export type Database = {
       }
       channel_accounts: {
         Row: {
+          alerte_surveillance: string | null
+          alerte_surveillance_le: string | null
           automatisation_id: string | null
           canal: string
           created_at: string
+          dernier_echo_meta_le: string | null
+          dernier_entrant_twilio_le: string | null
           derniere_erreur: string | null
           derniere_verification_le: string | null
           en_ligne_le: string | null
@@ -152,6 +159,7 @@ export type Database = {
           meta_synchro_limite_le: string | null
           mode: string | null
           numero_e164: string | null
+          numero_interne: boolean
           phone_number_id: string | null
           sender_a_reenregistrer: boolean
           statut: string
@@ -171,9 +179,13 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alerte_surveillance?: string | null
+          alerte_surveillance_le?: string | null
           automatisation_id?: string | null
           canal: string
           created_at?: string
+          dernier_echo_meta_le?: string | null
+          dernier_entrant_twilio_le?: string | null
           derniere_erreur?: string | null
           derniere_verification_le?: string | null
           en_ligne_le?: string | null
@@ -193,6 +205,7 @@ export type Database = {
           meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
+          numero_interne?: boolean
           phone_number_id?: string | null
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -211,9 +224,13 @@ export type Database = {
           waba_id?: string | null
         }
         Update: {
+          alerte_surveillance?: string | null
+          alerte_surveillance_le?: string | null
           automatisation_id?: string | null
           canal?: string
           created_at?: string
+          dernier_echo_meta_le?: string | null
+          dernier_entrant_twilio_le?: string | null
           derniere_erreur?: string | null
           derniere_verification_le?: string | null
           en_ligne_le?: string | null
@@ -233,6 +250,7 @@ export type Database = {
           meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
+          numero_interne?: boolean
           phone_number_id?: string | null
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -308,6 +326,99 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "contacts_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      conversations: {
+        Row: {
+          assigne_a: string | null
+          canal: string
+          channel_account_id: string | null
+          contact_id: string
+          created_at: string
+          dernier_entrant_le: string | null
+          dernier_message_apercu: string | null
+          dernier_message_le: string | null
+          etiquettes: string[]
+          gestionnaire_id: string
+          ia_active: boolean
+          ia_pause_le: string | null
+          ia_pause_raison: string | null
+          ia_reprise_prevue_le: string | null
+          id: string
+          non_lus: number
+          statut: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          assigne_a?: string | null
+          canal: string
+          channel_account_id?: string | null
+          contact_id: string
+          created_at?: string
+          dernier_entrant_le?: string | null
+          dernier_message_apercu?: string | null
+          dernier_message_le?: string | null
+          etiquettes?: string[]
+          gestionnaire_id: string
+          ia_active?: boolean
+          ia_pause_le?: string | null
+          ia_pause_raison?: string | null
+          ia_reprise_prevue_le?: string | null
+          id?: string
+          non_lus?: number
+          statut?: string
+          updated_at?: string
+        }
+        Update: {
+          assigne_a?: string | null
+          canal?: string
+          channel_account_id?: string | null
+          contact_id?: string
+          created_at?: string
+          dernier_entrant_le?: string | null
+          dernier_message_apercu?: string | null
+          dernier_message_le?: string | null
+          etiquettes?: string[]
+          gestionnaire_id?: string
+          ia_active?: boolean
+          ia_pause_le?: string | null
+          ia_pause_raison?: string | null
+          ia_reprise_prevue_le?: string | null
+          id?: string
+          non_lus?: number
+          statut?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversations_assigne_a_fkey"
+            columns: ["assigne_a"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversations_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversations_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversations_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -567,6 +678,148 @@ export type Database = {
           {
             foreignKeyName: "leads_gestionnaire_id_converti_fkey"
             columns: ["gestionnaire_id_converti"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      messages: {
+        Row: {
+          ancien_id: string | null
+          auteur: string
+          canal: string
+          contact_id: string
+          contenu: string | null
+          conversation_id: string
+          created_at: string
+          direction: string
+          enregistre_le: string
+          erreur_livraison: string | null
+          gestionnaire_id: string
+          id: string
+          identifiant_fournisseur: string | null
+          importe: boolean
+          media_type: string | null
+          media_url: string | null
+          metadonnees: NonNullable<Json>
+          statut_livraison: string | null
+          transcription: string | null
+          type: string
+        }
+        ComputedFields: never
+        Insert: {
+          ancien_id?: string | null
+          auteur: string
+          canal: string
+          contact_id: string
+          contenu?: string | null
+          conversation_id: string
+          created_at?: string
+          direction: string
+          enregistre_le?: string
+          erreur_livraison?: string | null
+          gestionnaire_id: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          importe?: boolean
+          media_type?: string | null
+          media_url?: string | null
+          metadonnees?: NonNullable<Json>
+          statut_livraison?: string | null
+          transcription?: string | null
+          type?: string
+        }
+        Update: {
+          ancien_id?: string | null
+          auteur?: string
+          canal?: string
+          contact_id?: string
+          contenu?: string | null
+          conversation_id?: string
+          created_at?: string
+          direction?: string
+          enregistre_le?: string
+          erreur_livraison?: string | null
+          gestionnaire_id?: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          importe?: boolean
+          media_type?: string | null
+          media_url?: string | null
+          metadonnees?: NonNullable<Json>
+          statut_livraison?: string | null
+          transcription?: string | null
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "messages_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notes_conversation: {
+        Row: {
+          auteur_id: string | null
+          contenu: string
+          conversation_id: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          auteur_id?: string | null
+          contenu: string
+          conversation_id: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+        }
+        Update: {
+          auteur_id?: string | null
+          contenu?: string
+          conversation_id?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notes_conversation_auteur_id_fkey"
+            columns: ["auteur_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notes_conversation_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notes_conversation_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
             referencedColumns: ["id"]
@@ -926,9 +1179,22 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      enregistrer_activite_conversation: {
+        Args: {
+          p_apercu: string
+          p_conversation: string
+          p_date: string
+          p_entrant: boolean
+        }
+        Returns: undefined
+      }
       evenements_webhook_a_reprendre: {
         Args: { p_limite?: number; p_max_tentatives?: number }
         Returns: string[]
+      }
+      migrer_conversations_whatsapp: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
       reserver_evenement_webhook: {
         Args: { p_id: string; p_max_tentatives?: number }

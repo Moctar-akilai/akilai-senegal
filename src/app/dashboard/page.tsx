@@ -61,17 +61,17 @@ export default async function DashboardPage() {
       .eq("gestionnaire_id", user.id)
       .gte("derniere_interaction", debut7Jours),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id", { count: "exact", head: true })
       .eq("gestionnaire_id", user.id)
       .gte("created_at", debutMoisISO()),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id", { count: "exact", head: true })
       .eq("gestionnaire_id", user.id)
       .gte("created_at", debut7Jours),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("created_at")
       .eq("gestionnaire_id", user.id)
       .gte("created_at", debut30Jours),
@@ -80,7 +80,7 @@ export default async function DashboardPage() {
     // prend les messages récents et on ne garde en JS que le dernier par
     // contact (PostgREST ne fait pas de "top 1 par groupe" nativement).
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("contact_id, direction, created_at, contacts(nom, telephone)")
       .eq("gestionnaire_id", user.id)
       .order("created_at", { ascending: false })
@@ -89,17 +89,22 @@ export default async function DashboardPage() {
 
   // ---- Contacts distincts cette semaine (résumé de la période) ----
   const { data: contactsSemaine } = await supabase
-    .from("conversations_whatsapp")
+    .from("messages")
     .select("contact_id")
     .eq("gestionnaire_id", user.id)
     .gte("created_at", debut7Jours);
   const nbContactsDistinctsSemaine = new Set((contactsSemaine ?? []).map((m) => m.contact_id)).size;
 
   // ---- Taux d'escalade ----
-  // Aucun suivi structuré des déclenchements de "transfert humain" pour
-  // l'instant (pas de colonne dédiée sur conversations_whatsapp) : le
-  // numérateur reste à 0 tant que cette donnée n'existe pas.
-  const conversationsEscaladees = 0;
+  // Transferts à un humain par l'assistant (une notification par transfert,
+  // depuis la phase 1a) sur les 30 derniers jours.
+  const { count: transferts } = await supabase
+    .from("notifications")
+    .select("id", { count: "exact", head: true })
+    .eq("gestionnaire_id", user.id)
+    .eq("type", "transfert_humain")
+    .gte("created_at", debut30Jours);
+  const conversationsEscaladees = transferts ?? 0;
   const tauxEscalade =
     (totalContacts ?? 0) > 0 ? Math.round((conversationsEscaladees / (totalContacts ?? 1)) * 100) : 0;
 

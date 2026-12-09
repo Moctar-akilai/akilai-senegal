@@ -483,6 +483,7 @@ export async function relancerConnexion(channelId: string, gestionnaireId: strin
     .eq("id", channelId)
     .eq("gestionnaire_id", gestionnaireId)
     .eq("canal", "whatsapp")
+    .eq("numero_interne", false)
     .maybeSingle();
   if (error) throw new ErreurConnexion("Lecture du numéro connecté impossible.", 500);
   if (!data) throw new ErreurConnexion("Numéro connecté introuvable.", 404);
@@ -504,6 +505,7 @@ export async function suivreConnexionsEnCours(deps: DependancesConnexion, limite
     .from("channel_accounts")
     .select("id, derniere_verification_le, created_at")
     .eq("canal", "whatsapp")
+    .eq("numero_interne", false)
     .in("statut", ["en_cours", "en_attente_verification"])
     .order("updated_at", { ascending: true })
     .limit(limite * 3);

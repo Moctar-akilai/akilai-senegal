@@ -12,6 +12,18 @@ function formatHeure(date: string) {
   });
 }
 
+const LIBELLES_AUTEUR: Record<string, string> = {
+  ia: "Assistant",
+  humain: "Équipe",
+  systeme: "Message automatique",
+};
+
+const LIBELLES_PAUSE: Record<string, string> = {
+  echo_humain: "L'assistant est en pause : vous avez répondu depuis WhatsApp Business.",
+  transfert_outil: "L'assistant a transféré cette conversation à l'équipe et s'est mis en pause.",
+  manuel: "L'assistant a été mis en pause sur cette conversation.",
+};
+
 export default async function ConversationPage({
   params,
 }: {
@@ -33,19 +45,28 @@ export default async function ConversationPage({
 
   if (!contact) notFound();
 
-  const { data: messages } = await supabase
-    .from("conversations_whatsapp")
-    .select("id, direction, type_message, contenu, audio_url, created_at")
-    .eq("contact_id", contactId)
-    .eq("gestionnaire_id", user.id)
-    .order("created_at", { ascending: true });
+  // Messages de toutes les conversations du contact (tous canaux et numéros).
+  const [{ data: messages }, { data: conversations }] = await Promise.all([
+    supabase
+      .from("messages")
+      .select("id, direction, auteur, type, contenu, media_url, transcription, created_at")
+      .eq("contact_id", contactId)
+      .eq("gestionnaire_id", user.id)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("conversations")
+      .select("id, ia_active, ia_pause_raison, ia_reprise_prevue_le")
+      .eq("contact_id", contactId)
+      .eq("gestionnaire_id", user.id),
+  ]);
+  const pause = (conversations ?? []).find((c) => !c.ia_active);
 
   const messagesAvecAudio = await Promise.all(
     (messages ?? []).map(async (message) => {
-      if (message.type_message === "audio" && message.audio_url) {
+      if (message.type === "audio" && message.media_url) {
         const { data } = await supabase.storage
           .from("audios-whatsapp")
-          .createSignedUrl(message.audio_url, 3600);
+          .createSignedUrl(message.media_url, 3600);
         return { ...message, audioSignedUrl: data?.signedUrl ?? null };
       }
       return { ...message, audioSignedUrl: null };
@@ -64,6 +85,15 @@ export default async function ConversationPage({
         <h1 className="font-display text-2xl font-semibold text-encre">{contact.nom || contact.telephone}</h1>
         {contact.nom && <p className="text-sm text-texte-secondaire">{contact.telephone}</p>}
       </div>
+
+      {pause && (
+        <p className="mb-4 rounded-lg border border-bordure bg-carte px-4 py-3 text-sm text-encre">
+          {LIBELLES_PAUSE[pause.ia_pause_raison ?? ""] ?? "L'assistant est en pause sur cette conversation."}
+          {pause.ia_reprise_prevue_le
+            ? ` Il reprendra seul le ${formatHeure(pause.ia_reprise_prevue_le)} si personne ne répond d'ici là.`
+            : " Il ne reprendra pas seul."}
+        </p>
+      )}
 
       <div className="flex flex-col gap-3 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-4">
         {(!messagesAvecAudio || messagesAvecAudio.length === 0) && (
@@ -84,7 +114,7 @@ export default async function ConversationPage({
                     : "bg-argile-forte text-white"
                 }`}
               >
-                {message.type_message === "audio" && message.audioSignedUrl ? (
+                {message.type === "audio" && message.audioSignedUrl ? (
                   <div className="space-y-1">
                     <audio controls src={message.audioSignedUrl} className="max-w-full" />
                     {message.contenu && <p className="text-xs opacity-80">{message.contenu}</p>}
@@ -93,7 +123,10 @@ export default async function ConversationPage({
                   <p className="whitespace-pre-wrap">{message.contenu}</p>
                 )}
               </div>
-              <span className="mt-1 text-xs text-texte-secondaire">{formatHeure(message.created_at)}</span>
+              <span className="mt-1 text-xs text-texte-secondaire">
+                {!estEntrant && LIBELLES_AUTEUR[message.auteur] ? `${LIBELLES_AUTEUR[message.auteur]} · ` : ""}
+                {formatHeure(message.created_at)}
+              </span>
             </div>
           );
         })}

@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import type { StatutTicket, PrioriteTicket } from "@/lib/crm/statuts";
 import { ClientTabs } from "./ClientTabs";
 import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
+import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
 
 const NB_MESSAGES_HISTORIQUE = 30;
 
@@ -14,6 +15,10 @@ function debutMoisISO() {
 
 function formatDate(date: string) {
   return new Date(date).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function formatDateHeure(date: string) {
+  return new Date(date).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 function anciennete(dateCreation: string) {
@@ -61,7 +66,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .order("created_at", { ascending: false }),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("gestionnaire_id", id),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id", { count: "exact", head: true })
       .eq("gestionnaire_id", id)
       .gte("created_at", debutMois),
@@ -71,7 +76,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .eq("gestionnaire_id", id)
       .in("statut", ["ouvert", "en_cours"]),
     supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id, direction, contenu, created_at, contacts(nom, telephone)")
       .eq("gestionnaire_id", id)
       .order("created_at", { ascending: false })
@@ -86,7 +91,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     supabase
       .from("channel_accounts")
       .select(
-        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_requete, synchro_contacts_erreur, synchro_historique_le, synchro_historique_requete, synchro_historique_erreur, historique_statut, historique_progression, meta_deconnecte_le, sender_a_reenregistrer, synchro_prise_en_charge_le, meta_diagnostic",
+        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_requete, synchro_contacts_erreur, synchro_historique_le, synchro_historique_requete, synchro_historique_erreur, historique_statut, historique_progression, meta_deconnecte_le, sender_a_reenregistrer, synchro_prise_en_charge_le, meta_diagnostic, numero_interne, dernier_entrant_twilio_le, dernier_echo_meta_le, alerte_surveillance, alerte_surveillance_le",
       )
       .eq("gestionnaire_id", id)
       .eq("canal", "whatsapp")
@@ -181,7 +186,18 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
         ) : (
           <ul className="mt-3 space-y-3">
             {(connexionsWhatsapp ?? []).map((c) => (
-              <li key={c.id} className="rounded-md border border-bordure p-3 text-sm">
+              <li
+                key={c.id}
+                className={`rounded-md border p-3 text-sm ${
+                  c.alerte_surveillance ? "border-erreur-pastel-texte bg-erreur-pastel/40" : "border-bordure"
+                }`}
+              >
+                {c.alerte_surveillance && (
+                  <p className="mb-2 rounded bg-erreur-pastel px-2 py-1 text-xs font-medium text-erreur-pastel-texte">
+                    ⚠ Alerte surveillance ({c.alerte_surveillance_le ? formatDateHeure(c.alerte_surveillance_le) : "—"}) :{" "}
+                    {MESSAGES_ALERTE[c.alerte_surveillance] ?? c.alerte_surveillance}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-encre tabular-nums">{c.numero_e164}</span>
                   <span
@@ -208,7 +224,18 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
                   </div>
                   <div>
                     <dt className="inline">Mode : </dt>
-                    <dd className="inline">{c.mode}</dd>
+                    <dd className="inline">
+                      {c.mode}
+                      {c.numero_interne ? " · numéro interne AkilAI (compte principal)" : ""}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="inline">Dernier entrant Twilio : </dt>
+                    <dd className="inline">{c.dernier_entrant_twilio_le ? formatDateHeure(c.dernier_entrant_twilio_le) : "jamais"}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline">Dernier écho Meta : </dt>
+                    <dd className="inline">{c.dernier_echo_meta_le ? formatDateHeure(c.dernier_echo_meta_le) : "jamais"}</dd>
                   </div>
                   <div>
                     <dt className="inline">Étape : </dt>

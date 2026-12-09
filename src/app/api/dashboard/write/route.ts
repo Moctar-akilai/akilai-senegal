@@ -5,6 +5,7 @@ import { createClient as createClientSession } from "@/lib/supabase/server";
 import { dependancesConnexionParDefaut, ErreurConnexion, relancerConnexion } from "@/lib/whatsapp/connexion";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { revoquerToken, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
+import { mettreIaEnPause, reprendreIa } from "@/lib/canaux/conversations";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -36,6 +37,14 @@ const STATUTS_INTEGRATION = ["non_connecte", "connecte", "erreur"] as const;
 const PRIORITES_TICKET = ["basse", "normale", "haute", "urgente"] as const;
 const TONS_ASSISTANT = ["professionnel", "amical", "decontracte"] as const;
 const CRM_VALIDES = ["crm_akilai", "hubspot", "notion", "airtable"] as const;
+const STATUTS_CONVERSATION = ["ouvert", "en_attente", "resolu"] as const;
+
+function lireSujetsSensibles(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length > 20) return null;
+  const sujets = v.map((s) => (typeof s === "string" ? s.trim() : ""));
+  if (sujets.some((s) => !s || s.length > 80)) return null;
+  return [...new Set(sujets)];
+}
 
 function estString(v: unknown): v is string {
   return typeof v === "string";
@@ -133,6 +142,21 @@ export async function POST(request: Request) {
       }
       const prompt = typeof body.prompt === "string" ? body.prompt : "";
 
+      // Passage de main (facultatifs : l'interface viendra en phase 1b).
+      const passageDeMain: Record<string, unknown> = {};
+      if (body.sujets_sensibles !== undefined) {
+        const sujets = lireSujetsSensibles(body.sujets_sensibles);
+        if (!sujets) return erreur("Sujets sensibles invalides (20 au plus, 80 caractères chacun).");
+        passageDeMain.sujets_sensibles = sujets;
+      }
+      if (body.delai_reprise_ia_minutes !== undefined) {
+        const delai = body.delai_reprise_ia_minutes;
+        if (!Number.isInteger(delai) || delai < 0 || delai > 10080) {
+          return erreur("Délai de reprise invalide (0 à 10 080 minutes, 0 = jamais).");
+        }
+        passageDeMain.delai_reprise_ia_minutes = delai;
+      }
+
       // L'assistant ciblé doit appartenir au gestionnaire. Le numéro WhatsApp
       // n'est PAS modifiable ici : il vient uniquement d'une connexion
       // vérifiée (Paramètres → WhatsApp), sinon un client pourrait détourner
@@ -156,10 +180,72 @@ export async function POST(request: Request) {
           outil_prise_rdv_actif: Boolean(body.outil_prise_rdv_actif),
           outil_transfert_humain_actif: Boolean(body.outil_transfert_humain_actif),
           outil_infos_pratiques_actif: Boolean(body.outil_infos_pratiques_actif),
+          ...passageDeMain,
         })
         .eq("id", body.id)
         .eq("gestionnaire_id", gestionnaire.id);
       if (err) return erreur(err.message, 500);
+      return ok(undefined);
+    }
+
+    // --- Conversations (passage de main, statut, lecture, notes) --------------
+    case "conversation.pauseIa":
+    case "conversation.reprendreIa":
+    case "conversation.setStatut":
+    case "conversation.marquerLue":
+    case "conversation.ajouterNote": {
+      if (!estString(body.conversationId)) return erreur("Requête invalide.");
+      // La conversation doit appartenir au gestionnaire.
+      const { data: conversation } = await supabase
+        .from("conversations")
+        .select("id, ia_active, ia_pause_raison, ia_pause_le")
+        .eq("id", body.conversationId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!conversation) return erreur("Conversation introuvable.", 404);
+
+      try {
+        if (action === "conversation.pauseIa") {
+          // Pause manuelle : pas de reprise automatique.
+          await mettreIaEnPause(supabase, conversation, "manuel", 0);
+        } else if (action === "conversation.reprendreIa") {
+          await reprendreIa(supabase, conversation.id);
+        } else if (action === "conversation.setStatut") {
+          if (!STATUTS_CONVERSATION.includes(body.statut)) return erreur("Statut invalide.");
+          const { error: err } = await supabase
+            .from("conversations")
+            .update({ statut: body.statut })
+            .eq("id", conversation.id)
+            .eq("gestionnaire_id", gestionnaire.id);
+          if (err) return erreur("Changement de statut impossible.", 500);
+          // Conversation résolue : l'IA reprend la main.
+          if (body.statut === "resolu") await reprendreIa(supabase, conversation.id);
+        } else if (action === "conversation.marquerLue") {
+          const { error: err } = await supabase
+            .from("conversations")
+            .update({ non_lus: 0 })
+            .eq("id", conversation.id)
+            .eq("gestionnaire_id", gestionnaire.id);
+          if (err) return erreur("Mise à jour impossible.", 500);
+        } else {
+          const contenu = estString(body.contenu) ? body.contenu.trim() : "";
+          if (!contenu || contenu.length > 5000) return erreur("Note vide ou trop longue (5 000 caractères au plus).");
+          const { error: err } = await supabase.from("notes_conversation").insert({
+            conversation_id: conversation.id,
+            gestionnaire_id: gestionnaire.id,
+            auteur_id: gestionnaire.id,
+            contenu,
+          });
+          if (err) return erreur("Enregistrement de la note impossible.", 500);
+        }
+      } catch (e) {
+        console.error("[dashboard-write] Action de conversation impossible", {
+          action,
+          conversation: conversation.id,
+          erreur: e instanceof Error ? e.name : "inconnue",
+        });
+        return erreur("Action impossible pour le moment.", 500);
+      }
       return ok(undefined);
     }
 
@@ -190,6 +276,7 @@ export async function POST(request: Request) {
           .eq("id", body.channelId)
           .eq("gestionnaire_id", gestionnaire.id)
           .eq("canal", "whatsapp")
+          .eq("numero_interne", false)
           .maybeSingle(),
         supabase
           .from("automatisations")

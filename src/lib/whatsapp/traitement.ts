@@ -1,13 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
-import { estDansPlageAutorisee, MESSAGE_HORS_HORAIRES } from "@/lib/automatisations/programmation";
+import { genererReponseAssistant, transcrireAudio } from "@/lib/assistant/ia";
 import {
-  genererReponseAssistant,
-  transcrireAudio,
-  type MessageHistorique,
-  type ParametresAssistant,
-} from "./assistant";
+  COLONNES_AUTOMATISATION,
+  repondreAuClient,
+  type AutomatisationAssistant,
+} from "@/lib/assistant/repondre";
+import {
+  enregistrerMessage,
+  lireMessageParIdentifiant,
+  obtenirConversation,
+  signalerMessageHumain,
+} from "@/lib/canaux/conversations";
+import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
 import {
   envoyerMessageTwilio,
   envoyerTexteLibreWhatsApp,
@@ -20,6 +26,7 @@ import {
   variantesNumeroWhatsApp,
 } from "./twilio";
 import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
+import { noterEntrantTwilio } from "./surveillance";
 
 // ============================================================================
 // Traitement en arrière-plan des événements Twilio (et Meta, délégués à
@@ -29,11 +36,13 @@ import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
 //
 // - statut          : met à jour le statut de livraison du message sortant ;
 //                     ne déclenche JAMAIS de réponse de l'IA ;
-// - message_entrant : message d'un client → contact, vocal (Whisper),
-//                     horaires, réponse GPT-4o envoyée via l'API Twilio ;
+// - message_entrant : message d'un client → format commun (connecteur
+//                     WhatsApp), contact, conversation, vocal (Whisper), puis
+//                     réponse de l'assistant (src/lib/assistant/repondre.ts :
+//                     pause, horaires, GPT-4o, transfert) envoyée via Twilio ;
 // - echo            : message envoyé par le commerçant depuis l'app WhatsApp
 //                     Business (coexistence) → enregistré comme sortant
-//                     « humain », sans réponse de l'IA ;
+//                     « humain », IA mise en pause ;
 // - autre           : enregistré, ignoré.
 //
 // Écho de coexistence — HYPOTHÈSE À VÉRIFIER après l'Embedded Signup : la
@@ -49,7 +58,6 @@ import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
 // contenu de message.
 // ============================================================================
 
-const NB_MESSAGES_CONTEXTE = 20;
 export const MAX_TENTATIVES = 3;
 
 export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta;
@@ -194,7 +202,7 @@ export async function traiterRappelStatut(params: Params, supabase: SupabaseClie
   if (!messageSid || !nouveau) return;
 
   const { data: ligne, error: erreurLecture } = await supabase
-    .from("conversations_whatsapp")
+    .from("messages")
     .select("id, statut_livraison")
     .eq("identifiant_fournisseur", messageSid)
     .maybeSingle();
@@ -212,7 +220,7 @@ export async function traiterRappelStatut(params: Params, supabase: SupabaseClie
 
   // Condition sur l'ancien statut : deux rappels simultanés ne peuvent pas
   // faire reculer le statut.
-  let requete = supabase.from("conversations_whatsapp").update(maj).eq("id", ligne.id);
+  let requete = supabase.from("messages").update(maj).eq("id", ligne.id);
   requete = ligne.statut_livraison
     ? requete.in("statut_livraison", remplacables)
     : requete.is("statut_livraison", null);
@@ -222,21 +230,7 @@ export async function traiterRappelStatut(params: Params, supabase: SupabaseClie
 
 // --- Messages (entrants et échos) ---------------------------------------------
 
-type Automatisation = {
-  id: string;
-  gestionnaire_id: string;
-  statut: string;
-  nom: string;
-  prompt: string;
-  ton: string;
-  outil_faq_actif: boolean;
-  outil_prise_rdv_actif: boolean;
-  outil_transfert_humain_actif: boolean;
-  outil_infos_pratiques_actif: boolean;
-};
-
-const COLONNES_AUTOMATISATION =
-  "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif";
+type Automatisation = AutomatisationAssistant;
 
 async function automatisationPourNumero(supabase: SupabaseClient, numero: string): Promise<Automatisation | null> {
   if (!numero) return null;
@@ -250,7 +244,23 @@ async function automatisationPourNumero(supabase: SupabaseClient, numero: string
   return (data as Automatisation | null) ?? null;
 }
 
-async function trouverOuCreerContact(supabase: SupabaseClient, gestionnaireId: string, telephone: string) {
+// Numéro connecté (channel_accounts) du gestionnaire : null pour la sandbox.
+async function compteCanalPourNumero(supabase: SupabaseClient, gestionnaireId: string, numero: string) {
+  const e164 = numeroSansPrefixeWhatsApp(numero);
+  if (!e164) return null;
+  const { data, error } = await supabase
+    .from("channel_accounts")
+    .select("id")
+    .eq("canal", "whatsapp")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("numero_e164", e164)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new ErreurTraitement("Lecture du numéro connecté impossible", error.code);
+  return (data as { id: string } | null)?.id ?? null;
+}
+
+export async function trouverOuCreerContact(supabase: SupabaseClient, gestionnaireId: string, telephone: string) {
   const lire = () =>
     supabase
       .from("contacts")
@@ -324,22 +334,28 @@ async function enregistrerEcho(
   if (!telephoneClient) throw new ErreurTraitement("Écho sans destinataire");
 
   const contact = await trouverOuCreerContact(supabase, automatisation.gestionnaire_id, telephoneClient);
+  const channelAccountId = await compteCanalPourNumero(supabase, automatisation.gestionnaire_id, params.From ?? "");
+  const conversation = await obtenirConversation(supabase, {
+    gestionnaireId: automatisation.gestionnaire_id,
+    contactId: contact.id,
+    canal: "whatsapp",
+    channelAccountId,
+  });
   const corps = (params.Body ?? "").trim();
   const nbMedias = Number(params.NumMedia ?? "0");
 
-  const { error } = await supabase.from("conversations_whatsapp").insert({
-    gestionnaire_id: automatisation.gestionnaire_id,
-    contact_id: contact.id,
+  const { doublon } = await enregistrerMessage(supabase, conversation, {
+    canal: "whatsapp",
     direction: "sortant",
-    type_message: "texte",
-    contenu: corps || (nbMedias > 0 ? "(média envoyé depuis WhatsApp Business)" : null),
     auteur: "humain",
-    identifiant_fournisseur: messageSid,
-    statut_livraison: "envoye",
+    type: "texte",
+    contenu: corps || (nbMedias > 0 ? "(média envoyé depuis WhatsApp Business)" : null),
+    identifiantFournisseur: messageSid,
+    statutLivraison: "envoye",
+    metadonnees: { fournisseur: "twilio", source: "app_whatsapp_business" },
   });
-
-  // 23505 : déjà enregistré lors d'une tentative précédente.
-  if (error && error.code !== "23505") throw new ErreurTraitement("Enregistrement de l'écho impossible", error.code);
+  // Un humain répond : l'IA se met en pause (ou sa reprise est repoussée).
+  if (!doublon) await signalerMessageHumain(supabase, conversation, automatisation.id);
 }
 
 async function traiterMessageEntrant(
@@ -351,157 +367,111 @@ async function traiterMessageEntrant(
 ) {
   const { supabase } = deps;
   const gestionnaireId = automatisation.gestionnaire_id;
-  const telephone = numeroSansPrefixeWhatsApp(params.From ?? "");
-  if (!telephone) throw new ErreurTraitement("Message sans expéditeur");
+  const commun = messageCommunDepuisTwilio({ ...params, MessageSid: messageSid });
+  if (!commun) throw new ErreurTraitement("Message sans expéditeur");
 
-  const contact = await trouverOuCreerContact(supabase, gestionnaireId, telephone);
+  const contact = await trouverOuCreerContact(supabase, gestionnaireId, commun.cible.identifiantContact);
+  const channelAccountId = await compteCanalPourNumero(supabase, gestionnaireId, commun.cible.identifiantCompte);
+  if (channelAccountId) await noterEntrantTwilio(supabase, channelAccountId);
 
   // Reprise : le message a-t-il déjà été enregistré lors d'une tentative
   // précédente ? Si une réponse est déjà partie, il n'y a plus rien à faire.
-  const { data: dejaEnregistre, error: erreurDoublon } = await supabase
-    .from("conversations_whatsapp")
-    .select("id, created_at")
-    .eq("identifiant_fournisseur", messageSid)
-    .maybeSingle();
-  if (erreurDoublon) throw new ErreurTraitement("Lecture du message entrant impossible", erreurDoublon.code);
-
+  const dejaEnregistre = await lireMessageParIdentifiant(supabase, messageSid);
+  let conversation;
   if (dejaEnregistre) {
     const { count, error } = await supabase
-      .from("conversations_whatsapp")
+      .from("messages")
       .select("id", { count: "exact", head: true })
-      .eq("contact_id", contact.id)
+      .eq("conversation_id", dejaEnregistre.conversation_id)
       .eq("direction", "sortant")
       .gte("created_at", dejaEnregistre.created_at)
       .or("statut_livraison.is.null,statut_livraison.neq.echec");
     if (error) throw new ErreurTraitement("Lecture des réponses impossible", error.code);
     if ((count ?? 0) > 0) return;
-  } else {
-    await enregistrerMessageEntrant(evenement, gestionnaireId, contact.id, params, messageSid, deps);
   }
 
-  if (automatisation.statut !== "actif") {
-    console.info("[webhook] Assistant inactif : aucune réponse", {
-      evenement: evenement.id,
-      automatisation: automatisation.id,
+  conversation = await obtenirConversation(supabase, {
+    gestionnaireId,
+    contactId: contact.id,
+    canal: "whatsapp",
+    channelAccountId,
+  });
+
+  if (!dejaEnregistre) {
+    const message = await completerMedia(evenement, gestionnaireId, contact.id, commun, messageSid, deps);
+    await enregistrerMessage(supabase, conversation, message);
+    // Récapitulatif à jour (dernier entrant) pour la fenêtre de 24 h.
+    conversation = await obtenirConversation(supabase, {
+      gestionnaireId,
+      contactId: contact.id,
+      canal: "whatsapp",
+      channelAccountId,
     });
-    return;
   }
 
   // Le compte Twilio émetteur est déduit du numéro (envoi.ts) : sous-compte
   // du client pour ses numéros, compte principal pour AkilAI et la sandbox.
-  const envoi = {
+  const conversationId = conversation.id;
+  await repondreAuClient({
     supabase,
-    gestionnaireId,
-    contactId: contact.id,
-    from: params.To ?? "",
-    to: params.From ?? "",
-  };
-
-  // Programmation horaire de CET assistant.
-  const { data: programmation, error: erreurProgrammation } = await supabase
-    .from("programmations")
-    .select("jours_actifs, heure_debut, heure_fin, actif")
-    .eq("automatisation_id", automatisation.id)
-    .maybeSingle();
-  if (erreurProgrammation) {
-    console.error("[webhook] Programmation illisible, réponse envoyée sans contrôle horaire", {
-      automatisation: automatisation.id,
-      code: erreurProgrammation.code,
-    });
-  }
-
-  if (programmation && !estDansPlageAutorisee(programmation)) {
-    await envoyerTexteLibreWhatsApp({ ...envoi, corps: MESSAGE_HORS_HORAIRES, auteur: "systeme" }, { envoyer: deps.envoyer });
-    return;
-  }
-
-  const { data: historique, error: erreurHistorique } = await supabase
-    .from("conversations_whatsapp")
-    .select("direction, type_message, contenu, created_at")
-    .eq("contact_id", contact.id)
-    .or("statut_livraison.is.null,statut_livraison.neq.echec")
-    .order("created_at", { ascending: false })
-    .limit(NB_MESSAGES_CONTEXTE);
-  if (erreurHistorique) throw new ErreurTraitement("Lecture de l'historique impossible", erreurHistorique.code);
-
-  const historiqueChronologique = ((historique ?? []) as MessageHistorique[]).slice().reverse();
-  const parametres: ParametresAssistant = {
-    assistant_nom: automatisation.nom,
-    assistant_prompt: automatisation.prompt,
-    assistant_ton: automatisation.ton as ParametresAssistant["assistant_ton"],
-    outil_faq_actif: automatisation.outil_faq_actif,
-    outil_prise_rdv_actif: automatisation.outil_prise_rdv_actif,
-    outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
-    outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
-  };
-
-  const googleCalendarConnecte = await deps.googleCalendarConnecte(supabase, gestionnaireId);
-  const reponse = await deps.genererReponse(parametres, contact.nom, historiqueChronologique, {
-    gestionnaireId,
-    contactId: contact.id,
-    googleCalendarConnecte,
+    conversation,
+    automatisation,
+    contactNom: contact.nom,
+    capacites: CAPACITES_WHATSAPP,
+    genererReponse: deps.genererReponse,
+    googleCalendarConnecte: deps.googleCalendarConnecte,
+    envoyer: (corps, auteur) =>
+      envoyerTexteLibreWhatsApp(
+        { supabase, conversationId, from: params.To ?? "", to: params.From ?? "", corps, auteur },
+        { envoyer: deps.envoyer }
+      ),
   });
-
-  await envoyerTexteLibreWhatsApp({ ...envoi, corps: reponse, auteur: "ia" }, { envoyer: deps.envoyer });
 }
 
-async function enregistrerMessageEntrant(
+// Vocal : téléchargé chez Twilio, stocké (bucket audios-whatsapp) et transcrit
+// par Whisper. Les autres médias ne sont pas encore stockés.
+async function completerMedia(
   evenement: EvenementWebhook,
   gestionnaireId: string,
   contactId: string,
-  params: Params,
+  commun: NonNullable<ReturnType<typeof messageCommunDepuisTwilio>>,
   messageSid: string,
   deps: DependancesTraitement
 ) {
-  const { supabase } = deps;
-  const corps = (params.Body ?? "").trim();
-  const nbMedias = Number(params.NumMedia ?? "0");
+  const { cible: _cible, ...message } = commun;
+  void _cible;
+  if (message.type !== "audio" || !message.mediaUrl) return { ...message, mediaUrl: null };
 
-  let typeMessage: "texte" | "audio" = "texte";
-  let contenu: string | null = corps || null;
-  let audioUrl: string | null = null;
-
-  const mediaUrl = params.MediaUrl0;
-  const contentType = params.MediaContentType0 ?? "";
-  if (nbMedias > 0 && mediaUrl && contentType.startsWith("audio/")) {
-    typeMessage = "audio";
-    let transcription: string | null = null;
-    try {
-      const { buffer, contentType: typeReel } = await deps.telechargerMedia(mediaUrl);
-      const extension = extensionPourType(typeReel);
-      const chemin = `${gestionnaireId}/${contactId}/${messageSid}.${extension}`;
-      const { error: erreurUpload } = await supabase.storage
-        .from("audios-whatsapp")
-        .upload(chemin, buffer, { contentType: typeReel, upsert: true });
-      if (erreurUpload) {
-        console.error("[webhook] Audio non stocké", { evenement: evenement.id, erreur: erreurUpload.name });
-      } else {
-        audioUrl = chemin;
-      }
-      transcription = await deps.transcrire(buffer, typeReel, `audio.${extension}`);
-    } catch (erreurAudio) {
-      // Le message est tout de même enregistré, sans audio ni transcription.
-      console.error("[webhook] Traitement du vocal impossible", {
-        evenement: evenement.id,
-        erreur: erreurAudio instanceof Error ? erreurAudio.name : "inconnue",
-      });
+  const corps = message.contenu;
+  let transcription: string | null = null;
+  let chemin: string | null = null;
+  let typeReel: string | null = message.mediaType ?? null;
+  try {
+    const media = await deps.telechargerMedia(message.mediaUrl);
+    typeReel = media.contentType;
+    const extension = extensionPourType(media.contentType);
+    const cheminCible = `${gestionnaireId}/${contactId}/${messageSid}.${extension}`;
+    const { error: erreurUpload } = await deps.supabase.storage
+      .from("audios-whatsapp")
+      .upload(cheminCible, media.buffer, { contentType: media.contentType, upsert: true });
+    if (erreurUpload) {
+      console.error("[webhook] Audio non stocké", { evenement: evenement.id, erreur: erreurUpload.name });
+    } else {
+      chemin = cheminCible;
     }
-    contenu = corps || transcription || "(message vocal — transcription non disponible)";
+    transcription = await deps.transcrire(media.buffer, media.contentType, `audio.${extension}`);
+  } catch (erreurAudio) {
+    // Le message est tout de même enregistré, sans audio ni transcription.
+    console.error("[webhook] Traitement du vocal impossible", {
+      evenement: evenement.id,
+      erreur: erreurAudio instanceof Error ? erreurAudio.name : "inconnue",
+    });
   }
-
-  const { error } = await supabase.from("conversations_whatsapp").insert({
-    gestionnaire_id: gestionnaireId,
-    contact_id: contactId,
-    direction: "entrant",
-    type_message: typeMessage,
-    contenu,
-    audio_url: audioUrl,
-    identifiant_fournisseur: messageSid,
-    statut_livraison: "recu",
-  });
-
-  // 23505 : enregistré par un traitement concurrent, on continue.
-  if (error && error.code !== "23505") {
-    throw new ErreurTraitement("Enregistrement du message entrant impossible", error.code);
-  }
+  return {
+    ...message,
+    contenu: corps || transcription || "(message vocal — transcription non disponible)",
+    transcription,
+    mediaUrl: chemin,
+    mediaType: typeReel,
+  };
 }

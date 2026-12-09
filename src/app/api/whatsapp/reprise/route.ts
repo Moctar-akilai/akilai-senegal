@@ -3,12 +3,17 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { traiterEvenementWebhook, MAX_TENTATIVES } from "@/lib/whatsapp/traitement";
 import { dependancesConnexionParDefaut, suivreConnexionsEnCours } from "@/lib/whatsapp/connexion";
+import { reprendreConversationsEchues } from "@/lib/canaux/conversations";
+import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
 // (migrations 021 et 022), uniquement quand il y a quelque chose à faire.
 // Suit aussi les numéros WhatsApp clients en cours d'enregistrement chez
-// Twilio (statut du Sender jusqu'à « en ligne », reprise d'une étape échouée).
+// Twilio (statut du Sender jusqu'à « en ligne », reprise d'une étape échouée),
+// fait reprendre l'IA dans les conversations dont la pause est échue
+// (passage de main, migration 025) et vérifie la surveillance des numéros
+// (appel supplémentaire toutes les 10 minutes par pg_cron).
 //
 // Authentification : « Authorization: Bearer <secret> ». Le secret est
 // généré dans le Vault Supabase et vérifié par la base
@@ -85,8 +90,25 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Suivi des connexions WhatsApp impossible", { erreur: (erreur as Error).name });
   }
 
-  if (bilan.traites + bilan.echecs + connexions > 0) console.info("[reprise] Bilan", { ...bilan, connexions });
-  return NextResponse.json({ ok: true, data: { ...bilan, connexions } });
+  // Reprise automatique de l'IA après le délai sans message humain.
+  let reprises = 0;
+  try {
+    reprises = await reprendreConversationsEchues(supabase);
+  } catch (erreur) {
+    console.error("[reprise] Reprise automatique de l'IA impossible", { erreur: (erreur as Error).name });
+  }
+
+  // Surveillance des numéros (alertes admin).
+  let alertes = 0;
+  try {
+    alertes = (await verifierSurveillance(supabase)).alertes;
+  } catch (erreur) {
+    console.error("[reprise] Surveillance des numéros impossible", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes > 0) console.info("[reprise] Bilan", resume);
+  return NextResponse.json({ ok: true, data: resume });
 }
 
 export async function POST(request: NextRequest) {

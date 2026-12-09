@@ -154,7 +154,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   if (!contact) notFound();
 
   const { data: historique } = await supabase
-    .from("conversations_whatsapp")
+    .from("messages")
     .select("id, direction, contenu, created_at")
     .eq("contact_id", id)
     .eq("gestionnaire_id", user.id)

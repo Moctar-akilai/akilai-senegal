@@ -13,9 +13,9 @@ import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { synchroniserContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
 
-// Outils de prise de rendez-vous exposés à l'assistant WhatsApp (function
+// Outils de prise de rendez-vous exposés à l'assistant (function
 // calling OpenAI) — seulement quand Google Calendar est connecté pour le
-// gestionnaire concerné (voir genererReponseAssistant dans ./assistant.ts).
+// gestionnaire concerné (voir genererReponseAssistant dans ./ia.ts).
 //
 // Dakar (Africa/Dakar) est en UTC+0 toute l'année, sans heure d'été : une
 // date+heure locale donnée par le contact correspond donc directement à

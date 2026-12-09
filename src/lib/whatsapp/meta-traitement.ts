@@ -1,4 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  enregistrerMessage,
+  obtenirConversation,
+  signalerMessageHumain,
+  type Conversation,
+} from "@/lib/canaux/conversations";
+import { noterEchoMeta } from "./surveillance";
 
 // ============================================================================
 // Traitement des événements Meta de la coexistence (enregistrés par
@@ -6,8 +13,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // ne déclenche l'IA ni n'envoie de message.
 //
 // - echo       (smb_message_echoes) : message tapé par le commerçant dans
-//                l'application WhatsApp Business → conversations_whatsapp,
-//                sortant, auteur « humain », rattaché au contact ;
+//                l'application WhatsApp Business → messages, sortant, auteur
+//                « humain », dans la conversation du contact ; l'IA de cette
+//                conversation se met en pause (passage de main) ;
 // - historique (history) : historique importé une seule fois à la
 //                connexion → messages marqués importe = true, dédoublonnés
 //                par wamid ; refus du commerçant (code 2593109) noté ;
@@ -38,13 +46,18 @@ const chaine = (v: unknown): string | null => (typeof v === "string" && v.length
 
 const TAILLE_LOT = 500;
 
-export type CanalMeta = { id: string; gestionnaire_id: string; historique_progression: number | null };
+export type CanalMeta = {
+  id: string;
+  gestionnaire_id: string;
+  historique_progression: number | null;
+  automatisation_id: string | null;
+};
 
 export async function trouverCanalMeta(
   supabase: SupabaseClient,
   ids: { phoneNumberId?: string | null; wabaId?: string | null }
 ): Promise<CanalMeta | null> {
-  const colonnes = "id, gestionnaire_id, historique_progression";
+  const colonnes = "id, gestionnaire_id, historique_progression, automatisation_id";
   for (const [colonne, valeur] of [
     ["phone_number_id", ids.phoneNumberId],
     ["waba_id", ids.wabaId],
@@ -171,12 +184,70 @@ async function contactsParTelephone(
   return resultat;
 }
 
-async function insererMessages(supabase: SupabaseClient, lignes: Objet[]) {
+// Messages importés (historique) : regroupés par conversation du contact sur
+// ce numéro, dédoublonnés par identifiant fournisseur (wamid).
+async function insererMessagesImportes(
+  supabase: SupabaseClient,
+  canal: CanalMeta,
+  lignes: { contactId: string; direction: "entrant" | "sortant"; contenu: string; wamid: string; statut: string | null; date: string }[]
+) {
+  const conversations = new Map<string, Conversation>();
+  for (const contactId of new Set(lignes.map((l) => l.contactId))) {
+    conversations.set(
+      contactId,
+      await obtenirConversation(supabase, {
+        gestionnaireId: canal.gestionnaire_id,
+        contactId,
+        canal: "whatsapp",
+        channelAccountId: canal.id,
+      })
+    );
+  }
   for (let i = 0; i < lignes.length; i += TAILLE_LOT) {
+    const lot = lignes.slice(i, i + TAILLE_LOT).map((l) => ({
+      conversation_id: conversations.get(l.contactId)!.id,
+      gestionnaire_id: canal.gestionnaire_id,
+      contact_id: l.contactId,
+      canal: "whatsapp",
+      direction: l.direction,
+      auteur: l.direction === "entrant" ? "client" : "humain",
+      type: "texte",
+      contenu: l.contenu,
+      identifiant_fournisseur: l.wamid,
+      statut_livraison: l.statut,
+      importe: true,
+      metadonnees: { fournisseur: "meta", source: "historique" },
+      created_at: l.date,
+    }));
     const { error } = await supabase
-      .from("conversations_whatsapp")
-      .upsert(lignes.slice(i, i + TAILLE_LOT), { onConflict: "identifiant_fournisseur", ignoreDuplicates: true });
+      .from("messages")
+      .upsert(lot, { onConflict: "identifiant_fournisseur", ignoreDuplicates: true });
     if (error) throw new ErreurTraitementMeta("Enregistrement des messages impossible", error.code);
+  }
+  // Récapitulatif des conversations (dernier message, dernier entrant), sans
+  // compter l'historique comme non lu.
+  for (const [contactId, conversation] of conversations) {
+    const propres = lignes.filter((l) => l.contactId === contactId);
+    const dernier = propres.reduce((a, b) => (b.date > a.date ? b : a));
+    const entrants = propres.filter((l) => l.direction === "entrant").map((l) => l.date).sort();
+    const { data: actuelle } = await supabase
+      .from("conversations")
+      .select("dernier_message_le, dernier_entrant_le")
+      .eq("id", conversation.id)
+      .maybeSingle();
+    const a = (actuelle ?? {}) as { dernier_message_le?: string | null; dernier_entrant_le?: string | null };
+    const maj: Objet = {};
+    if (!a.dernier_message_le || new Date(dernier.date) > new Date(a.dernier_message_le)) {
+      maj.dernier_message_le = dernier.date;
+      maj.dernier_message_apercu = dernier.contenu.slice(0, 200);
+    }
+    const dernierEntrant = entrants[entrants.length - 1];
+    if (dernierEntrant && (!a.dernier_entrant_le || new Date(dernierEntrant) > new Date(a.dernier_entrant_le))) {
+      maj.dernier_entrant_le = dernierEntrant;
+    }
+    if (Object.keys(maj).length === 0) continue;
+    const { error } = await supabase.from("conversations").update(maj).eq("id", conversation.id);
+    if (error) console.error("[meta] Récapitulatif de conversation non mis à jour", { conversation: conversation.id, code: error.code });
   }
 }
 
@@ -212,19 +283,27 @@ export async function traiterEchoMeta(evenementId: string, charge: Objet, supaba
   const contactId = contacts.get(telephone);
   if (!contactId) throw new ErreurTraitementMeta("Contact introuvable pour l'écho");
 
-  await insererMessages(supabase, [
-    {
-      gestionnaire_id: canal.gestionnaire_id,
-      contact_id: contactId,
-      direction: "sortant",
-      auteur: "humain",
-      type_message: "texte",
-      contenu: contenuMessageMeta(message),
-      identifiant_fournisseur: wamid,
-      statut_livraison: "envoye",
-      created_at: date,
-    },
-  ]);
+  const conversation = await obtenirConversation(supabase, {
+    gestionnaireId: canal.gestionnaire_id,
+    contactId,
+    canal: "whatsapp",
+    channelAccountId: canal.id,
+  });
+  const { doublon } = await enregistrerMessage(supabase, conversation, {
+    canal: "whatsapp",
+    direction: "sortant",
+    auteur: "humain",
+    type: "texte",
+    contenu: contenuMessageMeta(message),
+    identifiantFournisseur: wamid,
+    statutLivraison: "envoye",
+    metadonnees: { fournisseur: "meta", source: "app_whatsapp_business" },
+    date,
+  });
+  await noterEchoMeta(supabase, canal.id);
+  // Le commerçant répond lui-même : l'IA se met en pause sur cette
+  // conversation (ou sa reprise est repoussée).
+  if (!doublon) await signalerMessageHumain(supabase, conversation, canal.automatisation_id);
   const { error } = await supabase.from("contacts").update({ derniere_interaction: date }).eq("id", contactId);
   if (error) console.error("[meta] derniere_interaction non mise à jour", { contact: contactId, code: error.code });
   return "echo";
@@ -282,27 +361,21 @@ export async function traiterHistoriqueMeta(
 
   if (messages.length > 0) {
     const contacts = await contactsParTelephone(supabase, canal.gestionnaire_id, demandesContacts, true);
-    const lignes: Objet[] = [];
+    const lignes: Parameters<typeof insererMessagesImportes>[2] = [];
     for (const { telephone, message } of messages) {
       const contactId = contacts.get(telephone);
       if (!contactId) continue;
       const depuisEntreprise = numeroEntreprise !== "" && String(message.from ?? "").replace(/\D/g, "") === numeroEntreprise;
       lignes.push({
-        gestionnaire_id: canal.gestionnaire_id,
-        contact_id: contactId,
+        contactId,
         direction: depuisEntreprise ? "sortant" : "entrant",
-        auteur: depuisEntreprise ? "humain" : null,
-        type_message: "texte",
         contenu: contenuMessageMeta(message),
-        identifiant_fournisseur: chaine(message.id),
-        statut_livraison: depuisEntreprise
-          ? statutLivraisonHistorique(objet(message.history_context).status)
-          : "recu",
-        importe: true,
-        created_at: dateDepuisTimestamp(message.timestamp) ?? new Date().toISOString(),
+        wamid: chaine(message.id)!,
+        statut: depuisEntreprise ? statutLivraisonHistorique(objet(message.history_context).status) : "recu",
+        date: dateDepuisTimestamp(message.timestamp) ?? new Date().toISOString(),
       });
     }
-    await insererMessages(supabase, lignes);
+    if (lignes.length > 0) await insererMessagesImportes(supabase, canal, lignes);
   }
 
   const maj: Objet = {};

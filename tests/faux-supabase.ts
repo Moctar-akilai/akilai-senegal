@@ -53,7 +53,7 @@ export function creerFauxSupabase(repondre: (appel: AppelSupabase) => ReponseSup
         return b;
       };
     }
-    for (const nom of ["eq", "neq", "in", "is", "gte", "lt", "or", "order", "limit"]) b[nom] = filtre(nom);
+    for (const nom of ["eq", "neq", "in", "is", "gte", "lt", "lte", "or", "order", "limit"]) b[nom] = filtre(nom);
     b.single = () => {
       appel.unique = "single";
       return resoudre(appel);

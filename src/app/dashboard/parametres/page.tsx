@@ -20,6 +20,7 @@ export default async function ParametresPage() {
       )
       .eq("gestionnaire_id", user.id)
       .eq("canal", "whatsapp")
+      .eq("numero_interne", false)
       .neq("statut", "deconnecte")
       .order("created_at", { ascending: true }),
     supabase

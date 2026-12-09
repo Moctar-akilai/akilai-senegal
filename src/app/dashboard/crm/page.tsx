@@ -194,7 +194,7 @@ export default async function CrmPage({
         .eq("gestionnaire_id", user.id)
         .eq("statut", "client"),
       supabase
-        .from("conversations_whatsapp")
+        .from("messages")
         .select("id", { count: "exact", head: true })
         .eq("gestionnaire_id", user.id)
         .gte("created_at", debutMois),

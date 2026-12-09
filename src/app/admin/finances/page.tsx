@@ -153,7 +153,7 @@ export default async function AdminFinancesPage() {
   // ---- Marge par client ----
   const debutMoisISOStr = debutMoisCourant.toISOString();
   const { data: messagesMoisBruts } = await supabase
-    .from("conversations_whatsapp")
+    .from("messages")
     .select("gestionnaire_id")
     .in("gestionnaire_id", abonnementsActifs.map((a) => a.gestionnaireId))
     .gte("created_at", debutMoisISOStr);
