@@ -87,7 +87,7 @@ export function NotificationBell({
       {ouvert && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOuvert(false)} />
-          <div className="absolute right-0 z-50 mt-2 w-80 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-flottant)]">
+          <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-bordure bg-carte shadow-[var(--shadow-flottant)]">
             <div className="flex items-center justify-between border-b border-bordure px-4 py-2.5">
               <span className="text-sm font-medium text-encre">Notifications</span>
               {notifications.length > 0 && (

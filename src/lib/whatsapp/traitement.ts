@@ -107,11 +107,32 @@ function resumeErreur(erreur: unknown) {
 }
 
 function extensionPourType(contentType: string) {
-  if (contentType.includes("ogg")) return "ogg";
-  if (contentType.includes("mpeg") || contentType.includes("mp3")) return "mp3";
-  if (contentType.includes("amr")) return "amr";
-  return "audio";
+  const t = contentType.toLowerCase();
+  if (t.includes("ogg")) return "ogg";
+  if (t.includes("mpeg") || t.includes("mp3")) return "mp3";
+  if (t.includes("amr")) return "amr";
+  if (t.startsWith("audio/")) return "audio";
+  const connus: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "application/pdf": "pdf",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "text/plain": "txt",
+    "text/csv": "csv",
+  };
+  return connus[t.split(";")[0].trim()] ?? null;
 }
+
+// Images et documents reçus : bucket privé medias-messages (mêmes types et
+// même taille maximale que ceux autorisés sur le bucket, migration 027).
+export const TAILLE_MAX_MEDIA_ENTRANT = 16 * 1024 * 1024;
 
 // --- Point d'entrée -----------------------------------------------------------
 
@@ -429,7 +450,8 @@ async function traiterMessageEntrant(
 }
 
 // Vocal : téléchargé chez Twilio, stocké (bucket audios-whatsapp) et transcrit
-// par Whisper. Les autres médias ne sont pas encore stockés.
+// par Whisper. Image ou document : téléchargé et stocké (bucket
+// medias-messages) s'il est d'un type accepté et pas trop lourd.
 async function completerMedia(
   evenement: EvenementWebhook,
   gestionnaireId: string,
@@ -440,7 +462,11 @@ async function completerMedia(
 ) {
   const { cible: _cible, ...message } = commun;
   void _cible;
-  if (message.type !== "audio" || !message.mediaUrl) return { ...message, mediaUrl: null };
+  if (!message.mediaUrl) return { ...message, mediaUrl: null };
+  if (message.type === "image" || message.type === "document") {
+    return { ...message, mediaUrl: await stockerMediaEntrant(evenement, gestionnaireId, contactId, message.mediaUrl, messageSid, deps) };
+  }
+  if (message.type !== "audio") return { ...message, mediaUrl: null };
 
   const corps = message.contenu;
   let transcription: string | null = null;
@@ -449,7 +475,7 @@ async function completerMedia(
   try {
     const media = await deps.telechargerMedia(message.mediaUrl);
     typeReel = media.contentType;
-    const extension = extensionPourType(media.contentType);
+    const extension = extensionPourType(media.contentType) ?? "audio";
     const cheminCible = `${gestionnaireId}/${contactId}/${messageSid}.${extension}`;
     const { error: erreurUpload } = await deps.supabase.storage
       .from("audios-whatsapp")
@@ -474,4 +500,42 @@ async function completerMedia(
     mediaUrl: chemin,
     mediaType: typeReel,
   };
+}
+
+async function stockerMediaEntrant(
+  evenement: EvenementWebhook,
+  gestionnaireId: string,
+  contactId: string,
+  mediaUrl: string,
+  messageSid: string,
+  deps: DependancesTraitement
+): Promise<string | null> {
+  try {
+    const media = await deps.telechargerMedia(mediaUrl);
+    const extension = extensionPourType(media.contentType);
+    if (!extension || media.contentType.startsWith("audio/")) {
+      console.warn("[webhook] Média non stocké : type non accepté", { evenement: evenement.id });
+      return null;
+    }
+    if (media.buffer.length > TAILLE_MAX_MEDIA_ENTRANT) {
+      console.warn("[webhook] Média non stocké : trop lourd", { evenement: evenement.id, octets: media.buffer.length });
+      return null;
+    }
+    const chemin = `${gestionnaireId}/${contactId}/${messageSid}.${extension}`;
+    const { error } = await deps.supabase.storage
+      .from("medias-messages")
+      .upload(chemin, media.buffer, { contentType: media.contentType.split(";")[0].trim(), upsert: true });
+    if (error) {
+      console.error("[webhook] Média non stocké", { evenement: evenement.id, erreur: error.name });
+      return null;
+    }
+    return chemin;
+  } catch (erreurMedia) {
+    // Le message est tout de même enregistré, sans le fichier.
+    console.error("[webhook] Téléchargement du média impossible", {
+      evenement: evenement.id,
+      erreur: erreurMedia instanceof Error ? erreurMedia.name : "inconnue",
+    });
+    return null;
+  }
 }

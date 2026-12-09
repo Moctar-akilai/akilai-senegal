@@ -259,7 +259,7 @@ export async function delaiRepriseAssistant(supabase: SupabaseClient, automatisa
   return error || typeof delai !== "number" ? DELAI_REPRISE_PAR_DEFAUT_MINUTES : delai;
 }
 
-// Message humain (écho de l'app, ou plus tard réponse depuis le dashboard) :
+// Message humain (écho de l'app ou réponse depuis la boîte de réception) :
 // l'IA se met en pause, ou sa reprise est repoussée.
 export async function signalerMessageHumain(
   supabase: SupabaseClient,

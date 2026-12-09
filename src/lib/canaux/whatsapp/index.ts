@@ -22,6 +22,25 @@ export const CAPACITES_WHATSAPP: CapacitesCanal = {
   // encore utilisés.
   boutons: false,
   medias: ["texte", "audio", "image", "document"],
+  // Limites WhatsApp (via Twilio) pour les envois : images 5 Mo (JPEG,
+  // PNG), documents 16 Mo.
+  mediasSortants: [
+    { type: "image", typesMime: ["image/jpeg", "image/png"], tailleMaxOctets: 5 * 1024 * 1024 },
+    {
+      type: "document",
+      typesMime: [
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "text/plain",
+      ],
+      tailleMaxOctets: 16 * 1024 * 1024,
+    },
+  ],
   markdown: false,
   libelle: "WhatsApp",
 };

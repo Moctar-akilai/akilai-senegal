@@ -17,7 +17,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
     supabase
       .from("automatisations")
       .select(
-        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif"
+        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes"
       )
       .eq("id", id)
       .eq("gestionnaire_id", user.id)
@@ -50,6 +50,8 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
           outil_prise_rdv_actif: automatisation.outil_prise_rdv_actif,
           outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
           outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
+          sujets_sensibles: automatisation.sujets_sensibles ?? [],
+          delai_reprise_ia_minutes: automatisation.delai_reprise_ia_minutes ?? 120,
         }}
       />
     </div>

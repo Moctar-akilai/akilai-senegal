@@ -109,6 +109,8 @@ export type ParametresEnvoiTwilio = {
   from: string;
   to: string;
   corps: string;
+  // URL publique temporaire (URL signée du stockage) d'une pièce jointe.
+  mediaUrl?: string;
   statusCallback?: string;
 };
 
@@ -117,7 +119,8 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
   const message = await getClientTwilio(compte).messages.create({
     from: numeroAvecPrefixeWhatsApp(params.from),
     to: numeroAvecPrefixeWhatsApp(params.to),
-    body: params.corps,
+    ...(params.corps ? { body: params.corps } : {}),
+    ...(params.mediaUrl ? { mediaUrl: [params.mediaUrl] } : {}),
     ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
   });
   return { sid: message.sid, statut: message.status as string };
@@ -135,6 +138,10 @@ export type DemandeEnvoiTexteLibre = {
   to: string;
   corps: string;
   auteur: AuteurMessageSortant;
+  // Pièce jointe déjà stockée (bucket medias-messages) : chemin enregistré
+  // dans le message, URL signée transmise à Twilio.
+  media?: { chemin: string; url: string; type: "image" | "document"; typeMime: string; nomFichier?: string | null };
+  metadonnees?: Record<string, unknown>;
 };
 
 export type DependancesEnvoi = {
@@ -184,9 +191,15 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
     canal: conversation.canal,
     direction: "sortant",
     auteur: demande.auteur,
-    type: "texte",
-    contenu: demande.corps,
+    type: demande.media?.type ?? "texte",
+    contenu: demande.corps || null,
+    mediaUrl: demande.media?.chemin ?? null,
+    mediaType: demande.media?.typeMime ?? null,
     statutLivraison: "en_attente",
+    metadonnees: {
+      ...(demande.metadonnees ?? {}),
+      ...(demande.media?.nomFichier ? { nom_fichier: demande.media.nomFichier } : {}),
+    },
     date: maintenant().toISOString(),
   });
   if (!messageId) throw new Error("Enregistrement du message sortant impossible");
@@ -198,6 +211,7 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
       from: demande.from,
       to: demande.to,
       corps: demande.corps,
+      mediaUrl: demande.media?.url,
       statusCallback: urlRappelStatut(),
     });
   } catch (erreur) {

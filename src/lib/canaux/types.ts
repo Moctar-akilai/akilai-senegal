@@ -58,6 +58,13 @@ export type CibleMessage = {
   identifiantCompte: string;
 };
 
+// Pièce jointe qu'un humain peut envoyer sur ce canal.
+export type MediaSortant = {
+  type: Extract<TypeMessage, "image" | "document">;
+  typesMime: string[];
+  tailleMaxOctets: number;
+};
+
 export type CapacitesCanal = {
   // Délai pendant lequel une réponse libre est permise après le dernier
   // message du client (null : pas de fenêtre).
@@ -65,6 +72,7 @@ export type CapacitesCanal = {
   longueurMax: number;
   boutons: boolean;
   medias: TypeMessage[];
+  mediasSortants: MediaSortant[];
   // Le texte est affiché tel quel (pas de markdown).
   markdown: boolean;
   libelle: string;

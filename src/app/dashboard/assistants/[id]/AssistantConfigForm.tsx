@@ -14,7 +14,27 @@ type ParametresAssistant = {
   outil_prise_rdv_actif: boolean;
   outil_transfert_humain_actif: boolean;
   outil_infos_pratiques_actif: boolean;
+  sujets_sensibles: string[];
+  delai_reprise_ia_minutes: number;
 };
+
+const DELAI_MAX_HEURES = 168;
+
+// Phrase qui explique le passage de main au commerçant, selon ses réglages.
+function explicationPassageDeMain(delaiMinutes: number) {
+  const reprise =
+    delaiMinutes === 0
+      ? "Il ne reprend pas seul : rouvrez-la ou cliquez sur « Reprendre » dans la boîte de réception."
+      : `Il reprend seul ${formatDelai(delaiMinutes)} après le dernier message de votre équipe, ou dès que vous marquez la conversation comme résolue.`;
+  return `Quand vous répondez à un client (depuis l'app WhatsApp Business ou la boîte de réception), ou quand l'assistant transfère la conversation à votre équipe, l'assistant se met en pause sur cette conversation. ${reprise}`;
+}
+
+function formatDelai(minutes: number) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
 
 const OUTILS_ACTIFS: {
   cle: keyof Pick<
@@ -43,6 +63,24 @@ export function AssistantConfigForm({
   const [parametres, setParametres] = useState(parametresInitiaux);
   const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(null);
   const [chargement, setChargement] = useState(false);
+  const [nouveauSujet, setNouveauSujet] = useState("");
+  const [delaiHeures, setDelaiHeures] = useState(String(parametresInitiaux.delai_reprise_ia_minutes / 60));
+
+  function ajouterSujet() {
+    const sujet = nouveauSujet.trim().replace(/\s+/g, " ").slice(0, 80);
+    setNouveauSujet("");
+    if (!sujet || parametres.sujets_sensibles.length >= 20) return;
+    if (parametres.sujets_sensibles.some((s) => s.toLowerCase() === sujet.toLowerCase())) return;
+    set("sujets_sensibles", [...parametres.sujets_sensibles, sujet]);
+  }
+
+  function changerDelai(valeur: string) {
+    setDelaiHeures(valeur);
+    const heures = Number(valeur.replace(",", "."));
+    if (valeur.trim() !== "" && Number.isFinite(heures) && heures >= 0 && heures <= DELAI_MAX_HEURES) {
+      set("delai_reprise_ia_minutes", Math.round(heures * 60));
+    }
+  }
 
   function set<K extends keyof ParametresAssistant>(cle: K, valeur: ParametresAssistant[K]) {
     setParametres((p) => ({ ...p, [cle]: valeur }));
@@ -50,6 +88,11 @@ export function AssistantConfigForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const heures = Number(delaiHeures.replace(",", "."));
+    if (delaiHeures.trim() === "" || !Number.isFinite(heures) || heures < 0 || heures > DELAI_MAX_HEURES) {
+      setMessage({ type: "erreur", texte: `Délai de reprise : entre 0 et ${DELAI_MAX_HEURES} heures (0 = jamais).` });
+      return;
+    }
     setChargement(true);
     setMessage(null);
 
@@ -177,6 +220,88 @@ export function AssistantConfigForm({
           </label>
         ))}
       </div>
+
+      <fieldset className="space-y-4 rounded-lg border border-bordure bg-carte p-4">
+        <legend className="px-1 text-sm font-medium text-encre">Passage à votre équipe</legend>
+        <p className="text-sm text-texte-secondaire">{explicationPassageDeMain(parametres.delai_reprise_ia_minutes)}</p>
+
+        <div>
+          <label htmlFor="nouveau-sujet" className="mb-1 block text-sm font-medium text-encre">
+            Sujets sensibles
+          </label>
+          <p className="mb-2 text-xs text-texte-secondaire">
+            Sur ces sujets, l&apos;assistant ne répond pas lui-même : il transfère la conversation à votre équipe. 20 sujets au plus.
+          </p>
+          {!parametres.outil_transfert_humain_actif && (
+            <p className="mb-2 rounded-lg bg-attention-pastel px-3 py-2 text-xs text-attention-pastel-texte">
+              Activez l&apos;outil « Transfert vers un humain » ci-dessus pour que ces sujets soient transférés.
+            </p>
+          )}
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {parametres.sujets_sensibles.length === 0 && <span className="text-xs text-texte-secondaire">Aucun sujet pour l&apos;instant.</span>}
+            {parametres.sujets_sensibles.map((sujet) => (
+              <span key={sujet} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-sable py-1 pl-2.5 pr-1 text-xs text-encre">
+                {sujet}
+                <button
+                  type="button"
+                  onClick={() => set("sujets_sensibles", parametres.sujets_sensibles.filter((s) => s !== sujet))}
+                  className="rounded-full px-1 text-texte-secondaire hover:bg-bordure hover:text-encre"
+                  aria-label={`Retirer le sujet ${sujet}`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          {parametres.sujets_sensibles.length < 20 && (
+            <div className="flex gap-2">
+              <input
+                id="nouveau-sujet"
+                value={nouveauSujet}
+                onChange={(e) => setNouveauSujet(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    ajouterSujet();
+                  }
+                }}
+                maxLength={80}
+                placeholder="Ex. : remboursement, réclamation, prix de gros"
+                className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              />
+              <button
+                type="button"
+                onClick={ajouterSujet}
+                disabled={!nouveauSujet.trim()}
+                className="rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-40"
+              >
+                Ajouter
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="delai-reprise" className="mb-1 block text-sm font-medium text-encre">
+            Reprise automatique de l&apos;assistant
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id="delai-reprise"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={DELAI_MAX_HEURES}
+              step={0.5}
+              value={delaiHeures}
+              onChange={(e) => changerDelai(e.target.value)}
+              className="w-24 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+            />
+            <span className="text-sm text-encre">heures</span>
+          </div>
+          <p className="mt-1 text-xs text-texte-secondaire">0 = l&apos;assistant ne reprend jamais seul. 2 heures par défaut.</p>
+        </div>
+      </fieldset>
 
       {message && (
         <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>{message.texte}</p>

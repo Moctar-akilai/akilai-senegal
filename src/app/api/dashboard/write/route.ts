@@ -6,6 +6,7 @@ import { dependancesConnexionParDefaut, ErreurConnexion, relancerConnexion } fro
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { revoquerToken, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
 import { mettreIaEnPause, reprendreIa } from "@/lib/canaux/conversations";
+import { ErreurReponse, lireEtiquettes, preparerPieceJointe, repondreDepuisDashboard } from "@/lib/canaux/reponse-humaine";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -142,7 +143,8 @@ export async function POST(request: Request) {
       }
       const prompt = typeof body.prompt === "string" ? body.prompt : "";
 
-      // Passage de main (facultatifs : l'interface viendra en phase 1b).
+      // Passage de main (facultatifs) : sujets qui déclenchent un transfert à
+      // l'équipe, et délai de reprise automatique de l'IA (0 = jamais).
       const passageDeMain: Record<string, unknown> = {};
       if (body.sujets_sensibles !== undefined) {
         const sujets = lireSujetsSensibles(body.sujets_sensibles);
@@ -247,6 +249,57 @@ export async function POST(request: Request) {
         return erreur("Action impossible pour le moment.", 500);
       }
       return ok(undefined);
+    }
+
+    case "conversation.repondre":
+    case "conversation.preparerPieceJointe": {
+      if (!estString(body.conversationId)) return erreur("Requête invalide.");
+      try {
+        if (action === "conversation.preparerPieceJointe") {
+          const piece = await preparerPieceJointe(supabase, {
+            gestionnaireId: gestionnaire.id,
+            conversationId: body.conversationId,
+            typeMime: body.typeMime,
+            taille: body.taille,
+          });
+          return ok(piece);
+        }
+        const pieceJointe =
+          body.pieceJointe && typeof body.pieceJointe === "object"
+            ? { chemin: body.pieceJointe.chemin, nomFichier: body.pieceJointe.nomFichier }
+            : null;
+        const resultat = await repondreDepuisDashboard(supabase, {
+          gestionnaireId: gestionnaire.id,
+          conversationId: body.conversationId,
+          texte: body.texte,
+          pieceJointe,
+        });
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurReponse) return erreur(e.message, e.statut);
+        console.error("[dashboard-write] Réponse impossible", {
+          action,
+          conversation: body.conversationId,
+          erreur: e instanceof Error ? e.name : "inconnue",
+        });
+        return erreur("Action impossible pour le moment.", 500);
+      }
+    }
+
+    case "conversation.setEtiquettes": {
+      if (!estString(body.conversationId)) return erreur("Requête invalide.");
+      const etiquettes = lireEtiquettes(body.etiquettes);
+      if (!etiquettes) return erreur("Étiquettes invalides : 10 au plus, 30 caractères chacune.");
+      const { data, error: err } = await supabase
+        .from("conversations")
+        .update({ etiquettes })
+        .eq("id", body.conversationId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .select("id")
+        .maybeSingle();
+      if (err) return erreur("Mise à jour impossible.", 500);
+      if (!data) return erreur("Conversation introuvable.", 404);
+      return ok({ etiquettes });
     }
 
     case "whatsapp.relancer": {

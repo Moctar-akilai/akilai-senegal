@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { NavLinks } from "./NavLinks";
 import { NotificationBell } from "./NotificationBell";
+import { MenuMobile } from "./MenuMobile";
 
 const NB_NOTIFICATIONS_AFFICHEES = 20;
 
@@ -47,7 +48,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <div className="min-h-screen bg-sable">
-      <aside className="fixed inset-y-0 left-0 z-30 flex w-64 flex-col bg-indigo-profond">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-indigo-profond lg:flex">
         <div className="px-6 py-6">
           <Link href="/dashboard" className="block">
             <Image
@@ -85,11 +86,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
       </aside>
 
-      <div className="flex min-h-screen flex-col pl-64">
-        <header className="flex items-center justify-end border-b border-bordure bg-sable px-8 py-4">
+      <div className="flex min-h-screen flex-col lg:pl-64">
+        {/* Hauteur fixe (h-14) : la boîte de réception s'en sert pour
+            occuper exactement le reste de l'écran. */}
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-bordure bg-sable px-4 lg:static lg:justify-end lg:px-8">
+          <MenuMobile nom={nom} plan={plan} />
           <NotificationBell notificationsInitiales={notifications ?? []} />
         </header>
-        <main className="flex-1 px-8 py-8">
+        <main className="flex-1 px-4 py-5 lg:px-8 lg:py-8">
           <div className="mx-auto max-w-6xl">{children}</div>
         </main>
       </div>

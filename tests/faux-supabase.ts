@@ -15,10 +15,17 @@ export type AppelSupabase = {
   unique?: "single" | "maybeSingle";
 };
 
+// Appel au stockage : storage.from(bucket).methode(...args).
+export type AppelStockage = { bucket: string; methode: string; args: unknown[] };
+
 export type ReponseSupabase = { data?: unknown; error?: { code?: string; message?: string } | null; count?: number };
 
-export function creerFauxSupabase(repondre: (appel: AppelSupabase) => ReponseSupabase | undefined) {
+export function creerFauxSupabase(
+  repondre: (appel: AppelSupabase) => ReponseSupabase | undefined,
+  repondreStockage: (appel: AppelStockage) => ReponseSupabase | undefined = () => undefined
+) {
   const appels: AppelSupabase[] = [];
+  const appelsStockage: AppelStockage[] = [];
 
   function resoudre(appel: AppelSupabase) {
     appels.push(appel);
@@ -53,7 +60,7 @@ export function creerFauxSupabase(repondre: (appel: AppelSupabase) => ReponseSup
         return b;
       };
     }
-    for (const nom of ["eq", "neq", "in", "is", "gte", "lt", "lte", "or", "order", "limit"]) b[nom] = filtre(nom);
+    for (const nom of ["eq", "neq", "in", "is", "gt", "gte", "lt", "lte", "or", "order", "limit", "contains"]) b[nom] = filtre(nom);
     b.single = () => {
       appel.unique = "single";
       return resoudre(appel);
@@ -69,8 +76,22 @@ export function creerFauxSupabase(repondre: (appel: AppelSupabase) => ReponseSup
   const client = {
     from: (table: string) => constructeur(table),
     rpc: (nom: string, args: unknown) => resoudre({ rpc: nom, args, operation: "rpc", filtres: [] }),
-    storage: { from: () => ({ upload: async () => ({ data: null, error: null }) }) },
+    storage: {
+      from: (bucket: string) =>
+        new Proxy(
+          {},
+          {
+            get: (_cible, methode: string) =>
+              async (...args: unknown[]) => {
+                const appel = { bucket, methode, args };
+                appelsStockage.push(appel);
+                const r = repondreStockage(appel) ?? {};
+                return { data: r.data ?? null, error: r.error ?? null };
+              },
+          }
+        ),
+    },
   };
 
-  return { client: client as unknown as SupabaseClient, appels };
+  return { client: client as unknown as SupabaseClient, appels, appelsStockage };
 }
