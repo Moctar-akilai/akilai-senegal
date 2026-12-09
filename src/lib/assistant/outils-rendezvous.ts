@@ -12,6 +12,7 @@ import {
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { synchroniserContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
+import { annulerRendezVous, enregistrerRendezVous } from "@/lib/automatiques/rappels";
 
 // Outils de prise de rendez-vous exposés à l'assistant (function
 // calling OpenAI) — seulement quand Google Calendar est connecté pour le
@@ -280,6 +281,8 @@ async function outilPrendreRendezVous(
   });
 
   await mettreAJourContactSiUtile(gestionnaireId, contactId, nomContact, emailContact);
+  // Miroir du rendez-vous + rappel WhatsApp programmé (s'il est activé).
+  await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement, source: "assistant" });
 
   return JSON.stringify({
     succes: true,
@@ -292,7 +295,8 @@ async function outilAnnulerOuReporter(
   accessToken: string,
   calendarId: string,
   args: Record<string, unknown>,
-  contactId: string
+  contactId: string,
+  gestionnaireId: string
 ): Promise<string> {
   const action = args.action === "reporter" ? "reporter" : args.action === "annuler" ? "annuler" : null;
   if (!action) return JSON.stringify({ succes: false, erreur: "action doit être 'annuler' ou 'reporter'." });
@@ -326,6 +330,7 @@ async function outilAnnulerOuReporter(
 
   if (action === "annuler") {
     await supprimerEvenement(accessToken, calendarId, cible.id);
+    await annulerRendezVous(createServiceClient(), gestionnaireId, cible.id);
     return JSON.stringify({ succes: true, message: `Le rendez-vous "${cible.titre}" a bien été annulé.` });
   }
 
@@ -339,6 +344,7 @@ async function outilAnnulerOuReporter(
   const finISO = new Date(new Date(debutISO).getTime() + dureeMs).toISOString();
 
   const misAJour = await mettreAJourEvenement(accessToken, calendarId, cible.id, { debutISO, finISO });
+  await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement: misAJour, source: "assistant" });
   return JSON.stringify({
     succes: true,
     message: `Le rendez-vous "${misAJour.titre}" a bien été reporté au ${nouvelleDate} à ${nouvelleHeure}.`,
@@ -370,7 +376,7 @@ export async function executerOutilRendezVous(
       case "prendre_rendez_vous":
         return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId);
       case "annuler_ou_reporter_rendez_vous":
-        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId);
+        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId);
       default:
         return JSON.stringify({ succes: false, erreur: "Outil inconnu." });
     }

@@ -4,6 +4,8 @@ import { capacitesCanal } from "@/lib/canaux";
 import { lireFiltres, motifRecherche, trierConversations, type ConversationListe } from "@/lib/canaux/boite";
 import { estDansFenetre24h, FENETRE_SERVICE_CLIENT_MS } from "@/lib/whatsapp/envoi";
 import { DELAI_REPONSE_PRIVEE_MS } from "@/lib/meta-social/commentaires";
+import { ACTION_MESSAGE_MODELE, lireTarifs, tarifPour } from "@/lib/credits/credits";
+import { paysDuNumero } from "@/lib/credits/credits-commun";
 import { BoiteDeReception } from "./BoiteDeReception";
 import type { CommentaireVue, ConversationDetail, MessageVue, ModeleEnvoyable, NoteVue } from "./types";
 
@@ -211,9 +213,16 @@ async function chargerConversation(
       ? new Date(new Date(conversation.dernier_entrant_le).getTime() + FENETRE_SERVICE_CLIENT_MS).toISOString()
       : null;
 
+  const tarifs = (modeles ?? []).length > 0 ? await lireTarifs(supabase, ACTION_MESSAGE_MODELE) : [];
+  const pays = paysDuNumero((contact as { telephone?: string | null } | null)?.telephone ?? null);
+
   return {
     modeles: ((modeles ?? []) as (ModeleEnvoyable & { categorie_meta: ModeleEnvoyable["categorie"] | null })[]).map(
-      ({ categorie_meta, ...m }) => ({ ...m, categorie: categorie_meta ?? m.categorie })
+      ({ categorie_meta, ...m }) => {
+        const categorie = categorie_meta ?? m.categorie;
+        const tarif = tarifPour(tarifs, categorie, pays);
+        return { ...m, categorie, credits: tarif ? Number(tarif.credits) : null };
+      }
     ),
     consentementMarketing: ((contact as { consentement_marketing?: string } | null)?.consentement_marketing ??
       "inconnu") as ConversationDetail["consentementMarketing"],

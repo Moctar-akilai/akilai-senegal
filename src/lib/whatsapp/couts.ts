@@ -1,12 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getClientTwilio, type CompteTwilio } from "./twilio";
 import type { Categorie } from "./modeles";
+import { ACTION_MESSAGE_MODELE, lireTarifs, paysDuNumero, tarifPour } from "@/lib/credits/credits";
 
 // ============================================================================
 // Registre des coûts des messages payants (table couts_messages).
 //
-// - Chaque modèle envoyé (client ou notification d'équipe) y est inscrit au
-//   moment de l'envoi, avec une estimation par catégorie.
+// - Chaque modèle envoyé (client, campagne, rappel ou notification d'équipe)
+//   y est inscrit au moment de l'envoi, avec une estimation par catégorie et
+//   par pays tirée de tarifs_credits (backoffice, migration 031).
 // - Twilio ne connaît le prix qu'après l'envoi (champ price du message,
 //   « may not be immediately available ») : le job de reprise relit les
 //   lignes en attente et remplace l'estimation par le prix réel. Sans prix
@@ -14,14 +16,6 @@ import type { Categorie } from "./modeles";
 // - Le prix renvoyé par Twilio est négatif (débit) : on garde sa valeur
 //   absolue. Les montants servent de base au futur système de crédits.
 // ============================================================================
-
-// Estimations prudentes en USD (tarif Meta « reste de l'Afrique » + frais
-// Twilio par message), remplacées dès que Twilio donne le prix réel.
-export const ESTIMATION_USD: Record<Categorie, number> = {
-  marketing: 0.0275,
-  utilitaire: 0.009,
-  authentification: 0.009,
-};
 
 const DELAI_PREMIER_RELEVE_MS = 2 * 60 * 1000;
 const DUREE_MAX_RELEVE_MS = 48 * 60 * 60 * 1000;
@@ -40,27 +34,49 @@ export type LigneCout = {
   gestionnaireId: string;
   messageId?: string | null;
   modeleId?: string | null;
-  nature: "modele" | "notification_equipe" | "campagne";
+  nature: "modele" | "notification_equipe" | "campagne" | "rappel";
   categorie: Categorie;
   messageSid: string;
   compte: CompteTwilio;
+  // Numéro du destinataire : pays du tarif.
+  telephone?: string | null;
+  // Estimation déjà connue (sinon lue dans tarifs_credits).
+  estimation?: { montant: number | null; devise: string } | null;
 };
 
-export async function enregistrerCout(supabase: SupabaseClient, ligne: LigneCout) {
-  const { error } = await supabase.from("couts_messages").insert({
-    gestionnaire_id: ligne.gestionnaireId,
-    message_id: ligne.messageId ?? null,
-    modele_id: ligne.modeleId ?? null,
-    nature: ligne.nature,
-    categorie: ligne.categorie,
-    identifiant_fournisseur: ligne.messageSid,
-    compte_twilio: compteVersTexte(ligne.compte),
-    montant_estime: ESTIMATION_USD[ligne.categorie],
-    devise: "USD",
-  });
+// Inscrit le coût d'un message ; renvoie l'id de la ligne (null en cas
+// d'échec : l'envoi est déjà parti, on journalise seulement).
+export async function enregistrerCout(supabase: SupabaseClient, ligne: LigneCout): Promise<string | null> {
+  const pays = paysDuNumero(ligne.telephone);
+  let estimation = ligne.estimation ?? null;
+  if (!estimation) {
+    try {
+      const tarif = tarifPour(await lireTarifs(supabase, ACTION_MESSAGE_MODELE), ligne.categorie, pays);
+      estimation = { montant: tarif?.cout_fournisseur_estime ?? null, devise: tarif?.devise ?? "USD" };
+    } catch {
+      estimation = { montant: null, devise: "USD" };
+    }
+  }
+  const { data, error } = await supabase
+    .from("couts_messages")
+    .insert({
+      gestionnaire_id: ligne.gestionnaireId,
+      message_id: ligne.messageId ?? null,
+      modele_id: ligne.modeleId ?? null,
+      nature: ligne.nature,
+      categorie: ligne.categorie,
+      identifiant_fournisseur: ligne.messageSid,
+      compte_twilio: compteVersTexte(ligne.compte),
+      montant_estime: estimation.montant,
+      devise: estimation.devise,
+      pays,
+    })
+    .select("id")
+    .maybeSingle();
   if (error && error.code !== "23505") {
     console.error("[couts] Coût non enregistré", { message_sid: ligne.messageSid, code: error.code });
   }
+  return (data as { id: string } | null)?.id ?? null;
 }
 
 // Prix Twilio : chaîne négative (« -0.00750 ») ou null tant qu'inconnu.

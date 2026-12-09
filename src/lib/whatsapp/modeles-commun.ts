@@ -20,6 +20,16 @@ export type DefinitionModele = {
   boutons: Bouton[];
 };
 
+// Bouton de désinscription proposé pour les modèles marketing (Meta ne
+// l'impose pas, mais il réduit les signalements) : un appui renvoie ce texte,
+// traité comme STOP (consentement.ts).
+export const BOUTON_DESINSCRIPTION: Bouton = { type: "reponse_rapide", titre: "Arrêter les promos" };
+export const ID_BOUTON_DESINSCRIPTION = "akilai_stop";
+
+export function aBoutonDesinscription(boutons: Bouton[]) {
+  return boutons.some((b) => b.type === "reponse_rapide" && b.titre.trim().toLowerCase() === BOUTON_DESINSCRIPTION.titre.toLowerCase());
+}
+
 export const LIBELLE_CATEGORIE: Record<Categorie, string> = {
   utilitaire: "Utilitaire",
   marketing: "Marketing",

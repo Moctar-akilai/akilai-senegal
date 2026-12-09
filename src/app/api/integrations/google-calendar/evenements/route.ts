@@ -7,6 +7,10 @@ import {
   type EvenementGoogle,
 } from "@/lib/integrations/google-calendar";
 import type { EvenementAgenda } from "@/app/dashboard/agenda/CalendarGrid";
+import { createServiceClient } from "@/lib/supabase/service";
+import { enregistrerRendezVous } from "@/lib/automatiques/rappels";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { localVersUtc } from "@/lib/fuseau";
 
 // Lecture (GET) / création (POST) d'événements sur le calendrier connecté
 // de la page /dashboard/agenda — voir src/app/dashboard/agenda/AgendaView.tsx.
@@ -66,17 +70,38 @@ export async function POST(request: NextRequest) {
     const connexion = await obtenirConnexionGoogleCalendar(gestionnaire.id);
     if (!connexion) return erreur("Google Calendar n'est pas connecté.", 400);
 
-    // Dakar (Africa/Dakar) est en UTC+0 toute l'année : la date/heure locale
-    // saisie dans le formulaire correspond directement à l'heure UTC.
-    const debutISO = `${body.date}T${body.heureDebut}:00Z`;
-    const finISO = `${body.date}T${body.heureFin}:00Z`;
+    // La date/heure saisie est lue dans le fuseau de l'entreprise (Dakar par
+    // défaut, UTC+0 toute l'année).
+    const supabase = createServiceClient();
+    const fuseau = await lireFuseau(supabase, gestionnaire.id);
+    const debut = localVersUtc(body.date, body.heureDebut, fuseau);
+    const fin = localVersUtc(body.date, body.heureFin, fuseau);
+    if (!debut || !fin) return erreur("Date ou heure invalide.");
+    if (fin.getTime() <= debut.getTime()) return erreur("L'heure de fin doit suivre l'heure de début.");
+
+    // Contact facultatif : doit appartenir au compte.
+    let contactId: string | null = null;
+    if (estString(body.contactId)) {
+      const { data: contact } = await supabase
+        .from("contacts")
+        .select("id")
+        .eq("id", body.contactId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!contact) return erreur("Contact introuvable.", 404);
+      contactId = contact.id;
+    }
 
     const evenement = await creerEvenement(connexion.accessToken, connexion.calendarId, {
       titre: body.titre,
       description: estString(body.description) ? body.description : null,
-      debutISO,
-      finISO,
+      debutISO: debut.toISOString(),
+      finISO: fin.toISOString(),
+      contactId: contactId ?? undefined,
     });
+    if (contactId) {
+      await enregistrerRendezVous(supabase, { gestionnaireId: gestionnaire.id, contactId, evenement, source: "dashboard" });
+    }
     return NextResponse.json<Reponse<EvenementAgenda>>({ ok: true, data: versEvenementAgenda(evenement) });
   } catch (e) {
     console.error("[agenda] Échec de la création d'un événement Google Calendar:", e);

@@ -5,6 +5,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { NavLinks } from "./NavLinks";
 import { NotificationBell } from "./NotificationBell";
 import { MenuMobile } from "./MenuMobile";
+import { libelleCredits } from "@/lib/credits/credits-commun";
 
 const NB_NOTIFICATIONS_AFFICHEES = 20;
 
@@ -30,13 +31,18 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   let nom = "";
   let plan = "Essentiel";
+  let solde = 0;
+  let soldeFaible = false;
   if (user) {
-    const [{ data: profil }, { data: parametresCompte }] = await Promise.all([
+    const [{ data: profil }, { data: parametresCompte }, { data: compteCredits }] = await Promise.all([
       supabase.from("profils").select("nom").eq("id", user.id).single(),
       supabase.from("parametres_compte").select("plan").eq("gestionnaire_id", user.id).maybeSingle(),
+      supabase.from("comptes_credits").select("solde, seuil_alerte").eq("gestionnaire_id", user.id).maybeSingle(),
     ]);
     nom = profil?.nom ?? "";
     plan = parametresCompte?.plan ?? "Essentiel";
+    solde = Number(compteCredits?.solde ?? 0);
+    soldeFaible = compteCredits?.seuil_alerte !== null && compteCredits?.seuil_alerte !== undefined && solde <= Number(compteCredits.seuil_alerte);
   }
 
   const { data: notifications } = await supabase
@@ -91,7 +97,16 @@ export default async function DashboardLayout({ children }: { children: React.Re
             occuper exactement le reste de l'écran. */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-bordure bg-sable px-4 lg:static lg:justify-end lg:px-8">
           <MenuMobile nom={nom} plan={plan} />
-          <NotificationBell notificationsInitiales={notifications ?? []} />
+          <div className="flex items-center gap-2">
+            <Link
+              href="/dashboard/credits"
+              className={`rounded-full px-3 py-1 text-xs font-medium ${soldeFaible ? "bg-attention-pastel text-attention-pastel-texte" : "bg-bordure text-encre"}`}
+              title="Solde de crédits"
+            >
+              {libelleCredits(solde)}
+            </Link>
+            <NotificationBell notificationsInitiales={notifications ?? []} />
+          </div>
         </header>
         <main className="flex-1 px-4 py-5 lg:px-8 lg:py-8">
           <div className="mx-auto max-w-6xl">{children}</div>

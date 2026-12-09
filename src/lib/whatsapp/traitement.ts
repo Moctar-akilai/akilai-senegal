@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
+import { noterDesinscriptionCampagne, noterReponseCampagne, suivreStatutEnvoi } from "@/lib/campagnes/campagnes";
 import { genererReponseAssistant, transcrireAudio } from "@/lib/assistant/ia";
 import {
   COLONNES_AUTOMATISATION,
@@ -272,6 +273,9 @@ export async function traiterRappelStatut(params: Params, supabase: SupabaseClie
     : requete.is("statut_livraison", null);
   const { error } = await requete;
   if (error) throw new ErreurTraitement("Mise à jour du statut de livraison impossible", error.code);
+
+  // Campagnes et rappels : livré / lu / échec (crédits rendus si non livré).
+  await suivreStatutEnvoi(supabase, messageSid, nouveau, params.ErrorCode ?? null);
 }
 
 // --- Messages (entrants et échos) ---------------------------------------------
@@ -446,6 +450,11 @@ async function traiterMessageEntrant(
   if (!dejaEnregistre) {
     const message = await completerMedia(evenement, gestionnaireId, contact.id, commun, messageSid, deps);
     await enregistrerMessage(supabase, conversation, message);
+    // Réponse à une campagne récente : envoi « répondu » + étiquette (un
+    // STOP compte comme désinscription, pas comme réponse).
+    if (!(commun.type === "texte" && motCleConsentement(commun.contenu))) {
+      await noterReponseCampagne(supabase, { gestionnaireId, contactId: contact.id, conversationId: conversation.id });
+    }
     // Récapitulatif à jour (dernier entrant) pour la fenêtre de 24 h.
     conversation = await obtenirConversation(supabase, {
       gestionnaireId,
@@ -469,6 +478,7 @@ async function traiterMessageEntrant(
       telephone: commun.cible.identifiantContact,
       motCle,
     });
+    if (motCle === "stop") await noterDesinscriptionCampagne(supabase, { gestionnaireId, contactId: contact.id });
     console.info("[webhook] Mot-clé d'accord marketing reçu", { conversation: conversationId, mot_cle: motCle });
     await envoyerTexteLibreWhatsApp(
       {

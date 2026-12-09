@@ -16,6 +16,7 @@ import {
 } from "@/lib/whatsapp/modeles";
 import { refusMarketing } from "@/lib/whatsapp/consentement";
 import { enregistrerCout } from "@/lib/whatsapp/couts";
+import { debiterCredits, estimerModeleVers, lierCoutAuDebit, rembourserCredits } from "@/lib/credits/credits";
 
 // ============================================================================
 // Envoi d'un modèle approuvé depuis la boîte de réception (fenêtre de 24 h
@@ -28,7 +29,9 @@ import { enregistrerCout } from "@/lib/whatsapp/couts";
 //   « oui » et non exclu (STOP) ;
 // - envoi par envoi.ts depuis le sous-compte du numéro, message enregistré
 //   avec metadonnees.modele, coût inscrit au registre, puis même pause de
-//   l'IA qu'une réponse humaine.
+//   l'IA qu'une réponse humaine ;
+// - crédits : débit avant l'envoi (refus propre en mode actif si le solde
+//   est insuffisant), remboursé si Twilio refuse le message.
 // ============================================================================
 
 export type DemandeEnvoiModeleDashboard = {
@@ -109,6 +112,20 @@ export async function envoyerModeleDepuisDashboard(
     throw erreur;
   }
 
+  // Crédits : débit avant l'envoi (référence propre à cet envoi).
+  const estimation = await estimerModeleVers(supabase, categorie, contact.telephone);
+  const referenceId = crypto.randomUUID();
+  const debit = await debiterCredits(supabase, {
+    gestionnaireId: demande.gestionnaireId,
+    montant: estimation.credits,
+    motif: `Modèle « ${modele.nom} » envoyé depuis la boîte de réception`,
+    module: "whatsapp_modele",
+    action: "message_modele",
+    referenceType: "modele_boite",
+    referenceId,
+  });
+  if (!debit.autorise) throw new ErreurReponse(debit.message ?? "Solde de crédits insuffisant.", 402);
+
   const maintenant = deps.maintenant?.() ?? new Date();
   let resultat;
   try {
@@ -133,10 +150,16 @@ export async function envoyerModeleDepuisDashboard(
       modele: modele.id,
       erreur: erreur instanceof Error ? erreur.message.slice(0, 120) : "inconnue",
     });
+    await rembourserCredits(supabase, {
+      gestionnaireId: demande.gestionnaireId,
+      referenceType: "modele_boite",
+      referenceId,
+      motif: "Envoi refusé : crédits rendus",
+    }).catch(() => undefined);
     throw new ErreurReponse("Le modèle n'a pas pu être envoyé. Réessayez dans un instant.", 502);
   }
 
-  await enregistrerCout(supabase, {
+  const coutId = await enregistrerCout(supabase, {
     gestionnaireId: demande.gestionnaireId,
     messageId: resultat.messageId,
     modeleId: modele.id,
@@ -144,7 +167,10 @@ export async function envoyerModeleDepuisDashboard(
     categorie,
     messageSid: resultat.messageSid,
     compte: compteTwilio,
+    telephone: contact.telephone,
+    estimation: { montant: estimation.cout || null, devise: estimation.devise },
   });
+  await lierCoutAuDebit(supabase, debit.mouvementId, coutId);
   await apresReponseHumaine(supabase, demande.gestionnaireId, conversation, compte.automatisation_id, maintenant);
   return { messageId: resultat.messageId };
 }

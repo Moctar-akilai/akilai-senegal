@@ -7,6 +7,7 @@ import { FileStack, Lock, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { messageHorsFenetre } from "@/lib/canaux/boite";
 import { LIBELLE_CATEGORIE, remplirCorps, variablesDuCorps } from "@/lib/whatsapp/modeles-commun";
+import { libelleCredits } from "@/lib/credits/credits-commun";
 import { ApercuWhatsApp } from "../modeles/ModelesWhatsApp";
 import type { ConversationDetail, ModeleEnvoyable } from "./types";
 
@@ -132,7 +133,8 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
           ))}
           {modele && (
             <p className="text-xs text-texte-secondaire">
-              Catégorie : {LIBELLE_CATEGORIE[modele.categorie]}. Meta facture l&apos;envoi de ce message. Si le client répond, la
+              Catégorie : {LIBELLE_CATEGORIE[modele.categorie]}. Meta facture l&apos;envoi de ce message
+              {typeof modele.credits === "number" ? ` (coût : ${libelleCredits(modele.credits)})` : ""}. Si le client répond, la
               conversation se rouvre normalement pendant 24 h.
             </p>
           )}

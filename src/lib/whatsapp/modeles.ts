@@ -2,8 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { enTeteBasic, identifiantsPrincipaux, lireAuthTokenSousCompte, type LecteurJetonSousCompte } from "./sous-comptes";
 import { COMPTE_PRINCIPAL, type CompteTwilio } from "./twilio";
 import {
+  aBoutonDesinscription,
   categorieEffective,
   corpsNumerote,
+  ID_BOUTON_DESINSCRIPTION,
   LIBELLE_CATEGORIE,
   MODELES_DE_DEPART,
   nettoyerValeurVariable,
@@ -203,11 +205,24 @@ export function contenuTwilio(def: DefinitionModele) {
   const actions = def.boutons.map((b) =>
     b.type === "url"
       ? { type: "URL", title: b.titre, url: b.url }
-      : { type: "QUICK_REPLY", title: b.titre, id: b.titre.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 100) || "reponse" }
+      : {
+          type: "QUICK_REPLY",
+          title: b.titre,
+          id: aBoutonDesinscription([b])
+            ? ID_BOUTON_DESINSCRIPTION
+            : b.titre
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "_")
+                .slice(0, 100) || "reponse",
+        }
   );
+  const mixte = def.boutons.some((b) => b.type === "url") && def.boutons.some((b) => b.type === "reponse_rapide");
 
   let types: Record<string, unknown>;
-  if (def.entete || def.pied) {
+  // Liens et réponses rapides mélangés : seul whatsapp/card accepte les deux.
+  if (def.entete || def.pied || mixte) {
     types = {
       "whatsapp/card": {
         body: corps,
@@ -626,6 +641,68 @@ export function notificationChangement(
   return null;
 }
 
+// Relit le statut d'un modèle chez Twilio, met la ligne à jour et notifie le
+// client en cas de changement (approuvé, refusé, en pause). Utilisée par le
+// suivi périodique et, plus souvent, par les campagnes en cours.
+export async function verifierUnModele(
+  supabase: SupabaseClient,
+  modele: Modele,
+  compteNumero: CompteNumero | null,
+  maintenant: Date,
+  deps: DependancesContent = {}
+): Promise<{ verifie: boolean; changement: boolean; statut: StatutModele }> {
+  const date = maintenant.toISOString();
+  let etat: EtatApprobation | null = null;
+  try {
+    if (!compteNumero) throw new ErreurModele("Numéro introuvable.");
+    etat = await lireApprobation(compteTwilioDuNumero(compteNumero), modele.twilio_content_sid!, deps);
+  } catch (erreur) {
+    console.error("[modeles] Lecture du statut impossible", {
+      modele: modele.id,
+      http: erreur instanceof ErreurContentTwilio ? erreur.statutHttp : undefined,
+      erreur: (erreur as Error)?.name,
+    });
+    await supabase.from("modeles_whatsapp").update({ derniere_verification_le: date }).eq("id", modele.id);
+    return { verifie: false, changement: false, statut: modele.statut };
+  }
+  if (!etat || etat.statut === "brouillon") {
+    await supabase.from("modeles_whatsapp").update({ derniere_verification_le: date }).eq("id", modele.id);
+    return { verifie: true, changement: false, statut: modele.statut };
+  }
+
+  const categorieMeta = etat.categorie && etat.categorie !== modele.categorie ? etat.categorie : modele.categorie_meta;
+  const change = etat.statut !== modele.statut || categorieMeta !== modele.categorie_meta;
+  await supabase
+    .from("modeles_whatsapp")
+    .update({
+      derniere_verification_le: date,
+      ...(change
+        ? {
+            statut: etat.statut,
+            categorie_meta: categorieMeta,
+            motif_refus: etat.statut === "refuse" ? etat.motifRefus : null,
+            statut_le: date,
+            updated_at: date,
+            ...(etat.statut === "approuve" && !modele.approuve_le ? { approuve_le: date } : {}),
+          }
+        : {}),
+    })
+    .eq("id", modele.id);
+  if (!change) return { verifie: true, changement: false, statut: modele.statut };
+  console.info("[modeles] Statut du modèle changé", { modele: modele.id, avant: modele.statut, apres: etat.statut });
+
+  const notification = notificationChangement(modele, etat);
+  if (notification) {
+    const { error: erreurNotif } = await supabase.from("notifications").insert({
+      gestionnaire_id: modele.gestionnaire_id,
+      ...notification,
+      lien: "/dashboard/modeles",
+    });
+    if (erreurNotif) console.error("[modeles] Notification non créée", { modele: modele.id, code: erreurNotif.code });
+  }
+  return { verifie: true, changement: true, statut: etat.statut };
+}
+
 export async function suivreModeles(
   supabase: SupabaseClient,
   deps: DependancesContent & { maintenant?: () => Date } = {}
@@ -650,58 +727,9 @@ export async function suivreModeles(
   let verifies = 0;
   let changements = 0;
   for (const modele of aVerifier) {
-    const date = maintenant.toISOString();
-    const compteNumero = parId.get(modele.channel_account_id);
-    let etat: EtatApprobation | null = null;
-    try {
-      if (!compteNumero) throw new ErreurModele("Numéro introuvable.");
-      etat = await lireApprobation(compteTwilioDuNumero(compteNumero), modele.twilio_content_sid!, deps);
-    } catch (erreur) {
-      console.error("[modeles] Lecture du statut impossible", {
-        modele: modele.id,
-        http: erreur instanceof ErreurContentTwilio ? erreur.statutHttp : undefined,
-        erreur: (erreur as Error)?.name,
-      });
-      await supabase.from("modeles_whatsapp").update({ derniere_verification_le: date }).eq("id", modele.id);
-      continue;
-    }
-    verifies++;
-    if (!etat || etat.statut === "brouillon") {
-      await supabase.from("modeles_whatsapp").update({ derniere_verification_le: date }).eq("id", modele.id);
-      continue;
-    }
-
-    const categorieMeta = etat.categorie && etat.categorie !== modele.categorie ? etat.categorie : modele.categorie_meta;
-    const change = etat.statut !== modele.statut || categorieMeta !== modele.categorie_meta;
-    await supabase
-      .from("modeles_whatsapp")
-      .update({
-        derniere_verification_le: date,
-        ...(change
-          ? {
-              statut: etat.statut,
-              categorie_meta: categorieMeta,
-              motif_refus: etat.statut === "refuse" ? etat.motifRefus : null,
-              statut_le: date,
-              updated_at: date,
-              ...(etat.statut === "approuve" && !modele.approuve_le ? { approuve_le: date } : {}),
-            }
-          : {}),
-      })
-      .eq("id", modele.id);
-    if (!change) continue;
-    changements++;
-    console.info("[modeles] Statut du modèle changé", { modele: modele.id, avant: modele.statut, apres: etat.statut });
-
-    const notification = notificationChangement(modele, etat);
-    if (notification) {
-      const { error: erreurNotif } = await supabase.from("notifications").insert({
-        gestionnaire_id: modele.gestionnaire_id,
-        ...notification,
-        lien: "/dashboard/modeles",
-      });
-      if (erreurNotif) console.error("[modeles] Notification non créée", { modele: modele.id, code: erreurNotif.code });
-    }
+    const r = await verifierUnModele(supabase, modele, parId.get(modele.channel_account_id) ?? null, maintenant, deps);
+    if (r.verifie) verifies++;
+    if (r.changement) changements++;
   }
   return { verifies, changements };
 }

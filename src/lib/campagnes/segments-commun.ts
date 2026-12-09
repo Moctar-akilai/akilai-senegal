@@ -1,0 +1,85 @@
+// Segments de contacts : types et validation sans dépendance serveur.
+
+export const CANAUX_SEGMENT = ["whatsapp", "messenger", "facebook", "instagram"] as const;
+export const STATUTS_SEGMENT = ["prospect", "contacte", "client", "inactif"] as const;
+export const CONSENTEMENTS_SEGMENT = ["oui", "non", "inconnu"] as const;
+export const MAX_TELEPHONES_LISTE = 2000;
+export const MAX_CONTACTS_SEGMENT = 10_000;
+
+export type MotifExclusion = "sans_accord" | "stop" | "sans_telephone";
+
+export const LIBELLE_MOTIF_EXCLUSION: Record<MotifExclusion | "doublon", string> = {
+  sans_accord: "Pas d'accord marketing",
+  stop: "Désinscrit (STOP)",
+  sans_telephone: "Pas de numéro WhatsApp",
+  doublon: "Doublon",
+};
+
+export type FiltresSegment = {
+  etiquettes?: string[];
+  consentement?: (typeof CONSENTEMENTS_SEGMENT)[number][];
+  dernierMessage?: { mode: "moins_de" | "plus_de"; jours: number } | null;
+  canaux?: (typeof CANAUX_SEGMENT)[number][];
+  statuts?: (typeof STATUTS_SEGMENT)[number][];
+  importe?: boolean | null;
+  nomContient?: string;
+  avecEmail?: boolean;
+  // Liste importée (CSV) : numéros E.164.
+  telephones?: string[];
+};
+
+function sousEnsemble<T extends string>(v: unknown, autorises: readonly T[]): T[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const r = [...new Set(v.filter((x): x is T => typeof x === "string" && (autorises as readonly string[]).includes(x)))];
+  return r.length ? r : undefined;
+}
+
+// Nettoie des filtres reçus du navigateur. Lève une Error en français.
+export function validerFiltres(entree: unknown): FiltresSegment {
+  const e = (entree && typeof entree === "object" ? entree : {}) as Record<string, unknown>;
+  const f: FiltresSegment = {};
+  if (Array.isArray(e.etiquettes)) {
+    const etiquettes = [...new Set(e.etiquettes.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))];
+    if (etiquettes.length > 10 || etiquettes.some((x) => x.length > 30)) throw new Error("Étiquettes : 10 au plus, 30 caractères chacune.");
+    if (etiquettes.length) f.etiquettes = etiquettes;
+  }
+  f.consentement = sousEnsemble(e.consentement, CONSENTEMENTS_SEGMENT);
+  f.canaux = sousEnsemble(e.canaux, CANAUX_SEGMENT);
+  f.statuts = sousEnsemble(e.statuts, STATUTS_SEGMENT);
+  const dm = e.dernierMessage as { mode?: unknown; jours?: unknown } | null | undefined;
+  if (dm && (dm.mode === "moins_de" || dm.mode === "plus_de")) {
+    const jours = Number(dm.jours);
+    if (!Number.isInteger(jours) || jours < 1 || jours > 3650) throw new Error("Dernier message : un nombre de jours entre 1 et 3650.");
+    f.dernierMessage = { mode: dm.mode, jours };
+  }
+  if (e.importe === true || e.importe === false) f.importe = e.importe;
+  if (typeof e.nomContient === "string" && e.nomContient.trim()) {
+    const nom = e.nomContient.trim();
+    if (nom.length > 60) throw new Error("Nom : 60 caractères au plus.");
+    f.nomContient = nom;
+  }
+  if (e.avecEmail === true) f.avecEmail = true;
+  if (Array.isArray(e.telephones)) {
+    const tels = [...new Set(e.telephones.filter((x): x is string => typeof x === "string" && /^\+[1-9]\d{6,14}$/.test(x)))];
+    if (tels.length > MAX_TELEPHONES_LISTE) throw new Error(`Liste : ${MAX_TELEPHONES_LISTE} numéros au plus.`);
+    if (tels.length) f.telephones = tels;
+  }
+  for (const k of Object.keys(f) as (keyof FiltresSegment)[]) if (f[k] === undefined) delete f[k];
+  return f;
+}
+
+// Résumé lisible des filtres (liste des segments).
+export function resumeFiltres(f: FiltresSegment): string {
+  const parties: string[] = [];
+  if (f.telephones?.length) parties.push(`liste de ${f.telephones.length} numéro${f.telephones.length > 1 ? "s" : ""}`);
+  if (f.etiquettes?.length) parties.push(`étiquettes : ${f.etiquettes.join(", ")}`);
+  if (f.consentement?.length) parties.push(`accord : ${f.consentement.join(", ")}`);
+  if (f.dernierMessage) parties.push(`dernier message il y a ${f.dernierMessage.mode === "moins_de" ? "moins" : "plus"} de ${f.dernierMessage.jours} j`);
+  if (f.canaux?.length) parties.push(`canal : ${f.canaux.join(", ")}`);
+  if (f.statuts?.length) parties.push(`statut : ${f.statuts.join(", ")}`);
+  if (f.importe === true) parties.push("contacts importés");
+  if (f.importe === false) parties.push("contacts non importés");
+  if (f.nomContient) parties.push(`nom contient « ${f.nomContient} »`);
+  if (f.avecEmail) parties.push("avec e-mail");
+  return parties.length ? parties.join(" · ") : "Tous les contacts";
+}

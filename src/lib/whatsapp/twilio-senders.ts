@@ -41,6 +41,9 @@ export type SenderTwilio = {
     status_callback_method?: string | null;
   } | null;
   offline_reasons?: { code?: string | null; message?: string | null }[] | null;
+  // Note de qualité (« HIGH »…) et limite d'envoi (« 10K Customers/24hr »)
+  // fixées par Meta, en lecture seule.
+  properties?: { quality_rating?: string | null; messaging_limit?: string | null } | null;
 };
 
 export type StatutChannel = "en_cours" | "en_attente_verification" | "en_ligne" | "hors_ligne" | "erreur";

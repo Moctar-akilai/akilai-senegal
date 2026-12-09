@@ -14,6 +14,7 @@ import { creerEtSoumettreModele, ErreurModele, resoumettreModele, supprimerModel
 import { validerConsentement } from "@/lib/whatsapp/consentement";
 import { analyserCsv, importerContacts, MAX_OCTETS_IMPORT } from "@/lib/crm/import";
 import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } from "@/lib/assistant/notification-equipe";
+import { estActionCampagnes, traiterActionCampagnes } from "@/lib/dashboard/actions-campagnes";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -72,6 +73,9 @@ export async function POST(request: Request) {
   }
   const supabase = createServiceClient();
   const action = body.action as string;
+
+  // Campagnes, segments, rappels, fuseau, crédits (étape B).
+  if (estActionCampagnes(action)) return traiterActionCampagnes(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {

@@ -15,6 +15,8 @@ import {
   Receipt,
   Settings,
   FileStack,
+  Megaphone,
+  Coins,
   type LucideIcon,
 } from "lucide-react";
 
@@ -23,6 +25,7 @@ const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/dashboard/automatisations", label: "Automatisations", icone: Workflow },
   { href: "/dashboard/messages", label: "Boîte de réception", icone: MessageCircle },
   { href: "/dashboard/modeles", label: "Modèles de messages", icone: FileStack },
+  { href: "/dashboard/campagnes", label: "Campagnes", icone: Megaphone },
   { href: "/dashboard/assistants", label: "Assistants", icone: Bot },
   { href: "/dashboard/programmation", label: "Programmation", icone: CalendarClock },
   { href: "/dashboard/integrations", label: "Intégrations", icone: Plug },
@@ -30,6 +33,7 @@ const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/dashboard/crm", label: "CRM", icone: Users },
   { href: "/dashboard/tickets", label: "Tickets", icone: Ticket },
   { href: "/dashboard/factures", label: "Mes factures", icone: Receipt },
+  { href: "/dashboard/credits", label: "Crédits", icone: Coins },
   { href: "/dashboard/parametres", label: "Paramètres", icone: Settings },
 ];
 

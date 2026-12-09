@@ -6,6 +6,7 @@ import { envoyerEmailReponseTicket } from "@/lib/email/resend";
 import { ajouterUnMois, genererNumeroFacture } from "@/lib/admin/facturation";
 import { STATUTS_LEAD } from "@/lib/admin/leads";
 import { POSTES_INFRA } from "@/lib/admin/finances";
+import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-credits";
 
 // ============================================================================
 // Route d'écriture générique du backoffice admin
@@ -59,14 +60,18 @@ export async function POST(request: Request) {
     return erreur("Requête invalide.");
   }
 
+  let admin: { id: string };
   try {
-    await getAdminActuel();
+    admin = await getAdminActuel();
   } catch {
     return erreur("Accès refusé.", 403);
   }
 
   const supabase = createServiceClient();
   const action = body.action as string;
+
+  // Crédits et table des coûts (étape B).
+  if (estActionCredits(action)) return traiterActionCredits(action, body, admin.id, supabase);
 
   switch (action) {
     case "automatisation.setStatut": {

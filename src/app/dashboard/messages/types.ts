@@ -41,6 +41,8 @@ export type ModeleEnvoyable = {
   entete: string | null;
   pied: string | null;
   boutons: ({ type: "reponse_rapide"; titre: string } | { type: "url"; titre: string; url: string })[];
+  // Crédits débités pour un envoi à ce contact (tarif par catégorie et pays).
+  credits?: number | null;
 };
 
 export type ConversationDetail = {

@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { ExternalLink, Plus, Reply, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
+  aBoutonDesinscription,
+  BOUTON_DESINSCRIPTION,
   LIBELLE_CATEGORIE,
   LIBELLE_STATUT,
   MODELES_DE_DEPART,
@@ -285,6 +287,23 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
 
           <div className="space-y-2">
             <p className="text-sm font-medium text-encre">Boutons (facultatif, 3 au plus)</p>
+            {b.categorie === "marketing" && !aBoutonDesinscription(b.boutons) && (
+              <div className="flex flex-col gap-2 rounded-lg bg-attention-pastel p-3 text-xs text-attention-pastel-texte sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Conseillé pour un message marketing : un bouton « {BOUTON_DESINSCRIPTION.titre} ». Un appui désinscrit le contact (comme STOP), ce qui
+                  limite les signalements et protège la note de qualité de votre numéro.
+                </span>
+                {b.boutons.length < 3 && (
+                  <button
+                    type="button"
+                    onClick={() => set("boutons", [...b.boutons, BOUTON_DESINSCRIPTION])}
+                    className="shrink-0 rounded-lg border border-attention-pastel-texte/30 bg-carte px-3 py-1.5 font-medium text-encre"
+                  >
+                    Ajouter le bouton
+                  </button>
+                )}
+              </div>
+            )}
             {b.boutons.map((bouton, i) => (
               <div key={i} className="flex flex-col gap-2 rounded-lg border border-bordure p-2 sm:flex-row">
                 <input

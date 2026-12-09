@@ -74,6 +74,9 @@ const LIBELLES_SOURCE: Record<string, string> = {
   meta_business_suite: "depuis Messenger / Meta Business Suite",
   app_instagram: "depuis Instagram",
   facebook: "depuis Facebook",
+  campagne: "campagne",
+  campagne_test: "test de campagne",
+  rappel_rendez_vous: "rappel de rendez-vous automatique",
 };
 
 const LIBELLES_NATURE: Record<string, string> = {

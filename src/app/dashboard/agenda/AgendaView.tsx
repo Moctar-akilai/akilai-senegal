@@ -4,7 +4,7 @@ import { useMemo, useState, useEffect } from "react";
 import { ModaleAVenir } from "../ModaleAVenir";
 import { CalendarGrid, lundiDeLaSemaine, type EvenementAgenda, type VueCalendrier } from "./CalendarGrid";
 import { EvenementModal } from "./EvenementModal";
-import { NouveauRdvModal } from "./NouveauRdvModal";
+import { NouveauRdvModal, type ContactAgenda } from "./NouveauRdvModal";
 
 function titrePeriode(vue: VueCalendrier, date: Date) {
   if (vue === "mois") {
@@ -54,7 +54,7 @@ function plagePourVue(vue: VueCalendrier, date: Date): [Date, Date] {
   return [debut, fin];
 }
 
-export function AgendaView({ integrationConnectee }: { integrationConnectee: boolean }) {
+export function AgendaView({ integrationConnectee, contacts = [] }: { integrationConnectee: boolean; contacts?: ContactAgenda[] }) {
   const [vue, setVue] = useState<"calendrier" | "liste">("calendrier");
   const [vueCalendrier, setVueCalendrier] = useState<VueCalendrier>("mois");
   const [dateActuelle, setDateActuelle] = useState(new Date());
@@ -285,6 +285,7 @@ export function AgendaView({ integrationConnectee }: { integrationConnectee: boo
         ouvert={modaleNouveauRdvOuverte}
         onFermer={() => setModaleNouveauRdvOuverte(false)}
         onCree={() => chargerEvenements(vueCalendrier, dateActuelle)}
+        contacts={contacts}
       />
 
       <ModaleAVenir

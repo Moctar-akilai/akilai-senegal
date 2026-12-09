@@ -288,6 +288,17 @@ describe("envoi d'un modèle hors fenêtre depuis la boîte de réception", () =
       if (appel.table === "exclusions_whatsapp") return { data: exclu ? { id: "x" } : null };
       if (appel.table === "automatisations") return { data: { delai_reprise_ia_minutes: 120 } };
       if (appel.table === "messages" && appel.operation === "insert") return { data: { id: "msg-1" } };
+      if (appel.table === "tarifs_credits") {
+        return {
+          data: [
+            { id: "t1", action: "message_modele", categorie: "utilitaire", pays: "*", credits: 1, cout_fournisseur_estime: 0.009, devise: "USD" },
+            { id: "t2", action: "message_modele", categorie: "marketing", pays: "*", credits: 4, cout_fournisseur_estime: 0.0275, devise: "USD" },
+          ],
+        };
+      }
+      if (appel.table === "credits_parametres") return { data: { mode: "mesure", seuil_alerte_defaut: 0 } };
+      if (appel.rpc === "appliquer_mouvement_credits") return { data: [{ mouvement_id: "mv-1", solde: 10, refuse: false, doublon: false }] };
+      if (appel.table === "couts_messages" && appel.operation === "insert") return { data: { id: "cout-1" } };
       return {};
     });
   }

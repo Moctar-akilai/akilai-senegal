@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+
+export type ContactAgenda = { id: string; nom: string | null; telephone: string | null };
 
 // Le parent démonte ce composant quand la modale est fermée (comme
 // ConfigurerBaseNotionModal) : le formulaire repart à neuf à chaque
@@ -9,21 +11,32 @@ export function NouveauRdvModal({
   ouvert,
   onFermer,
   onCree,
+  contacts = [],
 }: {
   ouvert: boolean;
   onFermer: () => void;
   onCree: () => void;
+  contacts?: ContactAgenda[];
 }) {
   if (!ouvert) return null;
-  return <FormulaireNouveauRdv onFermer={onFermer} onCree={onCree} />;
+  return <FormulaireNouveauRdv onFermer={onFermer} onCree={onCree} contacts={contacts} />;
 }
 
-function FormulaireNouveauRdv({ onFermer, onCree }: { onFermer: () => void; onCree: () => void }) {
+function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => void; onCree: () => void; contacts: ContactAgenda[] }) {
   const [titre, setTitre] = useState("");
   const [date, setDate] = useState("");
   const [heureDebut, setHeureDebut] = useState("");
   const [heureFin, setHeureFin] = useState("");
   const [description, setDescription] = useState("");
+  const [recherche, setRecherche] = useState("");
+  const [contactId, setContactId] = useState("");
+  const contactsFiltres = useMemo(() => {
+    const r = recherche.trim().toLowerCase();
+    const liste = r
+      ? contacts.filter((c) => (c.nom ?? "").toLowerCase().includes(r) || (c.telephone ?? "").replace(/\s/g, "").includes(r.replace(/\s/g, "")))
+      : contacts;
+    return liste.slice(0, 50);
+  }, [contacts, recherche]);
   const [chargement, setChargement] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
 
@@ -35,7 +48,7 @@ function FormulaireNouveauRdv({ onFermer, onCree }: { onFermer: () => void; onCr
       const reponse = await fetch("/api/integrations/google-calendar/evenements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ titre, date, heureDebut, heureFin, description: description.trim() || null }),
+        body: JSON.stringify({ titre, date, heureDebut, heureFin, description: description.trim() || null, contactId: contactId || null }),
       });
       const corps = await reponse.json().catch(() => null);
       if (!reponse.ok || !corps?.ok) {
@@ -101,6 +114,32 @@ function FormulaireNouveauRdv({ onFermer, onCree }: { onFermer: () => void; onCr
               />
             </div>
           </div>
+
+          {contacts.length > 0 && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-encre">Contact (optionnel)</label>
+              <input
+                value={recherche}
+                onChange={(e) => setRecherche(e.target.value)}
+                placeholder="Rechercher un nom ou un numéro"
+                className="mb-2 w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              />
+              <select
+                value={contactId}
+                onChange={(e) => setContactId(e.target.value)}
+                className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              >
+                <option value="">Aucun contact</option>
+                {contactsFiltres.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nom || "Sans nom"}
+                    {c.telephone ? ` · ${c.telephone}` : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-texte-secondaire">Avec un contact, le rappel WhatsApp programmé lui est envoyé s&apos;il est activé.</p>
+            </div>
+          )}
 
           <div>
             <label className="mb-1 block text-sm font-medium text-encre">Description (optionnel)</label>

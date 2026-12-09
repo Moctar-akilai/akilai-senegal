@@ -90,6 +90,7 @@ async function envoyerAuxNumeros(
         categorie: "utilitaire",
         messageSid: resultat.sid,
         compte: COMPTE_PRINCIPAL,
+        telephone: numero.telephone,
       });
     } catch (erreur) {
       const code = erreur && typeof erreur === "object" && "code" in erreur ? String((erreur as { code: unknown }).code) : "inconnue";

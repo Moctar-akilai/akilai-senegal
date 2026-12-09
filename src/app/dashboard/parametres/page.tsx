@@ -6,6 +6,8 @@ import { WhatsappEmbeddedSignup, type ConnexionWhatsapp } from "./WhatsappEmbedd
 import { etatSynchro, type LigneSynchro } from "@/lib/whatsapp/meta-coexistence";
 import { ConnexionMetaSocial, type CompteSocialVue } from "./ConnexionMetaSocial";
 import { pagesProposeesSansJeton } from "@/lib/meta-social/connexion";
+import { FuseauForm } from "./FuseauForm";
+import { estFuseau, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 
 export default async function ParametresPage({
   searchParams,
@@ -20,7 +22,7 @@ export default async function ParametresPage({
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: profil }, { data: connexions }, { data: assistants }, { data: comptesSociaux }, pagesProposees] = await Promise.all([
+  const [{ data: profil }, { data: connexions }, { data: assistants }, { data: comptesSociaux }, pagesProposees, { data: parametres }] = await Promise.all([
     supabase.from("profils").select("nom, telephone").eq("id", user.id).single(),
     supabase
       .from("channel_accounts")
@@ -47,7 +49,9 @@ export default async function ParametresPage({
       .order("page_id", { ascending: true })
       .order("canal", { ascending: true }),
     meta === "choisir" && attenteId ? pagesProposeesSansJeton(supabase, user.id, attenteId) : Promise.resolve(null),
+    supabase.from("parametres_compte").select("fuseau_horaire").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
+  const fuseau = estFuseau(parametres?.fuseau_horaire) ? parametres.fuseau_horaire : FUSEAU_PAR_DEFAUT;
 
   const comptesMeta: CompteSocialVue[] = (comptesSociaux ?? []).map((c) => ({
     id: c.id,
@@ -78,6 +82,9 @@ export default async function ParametresPage({
       <section>
         <h2 className="mb-4 text-lg font-medium text-encre">Mon compte</h2>
         <CompteForm nomInitial={profil?.nom ?? ""} telephoneInitial={profil?.telephone ?? ""} />
+        <div className="mt-4">
+          <FuseauForm fuseauInitial={fuseau} />
+        </div>
       </section>
 
       <section id="whatsapp">

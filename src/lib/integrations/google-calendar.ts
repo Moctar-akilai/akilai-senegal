@@ -359,3 +359,17 @@ export async function supprimerEvenement(accessToken: string, calendarId: string
   // qu'une erreur (l'objectif — "ce rendez-vous n'existe plus" — est atteint).
   if (!reponse.ok && reponse.status !== 410) throw new Error(await messageErreurGoogle(reponse));
 }
+
+// Relit un événement (rappels de rendez-vous, migration 031) : null s'il a
+// été supprimé ou annulé côté Google.
+export async function lireEvenement(accessToken: string, calendarId: string, eventId: string): Promise<EvenementGoogle | null> {
+  const reponse = await appelGoogleCalendar(
+    accessToken,
+    `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  );
+  if (reponse.status === 404 || reponse.status === 410) return null;
+  if (!reponse.ok) throw new Error(await messageErreurGoogle(reponse));
+  const brut = (await reponse.json()) as EvenementGoogleBrut & { status?: string };
+  if (brut.status === "cancelled") return null;
+  return mapperEvenementGoogle(brut);
+}

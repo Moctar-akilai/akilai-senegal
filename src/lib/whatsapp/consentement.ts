@@ -42,12 +42,16 @@ function normaliser(texte: string) {
     .trim();
 }
 
+// Bouton de désinscription des modèles marketing (réponse rapide, voir
+// BOUTON_DESINSCRIPTION) : son texte revient tel quel dans le message.
+const MOTS_BOUTON_DESINSCRIPTION = ["arreter les promos", "stop promotions", "stop promos"];
+
 // Le message entier doit être le mot-clé (« stop », « Stop ! », « ARRÊT ») :
 // une phrase qui contient « stop » n'est pas un désabonnement.
 export function motCleConsentement(texte: string | null | undefined): MotCle | null {
   if (!texte) return null;
   const mot = normaliser(texte);
-  if (mot === "stop" || mot === "arret" || mot === "unsubscribe") return "stop";
+  if (mot === "stop" || mot === "arret" || mot === "unsubscribe" || MOTS_BOUTON_DESINSCRIPTION.includes(mot)) return "stop";
   if (mot === "start") return "start";
   return null;
 }

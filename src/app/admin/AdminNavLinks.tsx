@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Users, LifeBuoy, Receipt, Handshake, LineChart, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, Users, LifeBuoy, Receipt, Handshake, LineChart, Megaphone, Coins, type LucideIcon } from "lucide-react";
 
 const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/admin", label: "Vue d'ensemble", icone: LayoutDashboard },
   { href: "/admin/clients", label: "Clients", icone: Users },
   { href: "/admin/tickets", label: "Support", icone: LifeBuoy },
   { href: "/admin/crm", label: "CRM", icone: Handshake },
+  { href: "/admin/campagnes", label: "Campagnes et modèles", icone: Megaphone },
+  { href: "/admin/credits", label: "Crédits", icone: Coins },
   { href: "/admin/finances", label: "Finances", icone: LineChart },
   { href: "/admin/facturation", label: "Facturation & Paiements", icone: Receipt },
 ];

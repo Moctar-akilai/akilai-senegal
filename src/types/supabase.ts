@@ -133,13 +133,25 @@ export type Database = {
       }
       campagnes: {
         Row: {
+          annulee_le: string | null
+          attente_limite_le: string | null
+          categorie: string | null
           channel_account_id: string | null
+          compteur_depuis: string | null
+          confirmee_le: string | null
+          cout_estime: number | null
+          cout_reel: number | null
           created_at: string
+          credits_estimes: number | null
           demarree_le: string | null
+          dernier_lot_le: string | null
+          devise: string | null
+          fuseau_horaire: string
           gestionnaire_id: string
           id: string
           modele_id: string | null
           nb_cibles: number
+          nb_desinscriptions: number
           nb_echecs: number
           nb_envoyes: number
           nb_exclus: number
@@ -147,22 +159,42 @@ export type Database = {
           nb_lus: number
           nb_reponses: number
           nom: string
+          pause_detail: string | null
+          pause_le: string | null
+          pause_raison: string | null
           programmee_le: string | null
+          qualite_depart: string | null
           segment_id: string | null
           statut: string
           terminee_le: string | null
+          test_envoye_le: string | null
+          test_numero: string | null
           updated_at: string
           variables: NonNullable<Json>
+          verif_modele_le: string | null
+          verif_qualite_le: string | null
         }
         ComputedFields: never
         Insert: {
+          annulee_le?: string | null
+          attente_limite_le?: string | null
+          categorie?: string | null
           channel_account_id?: string | null
+          compteur_depuis?: string | null
+          confirmee_le?: string | null
+          cout_estime?: number | null
+          cout_reel?: number | null
           created_at?: string
+          credits_estimes?: number | null
           demarree_le?: string | null
+          dernier_lot_le?: string | null
+          devise?: string | null
+          fuseau_horaire?: string
           gestionnaire_id: string
           id?: string
           modele_id?: string | null
           nb_cibles?: number
+          nb_desinscriptions?: number
           nb_echecs?: number
           nb_envoyes?: number
           nb_exclus?: number
@@ -170,21 +202,41 @@ export type Database = {
           nb_lus?: number
           nb_reponses?: number
           nom: string
+          pause_detail?: string | null
+          pause_le?: string | null
+          pause_raison?: string | null
           programmee_le?: string | null
+          qualite_depart?: string | null
           segment_id?: string | null
           statut?: string
           terminee_le?: string | null
+          test_envoye_le?: string | null
+          test_numero?: string | null
           updated_at?: string
           variables?: NonNullable<Json>
+          verif_modele_le?: string | null
+          verif_qualite_le?: string | null
         }
         Update: {
+          annulee_le?: string | null
+          attente_limite_le?: string | null
+          categorie?: string | null
           channel_account_id?: string | null
+          compteur_depuis?: string | null
+          confirmee_le?: string | null
+          cout_estime?: number | null
+          cout_reel?: number | null
           created_at?: string
+          credits_estimes?: number | null
           demarree_le?: string | null
+          dernier_lot_le?: string | null
+          devise?: string | null
+          fuseau_horaire?: string
           gestionnaire_id?: string
           id?: string
           modele_id?: string | null
           nb_cibles?: number
+          nb_desinscriptions?: number
           nb_echecs?: number
           nb_envoyes?: number
           nb_exclus?: number
@@ -192,12 +244,20 @@ export type Database = {
           nb_lus?: number
           nb_reponses?: number
           nom?: string
+          pause_detail?: string | null
+          pause_le?: string | null
+          pause_raison?: string | null
           programmee_le?: string | null
+          qualite_depart?: string | null
           segment_id?: string | null
           statut?: string
           terminee_le?: string | null
+          test_envoye_le?: string | null
+          test_numero?: string | null
           updated_at?: string
           variables?: NonNullable<Json>
+          verif_modele_le?: string | null
+          verif_qualite_le?: string | null
         }
         Relationships: [
           {
@@ -254,6 +314,8 @@ export type Database = {
           jeton_chiffre: string | null
           jeton_expire_le: string | null
           jeton_invalide_le: string | null
+          limite_envoi: number | null
+          limite_envoi_texte: string | null
           meta_abonnement_erreur: string | null
           meta_abonnement_le: string | null
           meta_connecte_le: string | null
@@ -267,6 +329,8 @@ export type Database = {
           numero_interne: boolean
           page_id: string | null
           phone_number_id: string | null
+          qualite_lue_le: string | null
+          qualite_numero: string | null
           repondre_commentaires: boolean
           sender_a_reenregistrer: boolean
           statut: string
@@ -308,6 +372,8 @@ export type Database = {
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
           jeton_invalide_le?: string | null
+          limite_envoi?: number | null
+          limite_envoi_texte?: string | null
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
@@ -321,6 +387,8 @@ export type Database = {
           numero_interne?: boolean
           page_id?: string | null
           phone_number_id?: string | null
+          qualite_lue_le?: string | null
+          qualite_numero?: string | null
           repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -361,6 +429,8 @@ export type Database = {
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
           jeton_invalide_le?: string | null
+          limite_envoi?: number | null
+          limite_envoi_texte?: string | null
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
@@ -374,6 +444,8 @@ export type Database = {
           numero_interne?: boolean
           page_id?: string | null
           phone_number_id?: string | null
+          qualite_lue_le?: string | null
+          qualite_numero?: string | null
           repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -493,6 +565,39 @@ export type Database = {
             foreignKeyName: "comments_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      comptes_credits: {
+        Row: {
+          alerte_le: string | null
+          gestionnaire_id: string
+          seuil_alerte: number | null
+          solde: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          alerte_le?: string | null
+          gestionnaire_id: string
+          seuil_alerte?: number | null
+          solde?: number
+          updated_at?: string
+        }
+        Update: {
+          alerte_le?: string | null
+          gestionnaire_id?: string
+          seuil_alerte?: number | null
+          solde?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comptes_credits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: true
             referencedRelation: "profils"
             referencedColumns: ["id"]
           },
@@ -777,6 +882,7 @@ export type Database = {
           montant: number | null
           montant_estime: number | null
           nature: string
+          pays: string | null
           releve_le: string | null
           statut: string
           tentatives: number
@@ -797,6 +903,7 @@ export type Database = {
           montant?: number | null
           montant_estime?: number | null
           nature: string
+          pays?: string | null
           releve_le?: string | null
           statut?: string
           tentatives?: number
@@ -816,6 +923,7 @@ export type Database = {
           montant?: number | null
           montant_estime?: number | null
           nature?: string
+          pays?: string | null
           releve_le?: string | null
           statut?: string
           tentatives?: number
@@ -840,6 +948,39 @@ export type Database = {
             columns: ["modele_id"]
             isOneToOne: false
             referencedRelation: "modeles_whatsapp"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      credits_parametres: {
+        Row: {
+          id: boolean
+          mode: string
+          seuil_alerte_defaut: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          mode?: string
+          seuil_alerte_defaut?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          id?: boolean
+          mode?: string
+          seuil_alerte_defaut?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "credits_parametres_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
             referencedColumns: ["id"]
           },
         ]
@@ -894,46 +1035,173 @@ export type Database = {
         }
         Relationships: []
       }
-      envois_campagne: {
+      envois_automatiques: {
         Row: {
-          campagne_id: string
-          contact_id: string
+          contact_id: string | null
           created_at: string
+          debut_reference: string
           envoye_le: string | null
-          erreur: string | null
           gestionnaire_id: string
           id: string
           identifiant_fournisseur: string | null
+          message_automatique_id: string
+          message_id: string | null
+          motif: string | null
+          prevu_le: string
+          rendez_vous_id: string
+          statut: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id?: string | null
+          created_at?: string
+          debut_reference: string
+          envoye_le?: string | null
+          gestionnaire_id: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          message_automatique_id: string
+          message_id?: string | null
+          motif?: string | null
+          prevu_le: string
+          rendez_vous_id: string
+          statut?: string
+          updated_at?: string
+        }
+        Update: {
+          contact_id?: string | null
+          created_at?: string
+          debut_reference?: string
+          envoye_le?: string | null
+          gestionnaire_id?: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          message_automatique_id?: string
+          message_id?: string | null
+          motif?: string | null
+          prevu_le?: string
+          rendez_vous_id?: string
+          statut?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "envois_automatiques_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_automatiques_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_automatiques_message_automatique_id_fkey"
+            columns: ["message_automatique_id"]
+            isOneToOne: false
+            referencedRelation: "messages_automatiques"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_automatiques_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_automatiques_rendez_vous_id_fkey"
+            columns: ["rendez_vous_id"]
+            isOneToOne: false
+            referencedRelation: "rendez_vous"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      envois_campagne: {
+        Row: {
+          campagne_id: string
+          code_erreur: string | null
+          contact_id: string
+          conversation_id: string | null
+          created_at: string
+          credits: number | null
+          desinscrit_le: string | null
+          envoye_le: string | null
+          erreur: string | null
+          exclu_a_l_envoi: boolean
+          gestionnaire_id: string
+          id: string
+          identifiant_fournisseur: string | null
+          livre_le: string | null
+          lu_le: string | null
           message_id: string | null
           motif_exclusion: string | null
+          prochain_essai_le: string | null
+          repondu_le: string | null
+          reserve_le: string | null
           statut: string
+          telephone: string | null
+          tentatives: number
+          valeurs: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
           campagne_id: string
+          code_erreur?: string | null
           contact_id: string
+          conversation_id?: string | null
           created_at?: string
+          credits?: number | null
+          desinscrit_le?: string | null
           envoye_le?: string | null
           erreur?: string | null
+          exclu_a_l_envoi?: boolean
           gestionnaire_id: string
           id?: string
           identifiant_fournisseur?: string | null
+          livre_le?: string | null
+          lu_le?: string | null
           message_id?: string | null
           motif_exclusion?: string | null
+          prochain_essai_le?: string | null
+          repondu_le?: string | null
+          reserve_le?: string | null
           statut?: string
+          telephone?: string | null
+          tentatives?: number
+          valeurs?: NonNullable<Json>
         }
         Update: {
           campagne_id?: string
+          code_erreur?: string | null
           contact_id?: string
+          conversation_id?: string | null
           created_at?: string
+          credits?: number | null
+          desinscrit_le?: string | null
           envoye_le?: string | null
           erreur?: string | null
+          exclu_a_l_envoi?: boolean
           gestionnaire_id?: string
           id?: string
           identifiant_fournisseur?: string | null
+          livre_le?: string | null
+          lu_le?: string | null
           message_id?: string | null
           motif_exclusion?: string | null
+          prochain_essai_le?: string | null
+          repondu_le?: string | null
+          reserve_le?: string | null
           statut?: string
+          telephone?: string | null
+          tentatives?: number
+          valeurs?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -948,6 +1216,13 @@ export type Database = {
             columns: ["contact_id"]
             isOneToOne: false
             referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_campagne_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
             referencedColumns: ["id"]
           },
           {
@@ -1251,6 +1526,74 @@ export type Database = {
           },
         ]
       }
+      messages_automatiques: {
+        Row: {
+          actif: boolean
+          channel_account_id: string | null
+          condition: NonNullable<Json>
+          created_at: string
+          declencheur: string
+          delai: NonNullable<Json>
+          gestionnaire_id: string
+          id: string
+          modele_id: string | null
+          type: string
+          updated_at: string
+          variables: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          channel_account_id?: string | null
+          condition?: NonNullable<Json>
+          created_at?: string
+          declencheur: string
+          delai?: NonNullable<Json>
+          gestionnaire_id: string
+          id?: string
+          modele_id?: string | null
+          type: string
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Update: {
+          actif?: boolean
+          channel_account_id?: string | null
+          condition?: NonNullable<Json>
+          created_at?: string
+          declencheur?: string
+          delai?: NonNullable<Json>
+          gestionnaire_id?: string
+          id?: string
+          modele_id?: string | null
+          type?: string
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "messages_automatiques_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_automatiques_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_automatiques_modele_id_fkey"
+            columns: ["modele_id"]
+            isOneToOne: false
+            referencedRelation: "modeles_whatsapp"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       meta_connexions_en_attente: {
         Row: {
           created_at: string
@@ -1377,6 +1720,90 @@ export type Database = {
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mouvements_credits: {
+        Row: {
+          action: string | null
+          auteur_id: string | null
+          cout_message_id: string | null
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          mode: string
+          module: string
+          montant: number
+          motif: string
+          mouvement_origine_id: string | null
+          reference_id: string | null
+          reference_type: string | null
+          solde_apres: number
+          type: string
+        }
+        ComputedFields: never
+        Insert: {
+          action?: string | null
+          auteur_id?: string | null
+          cout_message_id?: string | null
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          mode: string
+          module: string
+          montant: number
+          motif: string
+          mouvement_origine_id?: string | null
+          reference_id?: string | null
+          reference_type?: string | null
+          solde_apres: number
+          type: string
+        }
+        Update: {
+          action?: string | null
+          auteur_id?: string | null
+          cout_message_id?: string | null
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          mode?: string
+          module?: string
+          montant?: number
+          motif?: string
+          mouvement_origine_id?: string | null
+          reference_id?: string | null
+          reference_type?: string | null
+          solde_apres?: number
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mouvements_credits_auteur_id_fkey"
+            columns: ["auteur_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mouvements_credits_cout_message_id_fkey"
+            columns: ["cout_message_id"]
+            isOneToOne: false
+            referencedRelation: "couts_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mouvements_credits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mouvements_credits_mouvement_origine_id_fkey"
+            columns: ["mouvement_origine_id"]
+            isOneToOne: false
+            referencedRelation: "mouvements_credits"
             referencedColumns: ["id"]
           },
         ]
@@ -1539,6 +1966,7 @@ export type Database = {
           assistant_whatsapp_actif: boolean
           created_at: string
           crm_actif: string
+          fuseau_horaire: string
           gestionnaire_id: string
           id: string
           langue: string
@@ -1561,6 +1989,7 @@ export type Database = {
           assistant_whatsapp_actif?: boolean
           created_at?: string
           crm_actif?: string
+          fuseau_horaire?: string
           gestionnaire_id: string
           id?: string
           langue?: string
@@ -1582,6 +2011,7 @@ export type Database = {
           assistant_whatsapp_actif?: boolean
           created_at?: string
           crm_actif?: string
+          fuseau_horaire?: string
           gestionnaire_id?: string
           id?: string
           langue?: string
@@ -1673,29 +2103,99 @@ export type Database = {
           },
         ]
       }
+      rendez_vous: {
+        Row: {
+          contact_id: string | null
+          created_at: string
+          debut: string
+          evenement_id: string
+          fin: string | null
+          fournisseur: string
+          gestionnaire_id: string
+          id: string
+          source: string
+          statut: string
+          titre: string | null
+          updated_at: string
+          verifie_le: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id?: string | null
+          created_at?: string
+          debut: string
+          evenement_id: string
+          fin?: string | null
+          fournisseur?: string
+          gestionnaire_id: string
+          id?: string
+          source: string
+          statut?: string
+          titre?: string | null
+          updated_at?: string
+          verifie_le?: string | null
+        }
+        Update: {
+          contact_id?: string | null
+          created_at?: string
+          debut?: string
+          evenement_id?: string
+          fin?: string | null
+          fournisseur?: string
+          gestionnaire_id?: string
+          id?: string
+          source?: string
+          statut?: string
+          titre?: string | null
+          updated_at?: string
+          verifie_le?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rendez_vous_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rendez_vous_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       segments_contacts: {
         Row: {
+          calcule_le: string | null
           created_at: string
           filtres: NonNullable<Json>
           gestionnaire_id: string
           id: string
+          nb_contacts: number | null
           nom: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          calcule_le?: string | null
           created_at?: string
           filtres?: NonNullable<Json>
           gestionnaire_id: string
           id?: string
+          nb_contacts?: number | null
           nom: string
           updated_at?: string
         }
         Update: {
+          calcule_le?: string | null
           created_at?: string
           filtres?: NonNullable<Json>
           gestionnaire_id?: string
           id?: string
+          nb_contacts?: number | null
           nom?: string
           updated_at?: string
         }
@@ -1734,6 +2234,57 @@ export type Database = {
             foreignKeyName: "sous_comptes_twilio_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: true
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tarifs_credits: {
+        Row: {
+          actif: boolean
+          action: string
+          categorie: string | null
+          cout_fournisseur_estime: number | null
+          credits: number
+          devise: string
+          id: string
+          libelle: string | null
+          pays: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          action: string
+          categorie?: string | null
+          cout_fournisseur_estime?: number | null
+          credits: number
+          devise?: string
+          id?: string
+          libelle?: string | null
+          pays?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          actif?: boolean
+          action?: string
+          categorie?: string | null
+          cout_fournisseur_estime?: number | null
+          credits?: number
+          devise?: string
+          id?: string
+          libelle?: string | null
+          pays?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tarifs_credits_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
             referencedRelation: "profils"
             referencedColumns: ["id"]
           },
@@ -1878,6 +2429,37 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      appliquer_mouvement_credits: {
+        Args: {
+          p_action?: string
+          p_auteur?: string
+          p_bloquer?: boolean
+          p_cout_message_id?: string
+          p_gestionnaire: string
+          p_mode?: string
+          p_module: string
+          p_montant: number
+          p_motif: string
+          p_origine?: string
+          p_reference_id?: string
+          p_reference_type?: string
+          p_type: string
+        }
+        Returns: {
+          doublon: boolean
+          mouvement_id: string
+          refuse: boolean
+          solde: number
+        }[]
+      }
+      campagnes_a_traiter: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      destinataires_modeles_depuis: {
+        Args: { p_depuis: string; p_gestionnaire: string }
+        Returns: number
+      }
       enregistrer_activite_conversation: {
         Args: {
           p_apercu: string
@@ -1918,6 +2500,7 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      statistiques_campagne: { Args: { p_campagne: string }; Returns: Json }
       travail_whatsapp_en_attente: {
         Args: Record<PropertyKey, never>
         Returns: boolean
