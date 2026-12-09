@@ -13,7 +13,7 @@ import {
   verifierWabaEtNumero,
   type EvenementInscription,
 } from "@/lib/whatsapp/meta-inscription";
-import { synchroniserCoexistence, type EtatSynchro } from "@/lib/whatsapp/meta-coexistence";
+import { enregistrerDiagnostic, synchroniserCoexistence, type EtatSynchro } from "@/lib/whatsapp/meta-coexistence";
 
 // ============================================================================
 // Fin de l'Embedded Signup WhatsApp (coexistence), appelée par le navigateur
@@ -28,6 +28,8 @@ import { synchroniserCoexistence, type EtatSynchro } from "@/lib/whatsapp/meta-c
 //   3 bis. coexistence : abonnement de l'app AkilAI au WABA et lancement de
 //      la synchronisation contacts + historique exigée par Meta sous 24 h
 //      (meta-coexistence.ts), avec ce même jeton, avant qu'il soit oublié ;
+//      puis diagnostic sans secret (debug_token, applications abonnées au
+//      WABA) enregistré pour le backoffice ;
 //   4-6. sous-compte Twilio, Sender, rattachement à l'assistant
 //        (poursuivreConnexion, rejouable : reprend à l'étape atteinte).
 // ============================================================================
@@ -98,6 +100,14 @@ export async function POST(request: Request) {
           erreur: e instanceof Error ? e.name : "inconnue",
         });
         synchro = { etat: "erreur", message: "La synchronisation WhatsApp Business n'a pas pu être lancée. Réessayez." };
+      }
+      try {
+        await enregistrerDiagnostic(jeton, channelId, verifie.wabaId, verifie.diagnostic, supabase);
+      } catch (e) {
+        console.error("[whatsapp-embedded/finaliser] Diagnostic Meta non enregistré", {
+          canal: channelId,
+          erreur: e instanceof Error ? e.name : "inconnue",
+        });
       }
       return { verifie, channelId, synchro };
     })();

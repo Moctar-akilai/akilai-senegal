@@ -34,7 +34,55 @@ export type NumeroVerifie = {
   numeroE164: string;
   nomAffiche: string | null;
   mode: "coexistence" | "api_seule";
+  // Diagnostic sans secret (debug_token + champs du numéro), journalisé et
+  // gardé pour le backoffice (channel_accounts.meta_diagnostic).
+  diagnostic: DiagnosticJeton;
 };
+
+export type DiagnosticJeton = {
+  type: string | null;
+  app_id: string | null;
+  application: string | null;
+  user_id: string | null;
+  scopes: string[];
+  granular_scopes: { scope: string; target_ids: string[] | null }[];
+  expires_at: number | null;
+  data_access_expires_at: number | null;
+  numero: { is_on_biz_app: boolean | null; platform_type: string | null };
+};
+
+type DonneesDebug = {
+  is_valid?: boolean;
+  type?: string;
+  app_id?: string;
+  application?: string;
+  user_id?: string;
+  scopes?: string[];
+  granular_scopes?: { scope?: string; target_ids?: string[] }[];
+  expires_at?: number;
+  data_access_expires_at?: number;
+};
+
+// Extrait de debug_token sans aucune valeur secrète (jamais le jeton).
+export function diagnosticDepuisDebug(debug: DonneesDebug | undefined): Omit<DiagnosticJeton, "numero"> {
+  return {
+    type: typeof debug?.type === "string" ? debug.type : null,
+    app_id: typeof debug?.app_id === "string" ? debug.app_id : null,
+    application: typeof debug?.application === "string" ? debug.application : null,
+    user_id: typeof debug?.user_id === "string" ? debug.user_id : null,
+    scopes: Array.isArray(debug?.scopes) ? debug.scopes.filter((x) => typeof x === "string") : [],
+    granular_scopes: Array.isArray(debug?.granular_scopes)
+      ? debug.granular_scopes
+          .filter((g) => typeof g?.scope === "string")
+          .map((g) => ({
+            scope: g.scope as string,
+            target_ids: Array.isArray(g.target_ids) ? g.target_ids.filter((x) => typeof x === "string") : null,
+          }))
+      : [],
+    expires_at: typeof debug?.expires_at === "number" ? debug.expires_at : null,
+    data_access_expires_at: typeof debug?.data_access_expires_at === "number" ? debug.data_access_expires_at : null,
+  };
+}
 
 type RequeteGraph = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -101,9 +149,15 @@ export async function verifierWabaEtNumero(
   urlDebug.searchParams.set("input_token", jeton);
   urlDebug.searchParams.set("access_token", `${appId}|${secret}`);
   const reponseDebug = await requete(urlDebug.toString(), { cache: "no-store" });
-  const debug = (await lireJson(reponseDebug))?.data as
-    | { is_valid?: boolean; app_id?: string; granular_scopes?: { scope?: string; target_ids?: string[] }[] }
-    | undefined;
+  const debug = (await lireJson(reponseDebug))?.data as DonneesDebug | undefined;
+  // Journal de diagnostic (portées, type, app ; jamais le jeton), avant toute
+  // vérification pour qu'un refus reste explicable.
+  console.info("[meta-inscription] Diagnostic du jeton", {
+    waba: demande.wabaId,
+    http: reponseDebug.status,
+    valide: debug?.is_valid === true,
+    ...diagnosticDepuisDebug(debug),
+  });
   if (!reponseDebug.ok || !debug?.is_valid || debug.app_id !== appId) {
     throw new ErreurInscription("Jeton Meta invalide pour l'application AkilAI.");
   }
@@ -158,5 +212,12 @@ export async function verifierWabaEtNumero(
     numeroE164,
     nomAffiche: numero.verified_name ?? null,
     mode: coexistence ? "coexistence" : "api_seule",
+    diagnostic: {
+      ...diagnosticDepuisDebug(debug),
+      numero: {
+        is_on_biz_app: typeof numero.is_on_biz_app === "boolean" ? numero.is_on_biz_app : null,
+        platform_type: numero.platform_type ?? null,
+      },
+    },
   };
 }

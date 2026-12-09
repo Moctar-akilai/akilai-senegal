@@ -376,10 +376,17 @@ export async function traiterCompteMeta(evenementId: string, charge: Objet, supa
     return "autre";
   }
   const raison = RAISONS_DECONNEXION[chaine(objet(charge.disconnection_info).reason) ?? ""];
-  const message = `WhatsApp Business s'est déconnecté d'AkilAI${raison ? ` : ${raison}` : ""}. Reconnectez votre WhatsApp depuis Paramètres.`;
+  const message = `WhatsApp Business s'est déconnecté d'AkilAI${raison ? ` : ${raison}` : ""}. Vos clients ne reçoivent plus de réponse automatique : reconnectez votre WhatsApp depuis Paramètres.`;
+  // Meta a retiré tous les partenaires du WABA, Twilio compris : le Sender
+  // Twilio devra être réenregistré à la prochaine connexion (connexion.ts).
   const { error } = await supabase
     .from("channel_accounts")
-    .update({ statut: "hors_ligne", derniere_erreur: message })
+    .update({
+      statut: "hors_ligne",
+      derniere_erreur: message,
+      meta_deconnecte_le: new Date().toISOString(),
+      sender_a_reenregistrer: true,
+    })
     .eq("id", canal.id);
   if (error) throw new ErreurTraitementMeta("Mise à jour du numéro impossible", error.code);
   const { error: erreurNotif } = await supabase.from("notifications").insert({

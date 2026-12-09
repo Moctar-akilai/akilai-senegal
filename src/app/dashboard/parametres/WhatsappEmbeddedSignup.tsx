@@ -45,6 +45,9 @@ export type ConnexionWhatsapp = {
   mode: "coexistence" | "api_seule" | null;
   // Abonnement Meta + synchronisation contacts/historique (coexistence).
   synchro: EtatSynchro;
+  // Déconnecté depuis l'application WhatsApp Business : seule une nouvelle
+  // connexion Meta le réactive (le Sender Twilio sera réenregistré).
+  aReconnecter: boolean;
 };
 
 export type AssistantOption = { id: string; nom: string };
@@ -492,14 +495,29 @@ function CarteConnexion({
         <p className="text-sm text-erreur-pastel-texte">{connexion.derniereErreur}</p>
       )}
 
-      {connexion.synchro.etat !== "non_requise" && connexion.synchro.message && (
+      {connexion.aReconnecter && onReconnecter && (
+        <button
+          type="button"
+          onClick={onReconnecter}
+          disabled={occupe}
+          className="w-full rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+        >
+          {occupe ? "Connexion en cours…" : "Reconnecter mon WhatsApp"}
+        </button>
+      )}
+
+      {!connexion.aReconnecter && connexion.synchro.etat !== "non_requise" && connexion.synchro.message && (
         <div className="space-y-2">
           <p
-            className={`text-sm ${connexion.synchro.etat === "ok" ? "text-texte-secondaire" : "text-erreur-pastel-texte"}`}
+            className={`text-sm ${
+              connexion.synchro.etat === "ok" || connexion.synchro.etat === "prise_en_charge"
+                ? "text-texte-secondaire"
+                : "text-erreur-pastel-texte"
+            }`}
           >
             {connexion.synchro.message}
           </p>
-          {connexion.synchro.etat !== "ok" && onReconnecter && (
+          {(connexion.synchro.etat === "erreur" || connexion.synchro.etat === "expiree") && onReconnecter && (
             <button
               type="button"
               onClick={onReconnecter}
@@ -547,7 +565,7 @@ function CarteConnexion({
         </div>
       )}
 
-      {(connexion.statut === "erreur" || connexion.statut === "hors_ligne") && (
+      {(connexion.statut === "erreur" || connexion.statut === "hors_ligne") && !connexion.aReconnecter && (
         <button
           type="button"
           onClick={relancer}

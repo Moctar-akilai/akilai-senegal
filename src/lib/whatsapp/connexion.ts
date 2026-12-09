@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { urlRappelStatut } from "./envoi";
 import type { NumeroVerifie } from "./meta-inscription";
+import { DELAI_SYNCHRO_MS } from "./meta-coexistence";
 import {
   chercherSousCompteParNom,
   creerSousCompteTwilio,
@@ -29,6 +30,14 @@ import { variantesNumeroWhatsApp } from "./twilio";
 //   termine     → numéro rattaché à l'assistant choisi
 // Ensuite, le statut du Sender est suivi jusqu'à « en ligne » par le job
 // pg_cron de reprise (/api/whatsapp/reprise → suivreConnexionsEnCours).
+//
+// Déconnexion depuis l'application WhatsApp Business (account_update
+// PARTNER_REMOVED, meta-traitement.ts) : Meta retire tous les partenaires du
+// WABA, Twilio compris, mais le Sender reste ONLINE chez Twilio et ne reçoit
+// plus rien. La ligne passe hors_ligne avec sender_a_reenregistrer ; à la
+// reconnexion suivante (nouvel Embedded Signup), le Sender est supprimé puis
+// recréé dans le même sous-compte (doc Senders : « Delete a Sender », puis
+// création avec configuration.waba_id), et suivi jusqu'à ONLINE.
 // Journaux : identifiants techniques uniquement, jamais le numéro.
 // ============================================================================
 
@@ -59,10 +68,12 @@ export type LigneChannel = {
   automatisation_id: string | null;
   tentatives: number;
   created_at: string;
+  meta_connecte_le: string | null;
+  sender_a_reenregistrer: boolean;
 };
 
 const COLONNES =
-  "id, gestionnaire_id, statut, etape, numero_e164, waba_id, phone_number_id, twilio_sous_compte_sid, twilio_sender_sid, automatisation_id, tentatives, created_at";
+  "id, gestionnaire_id, statut, etape, numero_e164, waba_id, phone_number_id, twilio_sous_compte_sid, twilio_sender_sid, automatisation_id, tentatives, created_at, meta_connecte_le, sender_a_reenregistrer";
 
 export type DependancesConnexion = {
   supabase: SupabaseClient;
@@ -115,7 +126,9 @@ export async function enregistrerNumeroVerifie(
   // Un numéro n'appartient qu'à un seul gestionnaire.
   const { data: existant, error: erreurLecture } = await supabase
     .from("channel_accounts")
-    .select("id, gestionnaire_id")
+    .select(
+      "id, gestionnaire_id, meta_connecte_le, meta_deconnecte_le, meta_synchro_limite_le, synchro_contacts_le, synchro_historique_le"
+    )
     .eq("canal", "whatsapp")
     .eq("numero_e164", verifie.numeroE164)
     .maybeSingle();
@@ -134,7 +147,10 @@ export async function enregistrerNumeroVerifie(
   if (erreurRoutage) throw new ErreurConnexion("Lecture des assistants impossible.", 500);
   if (autreAssistant) throw new ErreurConnexion("Ce numéro est déjà utilisé par un autre compte AkilAI.", 409);
 
-  const valeurs = {
+  // Chaque connexion réussie fait repartir la date de connexion et le délai
+  // de 24 h de la synchronisation (coexistence) depuis maintenant.
+  const maintenant = new Date();
+  const valeurs: Record<string, unknown> = {
     gestionnaire_id: gestionnaireId,
     canal: "whatsapp",
     fournisseur: "twilio",
@@ -146,11 +162,19 @@ export async function enregistrerNumeroVerifie(
     automatisation_id: automatisationId,
     derniere_erreur: null,
     tentatives: 0,
+    meta_connecte_le: maintenant.toISOString(),
+    meta_synchro_limite_le:
+      verifie.mode === "coexistence" ? new Date(maintenant.getTime() + DELAI_SYNCHRO_MS).toISOString() : null,
   };
 
   if (existant) {
     // Reconnexion du même numéro : on garde sous-compte et Sender déjà
-    // obtenus (la reprise repart de l'étape atteinte).
+    // obtenus (la reprise repart de l'étape atteinte), sauf après une
+    // déconnexion Meta (sender_a_reenregistrer, traité par poursuivreConnexion).
+    // Meta n'autorise chaque synchronisation qu'une fois par inscription : elle
+    // redevient possible (et nécessaire) après une déconnexion, ou si la
+    // précédente n'a pas abouti dans son délai (le client a dû se déconnecter).
+    if (doitRefaireSynchro(existant, maintenant)) Object.assign(valeurs, SYNCHRO_REMISE_A_ZERO);
     const { error } = await supabase.from("channel_accounts").update(valeurs).eq("id", existant.id);
     if (error) throw new ErreurConnexion("Enregistrement du numéro impossible.", 500);
     return existant.id as string;
@@ -166,6 +190,39 @@ export async function enregistrerNumeroVerifie(
   }
   if (error || !cree) throw new ErreurConnexion("Enregistrement du numéro impossible.", 500);
   return cree.id as string;
+}
+
+const SYNCHRO_REMISE_A_ZERO = {
+  meta_abonnement_erreur: null,
+  synchro_contacts_le: null,
+  synchro_contacts_requete: null,
+  synchro_contacts_erreur: null,
+  synchro_historique_le: null,
+  synchro_historique_requete: null,
+  synchro_historique_erreur: null,
+  historique_statut: null,
+  historique_progression: null,
+  synchro_prise_en_charge_le: null,
+};
+
+export function doitRefaireSynchro(
+  ligne: {
+    meta_connecte_le?: string | null;
+    meta_deconnecte_le?: string | null;
+    meta_synchro_limite_le?: string | null;
+    synchro_contacts_le?: string | null;
+    synchro_historique_le?: string | null;
+  },
+  maintenant: Date
+) {
+  const deconnecteDepuis =
+    Boolean(ligne.meta_deconnecte_le) &&
+    (!ligne.meta_connecte_le || new Date(ligne.meta_deconnecte_le as string) > new Date(ligne.meta_connecte_le));
+  const incompleteExpiree =
+    !(ligne.synchro_contacts_le && ligne.synchro_historique_le) &&
+    Boolean(ligne.meta_synchro_limite_le) &&
+    new Date(ligne.meta_synchro_limite_le as string) < maintenant;
+  return deconnecteDepuis || incompleteExpiree;
 }
 
 // --- 2. Suite du parcours (sous-compte, Sender, rattachement) -----------------
@@ -210,6 +267,31 @@ function messageLisible(erreur: unknown) {
   return "Erreur temporaire lors de l'enregistrement du numéro. Nouvel essai automatique.";
 }
 
+// Après une déconnexion Meta : supprime le Sender du sous-compte (s'il existe
+// encore) pour qu'il soit recréé, donc réenregistré auprès de Meta, à
+// l'étape suivante. Jamais sur le compte principal ni un numéro réservé.
+async function reinitialiserSender(deps: DependancesConnexion, ligne: LigneChannel): Promise<LigneChannel> {
+  const sousCompte = ligne.twilio_sous_compte_sid as string;
+  if (sousCompte === process.env.TWILIO_ACCOUNT_SID || NUMEROS_RESERVES.includes(ligne.numero_e164)) {
+    throw new ErreurConnexion("Ce numéro ne peut pas être réenregistré automatiquement : contactez le support AkilAI.", 409);
+  }
+  let supprime = false;
+  if (ligne.twilio_sender_sid) supprime = await deps.senders.supprimer(sousCompte, ligne.twilio_sender_sid);
+  const valeurs = {
+    twilio_sender_sid: null,
+    etape: "sous_compte" as const,
+    statut_fournisseur: null,
+    sender_a_reenregistrer: false,
+  };
+  await majLigne(deps.supabase, ligne.id, valeurs);
+  console.info("[connexion-whatsapp] Sender réinitialisé après déconnexion Meta", {
+    channel_account: ligne.id,
+    sender: ligne.twilio_sender_sid,
+    supprime,
+  });
+  return { ...ligne, ...valeurs };
+}
+
 function senderCorrespond(sender: SenderTwilio, numeroE164: string) {
   return (sender.sender_id ?? "").replace(/^whatsapp:/, "") === numeroE164;
 }
@@ -241,7 +323,10 @@ async function appliquerStatutSender(
   ligne: LigneChannel,
   sender: SenderTwilio
 ): Promise<StatutChannel> {
-  const statut = statutChannelDepuisSender(sender.status);
+  let statut = statutChannelDepuisSender(sender.status);
+  // Juste après une (ré)inscription, Twilio renvoie OFFLINE quelques minutes
+  // sans raison (doc « Register senders ») : encore en cours, pas une erreur.
+  if (statut === "erreur" && !(sender.offline_reasons && sender.offline_reasons.length > 0)) statut = "en_cours";
   const valeurs: Record<string, unknown> = {
     statut_fournisseur: sender.status,
     statut,
@@ -288,6 +373,11 @@ export async function poursuivreConnexion(channelId: string, deps: DependancesCo
   let ligne = await lireLigne(supabase, channelId);
 
   try {
+    // Reconnexion après une déconnexion Meta : réenregistrement du Sender.
+    if (ligne.sender_a_reenregistrer && ligne.statut === "en_cours" && ligne.twilio_sous_compte_sid) {
+      ligne = await reinitialiserSender(deps, ligne);
+    }
+
     if (ligne.etape === "verifie" || !ligne.twilio_sous_compte_sid) {
       const { data: profil } = await supabase
         .from("profils")
@@ -341,7 +431,8 @@ export async function poursuivreConnexion(channelId: string, deps: DependancesCo
     // Délai dépassé sans passer en ligne.
     if (
       (statut === "en_cours" || statut === "en_attente_verification") &&
-      deps.maintenant().getTime() - new Date(ligne.created_at).getTime() > DELAI_MAX_ENREGISTREMENT_MS
+      deps.maintenant().getTime() - new Date(ligne.meta_connecte_le ?? ligne.created_at).getTime() >
+        DELAI_MAX_ENREGISTREMENT_MS
     ) {
       const message = "L'enregistrement du numéro chez Twilio n'a pas abouti après 3 jours : contactez le support AkilAI.";
       await majLigne(supabase, ligne.id, { statut: "erreur", derniere_erreur: message });
@@ -388,7 +479,7 @@ async function lireStatut(supabase: SupabaseClient, id: string): Promise<Resulta
 export async function relancerConnexion(channelId: string, gestionnaireId: string, deps: DependancesConnexion) {
   const { data, error } = await deps.supabase
     .from("channel_accounts")
-    .select("id, statut")
+    .select("id, statut, sender_a_reenregistrer")
     .eq("id", channelId)
     .eq("gestionnaire_id", gestionnaireId)
     .eq("canal", "whatsapp")
@@ -396,6 +487,11 @@ export async function relancerConnexion(channelId: string, gestionnaireId: strin
   if (error) throw new ErreurConnexion("Lecture du numéro connecté impossible.", 500);
   if (!data) throw new ErreurConnexion("Numéro connecté introuvable.", 404);
   if (data.statut === "deconnecte") throw new ErreurConnexion("Ce numéro a été déconnecté : relancez la connexion.");
+  if (data.sender_a_reenregistrer) {
+    throw new ErreurConnexion(
+      "WhatsApp Business s'est déconnecté d'AkilAI : utilisez « Reconnecter mon WhatsApp » pour le réactiver."
+    );
+  }
   await majLigne(deps.supabase, channelId, { tentatives: 0, statut: "en_cours", derniere_erreur: null });
   return poursuivreConnexion(channelId, deps);
 }

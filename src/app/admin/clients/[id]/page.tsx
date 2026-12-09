@@ -86,7 +86,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     supabase
       .from("channel_accounts")
       .select(
-        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_requete, synchro_contacts_erreur, synchro_historique_le, synchro_historique_requete, synchro_historique_erreur, historique_statut, historique_progression",
+        "id, numero_e164, statut, statut_fournisseur, etape, mode, twilio_sous_compte_sid, twilio_sender_sid, derniere_erreur, tentatives, updated_at, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_requete, synchro_contacts_erreur, synchro_historique_le, synchro_historique_requete, synchro_historique_erreur, historique_statut, historique_progression, meta_deconnecte_le, sender_a_reenregistrer, synchro_prise_en_charge_le, meta_diagnostic",
       )
       .eq("gestionnaire_id", id)
       .eq("canal", "whatsapp")
@@ -249,6 +249,29 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
                           : c.synchro_historique_erreur ?? "non lancée"}
                       </dd>
                     </div>
+                    {c.meta_deconnecte_le && (
+                      <div>
+                        <dt className="inline">Déconnexion Meta : </dt>
+                        <dd className="inline">
+                          {formatDate(c.meta_deconnecte_le)}
+                          {c.sender_a_reenregistrer ? " · Sender à réenregistrer à la reconnexion" : ""}
+                        </dd>
+                      </div>
+                    )}
+                    {c.synchro_prise_en_charge_le && (
+                      <div className="sm:col-span-2 text-erreur-pastel-texte">
+                        Synchro prise en charge par AkilAI depuis le {formatDate(c.synchro_prise_en_charge_le)} : Meta refuse
+                        smb_app_data à l&apos;app AkilAI (code 10). Le client ne voit plus de bouton.
+                      </div>
+                    )}
+                    {c.meta_diagnostic !== null && c.meta_diagnostic !== undefined && (
+                      <details className="sm:col-span-2">
+                        <summary className="cursor-pointer">Diagnostic de la dernière inscription (sans secret)</summary>
+                        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-bordure/40 p-2 font-mono text-[11px]">
+                          {JSON.stringify(c.meta_diagnostic, null, 2)}
+                        </pre>
+                      </details>
+                    )}
                   </dl>
                 )}
               </li>

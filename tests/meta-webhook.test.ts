@@ -271,6 +271,7 @@ describe("synchronisation de la coexistence (inscription)", () => {
     synchro_historique_erreur: null,
     historique_statut: null,
     historique_progression: null,
+    synchro_prise_en_charge_le: null,
   };
 
   // Faux client dont la ligne channel_accounts suit les mises à jour.
@@ -287,8 +288,12 @@ describe("synchronisation de la coexistence (inscription)", () => {
     return { ...fake, ligne: () => ligne };
   }
 
-  it("abonne l'app au WABA puis lance contacts et historique, avec la date limite des 24 h", async () => {
-    const { client, ligne } = fauxAvecLigne(BASE);
+  it("abonne l'app au WABA puis lance contacts et historique, sans toucher à la date limite", async () => {
+    const { client, ligne } = fauxAvecLigne({
+      ...BASE,
+      meta_connecte_le: "2026-12-09T09:59:00.000Z",
+      meta_synchro_limite_le: "2026-12-10T09:59:00.000Z",
+    });
     const requete = vi.fn(async () => Response.json({ success: true, request_id: "REQ" }));
     const maintenant = new Date("2026-12-09T10:00:00Z");
     const etat = await synchroniserCoexistence("jeton", "canal-1", client, { requete, maintenant: () => maintenant });
@@ -298,7 +303,8 @@ describe("synchronisation de la coexistence (inscription)", () => {
     expect(urls[1]).toContain(`/${PHONE_ID}/smb_app_data`);
     const corps = requete.mock.calls.slice(1).map((c) => JSON.parse(String(((c as unknown[])[1] as RequestInit).body)));
     expect(corps.map((b) => b.sync_type)).toEqual(["smb_app_state_sync", "history"]);
-    expect(ligne().meta_synchro_limite_le).toBe("2026-12-10T10:00:00.000Z");
+    // La date de connexion et la limite sont posées par enregistrerNumeroVerifie.
+    expect(ligne().meta_synchro_limite_le).toBe("2026-12-10T09:59:00.000Z");
     expect(ligne().synchro_historique_le).not.toBeNull();
     expect(etat.etat).toBe("ok");
   });
@@ -323,6 +329,30 @@ describe("synchronisation de la coexistence (inscription)", () => {
     expect(syncs).toHaveLength(1); // historique seulement, contacts déjà faits
     expect(ligne().synchro_historique_erreur).toContain("code 100");
     expect(etat.etat).toBe("erreur");
+  });
+
+  it("code 10 de Meta : synchronisation prise en charge par AkilAI, sans bouton de relance", async () => {
+    const { client, ligne } = fauxAvecLigne({
+      ...BASE,
+      meta_connecte_le: "2026-12-09T09:00:00Z",
+      meta_synchro_limite_le: "2026-12-10T09:00:00Z",
+    });
+    const requete = vi.fn(async (url: string) =>
+      url.includes("smb_app_data")
+        ? Response.json(
+            { error: { message: "(#10) Application does not have permission for this action", code: 10 } },
+            { status: 400 }
+          )
+        : Response.json({ success: true })
+    );
+    const maintenant = new Date("2026-12-09T10:00:00Z");
+    const etat = await synchroniserCoexistence("jeton", "canal-1", client, { requete, maintenant: () => maintenant });
+    expect(ligne().synchro_contacts_erreur).toContain("code 10");
+    expect(ligne().synchro_prise_en_charge_le).toBe(maintenant.toISOString());
+    expect(etat.etat).toBe("prise_en_charge");
+    expect(etat.message).toContain("pris en charge par l'équipe AkilAI");
+    // Même après le délai de 24 h, le client n'est pas invité à se reconnecter.
+    expect(etatSynchro(ligne(), new Date("2026-12-11T10:00:00Z")).etat).toBe("prise_en_charge");
   });
 
   it("indique de reconnecter WhatsApp quand le délai de 24 h est dépassé", () => {

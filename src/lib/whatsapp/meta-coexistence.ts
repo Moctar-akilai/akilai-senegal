@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { VERSION_GRAPH } from "./meta-inscription";
+import { VERSION_GRAPH, type DiagnosticJeton } from "./meta-inscription";
 
 // ============================================================================
 // Obligations Meta à l'inscription d'un numéro en coexistence, exécutées
@@ -17,7 +17,15 @@ import { VERSION_GRAPH } from "./meta-inscription";
 //      l'inscription, sinon le client doit se déconnecter depuis son
 //      application et refaire l'inscription.
 // Chaque résultat (date, request_id ou erreur) est enregistré dans
-// channel_accounts ; un appel déjà réussi n'est jamais refait.
+// channel_accounts ; un appel déjà réussi n'est jamais refait. La date de
+// connexion et le délai de 24 h sont posés à chaque connexion réussie par
+// enregistrerNumeroVerifie (connexion.ts).
+//
+// Refus « (#10) Application does not have permission for this action » sur
+// smb_app_data : relancer l'inscription n'y change rien (même app, mêmes
+// permissions). La synchronisation est alors marquée « prise en charge par
+// AkilAI » (synchro_prise_en_charge_le) : plus de bouton côté client, détail
+// et diagnostic du jeton dans la fiche admin.
 //
 // Source : developers.facebook.com/documentation/business-messaging/whatsapp/
 //   embedded-signup/onboarding-business-app-users (« Synchronizing WhatsApp
@@ -45,19 +53,26 @@ export type LigneSynchro = {
   synchro_historique_erreur: string | null;
   historique_statut: string | null;
   historique_progression: number | null;
+  synchro_prise_en_charge_le: string | null;
 };
 
 export const COLONNES_SYNCHRO =
-  "id, mode, waba_id, phone_number_id, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression";
+  "id, mode, waba_id, phone_number_id, meta_connecte_le, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression, synchro_prise_en_charge_le";
+
+// Code d'erreur Graph « permission manquante pour cette action ».
+export const CODE_PERMISSION_META = 10;
 
 export type DependancesSynchro = { requete?: RequeteGraph; maintenant?: () => Date };
 
 // Message lisible (sans jeton ni donnée personnelle) à partir d'une erreur Graph.
-async function erreurGraph(reponse: Response): Promise<string> {
+async function erreurGraph(reponse: Response): Promise<{ erreur: string; code: number | null }> {
   const corps = (await reponse.json().catch(() => null)) as { error?: { message?: string; code?: number } } | null;
-  const code = corps?.error?.code;
+  const code = typeof corps?.error?.code === "number" ? corps.error.code : null;
   const message = (corps?.error?.message ?? "").slice(0, 200);
-  return `Meta a refusé la demande (HTTP ${reponse.status}${code ? `, code ${code}` : ""})${message ? ` : ${message}` : ""}`;
+  return {
+    erreur: `Meta a refusé la demande (HTTP ${reponse.status}${code ? `, code ${code}` : ""})${message ? ` : ${message}` : ""}`,
+    code,
+  };
 }
 
 // Appel Graph POST, avec une nouvelle tentative en cas d'erreur réseau ou 5xx.
@@ -66,8 +81,9 @@ async function appelGraph(
   chemin: string,
   jeton: string,
   corps?: Record<string, string>
-): Promise<{ ok: true; donnees: Record<string, unknown> } | { ok: false; erreur: string }> {
+): Promise<{ ok: true; donnees: Record<string, unknown> } | { ok: false; erreur: string; code: number | null }> {
   let derniere = "Meta ne répond pas.";
+  let code: number | null = null;
   for (let tentative = 1; tentative <= 2; tentative++) {
     try {
       const reponse = await requete(`${GRAPH}/${VERSION_GRAPH}/${chemin}`, {
@@ -82,13 +98,14 @@ async function appelGraph(
       if (reponse.ok) {
         return { ok: true, donnees: ((await reponse.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
       }
-      derniere = await erreurGraph(reponse);
+      ({ erreur: derniere, code } = await erreurGraph(reponse));
       if (reponse.status < 500) break;
     } catch {
       derniere = "Meta ne répond pas.";
+      code = null;
     }
   }
-  return { ok: false, erreur: derniere };
+  return { ok: false, erreur: derniere, code };
 }
 
 export class ErreurSynchro extends Error {
@@ -119,24 +136,8 @@ export async function synchroniserCoexistence(
 ): Promise<EtatSynchro> {
   const requete = deps.requete ?? fetch;
   const maintenant = (deps.maintenant ?? (() => new Date()))();
-  let ligne = await lireLigne(supabase, channelId);
+  const ligne = await lireLigne(supabase, channelId);
   if (ligne.mode !== "coexistence") return etatSynchro(ligne, maintenant);
-
-  // Date de connexion et date limite des 24 h. Une connexion dont le délai
-  // est dépassé sans synchronisation complète a dû être refaite par le
-  // client (exigence Meta) : c'est une nouvelle inscription.
-  const complete = Boolean(ligne.synchro_contacts_le && ligne.synchro_historique_le);
-  const expiree = ligne.meta_synchro_limite_le !== null && new Date(ligne.meta_synchro_limite_le) < maintenant;
-  if (!complete && (!ligne.meta_connecte_le || expiree)) {
-    await ecrire(supabase, channelId, {
-      meta_connecte_le: maintenant.toISOString(),
-      meta_synchro_limite_le: new Date(maintenant.getTime() + DELAI_SYNCHRO_MS).toISOString(),
-      meta_abonnement_erreur: null,
-      synchro_contacts_erreur: null,
-      synchro_historique_erreur: null,
-    });
-    ligne = await lireLigne(supabase, channelId);
-  }
 
   // 1. Abonnement de l'app au WABA (sans risque à refaire).
   if (ligne.waba_id) {
@@ -167,7 +168,7 @@ export async function synchroniserCoexistence(
               synchro_contacts_requete: typeof r.donnees.request_id === "string" ? r.donnees.request_id : null,
               synchro_contacts_erreur: null,
             }
-          : { synchro_contacts_erreur: r.erreur }
+          : { synchro_contacts_erreur: r.erreur, ...priseEnCharge(r.code, ligne, maintenant) }
       );
     }
     if (!ligne.synchro_historique_le) {
@@ -185,7 +186,7 @@ export async function synchroniserCoexistence(
               synchro_historique_erreur: null,
               historique_statut: ligne.historique_statut ?? "en_attente",
             }
-          : { synchro_historique_erreur: r.erreur }
+          : { synchro_historique_erreur: r.erreur, ...priseEnCharge(r.code, ligne, maintenant) }
       );
     }
   }
@@ -195,10 +196,58 @@ export async function synchroniserCoexistence(
   return etat;
 }
 
+// Refus de permission (code 10) : la synchronisation passe à AkilAI.
+function priseEnCharge(code: number | null, ligne: LigneSynchro, maintenant: Date) {
+  if (code !== CODE_PERMISSION_META || ligne.synchro_prise_en_charge_le) return {};
+  return { synchro_prise_en_charge_le: maintenant.toISOString() };
+}
+
+// --- Diagnostic de l'inscription (backoffice) --------------------------------
+
+// Lit les applications abonnées au WABA (dont Twilio, si son abonnement
+// existe encore) avec le jeton de l'inscription, puis enregistre le
+// diagnostic complet. Aucun secret : ni jeton, ni numéro, ni contenu.
+export async function enregistrerDiagnostic(
+  jeton: string,
+  channelId: string,
+  wabaId: string,
+  diagnostic: DiagnosticJeton,
+  supabase: SupabaseClient,
+  deps: DependancesSynchro = {}
+) {
+  const requete = deps.requete ?? fetch;
+  const maintenant = (deps.maintenant ?? (() => new Date()))();
+  let applications: { id: string | null; nom: string | null }[] | string;
+  try {
+    const reponse = await requete(`${GRAPH}/${VERSION_GRAPH}/${encodeURIComponent(wabaId)}/subscribed_apps`, {
+      headers: { Authorization: `Bearer ${jeton}` },
+      cache: "no-store",
+    });
+    if (reponse.ok) {
+      const corps = (await reponse.json().catch(() => null)) as { data?: unknown[] } | null;
+      applications = (Array.isArray(corps?.data) ? corps.data : []).map((a) => {
+        const app = (a as { whatsapp_business_api_data?: { id?: unknown; name?: unknown } })?.whatsapp_business_api_data;
+        return {
+          id: typeof app?.id === "string" ? app.id : null,
+          nom: typeof app?.name === "string" ? app.name.slice(0, 100) : null,
+        };
+      });
+    } else {
+      applications = (await erreurGraph(reponse)).erreur;
+    }
+  } catch {
+    applications = "Meta ne répond pas.";
+  }
+  const complet = { ...diagnostic, applications_abonnees: applications, le: maintenant.toISOString() };
+  console.info("[meta-synchro] Diagnostic de l'inscription", { canal: channelId, ...complet });
+  const { error } = await supabase.from("channel_accounts").update({ meta_diagnostic: complet }).eq("id", channelId);
+  if (error) console.error("[meta-synchro] Diagnostic non enregistré", { canal: channelId, code: error.code });
+}
+
 // --- État affiché au client ---------------------------------------------------
 
 export type EtatSynchro = {
-  etat: "non_requise" | "ok" | "erreur" | "expiree";
+  etat: "non_requise" | "ok" | "erreur" | "expiree" | "prise_en_charge";
   message: string | null;
   // Import encore en cours : la page se rafraîchit pour suivre l'avancement.
   suivi?: boolean;
@@ -230,6 +279,15 @@ export function etatSynchro(ligne: Partial<LigneSynchro>, maintenant = new Date(
           suivi: true,
         };
     }
+  }
+
+  // Refus de permission côté Meta : rien à refaire par le client.
+  if (ligne.synchro_prise_en_charge_le && ligne.meta_abonnement_le) {
+    return {
+      etat: "prise_en_charge",
+      message:
+        "L'import de vos contacts et de votre historique WhatsApp Business est pris en charge par l'équipe AkilAI : rien à faire de votre côté. Votre assistant et vos messages fonctionnent normalement.",
+    };
   }
 
   const limite = ligne.meta_synchro_limite_le ? new Date(ligne.meta_synchro_limite_le) : null;

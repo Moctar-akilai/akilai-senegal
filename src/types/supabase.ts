@@ -147,10 +147,13 @@ export type Database = {
           meta_abonnement_erreur: string | null
           meta_abonnement_le: string | null
           meta_connecte_le: string | null
+          meta_deconnecte_le: string | null
+          meta_diagnostic: Json | null
           meta_synchro_limite_le: string | null
           mode: string | null
           numero_e164: string | null
           phone_number_id: string | null
+          sender_a_reenregistrer: boolean
           statut: string
           statut_fournisseur: string | null
           synchro_contacts_erreur: string | null
@@ -159,6 +162,7 @@ export type Database = {
           synchro_historique_erreur: string | null
           synchro_historique_le: string | null
           synchro_historique_requete: string | null
+          synchro_prise_en_charge_le: string | null
           tentatives: number
           twilio_sender_sid: string | null
           twilio_sous_compte_sid: string | null
@@ -184,10 +188,13 @@ export type Database = {
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
+          meta_deconnecte_le?: string | null
+          meta_diagnostic?: Json | null
           meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
           phone_number_id?: string | null
+          sender_a_reenregistrer?: boolean
           statut?: string
           statut_fournisseur?: string | null
           synchro_contacts_erreur?: string | null
@@ -196,6 +203,7 @@ export type Database = {
           synchro_historique_erreur?: string | null
           synchro_historique_le?: string | null
           synchro_historique_requete?: string | null
+          synchro_prise_en_charge_le?: string | null
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null
@@ -220,10 +228,13 @@ export type Database = {
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
+          meta_deconnecte_le?: string | null
+          meta_diagnostic?: Json | null
           meta_synchro_limite_le?: string | null
           mode?: string | null
           numero_e164?: string | null
           phone_number_id?: string | null
+          sender_a_reenregistrer?: boolean
           statut?: string
           statut_fournisseur?: string | null
           synchro_contacts_erreur?: string | null
@@ -232,6 +243,7 @@ export type Database = {
           synchro_historique_erreur?: string | null
           synchro_historique_le?: string | null
           synchro_historique_requete?: string | null
+          synchro_prise_en_charge_le?: string | null
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null

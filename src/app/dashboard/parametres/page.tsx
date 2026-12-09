@@ -16,7 +16,7 @@ export default async function ParametresPage() {
     supabase
       .from("channel_accounts")
       .select(
-        "id, numero_e164, statut, derniere_erreur, automatisation_id, mode, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression"
+        "id, numero_e164, statut, derniere_erreur, automatisation_id, mode, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression, synchro_prise_en_charge_le, sender_a_reenregistrer"
       )
       .eq("gestionnaire_id", user.id)
       .eq("canal", "whatsapp")
@@ -37,6 +37,7 @@ export default async function ParametresPage() {
     automatisationId: c.automatisation_id,
     mode: (c.mode as ConnexionWhatsapp["mode"]) ?? null,
     synchro: etatSynchro(c as Partial<LigneSynchro>),
+    aReconnecter: c.sender_a_reenregistrer === true && c.statut === "hors_ligne",
   }));
 
   return (

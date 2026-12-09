@@ -92,6 +92,9 @@ export type ClientSenders = {
   lire: (sousCompteSid: string, senderSid: string) => Promise<SenderTwilio | null>;
   listerWhatsapp: (sousCompteSid: string) => Promise<SenderTwilio[]>;
   creer: (sousCompteSid: string, demande: DemandeCreationSender) => Promise<SenderTwilio>;
+  // DELETE /v2/Channels/Senders/{Sid} : vrai si supprimé, faux s'il
+  // n'existait déjà plus (404).
+  supprimer: (sousCompteSid: string, senderSid: string) => Promise<boolean>;
 };
 
 export type DemandeCreationSender = {
@@ -167,6 +170,14 @@ export function creerClientSenders(lireJeton: LecteurJetonSousCompte = lireAuthT
       );
       if (!reponse.ok) throw erreurDepuis(reponse, corps);
       return corps as unknown as SenderTwilio;
+    },
+
+    async supprimer(sousCompteSid, senderSid) {
+      if (!/^XE[0-9a-fA-F]{32}$/.test(senderSid)) throw new ErreurTwilio("Identifiant de Sender invalide", 400, null);
+      const { reponse, corps } = await appelSenders(sousCompteSid, `/${senderSid}`, { method: "DELETE" }, lireJeton);
+      if (reponse.status === 404) return false;
+      if (!reponse.ok) throw erreurDepuis(reponse, corps);
+      return true;
     },
   };
 }
