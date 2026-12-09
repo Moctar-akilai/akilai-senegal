@@ -11,7 +11,7 @@ const spaceGrotesk = Space_Grotesk({
 
 export const metadata: Metadata = {
   title: "AkilAI Sénégal",
-  description: "L'assistant WhatsApp configurable pour les TPE/PME sénégalaises.",
+  description: "L'assistant IA multi-canal qui répond à vos clients, pour les entreprises de toutes tailles, agences et indépendants.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

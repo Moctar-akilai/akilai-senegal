@@ -20,7 +20,7 @@ type ParametresAssistant = {
 
 const DELAI_MAX_HEURES = 168;
 
-// Phrase qui explique le passage de main au commerçant, selon ses réglages.
+// Phrase qui explique le passage de main à l'équipe, selon ses réglages.
 function explicationPassageDeMain(delaiMinutes: number) {
   const reprise =
     delaiMinutes === 0

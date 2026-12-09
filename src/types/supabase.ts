@@ -131,6 +131,105 @@ export type Database = {
           },
         ]
       }
+      campagnes: {
+        Row: {
+          channel_account_id: string | null
+          created_at: string
+          demarree_le: string | null
+          gestionnaire_id: string
+          id: string
+          modele_id: string | null
+          nb_cibles: number
+          nb_echecs: number
+          nb_envoyes: number
+          nb_exclus: number
+          nb_livres: number
+          nb_lus: number
+          nb_reponses: number
+          nom: string
+          programmee_le: string | null
+          segment_id: string | null
+          statut: string
+          terminee_le: string | null
+          updated_at: string
+          variables: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          channel_account_id?: string | null
+          created_at?: string
+          demarree_le?: string | null
+          gestionnaire_id: string
+          id?: string
+          modele_id?: string | null
+          nb_cibles?: number
+          nb_echecs?: number
+          nb_envoyes?: number
+          nb_exclus?: number
+          nb_livres?: number
+          nb_lus?: number
+          nb_reponses?: number
+          nom: string
+          programmee_le?: string | null
+          segment_id?: string | null
+          statut?: string
+          terminee_le?: string | null
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Update: {
+          channel_account_id?: string | null
+          created_at?: string
+          demarree_le?: string | null
+          gestionnaire_id?: string
+          id?: string
+          modele_id?: string | null
+          nb_cibles?: number
+          nb_echecs?: number
+          nb_envoyes?: number
+          nb_exclus?: number
+          nb_livres?: number
+          nb_lus?: number
+          nb_reponses?: number
+          nom?: string
+          programmee_le?: string | null
+          segment_id?: string | null
+          statut?: string
+          terminee_le?: string | null
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "campagnes_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "campagnes_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "campagnes_modele_id_fkey"
+            columns: ["modele_id"]
+            isOneToOne: false
+            referencedRelation: "modeles_whatsapp"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "campagnes_segment_id_fkey"
+            columns: ["segment_id"]
+            isOneToOne: false
+            referencedRelation: "segments_contacts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       channel_accounts: {
         Row: {
           alerte_surveillance: string | null
@@ -402,6 +501,10 @@ export type Database = {
       contacts: {
         Row: {
           canal_origine: string
+          consentement_le: string | null
+          consentement_marketing: string
+          consentement_preuve: string | null
+          consentement_source: string | null
           derniere_interaction: string
           email: string | null
           gestionnaire_id: string
@@ -419,6 +522,10 @@ export type Database = {
         ComputedFields: never
         Insert: {
           canal_origine?: string
+          consentement_le?: string | null
+          consentement_marketing?: string
+          consentement_preuve?: string | null
+          consentement_source?: string | null
           derniere_interaction?: string
           email?: string | null
           gestionnaire_id: string
@@ -435,6 +542,10 @@ export type Database = {
         }
         Update: {
           canal_origine?: string
+          consentement_le?: string | null
+          consentement_marketing?: string
+          consentement_preuve?: string | null
+          consentement_source?: string | null
           derniere_interaction?: string
           email?: string | null
           gestionnaire_id?: string
@@ -650,6 +761,89 @@ export type Database = {
         }
         Relationships: []
       }
+      couts_messages: {
+        Row: {
+          canal: string
+          categorie: string | null
+          compte_twilio: string
+          created_at: string
+          devise: string | null
+          fournisseur: string
+          gestionnaire_id: string
+          id: string
+          identifiant_fournisseur: string
+          message_id: string | null
+          modele_id: string | null
+          montant: number | null
+          montant_estime: number | null
+          nature: string
+          releve_le: string | null
+          statut: string
+          tentatives: number
+        }
+        ComputedFields: never
+        Insert: {
+          canal?: string
+          categorie?: string | null
+          compte_twilio: string
+          created_at?: string
+          devise?: string | null
+          fournisseur?: string
+          gestionnaire_id: string
+          id?: string
+          identifiant_fournisseur: string
+          message_id?: string | null
+          modele_id?: string | null
+          montant?: number | null
+          montant_estime?: number | null
+          nature: string
+          releve_le?: string | null
+          statut?: string
+          tentatives?: number
+        }
+        Update: {
+          canal?: string
+          categorie?: string | null
+          compte_twilio?: string
+          created_at?: string
+          devise?: string | null
+          fournisseur?: string
+          gestionnaire_id?: string
+          id?: string
+          identifiant_fournisseur?: string
+          message_id?: string | null
+          modele_id?: string | null
+          montant?: number | null
+          montant_estime?: number | null
+          nature?: string
+          releve_le?: string | null
+          statut?: string
+          tentatives?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "couts_messages_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "couts_messages_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "couts_messages_modele_id_fkey"
+            columns: ["modele_id"]
+            isOneToOne: false
+            referencedRelation: "modeles_whatsapp"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       demandes_suppression_meta: {
         Row: {
           bilan: NonNullable<Json>
@@ -699,6 +893,121 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      envois_campagne: {
+        Row: {
+          campagne_id: string
+          contact_id: string
+          created_at: string
+          envoye_le: string | null
+          erreur: string | null
+          gestionnaire_id: string
+          id: string
+          identifiant_fournisseur: string | null
+          message_id: string | null
+          motif_exclusion: string | null
+          statut: string
+        }
+        ComputedFields: never
+        Insert: {
+          campagne_id: string
+          contact_id: string
+          created_at?: string
+          envoye_le?: string | null
+          erreur?: string | null
+          gestionnaire_id: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          message_id?: string | null
+          motif_exclusion?: string | null
+          statut?: string
+        }
+        Update: {
+          campagne_id?: string
+          contact_id?: string
+          created_at?: string
+          envoye_le?: string | null
+          erreur?: string | null
+          gestionnaire_id?: string
+          id?: string
+          identifiant_fournisseur?: string | null
+          message_id?: string | null
+          motif_exclusion?: string | null
+          statut?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "envois_campagne_campagne_id_fkey"
+            columns: ["campagne_id"]
+            isOneToOne: false
+            referencedRelation: "campagnes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_campagne_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_campagne_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_campagne_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      exclusions_whatsapp: {
+        Row: {
+          contact_id: string | null
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          raison: string
+          telephone: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id?: string | null
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          raison?: string
+          telephone: string
+        }
+        Update: {
+          contact_id?: string | null
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          raison?: string
+          telephone?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exclusions_whatsapp_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exclusions_whatsapp_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       factures: {
         Row: {
@@ -978,6 +1287,100 @@ export type Database = {
           },
         ]
       }
+      modeles_whatsapp: {
+        Row: {
+          approuve_le: string | null
+          boutons: NonNullable<Json>
+          categorie: string
+          categorie_meta: string | null
+          channel_account_id: string
+          corps: string
+          created_at: string
+          derniere_verification_le: string | null
+          entete: string | null
+          erreur: string | null
+          gestionnaire_id: string
+          id: string
+          langue: string
+          motif_refus: string | null
+          nom: string
+          origine: string
+          pied: string | null
+          soumis_le: string | null
+          statut: string
+          statut_le: string | null
+          twilio_content_sid: string | null
+          updated_at: string
+          variables: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          approuve_le?: string | null
+          boutons?: NonNullable<Json>
+          categorie: string
+          categorie_meta?: string | null
+          channel_account_id: string
+          corps: string
+          created_at?: string
+          derniere_verification_le?: string | null
+          entete?: string | null
+          erreur?: string | null
+          gestionnaire_id: string
+          id?: string
+          langue?: string
+          motif_refus?: string | null
+          nom: string
+          origine?: string
+          pied?: string | null
+          soumis_le?: string | null
+          statut?: string
+          statut_le?: string | null
+          twilio_content_sid?: string | null
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Update: {
+          approuve_le?: string | null
+          boutons?: NonNullable<Json>
+          categorie?: string
+          categorie_meta?: string | null
+          channel_account_id?: string
+          corps?: string
+          created_at?: string
+          derniere_verification_le?: string | null
+          entete?: string | null
+          erreur?: string | null
+          gestionnaire_id?: string
+          id?: string
+          langue?: string
+          motif_refus?: string | null
+          nom?: string
+          origine?: string
+          pied?: string | null
+          soumis_le?: string | null
+          statut?: string
+          statut_le?: string | null
+          twilio_content_sid?: string | null
+          updated_at?: string
+          variables?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "modeles_whatsapp_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "modeles_whatsapp_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notes_conversation: {
         Row: {
           auteur_id: string | null
@@ -1063,6 +1466,64 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "notifications_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      numeros_equipe_notification: {
+        Row: {
+          actif: boolean
+          automatisation_id: string
+          consentement_le: string
+          created_at: string
+          dernier_envoi_le: string | null
+          dernier_test_le: string | null
+          derniere_erreur: string | null
+          gestionnaire_id: string
+          id: string
+          nom: string | null
+          telephone: string
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          automatisation_id: string
+          consentement_le: string
+          created_at?: string
+          dernier_envoi_le?: string | null
+          dernier_test_le?: string | null
+          derniere_erreur?: string | null
+          gestionnaire_id: string
+          id?: string
+          nom?: string | null
+          telephone: string
+        }
+        Update: {
+          actif?: boolean
+          automatisation_id?: string
+          consentement_le?: string
+          created_at?: string
+          dernier_envoi_le?: string | null
+          dernier_test_le?: string | null
+          derniere_erreur?: string | null
+          gestionnaire_id?: string
+          id?: string
+          nom?: string | null
+          telephone?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "numeros_equipe_notification_automatisation_id_fkey"
+            columns: ["automatisation_id"]
+            isOneToOne: false
+            referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "numeros_equipe_notification_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -1208,6 +1669,42 @@ export type Database = {
             columns: ["automatisation_id"]
             isOneToOne: false
             referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      segments_contacts: {
+        Row: {
+          created_at: string
+          filtres: NonNullable<Json>
+          gestionnaire_id: string
+          id: string
+          nom: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          filtres?: NonNullable<Json>
+          gestionnaire_id: string
+          id?: string
+          nom: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          filtres?: NonNullable<Json>
+          gestionnaire_id?: string
+          id?: string
+          nom?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "segments_contacts_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
             referencedColumns: ["id"]
           },
         ]

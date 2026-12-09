@@ -36,7 +36,7 @@ export class ErreurReponse extends Error {
 
 export { MESSAGE_HORS_FENETRE };
 
-async function conversationDuGestionnaire(supabase: SupabaseClient, gestionnaireId: string, conversationId: string) {
+export async function conversationDuGestionnaire(supabase: SupabaseClient, gestionnaireId: string, conversationId: string) {
   const { data, error } = await supabase
     .from("conversations")
     .select(COLONNES_CONVERSATION)
@@ -287,7 +287,7 @@ async function repondreSocialDepuisDashboard(
   return { messageId: resultat.messageId };
 }
 
-async function apresReponseHumaine(
+export async function apresReponseHumaine(
   supabase: SupabaseClient,
   gestionnaireId: string,
   conversation: Conversation,

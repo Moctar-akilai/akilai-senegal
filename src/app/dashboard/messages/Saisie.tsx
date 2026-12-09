@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { messageHorsFenetre } from "@/lib/canaux/boite";
 import type { ConversationDetail } from "./types";
+import { EnvoiModele } from "./EnvoiModele";
 
 
 function taille(octets: number) {
@@ -42,6 +43,9 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
           : "Ce compte n'est plus connecté (ou doit être reconnecté dans les Paramètres) : impossible de répondre d'ici."}
       </p>
     );
+  }
+  if (!fenetreOuverte && conversation.canal === "whatsapp") {
+    return <EnvoiModele key={conversation.id} conversation={conversation} />;
   }
   if (!fenetreOuverte) {
     return (

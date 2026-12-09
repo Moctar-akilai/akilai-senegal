@@ -5,7 +5,7 @@ import { lireFiltres, motifRecherche, trierConversations, type ConversationListe
 import { estDansFenetre24h, FENETRE_SERVICE_CLIENT_MS } from "@/lib/whatsapp/envoi";
 import { DELAI_REPONSE_PRIVEE_MS } from "@/lib/meta-social/commentaires";
 import { BoiteDeReception } from "./BoiteDeReception";
-import type { CommentaireVue, ConversationDetail, MessageVue, NoteVue } from "./types";
+import type { CommentaireVue, ConversationDetail, MessageVue, ModeleEnvoyable, NoteVue } from "./types";
 
 // ============================================================================
 // Boîte de réception unifiée : toutes les conversations (un contact × un
@@ -119,8 +119,8 @@ async function chargerConversation(
     .maybeSingle();
   if (!conversation) return null;
 
-  const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }] = await Promise.all([
-    supabase.from("contacts").select("id, nom, telephone, nom_utilisateur").eq("id", conversation.contact_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+  const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }, { data: modeles }] = await Promise.all([
+    supabase.from("contacts").select("id, nom, telephone, nom_utilisateur, consentement_marketing").eq("id", conversation.contact_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
     conversation.channel_account_id
       ? supabase
           .from("channel_accounts")
@@ -151,6 +151,16 @@ async function chargerConversation(
           .order("commentaire_le", { ascending: true })
           .limit(100)
       : Promise.resolve({ data: [] }),
+    conversation.canal === "whatsapp" && conversation.channel_account_id
+      ? supabase
+          .from("modeles_whatsapp")
+          .select("id, nom, categorie, categorie_meta, corps, variables, entete, pied, boutons")
+          .eq("gestionnaire_id", gestionnaireId)
+          .eq("channel_account_id", conversation.channel_account_id)
+          .eq("statut", "approuve")
+          .neq("origine", "interne")
+          .order("nom", { ascending: true })
+      : Promise.resolve({ data: [] }),
   ]);
 
   // URL signées (1 h) des médias stockés chez AkilAI : vocaux dans
@@ -176,7 +186,15 @@ async function chargerConversation(
         mediaType: m.media_type,
         nomFichier: typeof meta.nom_fichier === "string" ? meta.nom_fichier : null,
         source: typeof meta.source === "string" ? meta.source : null,
-        nature: meta.reponse_privee ? "reponse_privee" : meta.reponse_publique ? "reponse_publique" : meta.commentaire ? "commentaire" : null,
+        nature: meta.modele
+          ? "modele"
+          : meta.reponse_privee
+            ? "reponse_privee"
+            : meta.reponse_publique
+              ? "reponse_publique"
+              : meta.commentaire
+                ? "commentaire"
+                : null,
         statutLivraison: m.statut_livraison,
         importe: m.importe,
         date: m.created_at,
@@ -194,6 +212,11 @@ async function chargerConversation(
       : null;
 
   return {
+    modeles: ((modeles ?? []) as (ModeleEnvoyable & { categorie_meta: ModeleEnvoyable["categorie"] | null })[]).map(
+      ({ categorie_meta, ...m }) => ({ ...m, categorie: categorie_meta ?? m.categorie })
+    ),
+    consentementMarketing: ((contact as { consentement_marketing?: string } | null)?.consentement_marketing ??
+      "inconnu") as ConversationDetail["consentementMarketing"],
     id: conversation.id,
     canal: conversation.canal,
     statut: conversation.statut,

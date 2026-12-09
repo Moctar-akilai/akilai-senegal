@@ -20,8 +20,8 @@ import type { StatutLivraison } from "@/lib/canaux/types";
 //   sous-compte dans l'URL (API Messages v2010), aucun jeton stocké.
 // - Fenêtre de 24 h (règle n° 5) : un message en texte libre est refusé si le
 //   dernier message entrant de la conversation (conversations.dernier_entrant_le)
-//   date de plus de 24 h. Les modèles
-//   approuvés (seuls autorisés hors fenêtre) viendront plus tard.
+//   date de plus de 24 h. Hors fenêtre, seuls les modèles approuvés par
+//   Meta partent (envoyerModeleWhatsApp : ContentSid + ContentVariables).
 // - Chaque envoi est tracé dans messages (conversation commune) AVANT
 //   l'appel à Twilio (statut « en_attente »), puis complété avec le MessageSid et le
 //   statut renvoyé ; les rappels de statut le font ensuite évoluer.
@@ -121,6 +121,27 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
     to: numeroAvecPrefixeWhatsApp(params.to),
     ...(params.corps ? { body: params.corps } : {}),
     ...(params.mediaUrl ? { mediaUrl: [params.mediaUrl] } : {}),
+    ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
+  });
+  return { sid: message.sid, statut: message.status as string };
+}
+
+export type ParametresEnvoiModeleTwilio = {
+  from: string;
+  to: string;
+  contentSid: string;
+  // { "1": "Awa", "2": "12 mars" }
+  variables: Record<string, string>;
+  statusCallback?: string;
+};
+
+// Envoi d'un modèle approuvé (Content API) : ContentSid à la place de Body.
+export async function envoyerModeleTwilio(compte: CompteTwilio, params: ParametresEnvoiModeleTwilio) {
+  const message = await getClientTwilio(compte).messages.create({
+    from: numeroAvecPrefixeWhatsApp(params.from),
+    to: numeroAvecPrefixeWhatsApp(params.to),
+    contentSid: params.contentSid,
+    ...(Object.keys(params.variables).length ? { contentVariables: JSON.stringify(params.variables) } : {}),
     ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
   });
   return { sid: message.sid, statut: message.status as string };
@@ -237,5 +258,73 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
     });
   }
 
+  return { messageId, messageSid: resultat.sid };
+}
+
+export type DemandeEnvoiModele = {
+  supabase: SupabaseClient;
+  compte: CompteTwilio;
+  conversationId: string;
+  from: string;
+  to: string;
+  contentSid: string;
+  variables: Record<string, string>;
+  // Texte du modèle rempli : contenu enregistré dans la conversation.
+  contenu: string;
+  auteur: AuteurMessageSortant;
+  metadonnees?: Record<string, unknown>;
+};
+
+export type DependancesEnvoiModele = {
+  envoyerModele?: typeof envoyerModeleTwilio;
+  maintenant?: () => Date;
+};
+
+// Envoie un modèle approuvé dans une conversation, même hors fenêtre de
+// 24 h (seul cas autorisé, règle 5). Les vérifications métier (modèle
+// approuvé, numéro, accord marketing) sont faites par l'appelant.
+export async function envoyerModeleWhatsApp(demande: DemandeEnvoiModele, deps: DependancesEnvoiModele = {}) {
+  const { supabase } = demande;
+  const envoyer = deps.envoyerModele ?? envoyerModeleTwilio;
+  const maintenant = deps.maintenant ?? (() => new Date());
+  const conversation = await lireConversation(supabase, demande.conversationId);
+
+  const { id: messageId } = await enregistrerMessage(supabase, conversation, {
+    canal: conversation.canal,
+    direction: "sortant",
+    auteur: demande.auteur,
+    type: "texte",
+    contenu: demande.contenu,
+    statutLivraison: "en_attente",
+    metadonnees: demande.metadonnees ?? {},
+    date: maintenant().toISOString(),
+  });
+  if (!messageId) throw new Error("Enregistrement du message sortant impossible");
+
+  let resultat: { sid: string; statut: string };
+  try {
+    resultat = await envoyer(demande.compte, {
+      from: demande.from,
+      to: demande.to,
+      contentSid: demande.contentSid,
+      variables: demande.variables,
+      statusCallback: urlRappelStatut(),
+    });
+  } catch (erreur) {
+    const code = codeErreur(erreur);
+    await supabase.from("messages").update({ statut_livraison: "echec", erreur_livraison: code }).eq("id", messageId);
+    throw new Error(`Envoi Twilio refusé (code ${code})`);
+  }
+
+  const { error: erreurMaj } = await supabase
+    .from("messages")
+    .update({
+      identifiant_fournisseur: resultat.sid,
+      statut_livraison: statutLivraisonDepuisTwilio(resultat.statut) ?? "en_file",
+    })
+    .eq("id", messageId);
+  if (erreurMaj) {
+    console.error("[envoi] MessageSid du modèle non enregistré", { message_id: messageId, message_sid: resultat.sid, code: erreurMaj.code });
+  }
   return { messageId, messageSid: resultat.sid };
 }

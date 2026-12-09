@@ -80,6 +80,7 @@ const LIBELLES_NATURE: Record<string, string> = {
   commentaire: "Commentaire public",
   reponse_publique: "Réponse publique",
   reponse_privee: "Réponse privée",
+  modele: "Modèle",
 };
 
 export function Bulle({ message }: { message: MessageVue }) {

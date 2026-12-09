@@ -7,6 +7,8 @@ import { reprendreConversationsEchues } from "@/lib/canaux/conversations";
 import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
+import { assurerModeleInterne, suivreModeles } from "@/lib/whatsapp/modeles";
+import { releverCouts } from "@/lib/whatsapp/couts";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
@@ -17,6 +19,9 @@ import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 // (passage de main, migration 025) et vérifie la surveillance des numéros
 // (appel supplémentaire toutes les 10 minutes par pg_cron), dont les comptes
 // Instagram sans message Direct et l'abonnement des Pages Facebook.
+// Suit enfin les modèles WhatsApp soumis à Meta (statut, notifications),
+// crée le modèle de notification d'AkilAI s'il manque, et relit le prix
+// réel des modèles envoyés (registre des coûts, migration 030).
 //
 // Authentification : « Authorization: Bearer <secret> ». Le secret est
 // généré dans le Vault Supabase et vérifié par la base
@@ -124,8 +129,28 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Vérification des abonnements de Pages impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes, pages };
-  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages > 0) console.info("[reprise] Bilan", resume);
+  // Modèles WhatsApp : statut d'approbation (10 min si en cours, 6 h si
+  // approuvé), modèle de notification d'AkilAI, prix réels.
+  let modeles = 0;
+  try {
+    await assurerModeleInterne(supabase);
+  } catch (erreur) {
+    console.error("[reprise] Modèle de notification AkilAI impossible", { erreur: (erreur as Error).name });
+  }
+  try {
+    modeles = (await suivreModeles(supabase)).changements;
+  } catch (erreur) {
+    console.error("[reprise] Suivi des modèles impossible", { erreur: (erreur as Error).name });
+  }
+  let couts = 0;
+  try {
+    couts = (await releverCouts(supabase)).releves;
+  } catch (erreur) {
+    console.error("[reprise] Relevé des coûts impossible", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }
 

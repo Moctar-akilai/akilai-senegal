@@ -4,6 +4,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { type StatutContact } from "@/lib/crm/statuts";
 import { ContactInfoForm } from "./ContactInfoForm";
+import { ConsentementForm } from "./ConsentementForm";
+import type { Consentement, SourceConsentement } from "@/lib/whatsapp/consentement-libelles";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { recupererPageNotion, mapperPageNotionEnContact, type ContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration, CrmActif } from "@/lib/integrations/fournisseurs";
@@ -146,12 +148,21 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
 
   const { data: contact } = await supabase
     .from("contacts")
-    .select("id, nom, telephone, email, statut, notes")
+    .select("id, nom, telephone, email, statut, notes, consentement_marketing, consentement_le, consentement_source, consentement_preuve")
     .eq("id", id)
     .eq("gestionnaire_id", user.id)
     .maybeSingle();
 
   if (!contact) notFound();
+
+  const { data: exclusion } = contact.telephone
+    ? await supabase
+        .from("exclusions_whatsapp")
+        .select("id")
+        .eq("gestionnaire_id", user.id)
+        .eq("telephone", contact.telephone)
+        .maybeSingle()
+    : { data: null };
 
   const { data: historique } = await supabase
     .from("messages")
@@ -187,6 +198,16 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
             statutInitial={contact.statut as StatutContact}
             notesInitial={contact.notes ?? ""}
           />
+          <div className="mt-6 border-t border-bordure pt-4">
+            <ConsentementForm
+              contactId={contact.id}
+              consentement={(contact.consentement_marketing ?? "inconnu") as Consentement}
+              date={contact.consentement_le}
+              source={(contact.consentement_source as SourceConsentement | null) ?? null}
+              preuve={contact.consentement_preuve}
+              exclu={!!exclusion}
+            />
+          </div>
         </div>
 
         <div className="lg:col-span-2">

@@ -13,7 +13,7 @@ export type MessageVue = {
   // « dashboard », « app_whatsapp_business », « historique »…
   source: string | null;
   // Commentaires : « commentaire », « reponse_publique » ou « reponse_privee ».
-  nature: "commentaire" | "reponse_publique" | "reponse_privee" | null;
+  nature: "commentaire" | "reponse_publique" | "reponse_privee" | "modele" | null;
   statutLivraison: string | null;
   importe: boolean;
   date: string;
@@ -31,7 +31,22 @@ export type CommentaireVue = {
 
 export type NoteVue = { id: string; contenu: string; created_at: string };
 
+// Modèle approuvé, envoyable dans cette conversation (WhatsApp).
+export type ModeleEnvoyable = {
+  id: string;
+  nom: string;
+  categorie: "utilitaire" | "marketing" | "authentification";
+  corps: string;
+  variables: { nom: string; exemple: string }[];
+  entete: string | null;
+  pied: string | null;
+  boutons: ({ type: "reponse_rapide"; titre: string } | { type: "url"; titre: string; url: string })[];
+};
+
 export type ConversationDetail = {
+  // WhatsApp : modèles approuvés du numéro et accord marketing du contact.
+  modeles: ModeleEnvoyable[];
+  consentementMarketing: "oui" | "non" | "inconnu";
   id: string;
   canal: string;
   statut: string;

@@ -9,6 +9,11 @@ import { mettreIaEnPause, reprendreIa } from "@/lib/canaux/conversations";
 import { ErreurReponse, lireEtiquettes, preparerPieceJointe, repondreDepuisDashboard } from "@/lib/canaux/reponse-humaine";
 import { connecterPages, deconnecterCompteSocial, ErreurMetaSocial } from "@/lib/meta-social/connexion";
 import { ErreurCommentaire, repondreEnPrive, repondrePubliquementDepuisDashboard } from "@/lib/meta-social/commentaires";
+import { envoyerModeleDepuisDashboard } from "@/lib/canaux/envoi-modele";
+import { creerEtSoumettreModele, ErreurModele, resoumettreModele, supprimerModele } from "@/lib/whatsapp/modeles";
+import { validerConsentement } from "@/lib/whatsapp/consentement";
+import { analyserCsv, importerContacts, MAX_OCTETS_IMPORT } from "@/lib/crm/import";
+import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } from "@/lib/assistant/notification-equipe";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -159,6 +164,9 @@ export async function POST(request: Request) {
           return erreur("Délai de reprise invalide (0 à 10 080 minutes, 0 = jamais).");
         }
         passageDeMain.delai_reprise_ia_minutes = delai;
+      }
+      if (body.notifier_transfert_whatsapp !== undefined) {
+        passageDeMain.notifier_transfert_whatsapp = body.notifier_transfert_whatsapp === true;
       }
 
       // L'assistant ciblé doit appartenir au gestionnaire. Le numéro WhatsApp
@@ -496,6 +504,193 @@ export async function POST(request: Request) {
       );
       if (err) return erreur(err.message, 500);
       return ok(undefined);
+    }
+
+    // --- Modèles de messages WhatsApp (migration 030) --------------------------
+    case "modele.creer": {
+      if (!estString(body.channelAccountId)) return erreur("Requête invalide.");
+      try {
+        const resultat = await creerEtSoumettreModele(supabase, {
+          gestionnaireId: gestionnaire.id,
+          channelAccountId: body.channelAccountId,
+          definition: {
+            nom: body.nom,
+            langue: body.langue,
+            categorie: body.categorie,
+            corps: body.corps,
+            variables: body.variables,
+            entete: body.entete,
+            pied: body.pied,
+            boutons: body.boutons,
+          },
+          origine: body.origine === "depart" ? "depart" : "client",
+        });
+        if (resultat.erreur) return erreur(resultat.erreur, 502);
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurModele) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] modele.creer", { erreur: (e as Error)?.name });
+        return erreur("Le modèle n'a pas pu être créé.", 500);
+      }
+    }
+
+    case "modele.resoumettre":
+    case "modele.supprimer": {
+      if (!estString(body.id)) return erreur("Requête invalide.");
+      try {
+        if (action === "modele.supprimer") {
+          await supprimerModele(supabase, { gestionnaireId: gestionnaire.id, modeleId: body.id });
+          return ok(undefined);
+        }
+        const resultat = await resoumettreModele(supabase, { gestionnaireId: gestionnaire.id, modeleId: body.id });
+        if (resultat.erreur) return erreur(resultat.erreur, 502);
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurModele) return erreur(e.message, e.statut);
+        console.error(`[dashboard/write] ${action}`, { erreur: (e as Error)?.name });
+        return erreur("Action impossible pour le moment.", 500);
+      }
+    }
+
+    case "conversation.envoyerModele": {
+      if (!estString(body.conversationId)) return erreur("Requête invalide.");
+      try {
+        const resultat = await envoyerModeleDepuisDashboard(supabase, {
+          gestionnaireId: gestionnaire.id,
+          conversationId: body.conversationId,
+          modeleId: body.modeleId,
+          valeurs: body.valeurs,
+        });
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurReponse) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] conversation.envoyerModele", { erreur: (e as Error)?.name });
+        return erreur("Le modèle n'a pas pu être envoyé.", 500);
+      }
+    }
+
+    // --- Accord marketing des contacts ------------------------------------------
+    case "contact.setConsentement": {
+      if (!estString(body.id)) return erreur("Requête invalide.");
+      const saisie = validerConsentement(body);
+      if ("erreur" in saisie) return erreur(saisie.erreur ?? "Requête invalide.");
+      const { data: contact } = await supabase
+        .from("contacts")
+        .select("id, telephone")
+        .eq("id", body.id)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!contact) return erreur("Contact introuvable.", 404);
+      const { error: err } = await supabase
+        .from("contacts")
+        .update({
+          consentement_marketing: saisie.consentement,
+          consentement_le: saisie.consentement === "inconnu" ? null : new Date().toISOString(),
+          consentement_source: saisie.source,
+          consentement_preuve: saisie.preuve,
+        })
+        .eq("id", body.id)
+        .eq("gestionnaire_id", gestionnaire.id);
+      if (err) return erreur("Enregistrement impossible.", 500);
+      // Un accord donné à la main lève une exclusion STOP plus ancienne.
+      if (saisie.consentement === "oui" && contact.telephone) {
+        await supabase.from("exclusions_whatsapp").delete().eq("gestionnaire_id", gestionnaire.id).eq("telephone", contact.telephone);
+      }
+      return ok(undefined);
+    }
+
+    case "contact.importer": {
+      if (!estString(body.csv) || body.csv.length > MAX_OCTETS_IMPORT) {
+        return erreur("Fichier vide ou trop lourd (500 Ko au plus).");
+      }
+      const saisie = validerConsentement({ consentement: "oui", source: body.source, preuve: body.preuve });
+      if ("erreur" in saisie) return erreur(saisie.erreur ?? "Requête invalide.");
+      const analyse = analyserCsv(body.csv);
+      if (analyse.lignes.length === 0) return erreur(analyse.erreurs[0] ?? "Aucun contact valide dans le fichier.");
+      try {
+        const resultat = await importerContacts(supabase, {
+          gestionnaireId: gestionnaire.id,
+          lignes: analyse.lignes,
+          source: saisie.source!,
+          preuve: saisie.preuve,
+        });
+        return ok({ ...resultat, ignores: analyse.erreurs });
+      } catch (e) {
+        console.error("[dashboard/write] contact.importer", { erreur: (e as Error)?.message?.slice(0, 80) });
+        return erreur("L'import n'a pas pu être terminé.", 500);
+      }
+    }
+
+    // --- Numéros de l'équipe prévenus des transferts ------------------------------
+    case "assistant.setNotificationEquipe": {
+      if (!estString(body.id) || typeof body.actif !== "boolean") return erreur("Requête invalide.");
+      const { data, error: err } = await supabase
+        .from("automatisations")
+        .update({ notifier_transfert_whatsapp: body.actif })
+        .eq("id", body.id)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .select("id");
+      if (err) return erreur("Enregistrement impossible.", 500);
+      if (!data?.length) return erreur("Assistant introuvable.", 404);
+      return ok(undefined);
+    }
+
+    case "equipe.ajouter": {
+      if (!estString(body.automatisationId)) return erreur("Requête invalide.");
+      if (body.consentement !== true) {
+        return erreur("Cochez la case : la personne doit avoir accepté de recevoir ces notifications sur WhatsApp.");
+      }
+      const telephone = normaliserNumeroEquipe(body.telephone);
+      if (!telephone) return erreur("Numéro au format international, par exemple +221 77 123 45 67.");
+      const nom = estString(body.nom) ? body.nom.trim().slice(0, 80) || null : null;
+      const { data: automatisation } = await supabase
+        .from("automatisations")
+        .select("id")
+        .eq("id", body.automatisationId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!automatisation) return erreur("Assistant introuvable.", 404);
+      const { count } = await supabase
+        .from("numeros_equipe_notification")
+        .select("id", { count: "exact", head: true })
+        .eq("automatisation_id", body.automatisationId);
+      if ((count ?? 0) >= 10) return erreur("10 numéros au plus par assistant.");
+      const { data, error: err } = await supabase
+        .from("numeros_equipe_notification")
+        .insert({
+          gestionnaire_id: gestionnaire.id,
+          automatisation_id: body.automatisationId,
+          telephone,
+          nom,
+          consentement_le: new Date().toISOString(),
+        })
+        .select("id, telephone, nom, consentement_le, actif, dernier_test_le, derniere_erreur")
+        .single();
+      if (err?.code === "23505") return erreur("Ce numéro est déjà dans la liste.", 409);
+      if (err || !data) return erreur("Enregistrement impossible.", 500);
+      return ok(data);
+    }
+
+    case "equipe.supprimer": {
+      if (!estString(body.id)) return erreur("Requête invalide.");
+      const { error: err } = await supabase
+        .from("numeros_equipe_notification")
+        .delete()
+        .eq("id", body.id)
+        .eq("gestionnaire_id", gestionnaire.id);
+      if (err) return erreur("Suppression impossible.", 500);
+      return ok(undefined);
+    }
+
+    case "equipe.tester": {
+      try {
+        await envoyerTestEquipe(supabase, { gestionnaireId: gestionnaire.id, numeroId: body.id });
+        return ok(undefined);
+      } catch (e) {
+        if (e instanceof ErreurNotificationEquipe) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] equipe.tester", { erreur: (e as Error)?.name });
+        return erreur("Le test n'a pas pu être envoyé.", 500);
+      }
     }
 
     case "contact.create": {

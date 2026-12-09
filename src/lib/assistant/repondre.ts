@@ -8,6 +8,7 @@ import {
   type Conversation,
 } from "@/lib/canaux/conversations";
 import type { AuteurMessage, CapacitesCanal } from "@/lib/canaux/types";
+import { notifierEquipeWhatsApp } from "./notification-equipe";
 import { genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
 // ============================================================================
@@ -18,7 +19,8 @@ import { genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, typ
 //   2. assistant inactif → aucune réponse ;
 //   3. hors horaires (programmation) → message d'absence ;
 //   4. réponse GPT-4o (outils : rendez-vous, transfert à un humain) ;
-//   5. transfert → phrase fixe envoyée, IA en pause, notification dashboard.
+//   5. transfert → phrase fixe envoyée, IA en pause, notification dashboard
+//      (+ WhatsApp à l'équipe si l'assistant le prévoit, migration 030).
 // ============================================================================
 
 const NB_MESSAGES_CONTEXTE = 20;
@@ -58,6 +60,8 @@ export type DemandeReponse = {
   // Réponse publique à un commentaire : pas de message d'absence public, pas
   // de phrase de transfert publique, rien sur un commentaire à ignorer.
   commentairePublic?: boolean;
+  // Notification WhatsApp de l'équipe (injectable pour les tests).
+  notifierEquipe?: typeof notifierEquipeWhatsApp;
 };
 
 export function parametresDepuisAutomatisation(a: AutomatisationAssistant): ParametresAssistant {
@@ -151,6 +155,12 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     maintenant
   );
   await notifierTransfert(supabase, conversation, demande.contactNom, reponse.transfert);
+  const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant")?.contenu ?? null;
+  await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, {
+    automatisation,
+    conversation,
+    extrait: reponse.transfert.resume || dernierClient,
+  });
   console.info("[assistant] Conversation transférée à un humain", {
     conversation: conversation.id,
     raison: reponse.transfert.raison,
@@ -165,9 +175,8 @@ const LIBELLES_RAISON: Record<NonNullable<ReponseAssistant["transfert"]>["raison
   sujet_sensible: "sujet sensible",
 };
 
-// Notification du dashboard à chaque transfert. La notification WhatsApp du
-// commerçant (automatisations.notifier_transfert_whatsapp) est préparée mais
-// pas encore active.
+// Notification du dashboard à chaque transfert. La notification WhatsApp de
+// l'équipe est dans notification-equipe.ts.
 export async function notifierTransfert(
   supabase: SupabaseClient,
   conversation: Pick<Conversation, "id" | "gestionnaire_id" | "contact_id">,

@@ -3,6 +3,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { STATUT_CONTACT_BADGE, STATUT_CONTACT_LABEL, type StatutContact } from "@/lib/crm/statuts";
 import { NouveauContactModal } from "./NouveauContactModal";
+import { ImportContactsModal } from "./ImportContactsModal";
+import { BadgeConsentement } from "./[id]/ConsentementForm";
+import type { Consentement } from "@/lib/whatsapp/consentement-libelles";
 import { LogoAvecRepli } from "../integrations/LogoAvecRepli";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { interrogerBaseNotion, mapperPageNotionEnContact, type ContactNotion } from "@/lib/integrations/notion";
@@ -202,7 +205,7 @@ export default async function CrmPage({
 
   let requete = supabase
     .from("contacts")
-    .select("id, nom, telephone, email, statut, derniere_interaction")
+    .select("id, nom, telephone, email, statut, derniere_interaction, consentement_marketing")
     .eq("gestionnaire_id", user.id)
     .order("derniere_interaction", { ascending: false, nullsFirst: false });
 
@@ -226,7 +229,10 @@ export default async function CrmPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="font-display text-2xl font-semibold text-encre">CRM</h1>
-        <NouveauContactModal />
+        <div className="flex flex-wrap gap-2">
+          <ImportContactsModal />
+          <NouveauContactModal />
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -280,13 +286,14 @@ export default async function CrmPage({
 
       {contacts && contacts.length > 0 && (
         <div className="overflow-x-auto rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)]">
-          <table className="w-full min-w-[640px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-bordure text-xs font-medium uppercase tracking-wide text-texte-secondaire">
               <tr>
                 <th className="px-4 py-3">Nom</th>
                 <th className="px-4 py-3">Téléphone</th>
                 <th className="px-4 py-3">Email</th>
                 <th className="px-4 py-3">Statut</th>
+                <th className="px-4 py-3">Accord marketing</th>
                 <th className="px-4 py-3">Dernière interaction</th>
               </tr>
             </thead>
@@ -306,6 +313,9 @@ export default async function CrmPage({
                     >
                       {STATUT_CONTACT_LABEL[c.statut as StatutContact]}
                     </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <BadgeConsentement valeur={(c.consentement_marketing ?? "inconnu") as Consentement} />
                   </td>
                   <td className="px-4 py-3 text-texte-secondaire">{formatDate(c.derniere_interaction)}</td>
                 </tr>

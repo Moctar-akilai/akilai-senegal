@@ -27,6 +27,7 @@ import {
 } from "./twilio";
 import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
 import { noterEntrantTwilio } from "./surveillance";
+import { appliquerMotCle, CONFIRMATION_START, CONFIRMATION_STOP, motCleConsentement } from "./consentement";
 import {
   dependancesSocialParDefaut,
   traiterEvenementSocial,
@@ -47,7 +48,7 @@ import {
 //                     WhatsApp), contact, conversation, vocal (Whisper), puis
 //                     réponse de l'assistant (src/lib/assistant/repondre.ts :
 //                     pause, horaires, GPT-4o, transfert) envoyée via Twilio ;
-// - echo            : message envoyé par le commerçant depuis l'app WhatsApp
+// - echo            : message envoyé par l'équipe du client depuis l'app WhatsApp
 //                     Business (coexistence) → enregistré comme sortant
 //                     « humain », IA mise en pause ;
 // - autre           : enregistré, ignoré.
@@ -457,6 +458,32 @@ async function traiterMessageEntrant(
   // Le compte Twilio émetteur est déduit du numéro (envoi.ts) : sous-compte
   // du client pour ses numéros, compte principal pour AkilAI et la sandbox.
   const conversationId = conversation.id;
+
+  // STOP / ARRÊT / UNSUBSCRIBE et START : accord marketing mis à jour,
+  // courte confirmation, et pas de réponse de l'IA.
+  const motCle = commun.type === "texte" ? motCleConsentement(commun.contenu) : null;
+  if (motCle) {
+    await appliquerMotCle(supabase, {
+      gestionnaireId,
+      contactId: contact.id,
+      telephone: commun.cible.identifiantContact,
+      motCle,
+    });
+    console.info("[webhook] Mot-clé d'accord marketing reçu", { conversation: conversationId, mot_cle: motCle });
+    await envoyerTexteLibreWhatsApp(
+      {
+        supabase,
+        conversationId,
+        from: params.To ?? "",
+        to: params.From ?? "",
+        corps: motCle === "stop" ? CONFIRMATION_STOP : CONFIRMATION_START,
+        auteur: "systeme",
+      },
+      { envoyer: deps.envoyer }
+    );
+    return;
+  }
+
   await repondreAuClient({
     supabase,
     conversation,

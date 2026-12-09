@@ -17,7 +17,7 @@ export const ALERTE_INSTAGRAM_SANS_DM = "instagram_sans_dm";
 
 export const MESSAGES_ALERTE_SOCIAL: Record<string, string> = {
   [ALERTE_INSTAGRAM_SANS_DM]:
-    "Aucun message Direct Instagram reçu depuis 7 jours. Vérifier avec le commerçant que « Autoriser l'accès aux messages » est activé dans l'app Instagram (Paramètres → Messages et réponses aux stories → Outils connectés).",
+    "Aucun message Direct Instagram reçu depuis 7 jours. Vérifier avec le client AkilAI que « Autoriser l'accès aux messages » est activé dans l'app Instagram (Paramètres → Messages et réponses aux stories → Outils connectés).",
 };
 
 export type CompteInstagramSurveille = {

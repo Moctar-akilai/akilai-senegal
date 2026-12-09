@@ -14,6 +14,7 @@ import {
   Ticket,
   Receipt,
   Settings,
+  FileStack,
   type LucideIcon,
 } from "lucide-react";
 
@@ -21,6 +22,7 @@ const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/dashboard", label: "Vue d'ensemble", icone: LayoutDashboard },
   { href: "/dashboard/automatisations", label: "Automatisations", icone: Workflow },
   { href: "/dashboard/messages", label: "Boîte de réception", icone: MessageCircle },
+  { href: "/dashboard/modeles", label: "Modèles de messages", icone: FileStack },
   { href: "/dashboard/assistants", label: "Assistants", icone: Bot },
   { href: "/dashboard/programmation", label: "Programmation", icone: CalendarClock },
   { href: "/dashboard/integrations", label: "Intégrations", icone: Plug },

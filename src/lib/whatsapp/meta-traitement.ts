@@ -12,18 +12,18 @@ import { noterEchoMeta } from "./surveillance";
 // meta-reception.ts, réservés par traitement.ts). Aucun de ces traitements
 // ne déclenche l'IA ni n'envoie de message.
 //
-// - echo       (smb_message_echoes) : message tapé par le commerçant dans
+// - echo       (smb_message_echoes) : message tapé par l'équipe du client dans
 //                l'application WhatsApp Business → messages, sortant, auteur
 //                « humain », dans la conversation du contact ; l'IA de cette
 //                conversation se met en pause (passage de main) ;
 // - historique (history) : historique importé une seule fois à la
 //                connexion → messages marqués importe = true, dédoublonnés
-//                par wamid ; refus du commerçant (code 2593109) noté ;
+//                par wamid ; refus du client (code 2593109) noté ;
 // - contacts   (smb_app_state_sync) : contacts de l'application → contacts
 //                créés (importe = true) ou nom complété ; une suppression
 //                dans l'application ne supprime rien dans le CRM ;
 // - compte     (account_update) : PARTNER_REMOVED / ACCOUNT_OFFBOARDED →
-//                numéro marqué hors ligne et commerçant prévenu.
+//                numéro marqué hors ligne et client prévenu.
 //
 // Le client est retrouvé par phone_number_id (ou à défaut waba_id) dans
 // channel_accounts ; un WABA inconnu est ignoré (l'événement reste
@@ -301,7 +301,7 @@ export async function traiterEchoMeta(evenementId: string, charge: Objet, supaba
     date,
   });
   await noterEchoMeta(supabase, canal.id);
-  // Le commerçant répond lui-même : l'IA se met en pause sur cette
+  // L'équipe du client répond elle-même : l'IA se met en pause sur cette
   // conversation (ou sa reprise est repoussée).
   if (!doublon) await signalerMessageHumain(supabase, conversation, canal.automatisation_id);
   const { error } = await supabase.from("contacts").update({ derniere_interaction: date }).eq("id", contactId);

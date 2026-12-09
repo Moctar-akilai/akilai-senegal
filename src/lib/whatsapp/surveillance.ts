@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // fois par situation :
 //   A. numéro « en ligne » qui reçoit des échos Meta mais aucun message
 //      entrant Twilio depuis plus de 6 h → Twilio ne reçoit sans doute plus
-//      rien (Sender retiré du WABA) alors que le commerçant utilise l'app ;
+//      rien (Sender retiré du WABA) alors que l'équipe du client utilise l'app ;
 //   B. aucun message entrant dans l'heure qui suit une (re)connexion alors
 //      que le Sender est ONLINE.
 // Un message entrant Twilio efface l'alerte.
@@ -73,7 +73,7 @@ export function alerteDue(n: NumeroSurveille, maintenant: Date = new Date()): st
 
 export const MESSAGES_ALERTE: Record<string, string> = {
   [ALERTE_ECHOS_SANS_ENTRANT]:
-    "Le commerçant envoie des messages depuis l'app WhatsApp Business, mais Twilio ne reçoit plus aucun message de ses clients depuis plus de 6 h. Vérifier le Sender (retiré du WABA ?).",
+    "L'équipe du client envoie des messages depuis l'app WhatsApp Business, mais Twilio ne reçoit plus aucun message de ses clients depuis plus de 6 h. Vérifier le Sender (retiré du WABA ?).",
   [ALERTE_AUCUN_ENTRANT_APRES_CONNEXION]:
     "Aucun message entrant reçu dans l'heure qui suit la (re)connexion, alors que le Sender est ONLINE. Faire un essai depuis un autre téléphone.",
 };
