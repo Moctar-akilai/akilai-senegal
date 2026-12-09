@@ -12,9 +12,21 @@ export type MessageVue = {
   nomFichier: string | null;
   // « dashboard », « app_whatsapp_business », « historique »…
   source: string | null;
+  // Commentaires : « commentaire », « reponse_publique » ou « reponse_privee ».
+  nature: "commentaire" | "reponse_publique" | "reponse_privee" | null;
   statutLivraison: string | null;
   importe: boolean;
   date: string;
+};
+
+export type CommentaireVue = {
+  id: string;
+  texte: string | null;
+  date: string;
+  reponduPubliquement: boolean;
+  reponsePriveeEnvoyee: boolean;
+  // Date limite de la réponse privée (7 jours après le commentaire).
+  limitePrivee: string;
 };
 
 export type NoteVue = { id: string; contenu: string; created_at: string };
@@ -37,4 +49,10 @@ export type ConversationDetail = {
   mediasSortants: MediaSortant[];
   messages: MessageVue[];
   notes: NoteVue[];
+  // Fil de commentaires (Facebook, Instagram) : publication et commentaires
+  // auxquels on peut répondre.
+  publication: { id: string; lien: string | null } | null;
+  commentaires: CommentaireVue[];
+  // Nom de la Page / du compte Instagram de la conversation.
+  compteNom: string | null;
 };

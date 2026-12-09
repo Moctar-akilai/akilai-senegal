@@ -243,6 +243,9 @@ async function mettreAJourContactSiUtile(
     }
   }
 
+  // Le CRM externe est indexé par téléphone : les contacts Facebook /
+  // Instagram (sans téléphone) n'y sont pas reportés.
+  if (!contact.telephone) return;
   await synchroniserCrmExterneSiActif(supabase, gestionnaireId, {
     telephone: contact.telephone,
     nom: misesAJour.nom ?? contact.nom,

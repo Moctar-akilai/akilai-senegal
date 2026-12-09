@@ -71,6 +71,15 @@ function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
 const LIBELLES_SOURCE: Record<string, string> = {
   dashboard: "depuis le dashboard",
   app_whatsapp_business: "depuis l'app WhatsApp Business",
+  meta_business_suite: "depuis Messenger / Meta Business Suite",
+  app_instagram: "depuis Instagram",
+  facebook: "depuis Facebook",
+};
+
+const LIBELLES_NATURE: Record<string, string> = {
+  commentaire: "Commentaire public",
+  reponse_publique: "Réponse publique",
+  reponse_privee: "Réponse privée",
 };
 
 export function Bulle({ message }: { message: MessageVue }) {
@@ -112,6 +121,9 @@ export function Bulle({ message }: { message: MessageVue }) {
   return (
     <div className={`flex flex-col ${entrant ? "items-start" : "items-end"}`}>
       <div className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-[var(--shadow-carte)] sm:max-w-[70%] ${couleur} ${entrant ? "rounded-bl-md" : "rounded-br-md"}`}>
+        {message.nature && (
+          <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-70">{LIBELLES_NATURE[message.nature]}</p>
+        )}
         {auteur && (
           <p className={`mb-0.5 flex items-center gap-1 text-[11px] font-medium ${ia ? "" : "opacity-85"}`}>
             {ia && <Bot className="h-3 w-3" aria-hidden="true" />}

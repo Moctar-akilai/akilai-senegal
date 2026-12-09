@@ -1,4 +1,4 @@
-import { MessageCircle, type LucideIcon } from "lucide-react";
+import { Camera, MessageCircle, MessagesSquare, MessageSquareQuote, type LucideIcon } from "lucide-react";
 
 const FUSEAU = "Africa/Dakar";
 
@@ -47,10 +47,17 @@ export function dateHeure(date: string) {
 
 export const CANAUX: Record<string, { libelle: string; icone: LucideIcon; couleur: string }> = {
   whatsapp: { libelle: "WhatsApp", icone: MessageCircle, couleur: "bg-succes text-white" },
+  messenger: { libelle: "Messenger", icone: MessagesSquare, couleur: "bg-indigo-moyen text-white" },
+  facebook: { libelle: "Commentaires Facebook", icone: MessageSquareQuote, couleur: "bg-indigo-profond text-white" },
+  instagram: { libelle: "Instagram", icone: Camera, couleur: "bg-argile-forte text-white" },
 };
 
-export function infosCanal(canal: string) {
-  return CANAUX[canal] ?? { libelle: canal, icone: MessageCircle, couleur: "bg-indigo-moyen text-white" };
+// Un fil de commentaires Instagram partage le canal « instagram » avec les
+// messages Direct : il est signalé par sa publication.
+export function infosCanal(canal: string, commentaires = false) {
+  const infos = CANAUX[canal] ?? { libelle: canal, icone: MessageCircle, couleur: "bg-indigo-moyen text-white" };
+  if (commentaires && canal === "instagram") return { ...infos, libelle: "Commentaires Instagram", icone: MessageSquareQuote };
+  return infos;
 }
 
 export const LIBELLES_STATUT: Record<string, string> = {
@@ -65,6 +72,6 @@ export const LIBELLES_PAUSE: Record<string, string> = {
   manuel: "mise en pause manuelle",
 };
 
-export function nomContact(contact: { nom: string | null; telephone: string | null } | null) {
-  return contact?.nom || contact?.telephone || "Contact inconnu";
+export function nomContact(contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null) {
+  return contact?.nom || (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null) || contact?.telephone || "Contact inconnu";
 }

@@ -3,15 +3,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { capacitesCanal } from "./index";
 import { COLONNES_CONVERSATION, signalerMessageHumain, type Conversation } from "./conversations";
 import type { MediaSortant } from "./types";
-import { MESSAGE_HORS_FENETRE } from "./boite";
+import { MESSAGE_HORS_FENETRE, messageHorsFenetre } from "./boite";
 import { ErreurHorsFenetre24h, envoyerTexteLibreWhatsApp, estDansFenetre24h, type DependancesEnvoi } from "@/lib/whatsapp/envoi";
+import { envoyerMessageSocial, ErreurEnvoiSocial, lireCompteSocial } from "@/lib/meta-social/envoi";
+import type { Requete } from "@/lib/meta-social/graph";
 
 // ============================================================================
 // Réponse d'un humain depuis la boîte de réception du dashboard.
 //
 // - La conversation doit appartenir au gestionnaire de la session.
-// - Fenêtre du canal (24 h pour WhatsApp, calculée sur la conversation) :
-//   hors fenêtre, rien n'est envoyé (un modèle approuvé serait nécessaire).
+// - Fenêtre du canal (24 h pour WhatsApp, Messenger et Instagram, calculée
+//   sur la conversation) : hors fenêtre, rien n'est envoyé.
+// - Facebook / Instagram : messages privés via src/lib/meta-social/envoi.ts ;
+//   les commentaires ont leurs propres réponses (meta-social/commentaires.ts).
 // - Pièce jointe : le navigateur l'envoie d'abord dans le bucket privé
 //   medias-messages grâce à une URL d'envoi signée délivrée ici
 //   (preparerPieceJointe), dans un dossier propre à la conversation ; le
@@ -47,6 +51,7 @@ async function conversationDuGestionnaire(supabase: SupabaseClient, gestionnaire
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
+  "image/gif": "gif",
   "application/pdf": "pdf",
   "application/msword": "doc",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
@@ -146,7 +151,7 @@ export type DemandeReponseHumaine = {
 export async function repondreDepuisDashboard(
   supabase: SupabaseClient,
   demande: DemandeReponseHumaine,
-  deps: DependancesEnvoi = {}
+  deps: DependancesEnvoi & { requete?: Requete } = {}
 ) {
   const conversation = await conversationDuGestionnaire(supabase, demande.gestionnaireId, demande.conversationId);
   const capacites = capacitesCanal(conversation.canal);
@@ -156,8 +161,14 @@ export async function repondreDepuisDashboard(
     throw new ErreurReponse(`Message trop long (${capacites.longueurMax} caractères au plus).`);
   }
   const maintenant = deps.maintenant?.() ?? new Date();
-  if (capacites.fenetreReponseMs !== null && !estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
-    throw new ErreurReponse(MESSAGE_HORS_FENETRE, 409);
+  if (capacites.fenetreReponseMs !== null && !conversation.publication_id && !estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
+    throw new ErreurReponse(messageHorsFenetre(conversation.canal), 409);
+  }
+
+  // Facebook / Instagram : messages privés seulement ; les commentaires ont
+  // leurs propres réponses (publique, privée).
+  if (conversation.canal !== "whatsapp") {
+    return repondreSocialDepuisDashboard(supabase, demande, conversation, texte, maintenant, deps);
   }
 
   // Numéro de l'entreprise (celui de la conversation) et numéro du client.
@@ -212,16 +223,84 @@ export async function repondreDepuisDashboard(
     throw new ErreurReponse("Le message n'a pas pu être envoyé. Réessayez dans un instant.", 502);
   }
 
+  const automatisationId = (compte as { automatisation_id: string | null } | null)?.automatisation_id ?? null;
+  await apresReponseHumaine(supabase, demande.gestionnaireId, conversation, automatisationId, maintenant);
+  return { messageId: resultat.messageId };
+}
+
+async function repondreSocialDepuisDashboard(
+  supabase: SupabaseClient,
+  demande: DemandeReponseHumaine,
+  conversation: Conversation,
+  texte: string,
+  maintenant: Date,
+  deps: DependancesEnvoi & { requete?: Requete }
+) {
+  if (conversation.publication_id || conversation.canal === "facebook") {
+    throw new ErreurReponse("Répondez au commentaire publiquement ou en privé.", 409);
+  }
+  const [compte, { data: contact }] = await Promise.all([
+    conversation.channel_account_id ? lireCompteSocial(supabase, conversation.channel_account_id) : Promise.resolve(null),
+    supabase
+      .from("contacts")
+      .select("identifiant_externe")
+      .eq("id", conversation.contact_id)
+      .eq("gestionnaire_id", demande.gestionnaireId)
+      .maybeSingle(),
+  ]);
+  const destinataire = (contact as { identifiant_externe: string | null } | null)?.identifiant_externe;
+  if (!compte || compte.gestionnaire_id !== demande.gestionnaireId) {
+    throw new ErreurReponse("Ce compte n'est plus connecté : impossible de répondre d'ici.", 409);
+  }
+  if (!destinataire) throw new ErreurReponse("Destinataire introuvable.", 409);
+
+  const media = demande.pieceJointe
+    ? await verifierPieceJointe(supabase, demande.gestionnaireId, conversation, demande.pieceJointe)
+    : undefined;
+
+  let resultat;
+  try {
+    resultat = await envoyerMessageSocial(
+      {
+        supabase,
+        conversationId: conversation.id,
+        destinataire,
+        corps: texte,
+        auteur: "humain",
+        media,
+        metadonnees: { source: "dashboard" },
+      },
+      { requete: deps.requete, maintenant: deps.maintenant }
+    );
+  } catch (erreur) {
+    if (erreur instanceof ErreurEnvoiSocial) {
+      if (erreur.code === "hors_fenetre") throw new ErreurReponse(messageHorsFenetre(conversation.canal), 409);
+      if (erreur.code === "compte_indisponible") throw new ErreurReponse(erreur.message, 409);
+    }
+    console.error("[reponse-humaine] Envoi Meta impossible", {
+      conversation: conversation.id,
+      erreur: erreur instanceof Error ? erreur.message.slice(0, 120) : "inconnue",
+    });
+    throw new ErreurReponse("Le message n'a pas pu être envoyé. Réessayez dans un instant.", 502);
+  }
+  await apresReponseHumaine(supabase, demande.gestionnaireId, conversation, compte.automatisation_id, maintenant);
+  return { messageId: resultat.messageId };
+}
+
+async function apresReponseHumaine(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  conversation: Conversation,
+  automatisationId: string | null,
+  maintenant: Date
+) {
   // Un humain répond : l'IA se met en pause (ou sa reprise est repoussée),
   // et la conversation est considérée comme lue.
-  const automatisationId = (compte as { automatisation_id: string | null } | null)?.automatisation_id ?? null;
   await signalerMessageHumain(supabase, conversation, automatisationId, maintenant);
   const { error } = await supabase
     .from("conversations")
     .update({ non_lus: 0 })
     .eq("id", conversation.id)
-    .eq("gestionnaire_id", demande.gestionnaireId);
+    .eq("gestionnaire_id", gestionnaireId);
   if (error) console.error("[reponse-humaine] Non-lus non remis à zéro", { conversation: conversation.id, code: error.code });
-
-  return { messageId: resultat.messageId };
 }

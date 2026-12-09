@@ -208,7 +208,7 @@ export function ListeConversations({
           </li>
         )}
         {conversations.map((c) => {
-          const canal = infosCanal(c.canal);
+          const canal = infosCanal(c.canal, Boolean(c.publication_id));
           const Icone = canal.icone;
           const transferee = estTransfereeNonTraitee(c);
           const choisie = c.id === idChoisi;

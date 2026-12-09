@@ -3,8 +3,9 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { capacitesCanal } from "@/lib/canaux";
 import { lireFiltres, motifRecherche, trierConversations, type ConversationListe } from "@/lib/canaux/boite";
 import { estDansFenetre24h, FENETRE_SERVICE_CLIENT_MS } from "@/lib/whatsapp/envoi";
+import { DELAI_REPONSE_PRIVEE_MS } from "@/lib/meta-social/commentaires";
 import { BoiteDeReception } from "./BoiteDeReception";
-import type { ConversationDetail, MessageVue, NoteVue } from "./types";
+import type { CommentaireVue, ConversationDetail, MessageVue, NoteVue } from "./types";
 
 // ============================================================================
 // Boîte de réception unifiée : toutes les conversations (un contact × un
@@ -31,7 +32,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
   let requete = supabase
     .from("conversations")
     .select(
-      "id, canal, contact_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, non_lus, etiquettes, contact:contacts(nom, telephone)"
+      "id, canal, contact_id, publication_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, non_lus, etiquettes, contact:contacts(nom, telephone, nom_utilisateur)"
     )
     .eq("gestionnaire_id", user.id)
     .order("dernier_message_le", { ascending: false, nullsFirst: false })
@@ -51,7 +52,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
         .from("contacts")
         .select("id")
         .eq("gestionnaire_id", user.id)
-        .or(`nom.ilike.${motif},telephone.ilike.${motif}`)
+        .or(`nom.ilike.${motif},telephone.ilike.${motif},nom_utilisateur.ilike.${motif}`)
         .limit(200),
       supabase
         .from("messages")
@@ -111,19 +112,19 @@ async function chargerConversation(
   const { data: conversation } = await supabase
     .from("conversations")
     .select(
-      "id, canal, contact_id, channel_account_id, statut, ia_active, ia_pause_raison, ia_pause_le, ia_reprise_prevue_le, dernier_entrant_le, non_lus, etiquettes"
+      "id, canal, contact_id, channel_account_id, publication_id, publication_lien, statut, ia_active, ia_pause_raison, ia_pause_le, ia_reprise_prevue_le, dernier_entrant_le, non_lus, etiquettes"
     )
     .eq("id", conversationId)
     .eq("gestionnaire_id", gestionnaireId)
     .maybeSingle();
   if (!conversation) return null;
 
-  const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }] = await Promise.all([
-    supabase.from("contacts").select("id, nom, telephone").eq("id", conversation.contact_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+  const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }] = await Promise.all([
+    supabase.from("contacts").select("id, nom, telephone, nom_utilisateur").eq("id", conversation.contact_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
     conversation.channel_account_id
       ? supabase
           .from("channel_accounts")
-          .select("numero_e164")
+          .select("numero_e164, nom, statut")
           .eq("id", conversation.channel_account_id)
           .eq("gestionnaire_id", gestionnaireId)
           .maybeSingle()
@@ -141,6 +142,15 @@ async function chargerConversation(
       .eq("conversation_id", conversation.id)
       .eq("gestionnaire_id", gestionnaireId)
       .order("created_at", { ascending: true }),
+    conversation.publication_id
+      ? supabase
+          .from("comments")
+          .select("id, texte, commentaire_le, reponse_publique_id, reponse_privee_le")
+          .eq("conversation_id", conversation.id)
+          .eq("gestionnaire_id", gestionnaireId)
+          .order("commentaire_le", { ascending: true })
+          .limit(100)
+      : Promise.resolve({ data: [] }),
   ]);
 
   // URL signées (1 h) des médias stockés chez AkilAI : vocaux dans
@@ -166,6 +176,7 @@ async function chargerConversation(
         mediaType: m.media_type,
         nomFichier: typeof meta.nom_fichier === "string" ? meta.nom_fichier : null,
         source: typeof meta.source === "string" ? meta.source : null,
+        nature: meta.reponse_privee ? "reponse_privee" : meta.reponse_publique ? "reponse_publique" : meta.commentaire ? "commentaire" : null,
         statutLivraison: m.statut_livraison,
         importe: m.importe,
         date: m.created_at,
@@ -174,9 +185,11 @@ async function chargerConversation(
   );
 
   const capacites = capacitesCanal(conversation.canal);
-  const dansFenetre = capacites.fenetreReponseMs === null || estDansFenetre24h(conversation.dernier_entrant_le);
+  const filCommentaires = Boolean(conversation.publication_id);
+  const avecFenetre = capacites.fenetreReponseMs !== null && !filCommentaires;
+  const dansFenetre = !avecFenetre || estDansFenetre24h(conversation.dernier_entrant_le);
   const finFenetre =
-    capacites.fenetreReponseMs !== null && conversation.dernier_entrant_le
+    avecFenetre && conversation.dernier_entrant_le
       ? new Date(new Date(conversation.dernier_entrant_le).getTime() + FENETRE_SERVICE_CLIENT_MS).toISOString()
       : null;
 
@@ -191,16 +204,36 @@ async function chargerConversation(
     etiquettes: conversation.etiquettes ?? [],
     contact: {
       id: conversation.contact_id,
-      nom: contact?.nom ?? null,
+      nom: contact?.nom ?? (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null),
       telephone: contact?.telephone ?? null,
     },
     numeroEntreprise: (compte as { numero_e164: string | null } | null)?.numero_e164 ?? null,
-    peutRepondre: Boolean(conversation.channel_account_id),
+    peutRepondre:
+      Boolean(conversation.channel_account_id) &&
+      (conversation.canal === "whatsapp" || (compte as { statut: string } | null)?.statut === "en_ligne"),
     dansFenetre,
     finFenetre,
     longueurMax: capacites.longueurMax,
     mediasSortants: capacites.mediasSortants,
     messages: messagesVue,
     notes: (notes ?? []) as NoteVue[],
+    publication: conversation.publication_id ? { id: conversation.publication_id, lien: conversation.publication_lien } : null,
+    commentaires: ((commentaires ?? []) as {
+      id: string;
+      texte: string | null;
+      commentaire_le: string;
+      reponse_publique_id: string | null;
+      reponse_privee_le: string | null;
+    }[]).map(
+      (c): CommentaireVue => ({
+        id: c.id,
+        texte: c.texte,
+        date: c.commentaire_le,
+        reponduPubliquement: Boolean(c.reponse_publique_id),
+        reponsePriveeEnvoyee: Boolean(c.reponse_privee_le),
+        limitePrivee: new Date(new Date(c.commentaire_le).getTime() + DELAI_REPONSE_PRIVEE_MS).toISOString(),
+      })
+    ),
+    compteNom: (compte as { nom: string | null } | null)?.nom ?? null,
   };
 }

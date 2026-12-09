@@ -89,7 +89,24 @@ export type ContexteAssistant = {
   // Calendar est réellement connecté pour ce gestionnaire.
   googleCalendarConnecte: boolean;
   capacites: CapacitesCanal;
+  // Réponse publique à un commentaire (Facebook, Instagram) : courte, sans
+  // prix ni information personnelle, rien sur un commentaire insultant ou
+  // indésirable.
+  commentairePublic?: boolean;
 };
+
+// Réponse convenue quand l'assistant ne doit rien publier (commentaire
+// insultant, indésirable, ou qui n'appelle pas de réponse).
+export const REPONSE_IGNORER = "[IGNORER]";
+
+const REGLES_COMMENTAIRE_PUBLIC = [
+  "",
+  "Tu réponds PUBLIQUEMENT à un commentaire sous une publication : tout le monde peut lire ta réponse.",
+  "- Une ou deux phrases courtes au plus, chaleureuses, dans la langue du commentaire.",
+  "- Ne donne JAMAIS de prix, de tarif, de montant, ni aucune information personnelle (numéro, adresse, commande, rendez-vous) en public : invite la personne à écrire en message privé.",
+  "- N'utilise pas les outils de rendez-vous.",
+  `- Si le commentaire est insultant, agressif, indésirable (spam, lien suspect, publicité), ou n'appelle pas de réponse, réponds exactement ${REPONSE_IGNORER} et rien d'autre : l'équipe s'en occupera.`,
+].join("\n");
 
 const TON_LABELS: Record<ParametresAssistant["assistant_ton"], string> = {
   professionnel: "professionnel et courtois",
@@ -164,13 +181,15 @@ export async function genererReponseAssistant(
   const messages: ChatCompletionMessageParam[] = [
     {
       role: "system",
-      content: construireSystemPrompt(parametres, contactNom, contexte.googleCalendarConnecte, contexte.capacites),
+      content:
+        construireSystemPrompt(parametres, contactNom, contexte.googleCalendarConnecte && !contexte.commentairePublic, contexte.capacites) +
+        (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : ""),
     },
     ...messagesHistorique,
   ];
 
   const outils: ChatCompletionTool[] = [
-    ...(parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte ? OUTILS_RENDEZ_VOUS : []),
+    ...(parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte && !contexte.commentairePublic ? OUTILS_RENDEZ_VOUS : []),
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
   ];
   const outilsDisponibles = outils.length > 0 ? outils : undefined;
@@ -201,6 +220,7 @@ export async function genererReponseAssistant(
     const choix = completion.choices[0];
     if (choix?.finish_reason === "content_filter") {
       console.error("[assistant] Réponse OpenAI bloquée par le content filter.");
+      if (contexte.commentairePublic) return { texte: REPONSE_IGNORER };
       return repondre("Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.");
     }
 
@@ -231,7 +251,9 @@ export async function genererReponseAssistant(
       });
     }
 
-    return repondre(choix?.message?.content?.trim() || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
+    const contenu = choix?.message?.content?.trim() ?? "";
+    if (contexte.commentairePublic && (!contenu || contenu.includes(REPONSE_IGNORER))) return { texte: REPONSE_IGNORER };
+    return repondre(contenu || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");

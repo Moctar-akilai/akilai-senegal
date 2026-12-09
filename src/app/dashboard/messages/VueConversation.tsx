@@ -8,6 +8,7 @@ import {
   Bot,
   CheckCircle2,
   Contact,
+  ExternalLink,
   PanelRightOpen,
   Pause,
   Play,
@@ -16,6 +17,7 @@ import {
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bulle } from "./Bulle";
 import { Saisie } from "./Saisie";
+import { SaisieCommentaires } from "./SaisieCommentaires";
 import { PanneauDetails } from "./PanneauDetails";
 import { dateHeure, infosCanal, jourMessage, LIBELLES_PAUSE, LIBELLES_STATUT, nomContact } from "./format";
 import type { ConversationDetail } from "./types";
@@ -70,7 +72,7 @@ export function VueConversation({
     else router.refresh();
   }
 
-  const canal = infosCanal(conversation.canal);
+  const canal = infosCanal(conversation.canal, Boolean(conversation.publication));
   const resolue = conversation.statut === "resolu";
 
   return (
@@ -90,6 +92,7 @@ export function VueConversation({
             <p className="truncate font-display text-base font-semibold text-encre">{nomContact(conversation.contact)}</p>
             <p className="truncate text-xs text-texte-secondaire">
               {canal.libelle}
+              {conversation.compteNom ? ` · ${conversation.compteNom}` : ""}
               {conversation.contact.nom && conversation.contact.telephone ? ` · ${conversation.contact.telephone}` : ""}
               {" · "}
               {LIBELLES_STATUT[conversation.statut] ?? conversation.statut}
@@ -168,6 +171,23 @@ export function VueConversation({
         )}
       </div>
 
+      {conversation.publication && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-bordure bg-carte px-3 py-2 text-xs text-texte-secondaire sm:px-4">
+          <p className="min-w-0 flex-1">Commentaires de cette personne sous une publication.</p>
+          {conversation.publication.lien && (
+            <a
+              href={conversation.publication.lien}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${CLASSE_BOUTON} shrink-0`}
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Voir la publication
+            </a>
+          )}
+        </div>
+      )}
+
       {erreur && (
         <p className="shrink-0 border-b border-erreur-pastel bg-erreur-pastel px-4 py-2 text-xs text-erreur-pastel-texte" role="alert">
           {erreur}
@@ -195,7 +215,7 @@ export function VueConversation({
         </div>
       </div>
 
-      <Saisie conversation={conversation} />
+      {conversation.publication ? <SaisieCommentaires conversation={conversation} /> : <Saisie conversation={conversation} />}
 
       {details && (
         <PanneauDetails

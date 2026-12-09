@@ -226,7 +226,7 @@ describe("message entrant de bout en bout", () => {
     const v = pause?.valeurs as { ia_pause_le: string; ia_reprise_prevue_le: string };
     expect(new Date(v.ia_reprise_prevue_le).getTime() - new Date(v.ia_pause_le).getTime()).toBe(120 * 60_000);
     const notif = appels.find((a) => a.table === "notifications" && a.operation === "insert");
-    expect(notif?.valeurs).toMatchObject({ gestionnaire_id: "g-1", type: "transfert_humain", lien: "/dashboard/messages/c-1" });
+    expect(notif?.valeurs).toMatchObject({ gestionnaire_id: "g-1", type: "transfert_humain", lien: "/dashboard/messages?c=conv-1" });
     expect(envoyer).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ corps: MESSAGE_TRANSFERT }));
     expect(insertionsMessages(appels)[1]).toMatchObject({ auteur: "ia", contenu: MESSAGE_TRANSFERT });
   });

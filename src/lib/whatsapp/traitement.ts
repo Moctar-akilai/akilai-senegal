@@ -27,6 +27,13 @@ import {
 } from "./twilio";
 import { traiterEvenementMeta, type ResultatMeta } from "./meta-traitement";
 import { noterEntrantTwilio } from "./surveillance";
+import {
+  dependancesSocialParDefaut,
+  traiterEvenementSocial,
+  type DependancesSocial,
+  type EvenementSocial,
+  type ResultatSocial,
+} from "@/lib/meta-social/traitement";
 
 // ============================================================================
 // Traitement en arrière-plan des événements Twilio (et Meta, délégués à
@@ -60,7 +67,7 @@ import { noterEntrantTwilio } from "./surveillance";
 
 export const MAX_TENTATIVES = 3;
 
-export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta;
+export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta | ResultatSocial;
 
 type Params = Record<string, string>;
 
@@ -81,6 +88,9 @@ export type DependancesTraitement = {
   telechargerMedia: typeof telechargerMediaTwilio;
   envoyer: typeof envoyerMessageTwilio;
   googleCalendarConnecte: (supabase: SupabaseClient, gestionnaireId: string) => Promise<boolean>;
+  // Facebook / Instagram (app AkilAI Social) : dépendances propres, pour les
+  // tests.
+  social?: Partial<DependancesSocial>;
 };
 
 function completerDependances(partielles: Partial<DependancesTraitement>): DependancesTraitement {
@@ -91,6 +101,7 @@ function completerDependances(partielles: Partial<DependancesTraitement>): Depen
     telechargerMedia: partielles.telechargerMedia ?? telechargerMediaTwilio,
     envoyer: partielles.envoyer ?? envoyerMessageTwilio,
     googleCalendarConnecte: partielles.googleCalendarConnecte ?? estGoogleCalendarConnecte,
+    social: partielles.social,
   };
 }
 
@@ -106,7 +117,7 @@ function resumeErreur(erreur: unknown) {
   return "Erreur inconnue";
 }
 
-function extensionPourType(contentType: string) {
+export function extensionPourType(contentType: string) {
   const t = contentType.toLowerCase();
   if (t.includes("ogg")) return "ogg";
   if (t.includes("mpeg") || t.includes("mp3")) return "mp3";
@@ -197,6 +208,19 @@ export async function traiterEvenementReserve(
   // Événements Meta de la coexistence (échos, historique, contacts,
   // compte) : jamais d'IA ni d'envoi, voir meta-traitement.ts.
   if (evenement.fournisseur === "meta") return traiterEvenementMeta(evenement, deps.supabase);
+  // Facebook et Instagram (app AkilAI Social) : src/lib/meta-social/traitement.ts.
+  if (evenement.fournisseur === "meta_social") {
+    return traiterEvenementSocial(evenement as unknown as EvenementSocial, {
+      ...dependancesSocialParDefaut({
+        supabase: deps.supabase,
+        genererReponse: deps.genererReponse,
+        transcrire: deps.transcrire,
+        googleCalendarConnecte: deps.googleCalendarConnecte,
+        extensionPourType,
+      }),
+      ...(deps.social ?? {}),
+    });
+  }
 
   const params = evenement.charge_utile ?? {};
 

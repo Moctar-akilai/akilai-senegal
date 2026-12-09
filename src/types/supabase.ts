@@ -149,18 +149,25 @@ export type Database = {
           historique_progression: number | null
           historique_statut: string | null
           id: string
+          ig_user_id: string | null
+          ig_username: string | null
           jeton_chiffre: string | null
           jeton_expire_le: string | null
+          jeton_invalide_le: string | null
           meta_abonnement_erreur: string | null
           meta_abonnement_le: string | null
           meta_connecte_le: string | null
           meta_deconnecte_le: string | null
           meta_diagnostic: Json | null
           meta_synchro_limite_le: string | null
+          meta_user_id: string | null
           mode: string | null
+          nom: string | null
           numero_e164: string | null
           numero_interne: boolean
+          page_id: string | null
           phone_number_id: string | null
+          repondre_commentaires: boolean
           sender_a_reenregistrer: boolean
           statut: string
           statut_fournisseur: string | null
@@ -195,18 +202,25 @@ export type Database = {
           historique_progression?: number | null
           historique_statut?: string | null
           id?: string
+          ig_user_id?: string | null
+          ig_username?: string | null
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
+          jeton_invalide_le?: string | null
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
           meta_deconnecte_le?: string | null
           meta_diagnostic?: Json | null
           meta_synchro_limite_le?: string | null
+          meta_user_id?: string | null
           mode?: string | null
+          nom?: string | null
           numero_e164?: string | null
           numero_interne?: boolean
+          page_id?: string | null
           phone_number_id?: string | null
+          repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
           statut_fournisseur?: string | null
@@ -240,18 +254,25 @@ export type Database = {
           historique_progression?: number | null
           historique_statut?: string | null
           id?: string
+          ig_user_id?: string | null
+          ig_username?: string | null
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
+          jeton_invalide_le?: string | null
           meta_abonnement_erreur?: string | null
           meta_abonnement_le?: string | null
           meta_connecte_le?: string | null
           meta_deconnecte_le?: string | null
           meta_diagnostic?: Json | null
           meta_synchro_limite_le?: string | null
+          meta_user_id?: string | null
           mode?: string | null
+          nom?: string | null
           numero_e164?: string | null
           numero_interne?: boolean
+          page_id?: string | null
           phone_number_id?: string | null
+          repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
           statut_fournisseur?: string | null
@@ -285,43 +306,145 @@ export type Database = {
           },
         ]
       }
+      comments: {
+        Row: {
+          canal: string
+          channel_account_id: string
+          commentaire_id: string
+          commentaire_le: string
+          contact_id: string
+          conversation_id: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          ignore_ia: boolean
+          parent_id: string | null
+          publication_id: string
+          reponse_privee_id: string | null
+          reponse_privee_le: string | null
+          reponse_publique_id: string | null
+          reponse_publique_le: string | null
+          texte: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          canal: string
+          channel_account_id: string
+          commentaire_id: string
+          commentaire_le?: string
+          contact_id: string
+          conversation_id: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          ignore_ia?: boolean
+          parent_id?: string | null
+          publication_id: string
+          reponse_privee_id?: string | null
+          reponse_privee_le?: string | null
+          reponse_publique_id?: string | null
+          reponse_publique_le?: string | null
+          texte?: string | null
+        }
+        Update: {
+          canal?: string
+          channel_account_id?: string
+          commentaire_id?: string
+          commentaire_le?: string
+          contact_id?: string
+          conversation_id?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          ignore_ia?: boolean
+          parent_id?: string | null
+          publication_id?: string
+          reponse_privee_id?: string | null
+          reponse_privee_le?: string | null
+          reponse_publique_id?: string | null
+          reponse_publique_le?: string | null
+          texte?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comments_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comments_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comments_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comments_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       contacts: {
         Row: {
+          canal_origine: string
           derniere_interaction: string
           email: string | null
           gestionnaire_id: string
           id: string
+          identifiant_externe: string | null
           importe: boolean
           nom: string | null
+          nom_utilisateur: string | null
           notes: string | null
+          photo_url: string | null
           premiere_interaction: string
           statut: string
-          telephone: string
+          telephone: string | null
         }
         ComputedFields: never
         Insert: {
+          canal_origine?: string
           derniere_interaction?: string
           email?: string | null
           gestionnaire_id: string
           id?: string
+          identifiant_externe?: string | null
           importe?: boolean
           nom?: string | null
+          nom_utilisateur?: string | null
           notes?: string | null
+          photo_url?: string | null
           premiere_interaction?: string
           statut?: string
-          telephone: string
+          telephone?: string | null
         }
         Update: {
+          canal_origine?: string
           derniere_interaction?: string
           email?: string | null
           gestionnaire_id?: string
           id?: string
+          identifiant_externe?: string | null
           importe?: boolean
           nom?: string | null
+          nom_utilisateur?: string | null
           notes?: string | null
+          photo_url?: string | null
           premiere_interaction?: string
           statut?: string
-          telephone?: string
+          telephone?: string | null
         }
         Relationships: [
           {
@@ -351,6 +474,9 @@ export type Database = {
           ia_reprise_prevue_le: string | null
           id: string
           non_lus: number
+          publication_apercu: string | null
+          publication_id: string | null
+          publication_lien: string | null
           statut: string
           updated_at: string
         }
@@ -372,6 +498,9 @@ export type Database = {
           ia_reprise_prevue_le?: string | null
           id?: string
           non_lus?: number
+          publication_apercu?: string | null
+          publication_id?: string | null
+          publication_lien?: string | null
           statut?: string
           updated_at?: string
         }
@@ -392,6 +521,9 @@ export type Database = {
           ia_reprise_prevue_le?: string | null
           id?: string
           non_lus?: number
+          publication_apercu?: string | null
+          publication_id?: string | null
+          publication_lien?: string | null
           statut?: string
           updated_at?: string
         }
@@ -512,6 +644,37 @@ export type Database = {
           mois?: string
           montant?: number
           poste?: string
+        }
+        Relationships: []
+      }
+      demandes_suppression_meta: {
+        Row: {
+          bilan: NonNullable<Json>
+          code: string
+          id: string
+          meta_user_empreinte: string
+          recue_le: string
+          statut: string
+          terminee_le: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          bilan?: NonNullable<Json>
+          code: string
+          id?: string
+          meta_user_empreinte: string
+          recue_le?: string
+          statut?: string
+          terminee_le?: string | null
+        }
+        Update: {
+          bilan?: NonNullable<Json>
+          code?: string
+          id?: string
+          meta_user_empreinte?: string
+          recue_le?: string
+          statut?: string
+          terminee_le?: string | null
         }
         Relationships: []
       }
@@ -769,6 +932,42 @@ export type Database = {
           },
           {
             foreignKeyName: "messages_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      meta_connexions_en_attente: {
+        Row: {
+          created_at: string
+          expire_le: string
+          gestionnaire_id: string
+          id: string
+          meta_user_id: string
+          pages_chiffrees: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          expire_le?: string
+          gestionnaire_id: string
+          id?: string
+          meta_user_id: string
+          pages_chiffrees: string
+        }
+        Update: {
+          created_at?: string
+          expire_le?: string
+          gestionnaire_id?: string
+          id?: string
+          meta_user_id?: string
+          pages_chiffrees?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meta_connexions_en_attente_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"

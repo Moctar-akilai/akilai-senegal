@@ -6,6 +6,13 @@
 export const MESSAGE_HORS_FENETRE =
   "Le client n'a pas écrit depuis plus de 24 h : WhatsApp n'autorise qu'un modèle de message approuvé. Les modèles arrivent bientôt.";
 
+export const MESSAGE_HORS_FENETRE_META =
+  "Le client n'a pas écrit depuis plus de 24 h : Messenger et Instagram n'autorisent plus de réponse avant son prochain message.";
+
+export function messageHorsFenetre(canal: string) {
+  return canal === "messenger" || canal === "instagram" ? MESSAGE_HORS_FENETRE_META : MESSAGE_HORS_FENETRE;
+}
+
 export type ConversationListe = {
   id: string;
   canal: string;
@@ -17,7 +24,8 @@ export type ConversationListe = {
   dernier_message_le: string | null;
   non_lus: number;
   etiquettes: string[];
-  contact: { nom: string | null; telephone: string | null } | null;
+  publication_id?: string | null;
+  contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null;
 };
 
 export type FiltresBoite = {

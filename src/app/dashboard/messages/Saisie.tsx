@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { FileText, Lock, Paperclip, SendHorizontal, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { MESSAGE_HORS_FENETRE } from "@/lib/canaux/boite";
+import { messageHorsFenetre } from "@/lib/canaux/boite";
 import type { ConversationDetail } from "./types";
 
 
@@ -37,7 +37,9 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
   if (!conversation.peutRepondre) {
     return (
       <p className="shrink-0 border-t border-bordure bg-carte px-4 py-3 text-xs text-texte-secondaire">
-        Le numéro de cette conversation n&apos;est plus connecté : impossible de répondre d&apos;ici.
+        {conversation.canal === "whatsapp"
+          ? "Le numéro de cette conversation n'est plus connecté : impossible de répondre d'ici."
+          : "Ce compte n'est plus connecté (ou doit être reconnecté dans les Paramètres) : impossible de répondre d'ici."}
       </p>
     );
   }
@@ -45,7 +47,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
     return (
       <div className="flex shrink-0 items-start gap-2 border-t border-bordure bg-carte px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-texte-secondaire">
         <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <p>{MESSAGE_HORS_FENETRE}</p>
+        <p>{messageHorsFenetre(conversation.canal)}</p>
       </div>
     );
   }
@@ -57,7 +59,13 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
     if (!f) return;
     const regle = conversation.mediasSortants.find((m) => m.typesMime.includes(f.type));
     if (!regle) {
-      setErreur("Type de fichier non accepté : image JPEG ou PNG, PDF, Word, Excel, PowerPoint ou texte.");
+      setErreur(
+        conversation.canal === "whatsapp"
+          ? "Type de fichier non accepté : image JPEG ou PNG, PDF, Word, Excel, PowerPoint ou texte."
+          : conversation.canal === "instagram"
+            ? "Type de fichier non accepté : image JPEG ou PNG seulement."
+            : "Type de fichier non accepté : image JPEG, PNG ou GIF, ou PDF."
+      );
       return;
     }
     if (f.size > regle.tailleMaxOctets) {

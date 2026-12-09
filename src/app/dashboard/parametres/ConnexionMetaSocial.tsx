@@ -1,0 +1,263 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+
+// ============================================================================
+// Paramètres > Facebook & Instagram (app Meta « AkilAI Social »).
+// - « Connecter Facebook & Instagram » : navigation vers
+//   /api/auth/meta/connecter (OAuth côté serveur, state lié à la session).
+// - Au retour (?meta=choisir&s=…), le client coche les Pages à relier ; le
+//   compte Instagram pro relié à chaque Page est connecté avec elle.
+// - Pour chaque compte : statut, assistant, « L'assistant répond aux
+//   commentaires » (désactivé par défaut), Déconnecter.
+// Aucun jeton n'arrive jamais dans le navigateur.
+// ============================================================================
+
+export type CompteSocialVue = {
+  id: string;
+  canal: "facebook" | "instagram";
+  nom: string | null;
+  pageId: string | null;
+  statut: string;
+  repondreCommentaires: boolean;
+  automatisationId: string | null;
+};
+
+export type PageProposeeVue = { pageId: string; nom: string; igUserId: string | null; igUsername: string | null };
+
+const NOTICES: Record<string, { texte: string; erreur: boolean }> = {
+  annule: { texte: "Connexion annulée.", erreur: false },
+  aucune_page: {
+    texte: "Aucune Page Facebook n'a été autorisée. Relancez la connexion et cochez au moins une Page.",
+    erreur: true,
+  },
+  erreur: { texte: "La connexion à Facebook n'a pas abouti. Réessayez.", erreur: true },
+};
+
+const STATUTS: Record<string, { texte: string; classe: string }> = {
+  en_ligne: { texte: "Connecté", classe: "bg-succes-pastel text-succes-pastel-texte" },
+  a_reconnecter: { texte: "À reconnecter", classe: "bg-attention-pastel text-attention-pastel-texte" },
+  deconnecte: { texte: "Déconnecté", classe: "bg-neutre-pastel text-neutre-pastel-texte" },
+};
+
+const bouton =
+  "w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto";
+const boutonSecondaire =
+  "w-full rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto";
+
+export function ConnexionMetaSocial({
+  comptes,
+  assistants,
+  selection,
+  notice,
+}: {
+  comptes: CompteSocialVue[];
+  assistants: { id: string; nom: string }[];
+  selection: { attenteId: string; pages: PageProposeeVue[] } | null;
+  notice: string | null;
+}) {
+  const configure = !!process.env.NEXT_PUBLIC_META_SOCIAL_CONFIG_ID;
+  const avis = notice ? NOTICES[notice] : null;
+  const actifs = comptes.filter((c) => c.statut !== "deconnecte");
+
+  return (
+    <div className="space-y-4">
+      {avis && (
+        <p
+          role={avis.erreur ? "alert" : undefined}
+          className={`rounded-lg px-3 py-2 text-sm ${avis.erreur ? "bg-erreur-pastel/50 text-erreur-pastel-texte" : "bg-neutre-pastel text-neutre-pastel-texte"}`}
+        >
+          {avis.texte}
+        </p>
+      )}
+
+      {selection && <ChoixPages selection={selection} />}
+
+      {actifs.map((compte) => (
+        <CarteCompte key={compte.id} compte={compte} assistants={assistants} />
+      ))}
+
+      {!selection &&
+        (configure ? (
+          <a href="/api/auth/meta/connecter" className={`inline-block text-center ${bouton}`}>
+            {actifs.length > 0 ? "Connecter une autre Page" : "Connecter Facebook & Instagram"}
+          </a>
+        ) : (
+          <p className="text-sm text-texte-secondaire">La connexion Facebook & Instagram sera bientôt disponible.</p>
+        ))}
+      <p className="text-xs text-texte-secondaire">
+        Une seule connexion donne votre Page Facebook (Messenger et commentaires) et le compte Instagram professionnel qui
+        lui est relié (messages Direct et commentaires).
+      </p>
+    </div>
+  );
+}
+
+function ChoixPages({ selection }: { selection: { attenteId: string; pages: PageProposeeVue[] } }) {
+  const router = useRouter();
+  const [coches, setCoches] = useState<string[]>(selection.pages.map((p) => p.pageId));
+  const [envoi, setEnvoi] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function valider() {
+    setEnvoi(true);
+    setMessage(null);
+    const r = await ecrireDashboard<{ pageId: string; nom: string; erreur: string | null }[]>("metaSocial.connecterPages", {
+      attenteId: selection.attenteId,
+      pageIds: coches,
+    });
+    setEnvoi(false);
+    if (!r.ok) return setMessage(r.error);
+    const echecs = r.data.filter((p) => p.erreur);
+    if (echecs.length > 0) {
+      setMessage(echecs.map((p) => `${p.nom} : ${p.erreur}`).join(" "));
+      return;
+    }
+    router.replace("/dashboard/parametres#facebook-instagram");
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-bordure p-4">
+      <p className="text-sm font-medium text-encre">Choisissez les Pages à relier à AkilAI</p>
+      <ul className="space-y-2">
+        {selection.pages.map((p) => (
+          <li key={p.pageId}>
+            <label className="flex items-start gap-3 text-sm text-encre">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+                checked={coches.includes(p.pageId)}
+                onChange={(e) =>
+                  setCoches((liste) => (e.target.checked ? [...liste, p.pageId] : liste.filter((id) => id !== p.pageId)))
+                }
+              />
+              <span className="min-w-0">
+                <span className="block font-medium">{p.nom}</span>
+                <span className="block text-xs text-texte-secondaire">
+                  {p.igUsername ? `Instagram : @${p.igUsername}` : "Aucun compte Instagram professionnel relié"}
+                </span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {message && (
+        <p role="alert" className="text-sm text-erreur">
+          {message}
+        </p>
+      )}
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <button type="button" onClick={valider} disabled={envoi || coches.length === 0} className={bouton}>
+          {envoi ? "Connexion…" : "Connecter ces Pages"}
+        </button>
+        <a href="/dashboard/parametres#facebook-instagram" className={`text-center ${boutonSecondaire}`}>
+          Annuler
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function CarteCompte({ compte, assistants }: { compte: CompteSocialVue; assistants: { id: string; nom: string }[] }) {
+  const router = useRouter();
+  const [chargement, setChargement] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ type: "erreur" | "ok"; texte: string } | null>(null);
+  const statut = STATUTS[compte.statut] ?? STATUTS.deconnecte;
+  const libelleCanal = compte.canal === "instagram" ? "Instagram" : "Page Facebook";
+
+  async function action(nom: string, payload: Record<string, unknown>, succes?: string) {
+    setChargement(nom);
+    setMessage(null);
+    const r = await ecrireDashboard(nom, { channelId: compte.id, ...payload });
+    setChargement(null);
+    if (!r.ok) setMessage({ type: "erreur", texte: r.error });
+    else if (succes) setMessage({ type: "ok", texte: succes });
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-bordure p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs text-texte-secondaire">{libelleCanal}</p>
+          <p className="truncate font-medium text-encre">{compte.nom ?? "—"}</p>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statut.classe}`}>{statut.texte}</span>
+      </div>
+
+      {compte.statut === "a_reconnecter" && (
+        <div className="space-y-2">
+          <p className="text-sm text-texte-secondaire">
+            Meta n&apos;accepte plus l&apos;accès à ce compte. Reconnectez-le pour recevoir et répondre aux messages.
+          </p>
+          <a href="/api/auth/meta/connecter" className={`inline-block text-center ${bouton}`}>
+            Reconnecter
+          </a>
+        </div>
+      )}
+
+      <label className="flex items-start gap-2 text-sm text-encre">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+          checked={compte.repondreCommentaires}
+          disabled={chargement !== null}
+          onChange={(e) => action("metaSocial.setRepondreCommentaires", { actif: e.target.checked })}
+        />
+        <span>
+          L&apos;assistant répond aux commentaires
+          <span className="block text-xs text-texte-secondaire">
+            Réponses publiques courtes, jamais de prix ni d&apos;informations personnelles. Les commentaires insultants ou
+            indésirables restent pour votre équipe.
+          </span>
+        </span>
+      </label>
+
+      {assistants.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <label htmlFor={`assistant-${compte.id}`} className="mb-1 block text-xs text-texte-secondaire">
+              Assistant qui répond
+            </label>
+            <select
+              id={`assistant-${compte.id}`}
+              value={compte.automatisationId ?? ""}
+              disabled={chargement !== null}
+              onChange={(e) => e.target.value && action("metaSocial.changerAssistant", { automatisationId: e.target.value }, "Assistant mis à jour.")}
+              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+            >
+              <option value="">Aucun (pas de réponse automatique)</option>
+              {assistants.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nom}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        disabled={chargement !== null}
+        onClick={() => {
+          const texte =
+            compte.canal === "facebook"
+              ? "Déconnecter cette Page ? Le compte Instagram qui lui est relié sera aussi déconnecté. L'historique est conservé."
+              : "Déconnecter ce compte Instagram ? L'historique est conservé.";
+          if (window.confirm(texte)) action("metaSocial.deconnecter", {});
+        }}
+        className={boutonSecondaire}
+      >
+        {chargement === "metaSocial.deconnecter" ? "Déconnexion…" : "Déconnecter"}
+      </button>
+
+      {message && (
+        <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>{message.texte}</p>
+      )}
+    </div>
+  );
+}

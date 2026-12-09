@@ -8,7 +8,7 @@ import {
   type Conversation,
 } from "@/lib/canaux/conversations";
 import type { AuteurMessage, CapacitesCanal } from "@/lib/canaux/types";
-import { genererReponseAssistant, type ParametresAssistant, type ReponseAssistant } from "./ia";
+import { genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
 // ============================================================================
 // Réponse de l'assistant à un message client, pour n'importe quel canal.
@@ -42,7 +42,7 @@ export type AutomatisationAssistant = {
 export const COLONNES_AUTOMATISATION =
   "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp";
 
-export type ResultatReponse = "pause" | "inactif" | "hors_horaires" | "reponse" | "transfert";
+export type ResultatReponse = "pause" | "inactif" | "hors_horaires" | "reponse" | "transfert" | "ignore";
 
 export type DemandeReponse = {
   supabase: SupabaseClient;
@@ -55,6 +55,9 @@ export type DemandeReponse = {
   genererReponse?: typeof genererReponseAssistant;
   googleCalendarConnecte: (supabase: SupabaseClient, gestionnaireId: string) => Promise<boolean>;
   maintenant?: Date;
+  // Réponse publique à un commentaire : pas de message d'absence public, pas
+  // de phrase de transfert publique, rien sur un commentaire à ignorer.
+  commentairePublic?: boolean;
 };
 
 export function parametresDepuisAutomatisation(a: AutomatisationAssistant): ParametresAssistant {
@@ -106,6 +109,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     });
   }
   if (programmation && !estDansPlageAutorisee(programmation, maintenant)) {
+    if (demande.commentairePublic) return "hors_horaires";
     await demande.envoyer(MESSAGE_HORS_HORAIRES, "systeme");
     return "hors_horaires";
   }
@@ -123,8 +127,14 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       contactId: conversation.contact_id,
       googleCalendarConnecte,
       capacites: demande.capacites,
+      commentairePublic: demande.commentairePublic,
     }
   );
+
+  if (demande.commentairePublic && !reponse.transfert && reponse.texte.trim() === REPONSE_IGNORER) {
+    console.info("[assistant] Commentaire laissé à l'équipe", { conversation: conversation.id });
+    return "ignore";
+  }
 
   if (!reponse.transfert) {
     await demande.envoyer(reponse.texte, "ia");
@@ -145,7 +155,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     conversation: conversation.id,
     raison: reponse.transfert.raison,
   });
-  await demande.envoyer(reponse.texte, "ia");
+  if (!demande.commentairePublic) await demande.envoyer(reponse.texte, "ia");
   return "transfert";
 }
 
@@ -173,7 +183,7 @@ export async function notifierTransfert(
     type: "transfert_humain",
     titre: "Conversation transférée à l'équipe",
     message: message.slice(0, 1000),
-    lien: `/dashboard/messages/${conversation.contact_id}`,
+    lien: `/dashboard/messages?c=${conversation.id}`,
   });
   if (error) console.error("[assistant] Notification de transfert non créée", { conversation: conversation.id, code: error.code });
 }

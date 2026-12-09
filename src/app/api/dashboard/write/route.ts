@@ -7,6 +7,8 @@ import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { revoquerToken, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
 import { mettreIaEnPause, reprendreIa } from "@/lib/canaux/conversations";
 import { ErreurReponse, lireEtiquettes, preparerPieceJointe, repondreDepuisDashboard } from "@/lib/canaux/reponse-humaine";
+import { connecterPages, deconnecterCompteSocial, ErreurMetaSocial } from "@/lib/meta-social/connexion";
+import { ErreurCommentaire, repondreEnPrive, repondrePubliquementDepuisDashboard } from "@/lib/meta-social/commentaires";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -365,6 +367,88 @@ export async function POST(request: Request) {
         .eq("gestionnaire_id", gestionnaire.id);
       if (err) return erreur("Changement d'assistant impossible.", 500);
       return ok(undefined);
+    }
+
+    // --- Facebook & Instagram (app AkilAI Social) ---------------------------
+
+    case "metaSocial.connecterPages": {
+      const pageIds = Array.isArray(body.pageIds) ? body.pageIds.filter(estString).slice(0, 50) : [];
+      if (!estString(body.attenteId) || pageIds.length === 0) return erreur("Choisissez au moins une Page.");
+      try {
+        return ok(await connecterPages(supabase, gestionnaire.id, body.attenteId, pageIds));
+      } catch (e) {
+        if (e instanceof ErreurMetaSocial) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] Connexion des Pages impossible", { erreur: (e as Error).name });
+        return erreur("Connexion impossible pour le moment.", 500);
+      }
+    }
+
+    case "metaSocial.deconnecter": {
+      if (!estString(body.channelId)) return erreur("Requête invalide.");
+      try {
+        await deconnecterCompteSocial(supabase, gestionnaire.id, body.channelId);
+        return ok(undefined);
+      } catch (e) {
+        if (e instanceof ErreurMetaSocial) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] Déconnexion Meta impossible", { erreur: (e as Error).name });
+        return erreur("Déconnexion impossible pour le moment.", 500);
+      }
+    }
+
+    case "metaSocial.setRepondreCommentaires": {
+      if (!estString(body.channelId) || typeof body.actif !== "boolean") return erreur("Requête invalide.");
+      const { data, error: err } = await supabase
+        .from("channel_accounts")
+        .update({ repondre_commentaires: body.actif })
+        .eq("id", body.channelId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .in("canal", ["facebook", "instagram"])
+        .select("id")
+        .maybeSingle();
+      if (err) return erreur("Mise à jour impossible.", 500);
+      if (!data) return erreur("Compte introuvable.", 404);
+      return ok(undefined);
+    }
+
+    case "metaSocial.changerAssistant": {
+      if (!estString(body.channelId) || !estString(body.automatisationId)) return erreur("Requête invalide.");
+      const { data: assistant } = await supabase
+        .from("automatisations")
+        .select("id")
+        .eq("id", body.automatisationId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!assistant) return erreur("Assistant introuvable.", 404);
+      const { data, error: err } = await supabase
+        .from("channel_accounts")
+        .update({ automatisation_id: body.automatisationId })
+        .eq("id", body.channelId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .in("canal", ["facebook", "instagram"])
+        .select("id")
+        .maybeSingle();
+      if (err) return erreur("Changement d'assistant impossible.", 500);
+      if (!data) return erreur("Compte introuvable.", 404);
+      return ok(undefined);
+    }
+
+    case "commentaire.repondrePublic":
+    case "commentaire.repondrePrive": {
+      if (!estString(body.commentaireId) || !estString(body.texte)) return erreur("Requête invalide.");
+      const texte = body.texte.trim();
+      if (!texte) return erreur("Le message est vide.");
+      if (texte.length > 1000) return erreur("Message trop long (1 000 caractères au plus).");
+      try {
+        const resultat =
+          action === "commentaire.repondrePublic"
+            ? await repondrePubliquementDepuisDashboard(supabase, gestionnaire.id, body.commentaireId, texte)
+            : await repondreEnPrive(supabase, gestionnaire.id, body.commentaireId, texte);
+        return ok(resultat);
+      } catch (e) {
+        if (e instanceof ErreurCommentaire) return erreur(e.message, e.statut);
+        console.error("[dashboard/write] Réponse au commentaire impossible", { erreur: (e as Error).name });
+        return erreur("Réponse impossible pour le moment.", 500);
+      }
     }
 
     case "automatisation.setStatut": {

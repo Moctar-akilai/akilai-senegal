@@ -40,18 +40,29 @@ export type Conversation = {
   ia_reprise_prevue_le: string | null;
   dernier_entrant_le: string | null;
   non_lus: number;
+  // Fil de commentaires d'une publication (Facebook, Instagram) ; null pour
+  // une conversation de messages.
+  publication_id: string | null;
 };
 
 export const COLONNES_CONVERSATION =
-  "id, gestionnaire_id, contact_id, canal, channel_account_id, statut, ia_active, ia_pause_raison, ia_pause_le, ia_reprise_prevue_le, dernier_entrant_le, non_lus";
+  "id, gestionnaire_id, contact_id, canal, channel_account_id, statut, ia_active, ia_pause_raison, ia_pause_le, ia_reprise_prevue_le, dernier_entrant_le, non_lus, publication_id";
 
 export const DELAI_REPRISE_PAR_DEFAUT_MINUTES = 120;
 
 // Conversation d'un contact sur un canal et un compte (créée au besoin).
 export async function obtenirConversation(
   supabase: SupabaseClient,
-  cle: { gestionnaireId: string; contactId: string; canal: Canal; channelAccountId: string | null }
+  cle: {
+    gestionnaireId: string;
+    contactId: string;
+    canal: Canal;
+    channelAccountId: string | null;
+    // Commentaires : une conversation par publication et par auteur.
+    publication?: { id: string; lien?: string | null; apercu?: string | null } | null;
+  }
 ): Promise<Conversation> {
+  const publicationId = cle.publication?.id ?? null;
   const lire = () => {
     let requete = supabase
       .from("conversations")
@@ -62,6 +73,7 @@ export async function obtenirConversation(
     requete = cle.channelAccountId
       ? requete.eq("channel_account_id", cle.channelAccountId)
       : requete.is("channel_account_id", null);
+    requete = publicationId ? requete.eq("publication_id", publicationId) : requete.is("publication_id", null);
     return requete.maybeSingle();
   };
 
@@ -76,6 +88,13 @@ export async function obtenirConversation(
       contact_id: cle.contactId,
       canal: cle.canal,
       channel_account_id: cle.channelAccountId,
+      ...(cle.publication
+        ? {
+            publication_id: cle.publication.id,
+            publication_lien: cle.publication.lien ?? null,
+            publication_apercu: cle.publication.apercu?.slice(0, 300) ?? null,
+          }
+        : {}),
     })
     .select(COLONNES_CONVERSATION)
     .single();
