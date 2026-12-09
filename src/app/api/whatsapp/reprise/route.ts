@@ -5,6 +5,8 @@ import { traiterEvenementWebhook, MAX_TENTATIVES } from "@/lib/whatsapp/traiteme
 import { dependancesConnexionParDefaut, suivreConnexionsEnCours } from "@/lib/whatsapp/connexion";
 import { reprendreConversationsEchues } from "@/lib/canaux/conversations";
 import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
+import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
+import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
@@ -13,7 +15,8 @@ import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 // Twilio (statut du Sender jusqu'à « en ligne », reprise d'une étape échouée),
 // fait reprendre l'IA dans les conversations dont la pause est échue
 // (passage de main, migration 025) et vérifie la surveillance des numéros
-// (appel supplémentaire toutes les 10 minutes par pg_cron).
+// (appel supplémentaire toutes les 10 minutes par pg_cron), dont les comptes
+// Instagram sans message Direct et l'abonnement des Pages Facebook.
 //
 // Authentification : « Authorization: Bearer <secret> ». Le secret est
 // généré dans le Vault Supabase et vérifié par la base
@@ -106,8 +109,23 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Surveillance des numéros impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes };
-  if (bilan.traites + bilan.echecs + connexions + reprises + alertes > 0) console.info("[reprise] Bilan", resume);
+  try {
+    alertes += (await verifierSurveillanceInstagram(supabase)).alertes;
+  } catch (erreur) {
+    console.error("[reprise] Surveillance Instagram impossible", { erreur: (erreur as Error).name });
+  }
+
+  // Abonnement des Pages Facebook aux webhooks (toutes les 6 h, 30 min en
+  // cas d'erreur) : relecture des champs, réabonnement si l'un manque.
+  let pages = 0;
+  try {
+    pages = (await verifierAbonnementsPages(supabase)).verifiees;
+  } catch (erreur) {
+    console.error("[reprise] Vérification des abonnements de Pages impossible", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes, pages };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }
 

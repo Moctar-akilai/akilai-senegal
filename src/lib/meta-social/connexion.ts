@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, cleMaitresse, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { appelGraph, ErreurGraph, identifiantsApp, VERSION_GRAPH, type Requete } from "./graph";
+import { lireAbonnementPage, messageErreurAbonnement, messageErreurGraph } from "./abonnement";
 
 // ============================================================================
 // Connexion de Pages Facebook et de comptes Instagram pro (app « AkilAI
@@ -250,7 +251,15 @@ async function ligneExistante(supabase: SupabaseClient, canal: "facebook" | "ins
   return data as LigneExistante | null;
 }
 
-export type BilanConnexion = { pageId: string; nom: string; instagram: string | null; erreur: string | null };
+// erreur : la Page n'est pas connectée ; avertissement : elle l'est, mais
+// l'abonnement aux webhooks est incomplet (affiché aussi sur sa carte).
+export type BilanConnexion = {
+  pageId: string;
+  nom: string;
+  instagram: string | null;
+  erreur: string | null;
+  avertissement: string | null;
+};
 
 export async function connecterPages(
   supabase: SupabaseClient,
@@ -267,7 +276,13 @@ export async function connecterPages(
   const bilan: BilanConnexion[] = [];
 
   for (const page of choisies) {
-    const resultat: BilanConnexion = { pageId: page.pageId, nom: page.nom, instagram: page.igUsername, erreur: null };
+    const resultat: BilanConnexion = {
+      pageId: page.pageId,
+      nom: page.nom,
+      instagram: page.igUsername,
+      erreur: null,
+      avertissement: null,
+    };
     try {
       const existantePage = await ligneExistante(supabase, "facebook", "page_id", page.pageId);
       if (existantePage && existantePage.gestionnaire_id !== gestionnaireId) {
@@ -279,6 +294,26 @@ export async function connecterPages(
       }
 
       await abonnerPage(page.pageId, page.jeton, deps.requete);
+
+      // Meta répond « success » même si un champ n'est pas retenu : relecture
+      // des champs réellement abonnés pour notre app.
+      let abonnementErreur: string | null = null;
+      let champsConstates: string[] | null = null;
+      let codeMeta: number | null = null;
+      try {
+        const etat = await lireAbonnementPage(page.pageId, page.jeton, deps.requete);
+        champsConstates = etat.champs;
+        if (etat.manquants.length > 0) abonnementErreur = messageErreurAbonnement(etat);
+      } catch (e) {
+        abonnementErreur = messageErreurGraph(e);
+        codeMeta = e instanceof ErreurGraph ? (e.code ?? null) : null;
+      }
+      console.info("[meta-social] Abonnement de la Page vérifié", {
+        page: page.pageId,
+        champs: champsConstates,
+        complet: abonnementErreur === null,
+      });
+      resultat.avertissement = abonnementErreur;
 
       const commun = {
         gestionnaire_id: gestionnaireId,
@@ -305,7 +340,23 @@ export async function connecterPages(
           if (error) throw new ErreurMetaSocial("Enregistrement de la connexion impossible.", 500);
         }
       };
-      await ecrire(existantePage, { ...commun, canal: "facebook", nom: page.nom });
+      await ecrire(existantePage, {
+        ...commun,
+        canal: "facebook",
+        nom: page.nom,
+        derniere_verification_le: maintenant,
+        meta_abonnement_erreur: abonnementErreur,
+        meta_abonnement_le: abonnementErreur ? null : maintenant,
+        meta_diagnostic: {
+          abonnement_page: {
+            verifie_le: maintenant,
+            attendus: CHAMPS_PAGE,
+            constates: champsConstates,
+            apres_reabonnement: null,
+            code_meta: codeMeta,
+          },
+        },
+      });
       if (page.igUserId) {
         await ecrire(existanteIg, {
           ...commun,

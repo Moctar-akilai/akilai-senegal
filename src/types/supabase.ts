@@ -139,6 +139,7 @@ export type Database = {
           canal: string
           created_at: string
           dernier_echo_meta_le: string | null
+          dernier_entrant_social_le: string | null
           dernier_entrant_twilio_le: string | null
           derniere_erreur: string | null
           derniere_verification_le: string | null
@@ -192,6 +193,7 @@ export type Database = {
           canal: string
           created_at?: string
           dernier_echo_meta_le?: string | null
+          dernier_entrant_social_le?: string | null
           dernier_entrant_twilio_le?: string | null
           derniere_erreur?: string | null
           derniere_verification_le?: string | null
@@ -244,6 +246,7 @@ export type Database = {
           canal?: string
           created_at?: string
           dernier_echo_meta_le?: string | null
+          dernier_entrant_social_le?: string | null
           dernier_entrant_twilio_le?: string | null
           derniere_erreur?: string | null
           derniere_verification_le?: string | null

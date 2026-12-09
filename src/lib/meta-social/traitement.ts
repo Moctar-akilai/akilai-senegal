@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { noterEntrantSocial } from "./surveillance";
 import { genererReponseAssistant, transcrireAudio } from "@/lib/assistant/ia";
 import { COLONNES_AUTOMATISATION, repondreAuClient, type AutomatisationAssistant } from "@/lib/assistant/repondre";
 import {
@@ -224,6 +225,7 @@ async function traiterMessaging(
   if (!dejaEnregistre) {
     const complet = await completerMedia(evenement, compte.gestionnaire_id, contact.id, { ...message, identifiantFournisseur: identifiant }, deps);
     await enregistrerMessage(supabase, conversation, complet);
+    await noterEntrantSocial(supabase, compte.id);
     conversation = await obtenirConversation(supabase, cle);
   }
 

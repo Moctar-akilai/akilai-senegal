@@ -5,6 +5,7 @@ import type { StatutTicket, PrioriteTicket } from "@/lib/crm/statuts";
 import { ClientTabs } from "./ClientTabs";
 import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
 import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
+import { MESSAGES_ALERTE_SOCIAL } from "@/lib/meta-social/surveillance";
 
 const NB_MESSAGES_HISTORIQUE = 30;
 
@@ -55,6 +56,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: abonnement },
     { data: sousCompteTwilio },
     { data: connexionsWhatsapp },
+    { data: comptesSociaux },
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
     supabase.from("parametres_compte").select("plan, limite_assistants").eq("gestionnaire_id", id).maybeSingle(),
@@ -96,6 +98,16 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .eq("gestionnaire_id", id)
       .eq("canal", "whatsapp")
       .order("created_at", { ascending: false }),
+    // Facebook & Instagram : jamais jeton_chiffre ici.
+    supabase
+      .from("channel_accounts")
+      .select(
+        "id, canal, nom, page_id, ig_user_id, statut, repondre_commentaires, meta_connecte_le, jeton_invalide_le, meta_abonnement_le, meta_abonnement_erreur, derniere_verification_le, meta_diagnostic, dernier_entrant_social_le, alerte_surveillance, alerte_surveillance_le",
+      )
+      .eq("gestionnaire_id", id)
+      .in("canal", ["facebook", "instagram"])
+      .order("page_id", { ascending: true })
+      .order("canal", { ascending: true }),
   ]);
 
   const email = authUser?.user?.email ?? "";
@@ -303,6 +315,83 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
                 )}
               </li>
             ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
+        <h2 className="font-display text-lg font-semibold text-encre">Facebook & Instagram (app AkilAI Social)</h2>
+        {(comptesSociaux ?? []).length === 0 ? (
+          <p className="mt-3 text-sm text-texte-secondaire">Aucune Page ni compte Instagram connecté.</p>
+        ) : (
+          <ul className="mt-3 space-y-3">
+            {(comptesSociaux ?? []).map((c) => {
+              const enErreur = !!c.alerte_surveillance || (c.canal === "facebook" && !!c.meta_abonnement_erreur && c.statut === "en_ligne");
+              const abonnement = (c.meta_diagnostic as { abonnement_page?: Record<string, unknown> } | null)?.abonnement_page;
+              return (
+                <li
+                  key={c.id}
+                  className={`rounded-md border p-3 text-sm ${enErreur ? "border-erreur-pastel-texte bg-erreur-pastel/40" : "border-bordure"}`}
+                >
+                  {c.alerte_surveillance && (
+                    <p className="mb-2 rounded bg-erreur-pastel px-2 py-1 text-xs font-medium text-erreur-pastel-texte">
+                      ⚠ Alerte surveillance ({c.alerte_surveillance_le ? formatDateHeure(c.alerte_surveillance_le) : "—"}) :{" "}
+                      {MESSAGES_ALERTE_SOCIAL[c.alerte_surveillance] ?? c.alerte_surveillance}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-encre">
+                      {c.canal === "facebook" ? "Page" : "Instagram"} {c.nom ?? "—"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        c.statut === "en_ligne"
+                          ? "bg-succes-pastel text-succes-pastel-texte"
+                          : c.statut === "a_reconnecter"
+                            ? "bg-erreur-pastel text-erreur-pastel-texte"
+                            : "bg-neutre-pastel text-neutre-pastel-texte"
+                      }`}
+                    >
+                      {c.statut}
+                    </span>
+                  </div>
+                  <dl className="mt-2 grid gap-1 text-xs text-texte-secondaire sm:grid-cols-2">
+                    <div className="break-all">
+                      <dt className="inline">{c.canal === "facebook" ? "Page : " : "Compte IG : "}</dt>
+                      <dd className="inline font-mono">{c.canal === "facebook" ? c.page_id : c.ig_user_id}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">Connexion : </dt>
+                      <dd className="inline">{c.meta_connecte_le ? formatDateHeure(c.meta_connecte_le) : "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">Dernier message privé reçu : </dt>
+                      <dd className="inline">{c.dernier_entrant_social_le ? formatDateHeure(c.dernier_entrant_social_le) : "jamais (ou avant le suivi)"}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">Réponse IA aux commentaires : </dt>
+                      <dd className="inline">{c.repondre_commentaires ? "oui" : "non"}</dd>
+                    </div>
+                    {c.jeton_invalide_le && (
+                      <div className="sm:col-span-2 text-erreur-pastel-texte">Jeton refusé par Meta le {formatDateHeure(c.jeton_invalide_le)}</div>
+                    )}
+                    {c.canal === "facebook" && (
+                      <div className="sm:col-span-2 break-all">
+                        <dt className="inline">Abonnement webhooks : </dt>
+                        <dd className={`inline ${c.meta_abonnement_erreur ? "text-erreur-pastel-texte" : ""}`}>
+                          {c.meta_abonnement_erreur ??
+                            (c.meta_abonnement_le ? `complet (vérifié le ${formatDateHeure(c.meta_abonnement_le)})` : "pas encore vérifié")}
+                          {Array.isArray(abonnement?.constates) && ` · champs constatés : ${(abonnement.constates as string[]).join(", ") || "aucun"}`}
+                          {Array.isArray(abonnement?.apres_reabonnement) &&
+                            ` · après réabonnement : ${(abonnement.apres_reabonnement as string[]).join(", ") || "aucun"}`}
+                          {c.derniere_verification_le && ` · dernière vérification ${formatDateHeure(c.derniere_verification_le)}`}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

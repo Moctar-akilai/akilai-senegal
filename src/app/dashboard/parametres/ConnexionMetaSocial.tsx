@@ -11,7 +11,10 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 // - Au retour (?meta=choisir&s=…), le client coche les Pages à relier ; le
 //   compte Instagram pro relié à chaque Page est connecté avec elle.
 // - Pour chaque compte : statut, assistant, « L'assistant répond aux
-//   commentaires » (désactivé par défaut), Déconnecter.
+//   commentaires » (désactivé par défaut), Déconnecter. Page dont
+//   l'abonnement aux webhooks est incomplet : message d'erreur et
+//   « Reconnecter » ; compte Instagram : rappel du réglage « Autoriser
+//   l'accès aux messages » de l'app Instagram.
 // Aucun jeton n'arrive jamais dans le navigateur.
 // ============================================================================
 
@@ -23,6 +26,8 @@ export type CompteSocialVue = {
   statut: string;
   repondreCommentaires: boolean;
   automatisationId: string | null;
+  // Page Facebook : abonnement aux webhooks incomplet ou refusé par Meta.
+  erreurAbonnement: string | null;
 };
 
 export type PageProposeeVue = { pageId: string; nom: string; igUserId: string | null; igUsername: string | null };
@@ -104,7 +109,7 @@ function ChoixPages({ selection }: { selection: { attenteId: string; pages: Page
   async function valider() {
     setEnvoi(true);
     setMessage(null);
-    const r = await ecrireDashboard<{ pageId: string; nom: string; erreur: string | null }[]>("metaSocial.connecterPages", {
+    const r = await ecrireDashboard<{ pageId: string; nom: string; erreur: string | null; avertissement: string | null }[]>("metaSocial.connecterPages", {
       attenteId: selection.attenteId,
       pageIds: coches,
     });
@@ -187,6 +192,26 @@ function CarteCompte({ compte, assistants }: { compte: CompteSocialVue; assistan
         </div>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statut.classe}`}>{statut.texte}</span>
       </div>
+
+      {compte.erreurAbonnement && compte.statut === "en_ligne" && (
+        <div role="alert" className="space-y-2 rounded-lg bg-erreur-pastel/50 px-3 py-2">
+          <p className="text-sm text-erreur-pastel-texte">{compte.erreurAbonnement}</p>
+          <p className="text-xs text-erreur-pastel-texte">
+            AkilAI réessaie automatiquement. Si le message reste affiché, reconnectez la Page en acceptant toutes les
+            autorisations.
+          </p>
+          <a href="/api/auth/meta/connecter" className={`inline-block text-center ${boutonSecondaire}`}>
+            Reconnecter
+          </a>
+        </div>
+      )}
+
+      {compte.canal === "instagram" && compte.statut === "en_ligne" && (
+        <p className="rounded-lg bg-neutre-pastel px-3 py-2 text-xs text-neutre-pastel-texte">
+          Pour recevoir vos messages Instagram, activez dans l&apos;app Instagram : Paramètres → Messages et réponses aux
+          stories → Outils connectés → Autoriser l&apos;accès aux messages.
+        </p>
+      )}
 
       {compte.statut === "a_reconnecter" && (
         <div className="space-y-2">

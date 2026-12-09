@@ -40,7 +40,7 @@ export default async function ParametresPage({
     // Jamais jeton_chiffre ici.
     supabase
       .from("channel_accounts")
-      .select("id, canal, nom, page_id, statut, repondre_commentaires, automatisation_id")
+      .select("id, canal, nom, page_id, statut, repondre_commentaires, automatisation_id, meta_abonnement_erreur")
       .eq("gestionnaire_id", user.id)
       .in("canal", ["facebook", "instagram"])
       .neq("statut", "deconnecte")
@@ -57,6 +57,7 @@ export default async function ParametresPage({
     statut: c.statut,
     repondreCommentaires: c.repondre_commentaires,
     automatisationId: c.automatisation_id,
+    erreurAbonnement: c.canal === "facebook" ? c.meta_abonnement_erreur : null,
   }));
 
   const connexionsWhatsapp: ConnexionWhatsapp[] = (connexions ?? []).map((c) => ({
