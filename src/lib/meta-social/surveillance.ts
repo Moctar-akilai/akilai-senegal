@@ -54,7 +54,10 @@ export async function verifierSurveillanceInstagram(supabase: SupabaseClient, ma
     .from("channel_accounts")
     .select("id, gestionnaire_id, nom, statut, en_ligne_le, created_at, dernier_entrant_social_le, alerte_surveillance")
     .eq("canal", "instagram")
-    .eq("statut", "en_ligne");
+    .eq("statut", "en_ligne")
+    // Sans jeton, aucun vrai compte n'est relié (ex. compte de démo de
+    // l'examen Meta, supabase/demo/) : rien à surveiller.
+    .not("jeton_chiffre", "is", null);
   if (error) {
     console.error("[surveillance] Lecture des comptes Instagram impossible", { code: error.code });
     return { alertes: 0 };
