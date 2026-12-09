@@ -6,6 +6,23 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search, X, PauseCircle, UserRoundCheck } from "lucide-react";
 import { estTransfereeNonTraitee, type ConversationListe, type FiltresBoite } from "@/lib/canaux/boite";
 import { heureListe, infosCanal, LIBELLES_STATUT, nomContact } from "./format";
+import type { ModeActualisation } from "./useActualisation";
+
+// Indicateur discret du mode d'actualisation.
+function IndicateurMode({ mode }: { mode: ModeActualisation }) {
+  const direct = mode === "direct";
+  const libelle = direct ? "En direct" : mode === "connexion" ? "Connexion…" : "Actualisation toutes les 30 s";
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 text-[11px] text-texte-secondaire"
+      title={direct ? "Les nouveaux messages s'affichent dès leur arrivée." : "Le direct est indisponible : la liste se met à jour toutes les 30 secondes."}
+      role="status"
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${direct ? "bg-succes" : mode === "connexion" ? "bg-gris-chaud" : "bg-attention"}`} aria-hidden="true" />
+      {libelle}
+    </span>
+  );
+}
 
 const CLASSE_PUCE =
   "inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors";
@@ -63,12 +80,14 @@ export function ListeConversations({
   etiquettesConnues,
   canaux,
   idChoisi,
+  mode,
 }: {
   conversations: ConversationListe[];
   filtres: FiltresBoite;
   etiquettesConnues: string[];
   canaux: string[];
   idChoisi: string;
+  mode: ModeActualisation;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -108,7 +127,7 @@ export function ListeConversations({
       <div className="shrink-0 space-y-3 border-b border-bordure px-4 pb-3 pt-4">
         <div className="flex items-center justify-between">
           <h1 className="font-display text-xl font-semibold text-encre">Boîte de réception</h1>
-          {enCours && <span className="text-xs text-texte-secondaire">Mise à jour…</span>}
+          {enCours ? <span className="text-xs text-texte-secondaire">Mise à jour…</span> : <IndicateurMode mode={mode} />}
         </div>
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gris-chaud" aria-hidden="true" />
