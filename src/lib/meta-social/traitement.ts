@@ -18,6 +18,7 @@ import { COLONNES_COMPTE_SOCIAL, type CompteSocial } from "./connexion";
 import { envoyerMessageSocial, lireProfilContact, type DependancesEnvoiSocial } from "./envoi";
 import { COLONNES_COMMENTAIRE, repondrePubliquement, type Commentaire } from "./commentaires";
 import type { Requete } from "./graph";
+import { chargeRetrait } from "./retrait";
 
 // ============================================================================
 // Traitement en arrière-plan des événements de l'app AkilAI Social
@@ -42,6 +43,9 @@ import type { Requete } from "./graph";
 // ============================================================================
 
 export type ResultatSocial = "message_entrant" | "echo" | "commentaire" | "autre";
+
+// Texte affiché à la place d'un message retiré par le client.
+export const TEXTE_MESSAGE_RETIRE = "Message retiré par le client";
 
 export type EvenementSocial = {
   id: string;
@@ -172,6 +176,12 @@ export async function traiterEvenementSocial(evenement: EvenementSocial, deps: D
   const charge = objet(evenement.charge_utile);
   const objetMeta = texte(charge.objet) ?? "";
   const idCompte = texte(charge.compte) ?? evenement.compte_fournisseur ?? "";
+  // Retrait traité même si le compte a été déconnecté depuis : le contenu
+  // doit disparaître dans tous les cas.
+  if (charge.retrait === true || objet(objet(charge.messaging).message).is_deleted === true) {
+    await traiterRetrait(objetMeta, idCompte, objet(charge.messaging), deps.supabase);
+    return "autre";
+  }
   const compte = idCompte ? await compteDuWebhook(deps.supabase, objetMeta, idCompte) : null;
   if (!compte) {
     console.info("[meta-social] Compte inconnu ou déconnecté : événement ignoré", { evenement: evenement.id });
@@ -298,6 +308,78 @@ async function traiterEcho(
   });
   if (!doublon) await signalerMessageHumain(supabase, conversation, compte.automatisation_id);
   return "echo";
+}
+
+// --- Messages retirés par le client ----------------------------------------------------
+// Meta signale qu'un message a été supprimé par son expéditeur (« unsent »).
+// Conformément aux conditions de Meta, son contenu est effacé partout :
+// message (texte, transcription, média, métadonnées), fichier stocké,
+// aperçu de la conversation et charge brute du webhook d'origine. La ligne
+// reste, marquée metadonnees.retire, pour garder le fil de la conversation.
+async function traiterRetrait(objetMeta: string, idCompte: string, messaging: Objet, supabase: SupabaseClient) {
+  const mid = texte(objet(messaging.message).mid);
+  if (!mid || !idCompte) return;
+  const charge = { objet: objetMeta, compte: idCompte, retrait: true, messaging: chargeRetrait(messaging, mid) };
+
+  // 1. Charge brute du message d'origine : remplacée par celle du retrait. Si
+  //    le message n'a pas encore été traité, il le sera comme un retrait.
+  const { error: erreurEvenement } = await supabase
+    .from("webhook_events")
+    .update({ charge_utile: charge })
+    .eq("fournisseur", "meta_social")
+    .eq("identifiant_fournisseur", `msg:${mid}`)
+    .eq("compte_fournisseur", idCompte);
+  if (erreurEvenement) throw new ErreurTraitementSocial("Effacement de l'événement d'origine impossible", erreurEvenement.code);
+
+  // 2. Message enregistré : seulement s'il appartient à un compte relié à
+  //    cette Page / ce compte Instagram (quel que soit son statut).
+  const canalCompte = objetMeta === "instagram" ? "instagram" : "facebook";
+  const { data: comptes, error: erreurComptes } = await supabase
+    .from("channel_accounts")
+    .select("gestionnaire_id")
+    .eq("canal", canalCompte)
+    .eq(canalCompte === "instagram" ? "ig_user_id" : "page_id", idCompte);
+  if (erreurComptes) throw new ErreurTraitementSocial("Lecture du compte impossible", erreurComptes.code);
+  const gestionnaires = [...new Set(((comptes ?? []) as { gestionnaire_id: string }[]).map((c) => c.gestionnaire_id))];
+  if (gestionnaires.length === 0) return;
+
+  const { data: message, error } = await supabase
+    .from("messages")
+    .select("id, conversation_id, gestionnaire_id, type, media_url, created_at")
+    .eq("identifiant_fournisseur", mid)
+    .eq("direction", "entrant")
+    .in("canal", ["instagram", "messenger"])
+    .in("gestionnaire_id", gestionnaires)
+    .maybeSingle();
+  if (error) throw new ErreurTraitementSocial("Lecture du message retiré impossible", error.code);
+  if (!message) {
+    console.info("[meta-social] Message retiré inconnu (jamais enregistré)", { compte: idCompte });
+    return;
+  }
+  const ligne = message as { id: string; conversation_id: string; gestionnaire_id: string; type: string; media_url: string | null; created_at: string };
+
+  if (ligne.media_url && !/^https?:\/\//.test(ligne.media_url)) {
+    const bucket = ligne.type === "audio" ? "audios-whatsapp" : "medias-messages";
+    const { error: erreurStockage } = await supabase.storage.from(bucket).remove([ligne.media_url]);
+    if (erreurStockage) console.error("[meta-social] Média retiré non supprimé", { message: ligne.id, erreur: erreurStockage.name });
+  }
+
+  const maintenant = new Date().toISOString();
+  const { error: erreurMaj } = await supabase
+    .from("messages")
+    .update({ contenu: null, transcription: null, media_url: null, media_type: null, metadonnees: { retire: true, retire_le: maintenant } })
+    .eq("id", ligne.id)
+    .eq("gestionnaire_id", ligne.gestionnaire_id);
+  if (erreurMaj) throw new ErreurTraitementSocial("Effacement du message retiré impossible", erreurMaj.code);
+
+  // Aperçu de la conversation, s'il montrait ce message.
+  const { error: erreurApercu } = await supabase
+    .from("conversations")
+    .update({ dernier_message_apercu: TEXTE_MESSAGE_RETIRE })
+    .eq("id", ligne.conversation_id)
+    .eq("gestionnaire_id", ligne.gestionnaire_id)
+    .eq("dernier_message_le", ligne.created_at);
+  if (erreurApercu) console.error("[meta-social] Aperçu non mis à jour", { conversation: ligne.conversation_id, code: erreurApercu.code });
 }
 
 // Image ou document : stocké (bucket medias-messages). Vocal : stocké

@@ -199,6 +199,7 @@ async function chargerConversation(
                 : null,
         statutLivraison: m.statut_livraison,
         importe: m.importe,
+        retire: meta.retire === true,
         date: m.created_at,
       };
     })

@@ -86,9 +86,16 @@ export function ConnexionMetaSocial({
 
       {!selection &&
         (configure ? (
-          <a href="/api/auth/meta/connecter" className={`inline-block text-center ${bouton}`}>
-            {actifs.length > 0 ? "Connecter une autre Page" : "Connecter Facebook & Instagram"}
-          </a>
+          <div className="space-y-3">
+            <p className="text-sm text-texte-secondaire">
+              Lors de la connexion, Facebook vous demandera d&apos;autoriser AkilAI à gérer les Pages et comptes Instagram de
+              votre entreprise. Accordez toutes les autorisations demandées et sélectionnez la Page et le compte Instagram à
+              connecter : sans elles, vos messages et commentaires ne pourront pas arriver dans AkilAI.
+            </p>
+            <a href="/api/auth/meta/connecter" className={`inline-block text-center ${bouton}`}>
+              {actifs.length > 0 ? "Connecter une autre Page" : "Connecter Facebook & Instagram"}
+            </a>
+          </div>
         ) : (
           <p className="text-sm text-texte-secondaire">La connexion Facebook & Instagram sera bientôt disponible.</p>
         ))}

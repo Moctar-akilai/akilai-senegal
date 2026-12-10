@@ -97,6 +97,17 @@ export function Bulle({ message }: { message: MessageVue }) {
     );
   }
 
+  if (message.retire) {
+    return (
+      <div className={`flex flex-col ${message.direction === "entrant" ? "items-start" : "items-end"}`}>
+        <p className="max-w-[85%] rounded-2xl border border-dashed border-bordure px-3.5 py-2 text-sm italic text-texte-secondaire sm:max-w-[70%]">
+          Message retiré par le client
+        </p>
+        <p className="mt-1 px-1 text-[11px] text-texte-secondaire">{heureMessage(message.date)}</p>
+      </div>
+    );
+  }
+
   const entrant = message.direction === "entrant";
   const ia = message.auteur === "ia";
   const aMedia = message.type !== "texte" && Boolean(message.mediaSigne || message.type === "audio");

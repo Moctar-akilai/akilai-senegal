@@ -16,6 +16,8 @@ export type MessageVue = {
   nature: "commentaire" | "reponse_publique" | "reponse_privee" | "modele" | null;
   statutLivraison: string | null;
   importe: boolean;
+  // Message retiré par le client (Instagram, Messenger) : contenu effacé.
+  retire: boolean;
   date: string;
 };
 

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { validerSignatureMeta, verifierAbonnementMeta } from "@/lib/whatsapp/meta-reception";
 import { traiterEvenementWebhook } from "@/lib/whatsapp/traitement";
+import { chargeRetrait } from "./retrait";
 
 // ============================================================================
 // Webhooks de l'app Meta n° 2 « AkilAI Social » : /api/meta-social/webhook.
@@ -21,7 +22,8 @@ import { traiterEvenementWebhook } from "@/lib/whatsapp/traitement";
 //   message.is_echo, postback) ; entry.changes[] champ feed (item comment,
 //   verb add) ;
 // - instagram : entry.id = compte Instagram pro ; entry.messaging[] (DM,
-//   échos is_echo) ; entry.changes[] champ comments.
+//   échos is_echo, messages retirés is_deleted) ; entry.changes[] champ
+//   comments.
 // Accusés de lecture, livraisons, réactions… : ignorés.
 // Journaux : identifiants techniques seulement.
 // ============================================================================
@@ -66,8 +68,16 @@ export function decouperNotificationSociale(corps: unknown): { evenements: Evene
       const postback = objet(m.postback);
       const mid = texte(message.mid);
       if (mid) {
+        // Message retiré par son expéditeur (« unsent », message.is_deleted,
+        // documenté pour Instagram) : événement distinct (le mid est déjà pris
+        // par le message d'origine), sans autre contenu que les identifiants.
         if (message.is_deleted === true) {
-          ignores++;
+          evenements.push({
+            type: "message_entrant",
+            identifiant: `retire:${mid}`,
+            compte,
+            charge: { objet: objetMeta, compte, retrait: true, messaging: chargeRetrait(m, mid) },
+          });
           continue;
         }
         evenements.push({
