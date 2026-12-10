@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BaseMemoire } from "./base-memoire";
-import { decouperNotificationSociale } from "@/lib/meta-social/reception";
+import { createHmac } from "node:crypto";
+import { decouperNotificationSociale, recevoirWebhookSocial } from "@/lib/meta-social/reception";
 import { TEXTE_MESSAGE_RETIRE, traiterEvenementSocial, type DependancesSocial, type EvenementSocial } from "@/lib/meta-social/traitement";
 
 // ============================================================================
@@ -84,7 +85,7 @@ describe("message retiré par le client (Instagram, Messenger)", () => {
     expect(ignores).toBe(0);
     expect(evenements).toEqual([
       {
-        type: "message_entrant",
+        type: "retrait",
         identifiant: "retire:ig_mid_1",
         compte: IG,
         charge: {
@@ -131,5 +132,41 @@ describe("message retiré par le client (Instagram, Messenger)", () => {
     const autre = { ...notificationRetrait, entry: [{ ...notificationRetrait.entry[0], id: "17841499999999999" }] };
     await traiterEvenementSocial(evenementDe(autre), deps);
     expect(base.table("messages").find((m) => m.id === messageId)!.contenu).toBe("Mon adresse : 12 rue X");
+  });
+});
+
+describe("retrait reçu deux fois", () => {
+  it("type « retrait », un seul événement enregistré et traité", async () => {
+    const base = new BaseMemoire({ webhook_events: [{ colonnes: ["fournisseur", "identifiant_fournisseur"] }] });
+    const traiter = vi.fn(async () => undefined);
+    const secret = "secret-de-test";
+    const envoyer = async () => {
+      const corps = JSON.stringify(notificationRetrait);
+      const signature = `sha256=${createHmac("sha256", secret).update(corps, "utf8").digest("hex")}`;
+      const r = await recevoirWebhookSocial(
+        new Request("https://app.akilai.sn/api/meta-social/webhook", { method: "POST", headers: { "x-hub-signature-256": signature }, body: corps }),
+        { supabase: () => base.client(), planifier: (t) => void t(), traiter, secret }
+      );
+      expect(r.status).toBe(200);
+    };
+    await envoyer();
+    await envoyer();
+    const lignes = base.table("webhook_events");
+    expect(lignes).toHaveLength(1);
+    expect(lignes[0]).toMatchObject({ type_evenement: "retrait", identifiant_fournisseur: "retire:ig_mid_1" });
+    expect(traiter).toHaveBeenCalledTimes(1);
+  });
+
+  it("le message d'origine dont la charge a été effacée n'est jamais compté comme un second retrait", async () => {
+    const { base, deps } = preparer();
+    await traiterEvenementSocial(evenementDe(notificationRetrait), deps);
+    const origine = base.table("webhook_events").find((e) => e.identifiant_fournisseur === "msg:ig_mid_1")!;
+    expect(origine.charge_utile).toMatchObject({ efface_par_retrait: true });
+    expect((origine.charge_utile as Record<string, unknown>).retrait).toBeUndefined();
+    const r = await traiterEvenementSocial(
+      { id: "ev-origine", type_evenement: "message_entrant", identifiant_fournisseur: "msg:ig_mid_1", compte_fournisseur: IG, charge_utile: origine.charge_utile as Record<string, unknown> },
+      deps
+    );
+    expect(r).toBe("autre");
   });
 });

@@ -18,7 +18,8 @@ import { COLONNES_COMPTE_SOCIAL, type CompteSocial } from "./connexion";
 import { envoyerMessageSocial, lireProfilContact, type DependancesEnvoiSocial } from "./envoi";
 import { COLONNES_COMMENTAIRE, repondrePubliquement, type Commentaire } from "./commentaires";
 import type { Requete } from "./graph";
-import { chargeRetrait } from "./retrait";
+import { chargeEffacee } from "./retrait";
+import { cleMessageInstagram, variantesIdentifiantInstagram } from "./identifiants";
 
 // ============================================================================
 // Traitement en arrière-plan des événements de l'app AkilAI Social
@@ -42,7 +43,7 @@ import { chargeRetrait } from "./retrait";
 // Journaux : identifiants techniques seulement.
 // ============================================================================
 
-export type ResultatSocial = "message_entrant" | "echo" | "commentaire" | "autre";
+export type ResultatSocial = "message_entrant" | "echo" | "commentaire" | "retrait" | "autre";
 
 // Texte affiché à la place d'un message retiré par le client.
 export const TEXTE_MESSAGE_RETIRE = "Message retiré par le client";
@@ -178,9 +179,12 @@ export async function traiterEvenementSocial(evenement: EvenementSocial, deps: D
   const idCompte = texte(charge.compte) ?? evenement.compte_fournisseur ?? "";
   // Retrait traité même si le compte a été déconnecté depuis : le contenu
   // doit disparaître dans tous les cas.
-  if (charge.retrait === true || objet(objet(charge.messaging).message).is_deleted === true) {
+  // Message d'origine dont la charge a été effacée par un retrait : rien à
+  // enregistrer (le retrait lui-même est traité par son propre événement).
+  if (charge.efface_par_retrait === true) return "autre";
+  if (evenement.type_evenement === "retrait" || charge.retrait === true || objet(objet(charge.messaging).message).is_deleted === true) {
     await traiterRetrait(objetMeta, idCompte, objet(charge.messaging), deps.supabase);
-    return "autre";
+    return "retrait";
   }
   const compte = idCompte ? await compteDuWebhook(deps.supabase, objetMeta, idCompte) : null;
   if (!compte) {
@@ -231,6 +235,13 @@ async function traiterMessaging(
     if ((count ?? 0) > 0) return "message_entrant";
   }
 
+  // Retrait déjà reçu pour ce message (webhooks dans le désordre) : rien
+  // n'est enregistré ni répondu.
+  if (await messageRetire(supabase, identifiant)) {
+    console.info("[meta-social] Message déjà retiré par le client : ignoré", { evenement: evenement.id });
+    return "message_entrant";
+  }
+
   let conversation = await obtenirConversation(supabase, cle);
   if (!dejaEnregistre) {
     const complet = await completerMedia(evenement, compte.gestionnaire_id, contact.id, { ...message, identifiantFournisseur: identifiant }, deps);
@@ -258,11 +269,18 @@ async function traiterMessaging(
     capacites: canal === "instagram" ? CAPACITES_INSTAGRAM : CAPACITES_MESSENGER,
     genererReponse: deps.genererReponse,
     googleCalendarConnecte: deps.googleCalendarConnecte,
-    envoyer: (corps, auteur) =>
-      envoyerMessageSocial(
+    envoyer: async (corps, auteur) => {
+      // Le client a pu retirer son message pendant que l'IA préparait sa
+      // réponse : on revérifie juste avant l'envoi, et on n'envoie rien.
+      if (await messageRetire(supabase, identifiant)) {
+        console.info("[meta-social] Message retiré pendant la préparation : réponse non envoyée", { conversation: conversationId });
+        return null;
+      }
+      return envoyerMessageSocial(
         { supabase, conversationId, destinataire: cible.identifiantContact, corps, auteur },
         { requete: deps.requete } satisfies DependancesEnvoiSocial
-      ),
+      );
+    },
   });
   return "message_entrant";
 }
@@ -279,6 +297,13 @@ async function traiterEcho(
   const appId = message.metadonnees?.app_id;
   if (appId && appId === process.env.META_SOCIAL_APP_ID) return "echo";
   if (message.identifiantFournisseur && (await lireMessageParIdentifiant(supabase, message.identifiantFournisseur))) return "echo";
+  // Instagram : l'API d'envoi répond « new_ig_dm_item:… » et l'écho porte
+  // « ig_dm_item:… » pour le même message (voir identifiants.ts).
+  if (canal === "instagram" && message.identifiantFournisseur) {
+    for (const variante of variantesIdentifiantInstagram(message.identifiantFournisseur)) {
+      if (await lireMessageParIdentifiant(supabase, variante)) return "echo";
+    }
+  }
 
   const contact = await trouverOuCreerContactSocial(supabase, compte, canal, identifiantContact, null, deps);
   const conversation = await obtenirConversation(supabase, {
@@ -300,6 +325,25 @@ async function traiterEcho(
   if (error) throw new ErreurTraitementSocial("Lecture des envois en cours impossible", error.code);
   if ((count ?? 0) > 0) return "echo";
 
+  // Dernier filet Instagram : un de nos envois récents de cette conversation
+  // désigne le même message (partie commune de l'identifiant).
+  const cle = canal === "instagram" ? cleMessageInstagram(message.identifiantFournisseur) : null;
+  if (cle) {
+    const { data: recents, error: erreurRecents } = await supabase
+      .from("messages")
+      .select("identifiant_fournisseur")
+      .eq("conversation_id", conversation.id)
+      .eq("direction", "sortant")
+      .not("identifiant_fournisseur", "is", null)
+      .gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(30);
+    if (erreurRecents) throw new ErreurTraitementSocial("Lecture des envois récents impossible", erreurRecents.code);
+    if (((recents ?? []) as { identifiant_fournisseur: string }[]).some((r) => cleMessageInstagram(r.identifiant_fournisseur) === cle)) {
+      return "echo";
+    }
+  }
+
   const { doublon } = await enregistrerMessage(supabase, conversation, {
     ...message,
     contenu: message.contenu ?? "(message envoyé depuis Meta)",
@@ -311,6 +355,25 @@ async function traiterEcho(
 }
 
 // --- Messages retirés par le client ----------------------------------------------------
+
+// Vrai si le client a retiré ce message : retrait reçu (webhook_events
+// retire:<mid>) ou message déjà effacé (metadonnees.retire).
+export async function messageRetire(supabase: SupabaseClient, mid: string): Promise<boolean> {
+  const { count, error } = await supabase
+    .from("webhook_events")
+    .select("id", { count: "exact", head: true })
+    .eq("fournisseur", "meta_social")
+    .eq("identifiant_fournisseur", `retire:${mid}`);
+  if (error) throw new ErreurTraitementSocial("Lecture des retraits impossible", error.code);
+  if ((count ?? 0) > 0) return true;
+  const { data, error: erreurMessage } = await supabase
+    .from("messages")
+    .select("metadonnees")
+    .eq("identifiant_fournisseur", mid)
+    .maybeSingle();
+  if (erreurMessage) throw new ErreurTraitementSocial("Lecture du message impossible", erreurMessage.code);
+  return objet(objet(data).metadonnees).retire === true;
+}
 // Meta signale qu'un message a été supprimé par son expéditeur (« unsent »).
 // Conformément aux conditions de Meta, son contenu est effacé partout :
 // message (texte, transcription, média, métadonnées), fichier stocké,
@@ -319,13 +382,11 @@ async function traiterEcho(
 async function traiterRetrait(objetMeta: string, idCompte: string, messaging: Objet, supabase: SupabaseClient) {
   const mid = texte(objet(messaging.message).mid);
   if (!mid || !idCompte) return;
-  const charge = { objet: objetMeta, compte: idCompte, retrait: true, messaging: chargeRetrait(messaging, mid) };
-
-  // 1. Charge brute du message d'origine : remplacée par celle du retrait. Si
-  //    le message n'a pas encore été traité, il le sera comme un retrait.
+  // 1. Charge brute du message d'origine : effacée (identifiants seulement).
+  //    S'il n'a pas encore été traité, il ne sera jamais enregistré.
   const { error: erreurEvenement } = await supabase
     .from("webhook_events")
-    .update({ charge_utile: charge })
+    .update({ charge_utile: chargeEffacee(objetMeta, idCompte, messaging, mid) })
     .eq("fournisseur", "meta_social")
     .eq("identifiant_fournisseur", `msg:${mid}`)
     .eq("compte_fournisseur", idCompte);

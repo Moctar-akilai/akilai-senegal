@@ -10,6 +10,7 @@ import { repondreDepuisDashboard } from "@/lib/canaux/reponse-humaine";
 import { MESSAGE_HORS_FENETRE_META } from "@/lib/canaux/boite";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { REPONSE_IGNORER } from "@/lib/assistant/ia";
+import { encoderIdentifiantMeta } from "@/lib/meta-social/identifiants";
 import { creerFauxSupabase, type AppelSupabase, type ReponseSupabase } from "./faux-supabase";
 
 // Routes de conformité : client service_role simulé.
@@ -512,3 +513,106 @@ describe("désautorisation et suppression des données", () => {
 });
 
 void ({} as ReponseSupabase);
+
+// --- Échos de nos propres envois et messages retirés (incident du 10 décembre) ---------
+
+describe("écho de nos propres envois : jamais compté comme une réponse humaine", () => {
+  // Même message Instagram : l'API d'envoi répond « new_ig_dm_item:… »,
+  // l'écho porte « ig_dm_item:… » (et pas d'app_id).
+  const SUITE = `1:IGMessageID:${IG}:340282366841710301244259349491542166863:33147305410481096368632064844496896`;
+  const ID_API = encoderIdentifiantMeta(`new_ig_dm_item:${SUITE}`);
+  const MID_ECHO = encoderIdentifiantMeta(`ig_dm_item:${SUITE}`);
+  const echoIg = (mid: string) => ({ sender: { id: IG }, recipient: { id: IGSID }, timestamp: 1765383028000, message: { mid, is_echo: true, text: "Oui, partout à Dakar." } });
+
+  function fauxEcho(o: { parIdentifiant?: (id: string) => boolean; recents?: string[] } = {}) {
+    return creerFauxSupabase((a) => {
+      if (a.table === "channel_accounts") return { data: compte("instagram") };
+      if (a.table === "contacts" && a.operation === "select") return { data: { id: "contact-1", nom: "Awa" } };
+      if (a.table === "conversations" && a.operation === "select") return { data: conversation("instagram") };
+      if (a.table === "messages" && a.operation === "select" && a.unique === "maybeSingle") {
+        const id = a.filtres.find((f) => f[0] === "eq" && f[1] === "identifiant_fournisseur")?.[2] as string;
+        return { data: o.parIdentifiant?.(id) ? { id: "msg-ia", conversation_id: "conv-1", created_at: new Date().toISOString(), statut_livraison: "envoye" } : null };
+      }
+      if (a.table === "messages" && a.operation === "select" && a.filtres.some((f) => f[0] === "is")) return { data: [], count: 0 };
+      if (a.table === "messages" && a.operation === "select") return { data: (o.recents ?? []).map((i) => ({ identifiant_fournisseur: i })) };
+      if (a.table === "messages" && a.operation === "insert") return { data: { id: "msg-h" } };
+      return {};
+    });
+  }
+  const ecritures = (appels: AppelSupabase[]) => appels.filter((a) => a.operation === "insert" || a.operation === "update");
+
+  it("Instagram : l'écho « ig_dm_item » de la réponse de l'IA (enregistrée « new_ig_dm_item ») est ignoré, l'IA reste active", async () => {
+    const { client, appels } = fauxEcho({ parIdentifiant: (id) => id === ID_API });
+    const r = await traiterEvenementSocial(evenement("echo", { objet: "instagram", compte: IG, messaging: echoIg(MID_ECHO) }), depsSocial(client, fauxGraph()));
+    expect(r).toBe("echo");
+    expect(ecritures(appels)).toHaveLength(0);
+  });
+
+  it("Instagram : reconnu aussi par la partie commune de l'identifiant parmi nos envois récents", async () => {
+    const { client, appels } = fauxEcho({ recents: ["autre_id", ID_API] });
+    await traiterEvenementSocial(evenement("echo", { objet: "instagram", compte: IG, messaging: echoIg(MID_ECHO) }), depsSocial(client, fauxGraph()));
+    expect(ecritures(appels).filter((a) => a.table === "messages" || a.table === "conversations")).toHaveLength(0);
+  });
+
+  it("Instagram : un vrai message tapé dans l'app Instagram met toujours l'IA en pause", async () => {
+    const autre = encoderIdentifiantMeta(`ig_dm_item:1:IGMessageID:${IG}:340282366841710301244259349491542166863:99999999999999999999999999999999999`);
+    const { client, appels } = fauxEcho({ parIdentifiant: (id) => id === ID_API, recents: [ID_API] });
+    await traiterEvenementSocial(evenement("echo", { objet: "instagram", compte: IG, messaging: echoIg(autre) }), depsSocial(client, fauxGraph()));
+    expect(appels.find((a) => a.table === "messages" && a.operation === "insert")!.valeurs).toMatchObject({ auteur: "humain", identifiant_fournisseur: autre });
+    expect(appels.find((a) => a.table === "conversations" && a.operation === "update")!.valeurs).toMatchObject({ ia_active: false, ia_pause_raison: "echo_humain" });
+  });
+
+  it("Messenger : l'écho porte le même mid que la réponse de l'API, même sans app_id → ignoré", async () => {
+    const { client, appels } = creerFauxSupabase((a) => {
+      if (a.table === "channel_accounts") return { data: compte("facebook") };
+      if (a.table === "messages" && a.unique === "maybeSingle") return { data: { id: "msg-ia", conversation_id: "conv-1", created_at: "", statut_livraison: "envoye" } };
+      return {};
+    });
+    const echo = { sender: { id: PAGE }, recipient: { id: PSID }, timestamp: 1, message: { mid: "m_reponse", is_echo: true, text: "Oui" } };
+    expect(await traiterEvenementSocial(evenement("echo", { objet: "page", compte: PAGE, messaging: echo }), depsSocial(client, fauxGraph()))).toBe("echo");
+    expect(appels.filter((a) => a.operation === "insert" || a.operation === "update")).toHaveLength(0);
+  });
+});
+
+describe("message retiré pendant que l'IA prépare sa réponse", () => {
+  const entrant = { sender: { id: IGSID }, recipient: { id: IG }, timestamp: 1765383014000, message: { mid: "ig_mid_retire", text: "Mon numéro est…" } };
+
+  function fauxRetrait(etat: { retire: boolean }) {
+    return creerFauxSupabase((a) => {
+      if (a.table === "webhook_events" && a.operation === "select") return { count: etat.retire ? 1 : 0 };
+      if (a.table === "channel_accounts") return { data: compte("instagram") };
+      if (a.table === "contacts" && a.operation === "select") return { data: { id: "contact-1", nom: "Awa" } };
+      if (a.table === "conversations" && a.operation === "select") return { data: conversation("instagram") };
+      if (a.table === "messages" && a.operation === "select" && a.unique === "maybeSingle") return { data: null };
+      if (a.table === "messages" && a.operation === "select") return { data: [], count: 0 };
+      if (a.table === "messages" && a.operation === "insert") return { data: { id: "msg-1" } };
+      if (a.table === "automatisations") return { data: AUTOMATISATION };
+      return {};
+    });
+  }
+
+  it("retrait reçu pendant la génération : la réponse de l'IA n'est pas envoyée", async () => {
+    const etat = { retire: false };
+    const { client, appels } = fauxRetrait(etat);
+    const g = fauxGraph();
+    const deps = depsSocial(client, g);
+    deps.genererReponse = vi.fn(async () => {
+      etat.retire = true; // le webhook de retrait arrive pendant l'appel à l'IA
+      return { texte: "Bien reçu !" };
+    });
+    await traiterEvenementSocial(evenement("message_entrant", { objet: "instagram", compte: IG, messaging: entrant }), deps);
+    expect(deps.genererReponse).toHaveBeenCalledTimes(1);
+    expect(envoisGraph(g)).toHaveLength(0);
+    expect(appels.filter((a) => a.table === "messages" && a.operation === "insert").map((a) => (a.valeurs as { direction: string }).direction)).toEqual(["entrant"]);
+  });
+
+  it("retrait déjà reçu avant le traitement du message : rien n'est enregistré ni répondu", async () => {
+    const { client, appels } = fauxRetrait({ retire: true });
+    const g = fauxGraph();
+    const deps = depsSocial(client, g);
+    await traiterEvenementSocial(evenement("message_entrant", { objet: "instagram", compte: IG, messaging: entrant }), deps);
+    expect(appels.filter((a) => a.table === "messages" && a.operation === "insert")).toHaveLength(0);
+    expect(deps.genererReponse).not.toHaveBeenCalled();
+    expect(envoisGraph(g)).toHaveLength(0);
+  });
+});

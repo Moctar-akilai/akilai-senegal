@@ -28,7 +28,7 @@ import { chargeRetrait } from "./retrait";
 // Journaux : identifiants techniques seulement.
 // ============================================================================
 
-export type TypeEvenementSocial = "message_entrant" | "echo" | "commentaire";
+export type TypeEvenementSocial = "message_entrant" | "echo" | "commentaire" | "retrait";
 export type ObjetSocial = "page" | "instagram";
 
 export type EvenementSocialAEnregistrer = {
@@ -73,7 +73,7 @@ export function decouperNotificationSociale(corps: unknown): { evenements: Evene
         // par le message d'origine), sans autre contenu que les identifiants.
         if (message.is_deleted === true) {
           evenements.push({
-            type: "message_entrant",
+            type: "retrait",
             identifiant: `retire:${mid}`,
             compte,
             charge: { objet: objetMeta, compte, retrait: true, messaging: chargeRetrait(m, mid) },
