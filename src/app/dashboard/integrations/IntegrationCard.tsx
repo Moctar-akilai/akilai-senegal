@@ -47,6 +47,7 @@ export function IntegrationCard({
   estCrmActifInitial = false,
   necessiteConfig = false,
   configInitiale = null,
+  invitationReconnexion = null,
 }: {
   fournisseur: Fournisseur;
   nom: string;
@@ -62,6 +63,9 @@ export function IntegrationCard({
   estCrmActifInitial?: boolean;
   necessiteConfig?: boolean;
   configInitiale?: ConfigIntegration | null;
+  // Invitation discrète à se reconnecter (ex. Google Agenda connecté avec
+  // une autorisation plus large que celle demandée aujourd'hui).
+  invitationReconnexion?: string | null;
 }) {
   const router = useRouter();
   const [statut, setStatut] = useState<StatutIntegration>(statutInitial);
@@ -128,6 +132,14 @@ export function IntegrationCard({
             </span>
             {statut === "connecte" && apercu && (
               <p className="mt-0.5 font-mono text-xs text-texte-secondaire">{apercu}</p>
+            )}
+            {statut === "connecte" && invitationReconnexion && urlAutorisation && (
+              <p className="mt-1 text-xs text-texte-secondaire">
+                {invitationReconnexion}{" "}
+                <a href={urlAutorisation} className="underline hover:text-encre">
+                  Se reconnecter
+                </a>
+              </p>
             )}
             {statut === "erreur" && messageErreur && (
               <p className="mt-0.5 max-w-[16rem] truncate text-xs text-erreur" title={messageErreur}>

@@ -9,6 +9,7 @@ import {
   type StatutIntegration,
 } from "@/lib/integrations/fournisseurs";
 import { dechiffrerCleApi, apercuMasqueCleApi } from "@/lib/integrations/chiffrement";
+import { autorisationAgendaAncienne, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
 import { IntegrationCard } from "./IntegrationCard";
 import { CrmAkilaiCard } from "./CrmAkilaiCard";
 import { LogoAvecRepli } from "./LogoAvecRepli";
@@ -18,6 +19,7 @@ type LigneIntegration = {
   apercu: string | null;
   messageErreur: string | null;
   config: ConfigIntegration | null;
+  reconnexionConseillee: boolean;
 };
 
 export default async function IntegrationsPage({
@@ -64,7 +66,13 @@ export default async function IntegrationsPage({
       statut: i.statut as StatutIntegration,
       apercu,
       messageErreur: i.message_erreur,
-      config: (i.config as ConfigIntegration | null) ?? null,
+      // Seule la configuration des fournisseurs à paramétrer (Notion,
+      // Airtable : base et correspondances) part au navigateur : celle de
+      // Google Agenda contient les jetons, même chiffrés ils restent ici.
+      config: FOURNISSEURS_NECESSITANT_CONFIG.includes(i.fournisseur as never) ? ((i.config as ConfigIntegration | null) ?? null) : null,
+      // Google Agenda connecté avec l'ancienne autorisation (accès complet).
+      reconnexionConseillee:
+        i.fournisseur === "google_calendar" && i.statut === "connecte" && autorisationAgendaAncienne(i.config as ConfigGoogleCalendar | null),
     });
   }
 
@@ -133,6 +141,11 @@ export default async function IntegrationsPage({
                   estCrmActifInitial={crmActif === f.id}
                   necessiteConfig={FOURNISSEURS_NECESSITANT_CONFIG.includes(f.id)}
                   configInitiale={donnees?.config ?? null}
+                  invitationReconnexion={
+                    donnees?.reconnexionConseillee
+                      ? "AkilAI demande désormais un accès limité aux événements de votre agenda. Reconnectez-vous pour l'appliquer."
+                      : null
+                  }
                 />
               );
             })}

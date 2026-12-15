@@ -13,7 +13,14 @@ import { signalerGoogleAgendaDeconnecte } from "./statut";
 // correspond pas au caractère près, donc une valeur dérivée dynamiquement
 // des en-têtes de la requête (host, proto) serait fragile en production.
 const REDIRECT_URI = "https://akilai-senegal.vercel.app/api/integrations/google-calendar/callback";
-const SCOPE = "https://www.googleapis.com/auth/calendar";
+// Autorisation minimale : lire, créer, déplacer et supprimer des
+// événements (events.list / get / insert / patch / delete). L'accès complet
+// « auth/calendar » (agendas, partages, réglages) n'est plus demandé.
+export const SCOPE_GOOGLE_AGENDA = "https://www.googleapis.com/auth/calendar.events";
+// Ancienne autorisation, encore portée par les comptes connectés avant le
+// 15 décembre 2026 (invitation à se reconnecter dans Intégrations).
+export const SCOPE_GOOGLE_AGENDA_ANCIEN = "https://www.googleapis.com/auth/calendar";
+const SCOPE = SCOPE_GOOGLE_AGENDA;
 const TIMEOUT_MS = 10000;
 const MARGE_EXPIRATION_MS = 2 * 60 * 1000; // rafraîchit le token 2 min avant son expiration réelle
 const DUREE_VALIDITE_STATE_MS = 10 * 60 * 1000; // durée max entre le clic "Connecter" et le retour de Google
@@ -91,9 +98,28 @@ async function messageErreurGoogle(reponse: Response): Promise<string> {
   );
 }
 
+// Autorisations réellement accordées (réponse de Google, séparées par des
+// espaces) : la case « agenda » peut avoir été décochée à l'écran de
+// consentement.
+export function lireAutorisations(scope: unknown): string[] {
+  return typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : [];
+}
+
+export function autorisationAgendaSuffisante(autorisations: string[]): boolean {
+  return autorisations.includes(SCOPE_GOOGLE_AGENDA) || autorisations.includes(SCOPE_GOOGLE_AGENDA_ANCIEN);
+}
+
+// Connexion faite avec l'ancienne autorisation (accès complet) ou avant
+// qu'on enregistre les autorisations accordées : à reconnecter.
+export function autorisationAgendaAncienne(config: { autorisations?: unknown } | null | undefined): boolean {
+  if (!config) return false;
+  const autorisations = Array.isArray(config.autorisations) ? (config.autorisations as string[]) : null;
+  return !autorisations || autorisations.includes(SCOPE_GOOGLE_AGENDA_ANCIEN) || !autorisations.includes(SCOPE_GOOGLE_AGENDA);
+}
+
 export async function echangerCodeContreTokens(
   code: string
-): Promise<{ accessToken: string; refreshToken: string | null; expiryDate: number }> {
+): Promise<{ accessToken: string; refreshToken: string | null; expiryDate: number; autorisations: string[] }> {
   const reponse = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -111,6 +137,7 @@ export async function echangerCodeContreTokens(
     accessToken: donnees.access_token,
     refreshToken: donnees.refresh_token ?? null,
     expiryDate: Date.now() + donnees.expires_in * 1000,
+    autorisations: lireAutorisations(donnees.scope),
   };
 }
 
@@ -146,6 +173,9 @@ export type ConfigGoogleCalendar = {
   refresh_token_chiffre: string;
   expiry_date: number;
   calendar_id: string;
+  // Autorisations accordées par Google à la connexion (absent : connexion
+  // antérieure, faite avec l'accès complet).
+  autorisations?: string[];
 };
 
 // Lit la config Google Calendar de ce gestionnaire, rafraîchit l'access
