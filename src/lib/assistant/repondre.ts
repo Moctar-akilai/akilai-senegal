@@ -9,6 +9,8 @@ import {
 } from "@/lib/canaux/conversations";
 import type { AuteurMessage, CapacitesCanal } from "@/lib/canaux/types";
 import { notifierEquipeWhatsApp } from "./notification-equipe";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
 import { genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
 // ============================================================================
@@ -53,7 +55,8 @@ export type DemandeReponse = {
   contactNom: string | null;
   capacites: CapacitesCanal;
   // Envoi par le connecteur du canal (fenêtre, traçage dans messages).
-  envoyer: (corps: string, auteur: Exclude<AuteurMessage, "client">) => Promise<unknown>;
+  // metadonnees : trace des outils de rendez-vous (messages.metadonnees.outils).
+  envoyer: (corps: string, auteur: Exclude<AuteurMessage, "client">, metadonnees?: Record<string, unknown>) => Promise<unknown>;
   genererReponse?: typeof genererReponseAssistant;
   googleCalendarConnecte: (supabase: SupabaseClient, gestionnaireId: string) => Promise<boolean>;
   maintenant?: Date;
@@ -62,6 +65,8 @@ export type DemandeReponse = {
   commentairePublic?: boolean;
   // Notification WhatsApp de l'équipe (injectable pour les tests).
   notifierEquipe?: typeof notifierEquipeWhatsApp;
+  // Alerte « Google Agenda déconnecté » (injectable pour les tests).
+  signalerAgenda?: typeof signalerGoogleAgendaDeconnecte;
 };
 
 export function parametresDepuisAutomatisation(a: AutomatisationAssistant): ParametresAssistant {
@@ -121,6 +126,12 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   // 4. Réponse de l'IA.
   const historique = await historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE);
   const googleCalendarConnecte = await demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id);
+  // Prise de rendez-vous activée mais agenda absent ou en erreur : l'outil
+  // n'est pas proposé au modèle et l'entreprise est prévenue (24 h au plus).
+  if (automatisation.outil_prise_rdv_actif && !googleCalendarConnecte && !demande.commentairePublic) {
+    await (demande.signalerAgenda ?? signalerGoogleAgendaDeconnecte)(supabase, automatisation.gestionnaire_id, maintenant);
+  }
+  const fuseau = await lireFuseau(supabase, automatisation.gestionnaire_id);
   const generer = demande.genererReponse ?? genererReponseAssistant;
   const reponse: ReponseAssistant = await generer(
     parametresDepuisAutomatisation(automatisation),
@@ -132,8 +143,11 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       googleCalendarConnecte,
       capacites: demande.capacites,
       commentairePublic: demande.commentairePublic,
+      fuseau,
+      maintenant,
     }
   );
+  const metadonnees = reponse.outils && reponse.outils.length > 0 ? { outils: reponse.outils } : undefined;
 
   if (demande.commentairePublic && !reponse.transfert && reponse.texte.trim() === REPONSE_IGNORER) {
     console.info("[assistant] Commentaire laissé à l'équipe", { conversation: conversation.id });
@@ -141,7 +155,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   }
 
   if (!reponse.transfert) {
-    await demande.envoyer(reponse.texte, "ia");
+    await demande.envoyer(reponse.texte, "ia", metadonnees);
     return "reponse";
   }
 
@@ -165,7 +179,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     conversation: conversation.id,
     raison: reponse.transfert.raison,
   });
-  if (!demande.commentairePublic) await demande.envoyer(reponse.texte, "ia");
+  if (!demande.commentairePublic) await demande.envoyer(reponse.texte, "ia", metadonnees);
   return "transfert";
 }
 

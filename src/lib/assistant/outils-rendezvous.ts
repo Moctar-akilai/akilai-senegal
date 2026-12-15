@@ -15,6 +15,8 @@ import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
 import { annulerRendezVous, enregistrerRendezVous } from "@/lib/automatiques/rappels";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { FUSEAU_PAR_DEFAUT, localVersUtc, utcVersLocal } from "@/lib/fuseau";
+import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
+import { libelleJour, phraseDateActuelle } from "./date-du-jour";
 
 // Outils de prise de rendez-vous exposés à l'assistant (function
 // calling OpenAI) — seulement quand Google Calendar est connecté pour le
@@ -84,6 +86,16 @@ export function creneauxLibresProches(
     .slice(0, 3)
     .sort((a, b) => a - b)
     .map(formatMinutesEnHeure);
+}
+
+// Un créneau déjà passé (date relative mal résolue par le modèle, par
+// exemple) est refusé avant tout appel à Google.
+export function refusCreneauPasse(debutISO: string, maintenant: Date, fuseau: string): string | null {
+  if (new Date(debutISO).getTime() >= maintenant.getTime()) return null;
+  return JSON.stringify({
+    succes: false,
+    erreur: `Ce créneau est déjà passé. ${phraseDateActuelle(maintenant, fuseau)} Recalcule la date à partir d'aujourd'hui ou demande au client de préciser.`,
+  });
 }
 
 export const OUTILS_RENDEZ_VOUS: ChatCompletionTool[] = [
@@ -163,7 +175,8 @@ async function outilVerifierDisponibilite(
   accessToken: string,
   calendarId: string,
   args: Record<string, unknown>,
-  fuseau: string
+  fuseau: string,
+  maintenant: Date
 ): Promise<string> {
   if (!estString(args.date) || !estString(args.heure_debut) || !estString(args.heure_fin)) {
     return JSON.stringify({ succes: false, erreur: "date, heure_debut et heure_fin sont requis." });
@@ -178,6 +191,8 @@ async function outilVerifierDisponibilite(
   if (!debutISO || !finISO || !jour) {
     return JSON.stringify({ succes: false, erreur: "Date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
   }
+  const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
+  if (passe) return passe;
 
   const evenementsJour = await listerEvenements(accessToken, calendarId, jour.debut, jour.fin);
 
@@ -187,11 +202,11 @@ async function outilVerifierDisponibilite(
     (e) => debutSouhaite < new Date(e.fin) && finSouhaite > new Date(e.debut)
   );
 
-  if (!chevauche) return JSON.stringify({ disponible: true });
+  if (!chevauche) return JSON.stringify({ succes: true, disponible: true });
 
   const dureeMinutes = Math.max(30, (finSouhaite.getTime() - debutSouhaite.getTime()) / 60000);
   const creneaux = creneauxLibresProches(evenementsJour, dureeMinutes, minutesDepuisMinuit(heureDebut), fuseau);
-  return JSON.stringify({ disponible: false, creneaux_libres_proches: creneaux });
+  return JSON.stringify({ succes: true, disponible: false, creneaux_libres_proches: creneaux });
 }
 
 // Si crm_actif = 'notion' et qu'une config Notion complète existe, répercute
@@ -291,7 +306,8 @@ async function outilPrendreRendezVous(
   args: Record<string, unknown>,
   contactId: string,
   gestionnaireId: string,
-  fuseau: string
+  fuseau: string,
+  maintenant: Date
 ): Promise<string> {
   if (!estString(args.titre) || !estString(args.date) || !estString(args.heure_debut) || !estString(args.heure_fin)) {
     return JSON.stringify({ succes: false, erreur: "titre, date, heure_debut et heure_fin sont requis." });
@@ -309,6 +325,8 @@ async function outilPrendreRendezVous(
   if (!debutISO || !finISO) {
     return JSON.stringify({ succes: false, erreur: "Date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
   }
+  const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
+  if (passe) return passe;
 
   const evenement = await creerEvenement(accessToken, calendarId, {
     titre,
@@ -318,14 +336,24 @@ async function outilPrendreRendezVous(
     contactId,
   });
 
-  await mettreAJourContactSiUtile(gestionnaireId, contactId, nomContact, emailContact);
-  // Miroir du rendez-vous + rappel WhatsApp programmé (s'il est activé).
-  await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement, source: "assistant" });
+  // L'événement existe dans Google Agenda : la suite (fiche contact, miroir
+  // et rappel) ne doit pas transformer ce succès en échec annoncé au client.
+  try {
+    await mettreAJourContactSiUtile(gestionnaireId, contactId, nomContact, emailContact);
+    // Miroir du rendez-vous + rappel WhatsApp programmé (s'il est activé).
+    await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement, source: "assistant" });
+  } catch (erreur) {
+    console.error("[outils-rendezvous] Rendez-vous créé, miroir non enregistré", {
+      evenement: evenement.id,
+      erreur: erreur instanceof Error ? erreur.name : "inconnue",
+    });
+  }
 
   return JSON.stringify({
     succes: true,
     evenement_id: evenement.id,
-    message: `Rendez-vous "${titre}" confirmé le ${date} de ${heureDebut} à ${heureFin}.`,
+    debut: evenement.debut,
+    message: `Rendez-vous "${titre}" enregistré dans l'agenda le ${libelleJour(date)} de ${heureDebut} à ${heureFin} (fuseau ${fuseau}). Confirme au client exactement ce jour et cette heure.`,
   });
 }
 
@@ -335,7 +363,8 @@ async function outilAnnulerOuReporter(
   args: Record<string, unknown>,
   contactId: string,
   gestionnaireId: string,
-  fuseau: string
+  fuseau: string,
+  maintenant: Date
 ): Promise<string> {
   const action = args.action === "reporter" ? "reporter" : args.action === "annuler" ? "annuler" : null;
   if (!action) return JSON.stringify({ succes: false, erreur: "action doit être 'annuler' ou 'reporter'." });
@@ -370,7 +399,7 @@ async function outilAnnulerOuReporter(
   if (action === "annuler") {
     await supprimerEvenement(accessToken, calendarId, cible.id);
     await annulerRendezVous(createServiceClient(), gestionnaireId, cible.id);
-    return JSON.stringify({ succes: true, message: `Le rendez-vous "${cible.titre}" a bien été annulé.` });
+    return JSON.stringify({ succes: true, evenement_id: cible.id, message: `Le rendez-vous "${cible.titre}" a bien été annulé dans l'agenda.` });
   }
 
   if (!estString(args.nouvelle_date) || !estString(args.nouvelle_heure)) {
@@ -383,20 +412,25 @@ async function outilAnnulerOuReporter(
   if (!debutISO) {
     return JSON.stringify({ succes: false, erreur: "Nouvelle date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
   }
+  const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
+  if (passe) return passe;
   const finISO = new Date(new Date(debutISO).getTime() + dureeMs).toISOString();
 
   const misAJour = await mettreAJourEvenement(accessToken, calendarId, cible.id, { debutISO, finISO });
   await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement: misAJour, source: "assistant" });
   return JSON.stringify({
     succes: true,
-    message: `Le rendez-vous "${misAJour.titre}" a bien été reporté au ${nouvelleDate} à ${nouvelleHeure}.`,
+    evenement_id: misAJour.id,
+    message: `Le rendez-vous "${misAJour.titre}" a bien été reporté au ${libelleJour(nouvelleDate)} à ${nouvelleHeure} (fuseau ${fuseau}).`,
   });
 }
 
+// Résultat renvoyé au modèle (JSON). technique : l'agenda est injoignable ou
+// déconnecté, l'assistant doit passer la main (voir ia.ts).
 export async function executerOutilRendezVous(
   nom: string,
   argsJSON: string,
-  ctx: { gestionnaireId: string; contactId: string }
+  ctx: { gestionnaireId: string; contactId: string; maintenant?: Date }
 ): Promise<string> {
   let args: Record<string, unknown>;
   try {
@@ -404,22 +438,33 @@ export async function executerOutilRendezVous(
   } catch {
     return JSON.stringify({ succes: false, erreur: "Arguments invalides." });
   }
+  const maintenant = ctx.maintenant ?? new Date();
+  const supabase = createServiceClient();
+
+  let connexion: Awaited<ReturnType<typeof obtenirConnexionGoogleCalendar>>;
+  try {
+    connexion = await obtenirConnexionGoogleCalendar(ctx.gestionnaireId);
+  } catch {
+    // Jeton refusé par Google : intégration passée en erreur et entreprise
+    // prévenue par obtenirConnexionGoogleCalendar.
+    return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est plus connecté : le rendez-vous ne peut pas être enregistré." });
+  }
+  if (!connexion) {
+    await signalerGoogleAgendaDeconnecte(supabase, ctx.gestionnaireId, maintenant);
+    return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est pas connecté : le rendez-vous ne peut pas être enregistré." });
+  }
 
   try {
-    const connexion = await obtenirConnexionGoogleCalendar(ctx.gestionnaireId);
-    if (!connexion) {
-      return JSON.stringify({ succes: false, erreur: "Google Calendar n'est pas connecté." });
-    }
     const { accessToken, calendarId } = connexion;
-    const fuseau = await lireFuseau(createServiceClient(), ctx.gestionnaireId);
+    const fuseau = await lireFuseau(supabase, ctx.gestionnaireId);
 
     switch (nom) {
       case "verifier_disponibilite":
-        return await outilVerifierDisponibilite(accessToken, calendarId, args, fuseau);
+        return await outilVerifierDisponibilite(accessToken, calendarId, args, fuseau, maintenant);
       case "prendre_rendez_vous":
-        return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau);
+        return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
       case "annuler_ou_reporter_rendez_vous":
-        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau);
+        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
       default:
         return JSON.stringify({ succes: false, erreur: "Outil inconnu." });
     }
@@ -428,6 +473,6 @@ export async function executerOutilRendezVous(
       outil: nom,
       erreur: erreur instanceof Error ? erreur.name : "inconnue",
     });
-    return JSON.stringify({ succes: false, erreur: "Impossible de contacter Google Calendar pour le moment." });
+    return JSON.stringify({ succes: false, technique: true, erreur: "Impossible de contacter Google Agenda pour le moment : le rendez-vous n'est pas enregistré." });
   }
 }

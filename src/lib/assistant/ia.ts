@@ -3,6 +3,8 @@ import type { ChatCompletionMessageParam } from "openai/resources/chat/completio
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { OUTILS_RENDEZ_VOUS, executerOutilRendezVous } from "./outils-rendezvous";
 import type { CapacitesCanal } from "@/lib/canaux/types";
+import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { contexteDateActuelle } from "./date-du-jour";
 
 // ============================================================================
 // Assistant IA, indépendant du canal : il reçoit l'historique d'une
@@ -49,10 +51,60 @@ export const MESSAGE_TRANSFERT =
 
 export type RaisonTransfert = "demande_client" | "hors_competence" | "sujet_sensible";
 
+// Trace d'un appel d'outil de rendez-vous (journalisée et gardée dans
+// messages.metadonnees.outils de la réponse) : aucune donnée personnelle.
+export type TraceOutil = {
+  outil: string;
+  succes: boolean;
+  evenement_id?: string;
+  date?: string;
+  heure?: string;
+  erreur?: string;
+};
+
 export type ReponseAssistant = {
   texte: string;
   transfert?: { raison: RaisonTransfert; resume: string | null };
+  outils?: TraceOutil[];
 };
+
+// Phrase envoyée quand un rendez-vous n'a pas pu être enregistré (ou que
+// l'assistant allait l'annoncer sans succès de l'outil) : l'équipe confirme.
+export const MESSAGE_RDV_EQUIPE =
+  "Je n'ai pas pu enregistrer ce rendez-vous moi-même : je transmets votre demande à l'équipe, qui vous le confirmera rapidement.";
+
+// Outils qui changent l'agenda : seul leur succès autorise une annonce.
+const OUTILS_ACTION_RDV = new Set(["prendre_rendez_vous", "annuler_ou_reporter_rendez_vous"]);
+
+// La réponse annonce-t-elle un rendez-vous pris, déplacé ou annulé ?
+// (« l'équipe va confirmer votre rendez-vous » n'en est pas une.)
+export function annonceRendezVous(texte: string): boolean {
+  const t = texte.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ");
+  // « \b » ne reconnaît pas les lettres accentuées : fin de mot explicite.
+  const fin = "(?![a-zà-ÿ])";
+  // « créneau » est exclu : « ce créneau est pris » veut dire occupé.
+  const rdv = "(?:rendez-vous|rendez vous|rdv|réservation|appointment|booking)";
+  const etats =
+    "confirmé|confirmée|enregistré|enregistrée|pris|prise|réservé|réservée|noté|notée|planifié|planifiée|programmé|programmée|fixé|fixée|calé|calée|bloqué|bloquée|annulé|annulée|reporté|reportée|déplacé|déplacée|modifié|modifiée|validé|validée|ajouté|ajoutée";
+  const fait = `(?:${etats})${fin}`;
+  const motifs = [
+    // « votre rendez-vous est (bien) confirmé », « le rdv a été annulé »
+    new RegExp(`${rdv}[^.!?\\n]{0,60}?\\b(?:est|a été|a bien été|sont|ont été|bien)\\s+(?:bien\\s+)?${fait}`),
+    // « Rendez-vous confirmé », « RDV : annulé »
+    new RegExp(`${rdv}\\s*(?::|-)?\\s*${fait}`),
+    // « j'ai (bien) noté / enregistré / réservé votre rendez-vous » (pas « votre demande de rendez-vous »)
+    new RegExp(`\\b(?:j'ai|nous avons|on a)\\s+(?:bien\\s+)?(?:${etats}|fait)${fin}(?:(?!demande)[^.!?\\n]){0,40}${rdv}`),
+    // « c'est confirmé / noté / réservé », « c'est bon pour demain 10 h »
+    new RegExp(`\\bc'est (?:bien )?(?:confirmé|noté|réservé|enregistré|calé|bon pour)${fin}`),
+    /\b(?:appointment|booking)\b[^.!?\n]{0,40}\b(?:is|has been|was)\s+(?:confirmed|booked|scheduled|cancel(?:l)?ed|rescheduled|moved)\b/,
+    /\b(?:i have|i've)\s+(?:booked|scheduled|confirmed|cancel(?:l)?ed|rescheduled)\b/,
+  ];
+  // « L'équipe va vous confirmer le rendez-vous » n'est pas une annonce.
+  const renvoiEquipe = /(?:l'équipe|notre équipe|un membre de l'équipe|the team)[^.!?\n]{0,80}(?:confirm|recontact|reviendra|will)/.test(t);
+  const affirmation = new RegExp(`\\b(?:est|a été) (?:bien )?(?:confirmé|confirmée|enregistré|enregistrée|pris|prise|réservé|réservée)${fin}`).test(t);
+  if (renvoiEquipe && !affirmation) return false;
+  return motifs.some((m) => m.test(t));
+}
 
 const NOM_OUTIL_TRANSFERT = "transferer_a_un_humain";
 
@@ -93,6 +145,16 @@ export type ContexteAssistant = {
   // prix ni information personnelle, rien sur un commentaire insultant ou
   // indésirable.
   commentairePublic?: boolean;
+  // Fuseau de l'entreprise (parametres_compte.fuseau_horaire) et instant de
+  // la génération : la date du jour est donnée au modèle à chaque réponse.
+  fuseau?: string;
+  maintenant?: Date;
+};
+
+// Dépendances injectables (tests).
+export type DependancesAssistant = {
+  creerCompletion?: (requete: Parameters<OpenAI["chat"]["completions"]["create"]>[0]) => Promise<OpenAI.Chat.Completions.ChatCompletion>;
+  executerOutil?: typeof executerOutilRendezVous;
 };
 
 // Réponse convenue quand l'assistant ne doit rien publier (commentaire
@@ -114,11 +176,13 @@ const TON_LABELS: Record<ParametresAssistant["assistant_ton"], string> = {
   decontracte: "décontracté, familier mais respectueux",
 };
 
-function construireSystemPrompt(
+export function construireSystemPrompt(
   parametres: ParametresAssistant,
   contactNom: string | null,
   googleCalendarConnecte: boolean,
-  capacites: CapacitesCanal
+  capacites: CapacitesCanal,
+  maintenant: Date = new Date(),
+  fuseau: string = FUSEAU_PAR_DEFAUT
 ) {
   const outils: string[] = [];
   if (parametres.outil_faq_actif) {
@@ -126,11 +190,13 @@ function construireSystemPrompt(
   }
   if (parametres.outil_prise_rdv_actif && googleCalendarConnecte) {
     outils.push(
-      "- Tu peux prendre, reporter ou annuler un rendez-vous directement via les outils fournis (verifier_disponibilite, prendre_rendez_vous, annuler_ou_reporter_rendez_vous). Vérifie TOUJOURS la disponibilité avec verifier_disponibilite avant de proposer ou de confirmer un créneau — n'invente jamais une disponibilité que tu n'as pas vérifiée. Si tu collectes le nom et/ou l'email du client au cours de la conversation, transmets-les à prendre_rendez_vous via ses paramètres nom_contact et email_contact (pas seulement dans ton message de confirmation) afin qu'ils soient enregistrés sur sa fiche. Une fois un rendez-vous pris, reporté ou annulé, confirme-le clairement au client (jour et heure)."
+      "- Tu peux prendre, reporter ou annuler un rendez-vous directement via les outils fournis (verifier_disponibilite, prendre_rendez_vous, annuler_ou_reporter_rendez_vous). Vérifie TOUJOURS la disponibilité avec verifier_disponibilite avant de proposer ou de confirmer un créneau — n'invente jamais une disponibilité que tu n'as pas vérifiée. Si tu collectes le nom et/ou l'email du client au cours de la conversation, transmets-les à prendre_rendez_vous via ses paramètres nom_contact et email_contact (pas seulement dans ton message de confirmation) afin qu'ils soient enregistrés sur sa fiche. Les paramètres date sont au format AAAA-MM-JJ et les heures HH:MM, dans le fuseau de l'entreprise, calculés à partir de la date du jour ci-dessus. RÈGLE ABSOLUE : n'annonce qu'un rendez-vous est pris, reporté ou annulé que si l'outil correspondant (prendre_rendez_vous ou annuler_ou_reporter_rendez_vous) vient de répondre \"succes\": true ; confirme alors clairement le jour, la date et l'heure. Si l'outil répond une erreur, n'annonce rien de tel : dis au client que l'équipe va lui confirmer le rendez-vous."
     );
   } else if (parametres.outil_prise_rdv_actif) {
     outils.push(
-      "- Tu peux aider le client à prendre rendez-vous : propose-lui d'indiquer ses disponibilités et confirme que la demande sera traitée."
+      `- Tu ne peux PAS enregistrer de rendez-vous toi-même (l'agenda n'est pas connecté). Ne dis JAMAIS qu'un rendez-vous est pris, enregistré, réservé, confirmé, reporté ou annulé. Demande au client le jour et l'heure souhaités, puis dis-lui que l'équipe va lui confirmer le rendez-vous${
+        parametres.outil_transfert_humain_actif ? ` et passe la main avec l'outil ${NOM_OUTIL_TRANSFERT}` : ""
+      }.`
     );
   }
   if (parametres.outil_transfert_humain_actif) {
@@ -153,6 +219,8 @@ function construireSystemPrompt(
       ? `Tu échanges avec ${contactNom}.`
       : `Tu ne connais pas encore le nom de la personne à qui tu écris.`,
     "",
+    contexteDateActuelle(maintenant, fuseau),
+    "",
     "Instructions données par l'entreprise (à suivre en priorité, tant qu'elles restent légales et raisonnables) :",
     parametres.assistant_prompt?.trim() || "(aucune instruction spécifique fournie)",
     "",
@@ -169,8 +237,14 @@ export async function genererReponseAssistant(
   parametres: ParametresAssistant,
   contactNom: string | null,
   historique: MessageHistorique[],
-  contexte: ContexteAssistant
+  contexte: ContexteAssistant,
+  deps: DependancesAssistant = {}
 ): Promise<ReponseAssistant> {
+  const maintenant = contexte.maintenant ?? new Date();
+  const fuseau = contexte.fuseau ?? FUSEAU_PAR_DEFAUT;
+  const creerCompletion = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
+  const executerOutil = deps.executerOutil ?? executerOutilRendezVous;
+  const traces: TraceOutil[] = [];
   const messagesHistorique: ChatCompletionMessageParam[] = historique
     .filter((m) => m.contenu && m.contenu.trim().length > 0)
     .map((m) => ({
@@ -182,7 +256,14 @@ export async function genererReponseAssistant(
     {
       role: "system",
       content:
-        construireSystemPrompt(parametres, contactNom, contexte.googleCalendarConnecte && !contexte.commentairePublic, contexte.capacites) +
+        construireSystemPrompt(
+          parametres,
+          contactNom,
+          contexte.googleCalendarConnecte && !contexte.commentairePublic,
+          contexte.capacites,
+          maintenant,
+          fuseau
+        ) +
         (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : ""),
     },
     ...messagesHistorique,
@@ -193,7 +274,11 @@ export async function genererReponseAssistant(
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
   ];
   const outilsDisponibles = outils.length > 0 ? outils : undefined;
-  const repondre = (texte: string): ReponseAssistant => ({ texte: adapterAuCanal(texte, contexte.capacites) });
+  const avecTraces = (r: ReponseAssistant): ReponseAssistant => (traces.length > 0 ? { ...r, outils: traces } : r);
+  const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
+  // Rendez-vous non enregistré : l'équipe confirme (transfert).
+  const transfertRendezVous = (motif: string): ReponseAssistant =>
+    avecTraces({ texte: MESSAGE_RDV_EQUIPE, transfert: { raison: "hors_competence", resume: `Demande de rendez-vous à confirmer : ${motif}` } });
 
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
@@ -201,7 +286,7 @@ export async function genererReponseAssistant(
   for (let tour = 0; tour < MAX_TOURS_OUTILS; tour++) {
     let completion;
     try {
-      completion = await getOpenAIClient().chat.completions.create({
+      completion = await creerCompletion({
         model: MODEL,
         max_tokens: 500,
         messages,
@@ -230,16 +315,28 @@ export async function genererReponseAssistant(
       // au client est fixe.
       const transfert = appelsOutils.find((a) => a.type === "function" && a.function.name === NOM_OUTIL_TRANSFERT);
       if (transfert && transfert.type === "function") {
-        return { texte: MESSAGE_TRANSFERT, transfert: lireTransfert(transfert.function.arguments) };
+        return avecTraces({ texte: MESSAGE_TRANSFERT, transfert: lireTransfert(transfert.function.arguments) });
       }
       messages.push(choix.message);
+      let panneAgenda = false;
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
-        const resultat = await executerOutilRendezVous(appel.function.name, appel.function.arguments, {
+        const resultat = await executerOutil(appel.function.name, appel.function.arguments, {
           gestionnaireId: contexte.gestionnaireId,
           contactId: contexte.contactId,
+          maintenant,
         });
+        const trace = tracerOutil(appel.function.name, appel.function.arguments, resultat);
+        traces.push(trace.trace);
+        console.info("[assistant] Outil appelé", { contact: contexte.contactId, ...trace.trace });
+        if (trace.technique) panneAgenda = true;
         messages.push({ role: "tool", tool_call_id: appel.id, content: resultat });
+      }
+      // Agenda injoignable ou déconnecté : pas de nouvel essai du modèle,
+      // l'équipe prend le relais.
+      if (panneAgenda) {
+        console.warn("[assistant] Agenda indisponible pendant une demande de rendez-vous : transfert", { contact: contexte.contactId });
+        return transfertRendezVous("l'agenda n'a pas pu être mis à jour.");
       }
       continue;
     }
@@ -253,6 +350,16 @@ export async function genererReponseAssistant(
 
     const contenu = choix?.message?.content?.trim() ?? "";
     if (contexte.commentairePublic && (!contenu || contenu.includes(REPONSE_IGNORER))) return { texte: REPONSE_IGNORER };
+    // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
+    // le succès d'un outil d'agenda dans CE tour. Sinon, l'équipe confirme.
+    const actionReussie = traces.some((t) => OUTILS_ACTION_RDV.has(t.outil) && t.succes);
+    if (!contexte.commentairePublic && !actionReussie && annonceRendezVous(contenu)) {
+      console.warn("[assistant] Rendez-vous annoncé sans succès de l'outil : réponse remplacée, transfert", {
+        contact: contexte.contactId,
+        outils: traces.map((t) => `${t.outil}:${t.succes ? "ok" : "echec"}`),
+      });
+      return transfertRendezVous("l'assistant allait l'annoncer sans l'avoir enregistré dans l'agenda.");
+    }
     return repondre(contenu || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
   }
 
@@ -307,4 +414,31 @@ export async function transcrireAudio(
     });
     return null;
   }
+}
+
+// Trace d'un appel d'outil : nom, succès, identifiant de l'événement, date et
+// heure demandées (aucun nom, téléphone, e-mail ni texte libre).
+function tracerOutil(nom: string, argumentsJson: string, resultatJson: string): { trace: TraceOutil; technique: boolean } {
+  let args: Record<string, unknown> = {};
+  let resultat: Record<string, unknown> = {};
+  try {
+    args = JSON.parse(argumentsJson || "{}");
+  } catch {
+    // arguments illisibles : la trace reste sans date
+  }
+  try {
+    resultat = JSON.parse(resultatJson);
+  } catch {
+    // résultat illisible : compté comme échec
+  }
+  const texte = (v: unknown) => (typeof v === "string" && v.length <= 20 ? v : undefined);
+  const trace: TraceOutil = {
+    outil: nom,
+    succes: resultat.succes === true,
+    ...(typeof resultat.evenement_id === "string" ? { evenement_id: resultat.evenement_id } : {}),
+    ...(texte(args.date ?? args.nouvelle_date) ? { date: texte(args.date ?? args.nouvelle_date) } : {}),
+    ...(texte(args.heure_debut ?? args.nouvelle_heure) ? { heure: texte(args.heure_debut ?? args.nouvelle_heure) } : {}),
+    ...(resultat.succes !== true && typeof resultat.erreur === "string" ? { erreur: resultat.erreur.slice(0, 160) } : {}),
+  };
+  return { trace, technique: resultat.technique === true };
 }

@@ -502,9 +502,9 @@ async function traiterMessageEntrant(
     capacites: CAPACITES_WHATSAPP,
     genererReponse: deps.genererReponse,
     googleCalendarConnecte: deps.googleCalendarConnecte,
-    envoyer: (corps, auteur) =>
+    envoyer: (corps, auteur, metadonnees) =>
       envoyerTexteLibreWhatsApp(
-        { supabase, conversationId, from: params.To ?? "", to: params.From ?? "", corps, auteur },
+        { supabase, conversationId, from: params.To ?? "", to: params.From ?? "", corps, auteur, metadonnees },
         { envoyer: deps.envoyer }
       ),
   });

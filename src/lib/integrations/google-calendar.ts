@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { createServiceClient } from "@/lib/supabase/service";
 import { chiffrerCleApi, dechiffrerCleApi, cleMaitresse } from "./chiffrement";
+import { signalerGoogleAgendaDeconnecte } from "./statut";
 
 // Client Google Calendar (OAuth + API REST) — server-only. Aucune fonction
 // de ce module ne doit être importée depuis un composant client : le
@@ -188,6 +189,8 @@ export async function obtenirConnexionGoogleCalendar(
       })
       .eq("gestionnaire_id", gestionnaireId)
       .eq("fournisseur", "google_calendar");
+    console.warn("[agenda] Jeton Google Agenda refusé au renouvellement : intégration en erreur", { gestionnaire: gestionnaireId });
+    await signalerGoogleAgendaDeconnecte(supabase, gestionnaireId);
     throw erreurRafraichissement;
   }
 

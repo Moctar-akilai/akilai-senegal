@@ -269,7 +269,7 @@ async function traiterMessaging(
     capacites: canal === "instagram" ? CAPACITES_INSTAGRAM : CAPACITES_MESSENGER,
     genererReponse: deps.genererReponse,
     googleCalendarConnecte: deps.googleCalendarConnecte,
-    envoyer: async (corps, auteur) => {
+    envoyer: async (corps, auteur, metadonnees) => {
       // Le client a pu retirer son message pendant que l'IA préparait sa
       // réponse : on revérifie juste avant l'envoi, et on n'envoie rien.
       if (await messageRetire(supabase, identifiant)) {
@@ -277,7 +277,7 @@ async function traiterMessaging(
         return null;
       }
       return envoyerMessageSocial(
-        { supabase, conversationId, destinataire: cible.identifiantContact, corps, auteur },
+        { supabase, conversationId, destinataire: cible.identifiantContact, corps, auteur, metadonnees },
         { requete: deps.requete } satisfies DependancesEnvoiSocial
       );
     },
