@@ -115,6 +115,7 @@ Toutes les conversations arrivent dans une seule liste, quel que soit le canal, 
 - Commentaires Facebook et Instagram
 - LinkedIn : commentaires sur les posts d'une page, si LinkedIn valide l'accès
 - TikTok : en attente d'ouverture de l'API de messagerie
+- YouTube : commentaires sous les vidéos et les Shorts (YouTube n'a pas de messagerie privée)
 - E-mail : l'adresse publique de l'entreprise (contact@entreprise.com, bonjour@…) connectée par Gmail / Google Workspace, Outlook / Microsoft 365 ou IMAP/SMTP pour les autres hébergeurs (OVH, Zimbra…). Les e-mails reçus arrivent dans la boîte unifiée et l'assistant y répond depuis la même adresse, avec les mêmes règles que les autres canaux.
 
 **Fonctions de la boîte :**
@@ -148,13 +149,13 @@ Toutes les conversations arrivent dans une seule liste, quel que soit le canal, 
 
 Le commerçant voit et contrôle toutes ses publications dans un calendrier, et la plateforme publie à l'heure prévue sans qu'il ait à se connecter.
 
-**Réseaux de publication :** Facebook (Page), Instagram (compte professionnel), TikTok, LinkedIn (profil personnel d'abord, page entreprise si l'accès est validé).
+**Réseaux de publication :** Facebook (Page), Instagram (compte professionnel), TikTok, LinkedIn (profil personnel d'abord, page entreprise si l'accès est validé), YouTube (vidéos et Shorts : titre, description, miniature, publication programmée native).
 
 **Calendrier :**
 
 - Vues mois, semaine et liste ; filtre par réseau.
 - Glisser-déposer pour changer la date d'un post.
-- Statuts : brouillon, à valider, planifié, publié, échec, en attente de confirmation (TikTok).
+- Statuts : brouillon, à valider, planifié, en cours de publication, publié, échec, en attente de confirmation (TikTok), annulé.
 - Code couleur par réseau et par thème de contenu.
 
 **Éditeur de publication :**
@@ -303,8 +304,9 @@ Chaque réseau impose ses propres règles : le produit doit les respecter dès l
 | Facebook | Via Messenger | Oui, une réponse privée par commentaire | Texte, photo, vidéo, lien ; planification native possible | Pages uniquement, pas de profils personnels | Nouvelle app review Meta |
 | TikTok | Non (partenaires agréés uniquement) | Non confirmé | Vidéos et photos | L'utilisateur confirme chaque publication ; posts privés tant que l'audit n'est pas passé | App TikTok + audit (plusieurs semaines) |
 | LinkedIn | Non | Pages entreprise, sur validation | Profil : libre-service ; page entreprise : sur validation | Accès page entreprise sélectif | App LinkedIn + demande Community Management |
+| YouTube | Non | Oui | Vidéos et Shorts (titre, description, miniature) ; publication programmée native | Quota quotidien de l'API par projet Google Cloud ; vidéos verrouillées en privé tant que l'audit Google n'est pas passé | Projet Google Cloud (YouTube Data API v3) + vérification OAuth Google + audit de l'API |
 
-À revérifier au moment de chaque développement : ces règles évoluent souvent, surtout chez TikTok et LinkedIn.
+À revérifier au moment de chaque développement : ces règles évoluent souvent, surtout chez TikTok, LinkedIn et YouTube.
 
 ## Écrans à construire
 
@@ -360,7 +362,7 @@ La stack actuelle d'AkilAI Sénégal reste la base (Next.js sur Vercel, Supabase
 
 **Planificateur :** une tâche toutes les minutes (cron Vercel ou Supabase) prend les posts « planifié » arrivés à échéance, les publie via le connecteur, met à jour le statut et gère les nouvelles tentatives. Les générations longues (calendrier complet, images) tournent en tâche de fond avec un statut visible.
 
-**Webhooks entrants :** un point d'entrée par fournisseur (Twilio, Meta, TikTok, LinkedIn), avec vérification de signature, réponse immédiate et traitement en file d'attente.
+**Webhooks entrants :** un point d'entrée par fournisseur (Twilio, Meta, TikTok, LinkedIn, YouTube), avec vérification de signature, réponse immédiate et traitement en file d'attente.
 
 **Apps chez les plateformes :**
 
@@ -368,6 +370,7 @@ La stack actuelle d'AkilAI Sénégal reste la base (Next.js sur Vercel, Supabase
 - App Meta n°2 (à créer) : Messenger, Instagram (DM, commentaires, publication), Pages Facebook.
 - App TikTok : publication.
 - App LinkedIn : partage sur profil, puis Community Management si validé.
+- Projet Google Cloud : YouTube Data API v3 (publication de vidéos et Shorts, commentaires), avec écran de consentement OAuth vérifié par Google et audit de l'API pour lever le verrouillage en privé et augmenter le quota.
 
 ## Crédits et ressources consommables
 
@@ -397,7 +400,7 @@ La plateforme publie et répond au nom des commerçants : la validation humaine 
 - **Validation avant publication :** rien n'est publié sans que le commerçant ait validé le calendrier ou le post. Un mode « validation post par post » est proposé par défaut au début.
 - **Contenus générés par l'IA :** signaler les images réalistes générées par l'IA comme l'exigent Meta et TikTok ; ne pas générer de personnes réelles, de logos de tiers ni de faux avis clients ; filtre de contenu sur les textes et images avant validation.
 - **Jetons d'accès :** chiffrés en base, jamais exposés côté navigateur, renouvelés automatiquement, révocables par le client en un clic.
-- **Données personnelles :** les messages des clients finaux sont traités pour le compte du commerçant ; durée de conservation définie, suppression sur demande, sous-traitants listés dans la politique de confidentialité (ajouter fal.ai, TikTok, LinkedIn).
+- **Données personnelles :** les messages des clients finaux sont traités pour le compte du commerçant ; durée de conservation définie, suppression sur demande, sous-traitants listés dans la politique de confidentialité (ajouter fal.ai, TikTok, LinkedIn, Google pour YouTube).
 - **Règles des plateformes :** respect des fenêtres de messagerie, pas d'envoi en masse non sollicité, une seule réponse privée par commentaire, pas d'utilisation des données Meta hors de l'usage déclaré à l'app review.
 - **Mentions commerciales :** pas de « partenaire officiel » de Meta, TikTok ou LinkedIn sans statut correspondant ; logos des réseaux utilisés selon leurs chartes.
 - **Cadre légal :** RGPD pour les clients en France, loi 2008-12 et CDP au Sénégal.
@@ -414,7 +417,7 @@ On termine WhatsApp et on pose l'architecture multi-canal d'abord ; les validati
 | 2. Calendrier et publication | Calendrier, éditeur, bibliothèque de médias, planificateur ; Facebook et Instagram en premier | App Meta n°2 approuvée pour la publication |
 | 3. Community manager IA | Profil de marque, assistant stratégie, calendrier proposé, visuels fal.ai, déclinaison des formats | Coûts réels mesurés et système de crédits en place |
 | 4. Messenger, DM et commentaires Instagram/Facebook | Connecteurs messagerie Meta et e-mail (Gmail, Outlook, IMAP), automatisations commentaire vers message privé, mots-clés, campagnes WhatsApp, suivi des publicités clic vers WhatsApp | App Meta n°2 approuvée pour la messagerie |
-| 5. TikTok et LinkedIn | Publication TikTok (avec confirmation), LinkedIn page entreprise | Audit TikTok passé, accès LinkedIn obtenu |
+| 5. TikTok, LinkedIn et YouTube | Publication TikTok (avec confirmation), LinkedIn page entreprise, YouTube (vidéos et Shorts, commentaires) | Audit TikTok passé, accès LinkedIn obtenu, vérification OAuth et audit Google passés |
 | 6. Analyse et optimisation | Statistiques par post, bilan mensuel IA, calendrier suivant ajusté | — |
 | 7. Équipes, entreprises et agences | Rôles avancés, circuit de validation, multi-marques, statistiques consolidées, journal des actions, espace agence avec plusieurs comptes clients | Peut démarrer dès la phase 2 si un grand compte est signé |
 | 8. Prospection par agent IA | Recherche et enrichissement, scoring, séquences e-mail, boîtes dédiées, qualification des réponses par l'assistant, tableau de bord | Boîte unifiée et CRM en place (phase 1) ; service d'envoi d'e-mails choisi |
@@ -425,6 +428,7 @@ On termine WhatsApp et on pose l'architecture multi-canal d'abord ; les validati
 - [ ] Créer l'app Meta n°2 et préparer sa review (Pages, publication Instagram, messagerie, commentaires)
 - [ ] Créer l'app TikTok for Developers et demander Content Posting API
 - [ ] Créer l'app LinkedIn et demander l'accès Community Management
+- [ ] Créer le projet Google Cloud (YouTube Data API v3), lancer la vérification OAuth et l'audit de l'API
 - [ ] Ouvrir un compte fal.ai et tester 3 ou 4 modèles d'image sur des cas réels (restaurant, salon, boutique)
 - [ ] Passer Supabase en plan Pro
 

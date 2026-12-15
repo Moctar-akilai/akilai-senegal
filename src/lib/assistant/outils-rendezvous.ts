@@ -13,16 +13,33 @@ import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { synchroniserContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
 import { annulerRendezVous, enregistrerRendezVous } from "@/lib/automatiques/rappels";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { FUSEAU_PAR_DEFAUT, localVersUtc, utcVersLocal } from "@/lib/fuseau";
 
 // Outils de prise de rendez-vous exposés à l'assistant (function
 // calling OpenAI) — seulement quand Google Calendar est connecté pour le
 // gestionnaire concerné (voir genererReponseAssistant dans ./ia.ts).
 //
-// Dakar (Africa/Dakar) est en UTC+0 toute l'année, sans heure d'été : une
-// date+heure locale donnée par le contact correspond donc directement à
-// l'heure UTC envoyée à Google Calendar, sans conversion de fuseau.
-function versISO(date: string, heure: string): string {
-  return `${date}T${heure}:00Z`;
+// Les dates et heures données par le client sont dans le fuseau de
+// l'entreprise (parametres_compte.fuseau_horaire, comme les rappels) : on les
+// convertit en instant UTC avant de les envoyer à Google Calendar. Null si la
+// date ou l'heure est invalide.
+export function versISO(date: string, heure: string, fuseau: string = FUSEAU_PAR_DEFAUT): string | null {
+  const instant = localVersUtc(date, heure.slice(0, 5), fuseau);
+  return instant ? instant.toISOString() : null;
+}
+
+// Bornes UTC d'une journée locale de l'entreprise.
+export function bornesJourLocal(date: string, fuseau: string = FUSEAU_PAR_DEFAUT): { debut: string; fin: string } | null {
+  const debut = localVersUtc(date, "00:00", fuseau);
+  const lendemain = /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ? new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + 1))
+        .toISOString()
+        .slice(0, 10)
+    : null;
+  const fin = lendemain ? localVersUtc(lendemain, "00:00", fuseau) : null;
+  if (!debut || !fin) return null;
+  return { debut: debut.toISOString(), fin: fin.toISOString() };
 }
 
 function minutesDepuisMinuit(heureHHMM: string): number {
@@ -39,16 +56,22 @@ function formatMinutesEnHeure(minutes: number): string {
 // Cherche, dans les événements déjà connus du jour, des créneaux libres de
 // la durée demandée entre 08h et 19h, triés par proximité avec l'heure
 // initialement souhaitée (les 3 plus proches).
-function creneauxLibresProches(
+export function creneauxLibresProches(
   evenementsJour: EvenementGoogle[],
   dureeMinutes: number,
-  heureSouhaiteeMinutes: number
+  heureSouhaiteeMinutes: number,
+  fuseau: string = FUSEAU_PAR_DEFAUT
 ): string[] {
   const OUVERTURE = 8 * 60;
   const FERMETURE = 19 * 60;
+  // Heures des événements ramenées dans le fuseau de l'entreprise (Google
+  // renvoie l'heure avec le décalage de l'agenda, pas forcément le nôtre).
   const occupes = evenementsJour
     .filter((e) => e.debut.includes("T")) // ignore les événements "journée entière"
-    .map((e): [number, number] => [minutesDepuisMinuit(e.debut.slice(11, 16)), minutesDepuisMinuit(e.fin.slice(11, 16))]);
+    .map((e): [number, number] => [
+      minutesDepuisMinuit(utcVersLocal(e.debut, fuseau).heure),
+      minutesDepuisMinuit(utcVersLocal(e.fin, fuseau).heure) || 24 * 60,
+    ]);
 
   const libres: number[] = [];
   for (let debut = OUVERTURE; debut + dureeMinutes <= FERMETURE; debut += 30) {
@@ -139,7 +162,8 @@ function estString(v: unknown): v is string {
 async function outilVerifierDisponibilite(
   accessToken: string,
   calendarId: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  fuseau: string
 ): Promise<string> {
   if (!estString(args.date) || !estString(args.heure_debut) || !estString(args.heure_fin)) {
     return JSON.stringify({ succes: false, erreur: "date, heure_debut et heure_fin sont requis." });
@@ -148,10 +172,17 @@ async function outilVerifierDisponibilite(
   const heureDebut = args.heure_debut;
   const heureFin = args.heure_fin;
 
-  const evenementsJour = await listerEvenements(accessToken, calendarId, `${date}T00:00:00Z`, `${date}T23:59:59Z`);
+  const debutISO = versISO(date, heureDebut, fuseau);
+  const finISO = versISO(date, heureFin, fuseau);
+  const jour = bornesJourLocal(date, fuseau);
+  if (!debutISO || !finISO || !jour) {
+    return JSON.stringify({ succes: false, erreur: "Date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
+  }
 
-  const debutSouhaite = new Date(versISO(date, heureDebut));
-  const finSouhaite = new Date(versISO(date, heureFin));
+  const evenementsJour = await listerEvenements(accessToken, calendarId, jour.debut, jour.fin);
+
+  const debutSouhaite = new Date(debutISO);
+  const finSouhaite = new Date(finISO);
   const chevauche = evenementsJour.some(
     (e) => debutSouhaite < new Date(e.fin) && finSouhaite > new Date(e.debut)
   );
@@ -159,7 +190,7 @@ async function outilVerifierDisponibilite(
   if (!chevauche) return JSON.stringify({ disponible: true });
 
   const dureeMinutes = Math.max(30, (finSouhaite.getTime() - debutSouhaite.getTime()) / 60000);
-  const creneaux = creneauxLibresProches(evenementsJour, dureeMinutes, minutesDepuisMinuit(heureDebut));
+  const creneaux = creneauxLibresProches(evenementsJour, dureeMinutes, minutesDepuisMinuit(heureDebut), fuseau);
   return JSON.stringify({ disponible: false, creneaux_libres_proches: creneaux });
 }
 
@@ -259,7 +290,8 @@ async function outilPrendreRendezVous(
   calendarId: string,
   args: Record<string, unknown>,
   contactId: string,
-  gestionnaireId: string
+  gestionnaireId: string,
+  fuseau: string
 ): Promise<string> {
   if (!estString(args.titre) || !estString(args.date) || !estString(args.heure_debut) || !estString(args.heure_fin)) {
     return JSON.stringify({ succes: false, erreur: "titre, date, heure_debut et heure_fin sont requis." });
@@ -272,11 +304,17 @@ async function outilPrendreRendezVous(
   const nomContact = estString(args.nom_contact) ? args.nom_contact : null;
   const emailContact = estString(args.email_contact) ? args.email_contact : null;
 
+  const debutISO = versISO(date, heureDebut, fuseau);
+  const finISO = versISO(date, heureFin, fuseau);
+  if (!debutISO || !finISO) {
+    return JSON.stringify({ succes: false, erreur: "Date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
+  }
+
   const evenement = await creerEvenement(accessToken, calendarId, {
     titre,
     description,
-    debutISO: versISO(date, heureDebut),
-    finISO: versISO(date, heureFin),
+    debutISO,
+    finISO,
     contactId,
   });
 
@@ -296,7 +334,8 @@ async function outilAnnulerOuReporter(
   calendarId: string,
   args: Record<string, unknown>,
   contactId: string,
-  gestionnaireId: string
+  gestionnaireId: string,
+  fuseau: string
 ): Promise<string> {
   const action = args.action === "reporter" ? "reporter" : args.action === "annuler" ? "annuler" : null;
   if (!action) return JSON.stringify({ succes: false, erreur: "action doit être 'annuler' ou 'reporter'." });
@@ -340,7 +379,10 @@ async function outilAnnulerOuReporter(
   const nouvelleDate = args.nouvelle_date;
   const nouvelleHeure = args.nouvelle_heure;
   const dureeMs = new Date(cible.fin).getTime() - new Date(cible.debut).getTime();
-  const debutISO = versISO(nouvelleDate, nouvelleHeure);
+  const debutISO = versISO(nouvelleDate, nouvelleHeure, fuseau);
+  if (!debutISO) {
+    return JSON.stringify({ succes: false, erreur: "Nouvelle date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
+  }
   const finISO = new Date(new Date(debutISO).getTime() + dureeMs).toISOString();
 
   const misAJour = await mettreAJourEvenement(accessToken, calendarId, cible.id, { debutISO, finISO });
@@ -369,14 +411,15 @@ export async function executerOutilRendezVous(
       return JSON.stringify({ succes: false, erreur: "Google Calendar n'est pas connecté." });
     }
     const { accessToken, calendarId } = connexion;
+    const fuseau = await lireFuseau(createServiceClient(), ctx.gestionnaireId);
 
     switch (nom) {
       case "verifier_disponibilite":
-        return await outilVerifierDisponibilite(accessToken, calendarId, args);
+        return await outilVerifierDisponibilite(accessToken, calendarId, args, fuseau);
       case "prendre_rendez_vous":
-        return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId);
+        return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau);
       case "annuler_ou_reporter_rendez_vous":
-        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId);
+        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau);
       default:
         return JSON.stringify({ succes: false, erreur: "Outil inconnu." });
     }
