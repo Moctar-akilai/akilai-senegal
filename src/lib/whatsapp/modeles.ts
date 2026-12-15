@@ -757,6 +757,27 @@ export const MODELE_NOTIFICATION_EQUIPE: DefinitionModele = {
   boutons: [],
 };
 
+// Publication TikTok à confirmer dans l'application (module de publication,
+// migration 033) : même numéro, mêmes destinataires que la notification de
+// transfert, modèle distinct pour que son texte corresponde à son usage.
+export const MODELE_PUBLICATION_A_CONFIRMER: DefinitionModele = {
+  nom: "akilai_publication_a_confirmer",
+  langue: "fr",
+  categorie: "utilitaire",
+  corps:
+    "Votre publication {{titre}} est prête sur {{reseau}} et attend votre confirmation dans l'application. Voir la publication : {{lien}} (message automatique AkilAI).",
+  variables: [
+    { nom: "titre", exemple: "Promo de Noël" },
+    { nom: "reseau", exemple: "TikTok" },
+    { nom: "lien", exemple: "https://app.akilai.sn/dashboard/publication/4f9c2b1e" },
+  ],
+  entete: null,
+  pied: null,
+  boutons: [],
+};
+
+export const MODELES_INTERNES = [MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER];
+
 const INTERVALLE_ESSAI_INTERNE_MS = 30 * 60 * 1000;
 
 export async function lireCompteInterne(supabase: SupabaseClient) {
@@ -771,15 +792,15 @@ export async function lireCompteInterne(supabase: SupabaseClient) {
   return (data as CompteNumero | null) ?? null;
 }
 
-export async function lireModeleInterne(supabase: SupabaseClient) {
+export async function lireModeleInterne(supabase: SupabaseClient, definition: DefinitionModele = MODELE_NOTIFICATION_EQUIPE) {
   const compte = await lireCompteInterne(supabase);
   if (!compte) return { compte: null, modele: null };
   const { data } = await supabase
     .from("modeles_whatsapp")
     .select(COLONNES_MODELE)
     .eq("channel_account_id", compte.id)
-    .eq("nom", MODELE_NOTIFICATION_EQUIPE.nom)
-    .eq("langue", MODELE_NOTIFICATION_EQUIPE.langue)
+    .eq("nom", definition.nom)
+    .eq("langue", definition.langue)
     .maybeSingle();
   return { compte, modele: (data as Modele | null) ?? null };
 }
@@ -789,9 +810,10 @@ export async function lireModeleInterne(supabase: SupabaseClient) {
 // reprise : le serveur seul joint Twilio.
 export async function assurerModeleInterne(
   supabase: SupabaseClient,
-  deps: DependancesContent & { maintenant?: () => Date } = {}
+  deps: DependancesContent & { maintenant?: () => Date } = {},
+  definition: DefinitionModele = MODELE_NOTIFICATION_EQUIPE
 ): Promise<StatutModele | null> {
-  const { compte, modele } = await lireModeleInterne(supabase);
+  const { compte, modele } = await lireModeleInterne(supabase, definition);
   if (!compte) return null;
   const maintenant = (deps.maintenant ?? (() => new Date()))();
   if (!modele) {
@@ -800,7 +822,7 @@ export async function assurerModeleInterne(
       {
         gestionnaireId: compte.gestionnaire_id,
         channelAccountId: compte.id,
-        definition: MODELE_NOTIFICATION_EQUIPE as unknown as Record<string, unknown>,
+        definition: definition as unknown as Record<string, unknown>,
         origine: "interne",
       },
       deps

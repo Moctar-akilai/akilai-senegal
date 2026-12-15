@@ -7,7 +7,7 @@ import { reprendreConversationsEchues } from "@/lib/canaux/conversations";
 import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
-import { assurerModeleInterne, suivreModeles } from "@/lib/whatsapp/modeles";
+import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
 import { releverCouts } from "@/lib/whatsapp/couts";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
@@ -132,10 +132,12 @@ async function reprendre(request: NextRequest) {
   // Modèles WhatsApp : statut d'approbation (10 min si en cours, 6 h si
   // approuvé), modèle de notification d'AkilAI, prix réels.
   let modeles = 0;
-  try {
-    await assurerModeleInterne(supabase);
-  } catch (erreur) {
-    console.error("[reprise] Modèle de notification AkilAI impossible", { erreur: (erreur as Error).name });
+  for (const definition of MODELES_INTERNES) {
+    try {
+      await assurerModeleInterne(supabase, {}, definition);
+    } catch (erreur) {
+      console.error("[reprise] Modèle de notification AkilAI impossible", { modele: definition.nom, erreur: (erreur as Error).name });
+    }
   }
   try {
     modeles = (await suivreModeles(supabase)).changements;

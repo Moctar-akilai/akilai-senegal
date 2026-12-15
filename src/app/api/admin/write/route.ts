@@ -7,6 +7,7 @@ import { ajouterUnMois, genererNumeroFacture } from "@/lib/admin/facturation";
 import { STATUTS_LEAD } from "@/lib/admin/leads";
 import { POSTES_INFRA } from "@/lib/admin/finances";
 import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-credits";
+import { estActionModules, traiterActionModules } from "@/lib/admin/actions-modules";
 
 // ============================================================================
 // Route d'écriture générique du backoffice admin
@@ -72,6 +73,8 @@ export async function POST(request: Request) {
 
   // Crédits et table des coûts (étape B).
   if (estActionCredits(action)) return traiterActionCredits(action, body, admin.id, supabase);
+  // Modules à la carte, compte de test, simulation de publication (phase 2a).
+  if (estActionModules(action)) return traiterActionModules(action, body, admin.id, supabase);
 
   switch (action) {
     case "automatisation.setStatut": {

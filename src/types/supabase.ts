@@ -1434,6 +1434,75 @@ export type Database = {
           },
         ]
       }
+      medias_publication: {
+        Row: {
+          chemin: string
+          created_at: string
+          duree_secondes: number | null
+          erreur: string | null
+          etiquettes: string[]
+          formats: NonNullable<Json>
+          gestionnaire_id: string
+          hauteur: number | null
+          id: string
+          largeur: number | null
+          nom_fichier: string | null
+          origine: string
+          statut: string
+          taille_octets: number | null
+          type: string
+          type_mime: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          chemin: string
+          created_at?: string
+          duree_secondes?: number | null
+          erreur?: string | null
+          etiquettes?: string[]
+          formats?: NonNullable<Json>
+          gestionnaire_id: string
+          hauteur?: number | null
+          id?: string
+          largeur?: number | null
+          nom_fichier?: string | null
+          origine?: string
+          statut?: string
+          taille_octets?: number | null
+          type: string
+          type_mime: string
+          updated_at?: string
+        }
+        Update: {
+          chemin?: string
+          created_at?: string
+          duree_secondes?: number | null
+          erreur?: string | null
+          etiquettes?: string[]
+          formats?: NonNullable<Json>
+          gestionnaire_id?: string
+          hauteur?: number | null
+          id?: string
+          largeur?: number | null
+          nom_fichier?: string | null
+          origine?: string
+          statut?: string
+          taille_octets?: number | null
+          type?: string
+          type_mime?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "medias_publication_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           ancien_id: string | null
@@ -1971,12 +2040,15 @@ export type Database = {
           id: string
           langue: string
           limite_assistants: number
+          modules_actifs: string[]
           outil_faq_actif: boolean
           outil_infos_pratiques_actif: boolean
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           plan: string
+          publication_simulation: boolean
           updated_at: string
+          validation_publication: boolean
           whatsapp_mode_connexion: string
           whatsapp_phone_number_id: string | null
           whatsapp_waba_id: string | null
@@ -1994,12 +2066,15 @@ export type Database = {
           id?: string
           langue?: string
           limite_assistants?: number
+          modules_actifs?: string[]
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
+          publication_simulation?: boolean
           updated_at?: string
+          validation_publication?: boolean
           whatsapp_mode_connexion?: string
           whatsapp_phone_number_id?: string | null
           whatsapp_waba_id?: string | null
@@ -2016,12 +2091,15 @@ export type Database = {
           id?: string
           langue?: string
           limite_assistants?: number
+          modules_actifs?: string[]
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
+          publication_simulation?: boolean
           updated_at?: string
+          validation_publication?: boolean
           whatsapp_mode_connexion?: string
           whatsapp_phone_number_id?: string | null
           whatsapp_waba_id?: string | null
@@ -2038,6 +2116,7 @@ export type Database = {
       }
       profils: {
         Row: {
+          compte_test: boolean
           created_at: string
           est_admin: boolean
           id: string
@@ -2047,6 +2126,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          compte_test?: boolean
           created_at?: string
           est_admin?: boolean
           id: string
@@ -2055,6 +2135,7 @@ export type Database = {
           telephone: string
         }
         Update: {
+          compte_test?: boolean
           created_at?: string
           est_admin?: boolean
           id?: string
@@ -2099,6 +2180,304 @@ export type Database = {
             columns: ["automatisation_id"]
             isOneToOne: false
             referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      publication_statistiques: {
+        Row: {
+          commentaires: number | null
+          gestionnaire_id: string
+          id: string
+          partages: number | null
+          portee: number | null
+          reactions: number | null
+          releve_le: string
+          simulation: boolean
+          version_id: string
+          vues: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          commentaires?: number | null
+          gestionnaire_id: string
+          id?: string
+          partages?: number | null
+          portee?: number | null
+          reactions?: number | null
+          releve_le?: string
+          simulation?: boolean
+          version_id: string
+          vues?: number | null
+        }
+        Update: {
+          commentaires?: number | null
+          gestionnaire_id?: string
+          id?: string
+          partages?: number | null
+          portee?: number | null
+          reactions?: number | null
+          releve_le?: string
+          simulation?: boolean
+          version_id?: string
+          vues?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_statistiques_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_statistiques_version_id_fkey"
+            columns: ["version_id"]
+            isOneToOne: false
+            referencedRelation: "publication_versions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      publication_validations: {
+        Row: {
+          action: string
+          auteur_id: string | null
+          commentaire: string | null
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          publication_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          auteur_id?: string | null
+          commentaire?: string | null
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          publication_id: string
+        }
+        Update: {
+          action?: string
+          auteur_id?: string | null
+          commentaire?: string | null
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          publication_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_validations_auteur_id_fkey"
+            columns: ["auteur_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_validations_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_validations_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "publications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      publication_versions: {
+        Row: {
+          attente_confirmation_le: string | null
+          channel_account_id: string | null
+          code_erreur: string | null
+          created_at: string
+          erreur: string | null
+          format: string
+          gestionnaire_id: string
+          hashtags: string[]
+          id: string
+          identifiant_externe: string | null
+          lien_publie: string | null
+          medias: NonNullable<Json>
+          options: NonNullable<Json>
+          prochain_essai_le: string | null
+          publication_id: string
+          publie_le: string | null
+          reseau: string
+          reserve_le: string | null
+          simulation: boolean
+          simulation_echec: boolean
+          statut: string
+          tentatives: number
+          texte: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          attente_confirmation_le?: string | null
+          channel_account_id?: string | null
+          code_erreur?: string | null
+          created_at?: string
+          erreur?: string | null
+          format: string
+          gestionnaire_id: string
+          hashtags?: string[]
+          id?: string
+          identifiant_externe?: string | null
+          lien_publie?: string | null
+          medias?: NonNullable<Json>
+          options?: NonNullable<Json>
+          prochain_essai_le?: string | null
+          publication_id: string
+          publie_le?: string | null
+          reseau: string
+          reserve_le?: string | null
+          simulation?: boolean
+          simulation_echec?: boolean
+          statut?: string
+          tentatives?: number
+          texte?: string
+          updated_at?: string
+        }
+        Update: {
+          attente_confirmation_le?: string | null
+          channel_account_id?: string | null
+          code_erreur?: string | null
+          created_at?: string
+          erreur?: string | null
+          format?: string
+          gestionnaire_id?: string
+          hashtags?: string[]
+          id?: string
+          identifiant_externe?: string | null
+          lien_publie?: string | null
+          medias?: NonNullable<Json>
+          options?: NonNullable<Json>
+          prochain_essai_le?: string | null
+          publication_id?: string
+          publie_le?: string | null
+          reseau?: string
+          reserve_le?: string | null
+          simulation?: boolean
+          simulation_echec?: boolean
+          statut?: string
+          tentatives?: number
+          texte?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_versions_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_versions_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_versions_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "publications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      publications: {
+        Row: {
+          annulee_le: string | null
+          auteur_id: string | null
+          created_at: string
+          fuseau_horaire: string
+          gestionnaire_id: string
+          id: string
+          prevue_le: string | null
+          publiee_le: string | null
+          refus_commentaire: string | null
+          statut: string
+          texte_commun: string
+          theme: string | null
+          titre: string | null
+          updated_at: string
+          validation_demandee_le: string | null
+          validation_requise: boolean
+          validee_le: string | null
+          validee_par: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          annulee_le?: string | null
+          auteur_id?: string | null
+          created_at?: string
+          fuseau_horaire?: string
+          gestionnaire_id: string
+          id?: string
+          prevue_le?: string | null
+          publiee_le?: string | null
+          refus_commentaire?: string | null
+          statut?: string
+          texte_commun?: string
+          theme?: string | null
+          titre?: string | null
+          updated_at?: string
+          validation_demandee_le?: string | null
+          validation_requise?: boolean
+          validee_le?: string | null
+          validee_par?: string | null
+        }
+        Update: {
+          annulee_le?: string | null
+          auteur_id?: string | null
+          created_at?: string
+          fuseau_horaire?: string
+          gestionnaire_id?: string
+          id?: string
+          prevue_le?: string | null
+          publiee_le?: string | null
+          refus_commentaire?: string | null
+          statut?: string
+          texte_commun?: string
+          theme?: string | null
+          titre?: string | null
+          updated_at?: string
+          validation_demandee_le?: string | null
+          validation_requise?: boolean
+          validee_le?: string | null
+          validee_par?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publications_auteur_id_fkey"
+            columns: ["auteur_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publications_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publications_validee_par_fkey"
+            columns: ["validee_par"]
+            isOneToOne: false
+            referencedRelation: "profils"
             referencedColumns: ["id"]
           },
         ]
@@ -2476,6 +2855,10 @@ export type Database = {
       migrer_conversations_whatsapp: {
         Args: Record<PropertyKey, never>
         Returns: Json
+      }
+      publications_a_traiter: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
       }
       reserver_evenement_webhook: {
         Args: { p_id: string; p_max_tentatives?: number }

@@ -33,14 +33,16 @@ export default async function DashboardLayout({ children }: { children: React.Re
   let plan = "Essentiel";
   let solde = 0;
   let soldeFaible = false;
+  let modules: string[] = [];
   if (user) {
     const [{ data: profil }, { data: parametresCompte }, { data: compteCredits }] = await Promise.all([
       supabase.from("profils").select("nom").eq("id", user.id).single(),
-      supabase.from("parametres_compte").select("plan").eq("gestionnaire_id", user.id).maybeSingle(),
+      supabase.from("parametres_compte").select("plan, modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
       supabase.from("comptes_credits").select("solde, seuil_alerte").eq("gestionnaire_id", user.id).maybeSingle(),
     ]);
     nom = profil?.nom ?? "";
     plan = parametresCompte?.plan ?? "Essentiel";
+    modules = (parametresCompte as { modules_actifs?: string[] | null } | null)?.modules_actifs ?? [];
     solde = Number(compteCredits?.solde ?? 0);
     soldeFaible = compteCredits?.seuil_alerte !== null && compteCredits?.seuil_alerte !== undefined && solde <= Number(compteCredits.seuil_alerte);
   }
@@ -70,7 +72,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
 
         <nav className="nav-scroll flex-1 overflow-y-auto px-3 pb-4">
-          <NavLinks />
+          <NavLinks modules={modules} />
         </nav>
 
         {/* Zone fixe en bas de la sidebar, hors du scroll de la nav
@@ -96,7 +98,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         {/* Hauteur fixe (h-14) : la boîte de réception s'en sert pour
             occuper exactement le reste de l'écran. */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-bordure bg-sable px-4 lg:static lg:justify-end lg:px-8">
-          <MenuMobile nom={nom} plan={plan} />
+          <MenuMobile nom={nom} plan={plan} modules={modules} />
           <div className="flex items-center gap-2">
             <Link
               href="/dashboard/credits"

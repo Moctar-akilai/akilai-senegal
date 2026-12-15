@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPTE_PRINCIPAL } from "@/lib/whatsapp/twilio";
 import { envoyerModeleTwilio, urlRappelStatut } from "@/lib/whatsapp/envoi";
-import { lireModeleInterne, nettoyerValeurVariable, variablesTwilio } from "@/lib/whatsapp/modeles";
+import { lireModeleInterne, MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER, nettoyerValeurVariable, variablesTwilio, type DefinitionModele } from "@/lib/whatsapp/modeles";
 import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { normaliserTelephone } from "@/lib/crm/import";
 
@@ -54,21 +54,27 @@ async function envoyerAuxNumeros(
   supabase: SupabaseClient,
   gestionnaireId: string,
   numeros: NumeroEquipe[],
-  valeurs: { canal: string; extrait: string; lien: string },
+  valeurs: Record<string, string>,
   colonneDate: "dernier_envoi_le" | "dernier_test_le",
-  deps: DependancesNotificationEquipe
+  deps: DependancesNotificationEquipe,
+  definition: DefinitionModele = MODELE_NOTIFICATION_EQUIPE
 ) {
-  const { compte, modele } = await lireModeleInterne(supabase);
+  const { compte, modele } = await lireModeleInterne(supabase, definition);
   if (!compte?.numero_e164 || !modele || modele.statut !== "approuve" || !modele.twilio_content_sid) {
     return { envoyes: 0, raison: "modele_non_approuve" as const };
   }
   const envoyer = deps.envoyerModele ?? envoyerModeleTwilio;
   const date = (deps.maintenant ?? (() => new Date()))().toISOString();
-  const variables = variablesTwilio(modele.corps, {
-    canal: nettoyerValeurVariable(valeurs.canal, 30),
-    extrait: nettoyerValeurVariable(valeurs.extrait, 120) || "nouveau message",
-    lien: valeurs.lien,
-  });
+  const variables = variablesTwilio(
+    modele.corps,
+    definition.nom === MODELE_NOTIFICATION_EQUIPE.nom
+      ? {
+          canal: nettoyerValeurVariable(valeurs.canal ?? "", 30),
+          extrait: nettoyerValeurVariable(valeurs.extrait ?? "", 120) || "nouveau message",
+          lien: valeurs.lien,
+        }
+      : Object.fromEntries(Object.entries(valeurs).map(([k, v]) => [k, k === "lien" ? v : nettoyerValeurVariable(v, 80) || "—"]))
+  );
 
   let envoyes = 0;
   for (const numero of numeros) {
@@ -174,4 +180,45 @@ export async function envoyerTestEquipe(
     );
   }
   if (resultat.envoyes === 0) throw new ErreurNotificationEquipe("Le test n'a pas pu être envoyé. Vérifiez le numéro (format international).", 502);
+}
+
+// Publication TikTok à confirmer (module de publication) : prévient les
+// numéros de l'équipe déjà configurés pour la notification de transfert
+// (assistants dont la notification WhatsApp est activée), une fois par
+// numéro. Ne lève jamais : la notification du dashboard est déjà créée.
+export async function notifierEquipePublication(
+  supabase: SupabaseClient,
+  demande: { gestionnaireId: string; titre: string; reseau: string; lien: string },
+  deps: DependancesNotificationEquipe = {}
+) {
+  try {
+    const { data: assistants } = await supabase
+      .from("automatisations")
+      .select("id")
+      .eq("gestionnaire_id", demande.gestionnaireId)
+      .eq("notifier_transfert_whatsapp", true);
+    const ids = ((assistants ?? []) as { id: string }[]).map((a) => a.id);
+    if (ids.length === 0) return { envoyes: 0, raison: "desactive" as const };
+    const { data } = await supabase
+      .from("numeros_equipe_notification")
+      .select("id, telephone")
+      .eq("gestionnaire_id", demande.gestionnaireId)
+      .in("automatisation_id", ids)
+      .eq("actif", true);
+    const vus = new Set<string>();
+    const numeros = ((data ?? []) as NumeroEquipe[]).filter((n) => !vus.has(n.telephone) && vus.add(n.telephone));
+    if (numeros.length === 0) return { envoyes: 0, raison: "aucun_numero" as const };
+    return await envoyerAuxNumeros(
+      supabase,
+      demande.gestionnaireId,
+      numeros,
+      { titre: `« ${demande.titre} »`, reseau: demande.reseau, lien: demande.lien },
+      "dernier_envoi_le",
+      deps,
+      MODELE_PUBLICATION_A_CONFIRMER
+    );
+  } catch (erreur) {
+    console.error("[notification-equipe] Notification de publication impossible", { erreur: (erreur as Error)?.name });
+    return { envoyes: 0, raison: "erreur" as const };
+  }
 }

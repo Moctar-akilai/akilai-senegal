@@ -8,7 +8,7 @@ import { NavLinks } from "./NavLinks";
 
 // Menu du dashboard sur téléphone et tablette (sous 1024 px) : la barre
 // latérale fixe est cachée et remplacée par ce tiroir.
-export function MenuMobile({ nom, plan }: { nom: string; plan: string }) {
+export function MenuMobile({ nom, plan, modules = [] }: { nom: string; plan: string; modules?: string[] }) {
   const [ouvert, setOuvert] = useState(false);
 
   return (
@@ -46,7 +46,7 @@ export function MenuMobile({ nom, plan }: { nom: string; plan: string }) {
                 if ((e.target as HTMLElement).closest("a")) setOuvert(false);
               }}
             >
-              <NavLinks />
+              <NavLinks modules={modules} />
             </nav>
             <div className="shrink-0 border-t border-white/10 px-4 py-4">
               <p className="truncate text-sm font-medium text-blanc-casse">{nom || "—"}</p>

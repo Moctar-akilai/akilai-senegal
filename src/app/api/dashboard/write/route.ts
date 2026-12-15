@@ -15,6 +15,7 @@ import { validerConsentement } from "@/lib/whatsapp/consentement";
 import { analyserCsv, importerContacts, MAX_OCTETS_IMPORT } from "@/lib/crm/import";
 import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } from "@/lib/assistant/notification-equipe";
 import { estActionCampagnes, traiterActionCampagnes } from "@/lib/dashboard/actions-campagnes";
+import { estActionPublication, traiterActionPublication } from "@/lib/dashboard/actions-publication";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -76,6 +77,8 @@ export async function POST(request: Request) {
 
   // Campagnes, segments, rappels, fuseau, crédits (étape B).
   if (estActionCampagnes(action)) return traiterActionCampagnes(action, body, gestionnaire.id, supabase);
+  // Publication, médiathèque et circuit de validation (phase 2a).
+  if (estActionPublication(action)) return traiterActionPublication(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {

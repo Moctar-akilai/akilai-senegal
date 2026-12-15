@@ -8,6 +8,8 @@ import {
   MessageCircle,
   Bot,
   CalendarClock,
+  CalendarDays,
+  Images,
   Plug,
   Calendar,
   Users,
@@ -19,39 +21,44 @@ import {
   Coins,
   type LucideIcon,
 } from "lucide-react";
+import { lienActif, liensVisibles } from "@/lib/dashboard/navigation";
 
-const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
-  { href: "/dashboard", label: "Vue d'ensemble", icone: LayoutDashboard },
-  { href: "/dashboard/automatisations", label: "Automatisations", icone: Workflow },
-  { href: "/dashboard/messages", label: "Boîte de réception", icone: MessageCircle },
-  { href: "/dashboard/modeles", label: "Modèles de messages", icone: FileStack },
-  { href: "/dashboard/campagnes", label: "Campagnes", icone: Megaphone },
-  { href: "/dashboard/assistants", label: "Assistants", icone: Bot },
-  { href: "/dashboard/programmation", label: "Programmation", icone: CalendarClock },
-  { href: "/dashboard/integrations", label: "Intégrations", icone: Plug },
-  { href: "/dashboard/agenda", label: "Agenda", icone: Calendar },
-  { href: "/dashboard/crm", label: "CRM", icone: Users },
-  { href: "/dashboard/tickets", label: "Tickets", icone: Ticket },
-  { href: "/dashboard/factures", label: "Mes factures", icone: Receipt },
-  { href: "/dashboard/credits", label: "Crédits", icone: Coins },
-  { href: "/dashboard/parametres", label: "Paramètres", icone: Settings },
-];
+const ICONES: Record<string, LucideIcon> = {
+  LayoutDashboard,
+  Workflow,
+  MessageCircle,
+  Bot,
+  CalendarClock,
+  CalendarDays,
+  Images,
+  Plug,
+  Calendar,
+  Users,
+  Ticket,
+  Receipt,
+  Settings,
+  FileStack,
+  Megaphone,
+  Coins,
+};
 
-export function NavLinks() {
+// modules : modules à la carte actifs pour le compte (lus côté serveur par
+// le layout) ; les liens d'un module inactif ne sont pas affichés.
+export function NavLinks({ modules = [] }: { modules?: string[] }) {
   const pathname = usePathname();
+  const liens = liensVisibles(modules);
+  const actif = lienActif(liens, pathname);
 
   return (
     <ul className="space-y-0.5">
-      {LIENS.map((lien) => {
-        const actif =
-          lien.href === "/dashboard" ? pathname === lien.href : pathname.startsWith(lien.href);
-        const Icone = lien.icone;
+      {liens.map((lien) => {
+        const Icone = ICONES[lien.icone] ?? LayoutDashboard;
         return (
           <li key={lien.href}>
             <Link
               href={lien.href}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                actif
+                actif === lien.href
                   ? "bg-indigo-moyen text-blanc-casse"
                   : "text-nav-inactif hover:bg-white/5 hover:text-blanc-casse"
               }`}
