@@ -15,6 +15,7 @@ import { validerConsentement } from "@/lib/whatsapp/consentement";
 import { analyserCsv, importerContacts, MAX_OCTETS_IMPORT } from "@/lib/crm/import";
 import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } from "@/lib/assistant/notification-equipe";
 import { estActionCampagnes, traiterActionCampagnes } from "@/lib/dashboard/actions-campagnes";
+import { estActionAgenda, traiterActionAgenda } from "@/lib/dashboard/actions-agenda";
 import { estActionPublication, traiterActionPublication } from "@/lib/dashboard/actions-publication";
 
 // ============================================================================
@@ -77,6 +78,8 @@ export async function POST(request: Request) {
 
   // Campagnes, segments, rappels, fuseau, crédits (étape B).
   if (estActionCampagnes(action)) return traiterActionCampagnes(action, body, gestionnaire.id, supabase);
+  // Agenda : déplacer ou annuler un rendez-vous (Google Agenda + miroir).
+  if (estActionAgenda(action)) return traiterActionAgenda(action, body, gestionnaire.id, supabase);
   // Publication, médiathèque et circuit de validation (phase 2a).
   if (estActionPublication(action)) return traiterActionPublication(action, body, gestionnaire.id, supabase);
 

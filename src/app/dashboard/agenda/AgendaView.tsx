@@ -54,7 +54,15 @@ function plagePourVue(vue: VueCalendrier, date: Date): [Date, Date] {
   return [debut, fin];
 }
 
-export function AgendaView({ integrationConnectee, contacts = [] }: { integrationConnectee: boolean; contacts?: ContactAgenda[] }) {
+export function AgendaView({
+  integrationConnectee,
+  contacts = [],
+  fuseau,
+}: {
+  integrationConnectee: boolean;
+  contacts?: ContactAgenda[];
+  fuseau?: string;
+}) {
   const [vue, setVue] = useState<"calendrier" | "liste">("calendrier");
   const [vueCalendrier, setVueCalendrier] = useState<VueCalendrier>("mois");
   const [dateActuelle, setDateActuelle] = useState(new Date());
@@ -279,7 +287,12 @@ export function AgendaView({ integrationConnectee, contacts = [] }: { integratio
         )}
       </div>
 
-      <EvenementModal evenement={evenementSelectionne} onFermer={() => setEvenementSelectionne(null)} />
+      <EvenementModal
+        evenement={evenementSelectionne}
+        fuseau={fuseau}
+        onFermer={() => setEvenementSelectionne(null)}
+        onModifie={() => chargerEvenements(vueCalendrier, dateActuelle)}
+      />
 
       <NouveauRdvModal
         ouvert={modaleNouveauRdvOuverte}

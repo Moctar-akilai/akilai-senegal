@@ -193,6 +193,7 @@ export type MessageHistoriqueCommun = {
   auteur: string;
   type: string;
   contenu: string | null;
+  metadonnees?: Record<string, unknown> | null;
 };
 
 // Derniers messages d'une conversation (sans les envois échoués), du plus
@@ -200,7 +201,7 @@ export type MessageHistoriqueCommun = {
 export async function historiqueConversation(supabase: SupabaseClient, conversationId: string, limite = 20) {
   const { data, error } = await supabase
     .from("messages")
-    .select("direction, auteur, type, contenu, created_at")
+    .select("direction, auteur, type, contenu, metadonnees, created_at")
     .eq("conversation_id", conversationId)
     .or("statut_livraison.is.null,statut_livraison.neq.echec")
     .order("created_at", { ascending: false })

@@ -100,7 +100,7 @@ export default async function AgendaPage() {
 
   return (
     <div className="space-y-6">
-      <AgendaView integrationConnectee={integrationConnectee} contacts={contacts ?? []} />
+      <AgendaView integrationConnectee={integrationConnectee} contacts={contacts ?? []} fuseau={parametres?.fuseau_horaire ?? "Africa/Dakar"} />
       <RappelRendezVous
         numeros={(numeros ?? []).map((n) => ({ id: n.id, numero: n.numero_e164, enLigne: n.statut === "en_ligne" }))}
         modeles={(modeles ?? []).map((m) => ({

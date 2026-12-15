@@ -11,7 +11,7 @@ import type { AuteurMessage, CapacitesCanal } from "@/lib/canaux/types";
 import { notifierEquipeWhatsApp } from "./notification-equipe";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
-import { genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
+import { echecsOutilsDepuisHistorique, genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
 // ============================================================================
 // Réponse de l'assistant à un message client, pour n'importe quel canal.
@@ -145,6 +145,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       commentairePublic: demande.commentairePublic,
       fuseau,
       maintenant,
+      echecsOutils: echecsOutilsDepuisHistorique(historique),
     }
   );
   const metadonnees = reponse.outils && reponse.outils.length > 0 ? { outils: reponse.outils } : undefined;

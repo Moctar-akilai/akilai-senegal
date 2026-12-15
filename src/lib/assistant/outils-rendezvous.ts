@@ -1,21 +1,25 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
-import {
-  obtenirConnexionGoogleCalendar,
-  listerEvenements,
-  listerEvenementsFutursDuContact,
-  creerEvenement,
-  mettreAJourEvenement,
-  supprimerEvenement,
-  type EvenementGoogle,
-} from "@/lib/integrations/google-calendar";
+import { obtenirConnexionGoogleCalendar } from "@/lib/integrations/google-calendar";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { synchroniserContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
-import { annulerRendezVous, enregistrerRendezVous } from "@/lib/automatiques/rappels";
+import { enregistrerRendezVous } from "@/lib/automatiques/rappels";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
-import { FUSEAU_PAR_DEFAUT, localVersUtc, utcVersLocal } from "@/lib/fuseau";
+import { utcVersLocal } from "@/lib/fuseau";
 import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
+import { bornesJourLocal, creneauxLibresProches, minutesDepuisMinuit, normaliserHeure, versISO } from "@/lib/agenda/creneaux";
+import {
+  annulerRendezVousAgenda,
+  apiGoogleAgenda,
+  deplacerRendezVous,
+  ErreurAgenda,
+  estUuid,
+  lireRendezVous,
+  rapprocherRendezVousDuContact,
+  type ApiAgenda,
+} from "@/lib/agenda/rendez-vous";
 import { libelleJour, phraseDateActuelle } from "./date-du-jour";
 
 // Outils de prise de rendez-vous exposés à l'assistant (function
@@ -23,70 +27,9 @@ import { libelleJour, phraseDateActuelle } from "./date-du-jour";
 // gestionnaire concerné (voir genererReponseAssistant dans ./ia.ts).
 //
 // Les dates et heures données par le client sont dans le fuseau de
-// l'entreprise (parametres_compte.fuseau_horaire, comme les rappels) : on les
-// convertit en instant UTC avant de les envoyer à Google Calendar. Null si la
-// date ou l'heure est invalide.
-export function versISO(date: string, heure: string, fuseau: string = FUSEAU_PAR_DEFAUT): string | null {
-  const instant = localVersUtc(date, heure.slice(0, 5), fuseau);
-  return instant ? instant.toISOString() : null;
-}
-
-// Bornes UTC d'une journée locale de l'entreprise.
-export function bornesJourLocal(date: string, fuseau: string = FUSEAU_PAR_DEFAUT): { debut: string; fin: string } | null {
-  const debut = localVersUtc(date, "00:00", fuseau);
-  const lendemain = /^\d{4}-\d{2}-\d{2}$/.test(date)
-    ? new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + 1))
-        .toISOString()
-        .slice(0, 10)
-    : null;
-  const fin = lendemain ? localVersUtc(lendemain, "00:00", fuseau) : null;
-  if (!debut || !fin) return null;
-  return { debut: debut.toISOString(), fin: fin.toISOString() };
-}
-
-function minutesDepuisMinuit(heureHHMM: string): number {
-  const [h, m] = heureHHMM.split(":").map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function formatMinutesEnHeure(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-// Cherche, dans les événements déjà connus du jour, des créneaux libres de
-// la durée demandée entre 08h et 19h, triés par proximité avec l'heure
-// initialement souhaitée (les 3 plus proches).
-export function creneauxLibresProches(
-  evenementsJour: EvenementGoogle[],
-  dureeMinutes: number,
-  heureSouhaiteeMinutes: number,
-  fuseau: string = FUSEAU_PAR_DEFAUT
-): string[] {
-  const OUVERTURE = 8 * 60;
-  const FERMETURE = 19 * 60;
-  // Heures des événements ramenées dans le fuseau de l'entreprise (Google
-  // renvoie l'heure avec le décalage de l'agenda, pas forcément le nôtre).
-  const occupes = evenementsJour
-    .filter((e) => e.debut.includes("T")) // ignore les événements "journée entière"
-    .map((e): [number, number] => [
-      minutesDepuisMinuit(utcVersLocal(e.debut, fuseau).heure),
-      minutesDepuisMinuit(utcVersLocal(e.fin, fuseau).heure) || 24 * 60,
-    ]);
-
-  const libres: number[] = [];
-  for (let debut = OUVERTURE; debut + dureeMinutes <= FERMETURE; debut += 30) {
-    const fin = debut + dureeMinutes;
-    if (!occupes.some(([od, of_]) => debut < of_ && fin > od)) libres.push(debut);
-  }
-
-  return libres
-    .sort((a, b) => Math.abs(a - heureSouhaiteeMinutes) - Math.abs(b - heureSouhaiteeMinutes))
-    .slice(0, 3)
-    .sort((a, b) => a - b)
-    .map(formatMinutesEnHeure);
-}
+// l'entreprise (parametres_compte.fuseau_horaire, comme les rappels) : elles
+// sont converties en instant UTC (src/lib/agenda/creneaux.ts).
+export { versISO, bornesJourLocal, creneauxLibresProches } from "@/lib/agenda/creneaux";
 
 // Un créneau déjà passé (date relative mal résolue par le modèle, par
 // exemple) est refusé avant tout appel à Google.
@@ -148,20 +91,31 @@ export const OUTILS_RENDEZ_VOUS: ChatCompletionTool[] = [
   {
     type: "function",
     function: {
+      name: "lister_rendez_vous",
+      description:
+        "Liste les rendez-vous à venir de ce client (identifiant, jour, date, heure, titre, statut). À appeler AVANT tout report ou annulation, pour obtenir le rendez_vous_id. S'il y en a plusieurs, demande au client lequel est concerné avant d'agir.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "annuler_ou_reporter_rendez_vous",
-      description: "Annule ou reporte un rendez-vous déjà pris par ce contact.",
+      description:
+        "Annule ou reporte UN rendez-vous existant de ce client, désigné par son rendez_vous_id (obtenu avec lister_rendez_vous, jamais inventé). Pour un report, nouvelle_date et nouvelle_heure sont la NOUVELLE date et la NOUVELLE heure souhaitées ; la disponibilité est vérifiée par l'outil.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["annuler", "reporter"] },
-          identifiant_ou_description_rdv: {
+          rendez_vous_id: {
             type: "string",
-            description: "Ce qui permet d'identifier le rendez-vous concerné (titre, date approximative...)",
+            description: "Identifiant exact du rendez-vous concerné, tel que renvoyé par lister_rendez_vous (champ rendez_vous_id).",
           },
+          action: { type: "string", enum: ["annuler", "reporter"] },
           nouvelle_date: { type: "string", description: "Nouvelle date, AAAA-MM-JJ — requis si action=reporter" },
-          nouvelle_heure: { type: "string", description: "Nouvelle heure de début, HH:MM — requis si action=reporter" },
+          nouvelle_heure: { type: "string", description: "Nouvelle heure de début, HH:MM (24h) — requis si action=reporter" },
         },
-        required: ["action", "identifiant_ou_description_rdv"],
+        required: ["rendez_vous_id", "action"],
+        additionalProperties: false,
       },
     },
   },
@@ -172,8 +126,7 @@ function estString(v: unknown): v is string {
 }
 
 async function outilVerifierDisponibilite(
-  accessToken: string,
-  calendarId: string,
+  api: ApiAgenda,
   args: Record<string, unknown>,
   fuseau: string,
   maintenant: Date
@@ -194,7 +147,7 @@ async function outilVerifierDisponibilite(
   const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
   if (passe) return passe;
 
-  const evenementsJour = await listerEvenements(accessToken, calendarId, jour.debut, jour.fin);
+  const evenementsJour = await api.lister(jour.debut, jour.fin);
 
   const debutSouhaite = new Date(debutISO);
   const finSouhaite = new Date(finISO);
@@ -205,7 +158,7 @@ async function outilVerifierDisponibilite(
   if (!chevauche) return JSON.stringify({ succes: true, disponible: true });
 
   const dureeMinutes = Math.max(30, (finSouhaite.getTime() - debutSouhaite.getTime()) / 60000);
-  const creneaux = creneauxLibresProches(evenementsJour, dureeMinutes, minutesDepuisMinuit(heureDebut), fuseau);
+  const creneaux = creneauxLibresProches(evenementsJour, dureeMinutes, minutesDepuisMinuit(normaliserHeure(heureDebut) ?? heureDebut), fuseau);
   return JSON.stringify({ succes: true, disponible: false, creneaux_libres_proches: creneaux });
 }
 
@@ -301,8 +254,8 @@ async function mettreAJourContactSiUtile(
 }
 
 async function outilPrendreRendezVous(
-  accessToken: string,
-  calendarId: string,
+  supabase: SupabaseClient,
+  api: ApiAgenda,
   args: Record<string, unknown>,
   contactId: string,
   gestionnaireId: string,
@@ -313,9 +266,9 @@ async function outilPrendreRendezVous(
     return JSON.stringify({ succes: false, erreur: "titre, date, heure_debut et heure_fin sont requis." });
   }
   const titre = args.titre;
-  const date = args.date;
-  const heureDebut = args.heure_debut;
-  const heureFin = args.heure_fin;
+  const date = args.date.trim();
+  const heureDebut = normaliserHeure(args.heure_debut) ?? args.heure_debut;
+  const heureFin = normaliserHeure(args.heure_fin) ?? args.heure_fin;
   const description = typeof args.description === "string" ? args.description : null;
   const nomContact = estString(args.nom_contact) ? args.nom_contact : null;
   const emailContact = estString(args.email_contact) ? args.email_contact : null;
@@ -328,20 +281,16 @@ async function outilPrendreRendezVous(
   const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
   if (passe) return passe;
 
-  const evenement = await creerEvenement(accessToken, calendarId, {
-    titre,
-    description,
-    debutISO,
-    finISO,
-    contactId,
-  });
+  const evenement = await api.creer({ titre, description, debutISO, finISO, contactId });
 
   // L'événement existe dans Google Agenda : la suite (fiche contact, miroir
   // et rappel) ne doit pas transformer ce succès en échec annoncé au client.
+  let rendezVousId: string | null = null;
   try {
     await mettreAJourContactSiUtile(gestionnaireId, contactId, nomContact, emailContact);
     // Miroir du rendez-vous + rappel WhatsApp programmé (s'il est activé).
-    await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement, source: "assistant" });
+    const rdv = await enregistrerRendezVous(supabase, { gestionnaireId, contactId, evenement, source: "assistant" }, maintenant);
+    rendezVousId = rdv?.id ?? null;
   } catch (erreur) {
     console.error("[outils-rendezvous] Rendez-vous créé, miroir non enregistré", {
       evenement: evenement.id,
@@ -352,14 +301,58 @@ async function outilPrendreRendezVous(
   return JSON.stringify({
     succes: true,
     evenement_id: evenement.id,
+    ...(rendezVousId ? { rendez_vous_id: rendezVousId } : {}),
     debut: evenement.debut,
     message: `Rendez-vous "${titre}" enregistré dans l'agenda le ${libelleJour(date)} de ${heureDebut} à ${heureFin} (fuseau ${fuseau}). Confirme au client exactement ce jour et cette heure.`,
   });
 }
 
+// Libellé en clair d'un instant dans le fuseau de l'entreprise :
+// « mercredi 16 décembre 2026 à 10:00 ».
+function enClair(iso: string, fuseau: string) {
+  const local = utcVersLocal(iso, fuseau);
+  return { date: local.date, heure: local.heure, libelle: `${libelleJour(local.date)} à ${local.heure}` };
+}
+
+async function outilListerRendezVous(
+  supabase: SupabaseClient,
+  api: ApiAgenda,
+  contactId: string,
+  gestionnaireId: string,
+  fuseau: string,
+  maintenant: Date
+): Promise<string> {
+  const lignes = await rapprocherRendezVousDuContact(supabase, api, gestionnaireId, contactId, maintenant);
+  const rendezVous = lignes.map((l) => {
+    const debut = enClair(l.debut, fuseau);
+    return {
+      rendez_vous_id: l.id,
+      quand: debut.libelle,
+      date: debut.date,
+      heure: debut.heure,
+      ...(l.fin ? { heure_fin: enClair(l.fin, fuseau).heure } : {}),
+      titre: l.titre ?? "Rendez-vous",
+      statut: "prévu",
+    };
+  });
+  if (rendezVous.length === 0) {
+    return JSON.stringify({ succes: true, nombre: 0, rendez_vous: [], message: "Ce client n'a aucun rendez-vous à venir." });
+  }
+  return JSON.stringify({
+    succes: true,
+    nombre: rendezVous.length,
+    fuseau,
+    rendez_vous: rendezVous,
+    message:
+      rendezVous.length > 1
+        ? "Plusieurs rendez-vous à venir : demande au client lequel il veut reporter ou annuler (en citant leurs jours et heures), puis utilise son rendez_vous_id."
+        : "Un seul rendez-vous à venir : utilise son rendez_vous_id.",
+  });
+}
+
 async function outilAnnulerOuReporter(
-  accessToken: string,
-  calendarId: string,
+  supabase: SupabaseClient,
+  api: ApiAgenda,
   args: Record<string, unknown>,
   contactId: string,
   gestionnaireId: string,
@@ -369,68 +362,92 @@ async function outilAnnulerOuReporter(
   const action = args.action === "reporter" ? "reporter" : args.action === "annuler" ? "annuler" : null;
   if (!action) return JSON.stringify({ succes: false, erreur: "action doit être 'annuler' ou 'reporter'." });
 
-  const description = estString(args.identifiant_ou_description_rdv)
-    ? args.identifiant_ou_description_rdv.toLowerCase()
-    : "";
-
-  const evenements = await listerEvenementsFutursDuContact(accessToken, calendarId, contactId);
-  if (evenements.length === 0) {
-    return JSON.stringify({ succes: false, erreur: "Aucun rendez-vous à venir trouvé pour ce contact." });
+  const idInconnu = JSON.stringify({
+    succes: false,
+    erreur:
+      "rendez_vous_id manquant ou inconnu. Appelle d'abord lister_rendez_vous et reprends exactement le rendez_vous_id du rendez-vous choisi par le client (ce n'est ni une date ni une heure).",
+  });
+  if (!estUuid(args.rendez_vous_id)) return idInconnu;
+  const ligne = await lireRendezVous(supabase, gestionnaireId, { id: args.rendez_vous_id.trim() });
+  // Seulement un rendez-vous de CE contact.
+  if (!ligne || ligne.contact_id !== contactId) return idInconnu;
+  if (ligne.statut !== "prevu") {
+    return JSON.stringify({ succes: false, erreur: "Ce rendez-vous est déjà annulé. Appelle lister_rendez_vous pour voir les rendez-vous à venir." });
   }
+  if (new Date(ligne.debut).getTime() < maintenant.getTime()) {
+    return JSON.stringify({ succes: false, erreur: "Ce rendez-vous est déjà passé : il ne peut plus être modifié." });
+  }
+  const avant = enClair(ligne.debut, fuseau).libelle;
 
-  const cible =
-    evenements.length === 1
-      ? evenements[0]
-      : evenements.find(
-          (e) =>
-            description &&
-            (e.titre.toLowerCase().includes(description) || (e.description ?? "").toLowerCase().includes(description))
-        );
-
-  if (!cible) {
+  if (action === "annuler") {
+    await annulerRendezVousAgenda(supabase, api, { gestionnaireId, evenementId: ligne.evenement_id, maintenant });
     return JSON.stringify({
-      succes: false,
-      erreur:
-        "Plusieurs rendez-vous à venir trouvés pour ce contact, impossible d'identifier lequel avec certitude — demande au client de préciser la date ou le titre.",
-      rendez_vous_a_venir: evenements.map((e) => ({ titre: e.titre, debut: e.debut })),
+      succes: true,
+      evenement_id: ligne.evenement_id,
+      rendez_vous_id: ligne.id,
+      message: `Le rendez-vous du ${avant} a bien été annulé dans l'agenda.`,
     });
   }
 
-  if (action === "annuler") {
-    await supprimerEvenement(accessToken, calendarId, cible.id);
-    await annulerRendezVous(createServiceClient(), gestionnaireId, cible.id);
-    return JSON.stringify({ succes: true, evenement_id: cible.id, message: `Le rendez-vous "${cible.titre}" a bien été annulé dans l'agenda.` });
-  }
-
   if (!estString(args.nouvelle_date) || !estString(args.nouvelle_heure)) {
-    return JSON.stringify({ succes: false, erreur: "nouvelle_date et nouvelle_heure sont requis pour reporter." });
+    return JSON.stringify({ succes: false, erreur: "nouvelle_date (AAAA-MM-JJ) et nouvelle_heure (HH:MM) sont requis pour reporter." });
   }
-  const nouvelleDate = args.nouvelle_date;
-  const nouvelleHeure = args.nouvelle_heure;
-  const dureeMs = new Date(cible.fin).getTime() - new Date(cible.debut).getTime();
-  const debutISO = versISO(nouvelleDate, nouvelleHeure, fuseau);
-  if (!debutISO) {
+  const nouvelleDate = args.nouvelle_date.trim();
+  const nouvelleHeure = normaliserHeure(args.nouvelle_heure);
+  const debutISO = nouvelleHeure ? versISO(nouvelleDate, nouvelleHeure, fuseau) : null;
+  if (!debutISO || !nouvelleHeure) {
     return JSON.stringify({ succes: false, erreur: "Nouvelle date ou heure invalide (formats attendus AAAA-MM-JJ et HH:MM)." });
   }
   const passe = refusCreneauPasse(debutISO, maintenant, fuseau);
   if (passe) return passe;
-  const finISO = new Date(new Date(debutISO).getTime() + dureeMs).toISOString();
 
-  const misAJour = await mettreAJourEvenement(accessToken, calendarId, cible.id, { debutISO, finISO });
-  await enregistrerRendezVous(createServiceClient(), { gestionnaireId, contactId, evenement: misAJour, source: "assistant" });
-  return JSON.stringify({
-    succes: true,
-    evenement_id: misAJour.id,
-    message: `Le rendez-vous "${misAJour.titre}" a bien été reporté au ${libelleJour(nouvelleDate)} à ${nouvelleHeure} (fuseau ${fuseau}).`,
-  });
+  try {
+    const { evenement } = await deplacerRendezVous(supabase, api, {
+      gestionnaireId,
+      evenementId: ligne.evenement_id,
+      debutISO,
+      fuseau,
+      maintenant,
+      verifierDisponibilite: true,
+      source: "assistant",
+    });
+    return JSON.stringify({
+      succes: true,
+      evenement_id: evenement.id,
+      rendez_vous_id: ligne.id,
+      message: `Le rendez-vous du ${avant} a bien été reporté au ${libelleJour(nouvelleDate)} à ${nouvelleHeure} (fuseau ${fuseau}). Confirme au client exactement ce jour et cette heure.`,
+    });
+  } catch (e) {
+    if (!(e instanceof ErreurAgenda)) throw e;
+    if (e.code === "occupe") {
+      return JSON.stringify({
+        succes: false,
+        disponible: false,
+        erreur: "Ce nouveau créneau n'est pas libre : propose au client un des créneaux libres proches, puis rappelle cet outil avec celui qu'il choisit.",
+        creneaux_libres_proches: e.creneauxLibres,
+      });
+    }
+    if (e.code === "supprime") {
+      return JSON.stringify({ succes: false, erreur: "Ce rendez-vous a déjà été supprimé de l'agenda par l'équipe : il ne peut plus être reporté." });
+    }
+    return JSON.stringify({ succes: false, erreur: e.message });
+  }
 }
+
+export type DependancesOutils = {
+  supabase?: SupabaseClient;
+  // Accès Google Agenda déjà ouvert (tests) ; sinon connexion du compte.
+  api?: ApiAgenda;
+  fuseau?: string;
+};
 
 // Résultat renvoyé au modèle (JSON). technique : l'agenda est injoignable ou
 // déconnecté, l'assistant doit passer la main (voir ia.ts).
 export async function executerOutilRendezVous(
   nom: string,
   argsJSON: string,
-  ctx: { gestionnaireId: string; contactId: string; maintenant?: Date }
+  ctx: { gestionnaireId: string; contactId: string; maintenant?: Date },
+  deps: DependancesOutils = {}
 ): Promise<string> {
   let args: Record<string, unknown>;
   try {
@@ -439,32 +456,37 @@ export async function executerOutilRendezVous(
     return JSON.stringify({ succes: false, erreur: "Arguments invalides." });
   }
   const maintenant = ctx.maintenant ?? new Date();
-  const supabase = createServiceClient();
+  const supabase = deps.supabase ?? createServiceClient();
 
-  let connexion: Awaited<ReturnType<typeof obtenirConnexionGoogleCalendar>>;
-  try {
-    connexion = await obtenirConnexionGoogleCalendar(ctx.gestionnaireId);
-  } catch {
-    // Jeton refusé par Google : intégration passée en erreur et entreprise
-    // prévenue par obtenirConnexionGoogleCalendar.
-    return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est plus connecté : le rendez-vous ne peut pas être enregistré." });
-  }
-  if (!connexion) {
-    await signalerGoogleAgendaDeconnecte(supabase, ctx.gestionnaireId, maintenant);
-    return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est pas connecté : le rendez-vous ne peut pas être enregistré." });
+  let api = deps.api ?? null;
+  if (!api) {
+    let connexion: Awaited<ReturnType<typeof obtenirConnexionGoogleCalendar>>;
+    try {
+      connexion = await obtenirConnexionGoogleCalendar(ctx.gestionnaireId);
+    } catch {
+      // Jeton refusé par Google : intégration passée en erreur et entreprise
+      // prévenue par obtenirConnexionGoogleCalendar.
+      return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est plus connecté : le rendez-vous ne peut pas être enregistré." });
+    }
+    if (!connexion) {
+      await signalerGoogleAgendaDeconnecte(supabase, ctx.gestionnaireId, maintenant);
+      return JSON.stringify({ succes: false, technique: true, erreur: "Google Agenda n'est pas connecté : le rendez-vous ne peut pas être enregistré." });
+    }
+    api = apiGoogleAgenda(connexion.accessToken, connexion.calendarId);
   }
 
   try {
-    const { accessToken, calendarId } = connexion;
-    const fuseau = await lireFuseau(supabase, ctx.gestionnaireId);
+    const fuseau = deps.fuseau ?? (await lireFuseau(supabase, ctx.gestionnaireId));
 
     switch (nom) {
       case "verifier_disponibilite":
-        return await outilVerifierDisponibilite(accessToken, calendarId, args, fuseau, maintenant);
+        return await outilVerifierDisponibilite(api, args, fuseau, maintenant);
       case "prendre_rendez_vous":
-        return await outilPrendreRendezVous(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
+        return await outilPrendreRendezVous(supabase, api, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
+      case "lister_rendez_vous":
+        return await outilListerRendezVous(supabase, api, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
       case "annuler_ou_reporter_rendez_vous":
-        return await outilAnnulerOuReporter(accessToken, calendarId, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
+        return await outilAnnulerOuReporter(supabase, api, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
       default:
         return JSON.stringify({ succes: false, erreur: "Outil inconnu." });
     }

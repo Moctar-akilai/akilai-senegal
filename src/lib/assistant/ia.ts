@@ -60,6 +60,8 @@ export type TraceOutil = {
   date?: string;
   heure?: string;
   erreur?: string;
+  // Créneau occupé : réponse normale de l'outil, pas un échec.
+  indisponible?: boolean;
 };
 
 export type ReponseAssistant = {
@@ -72,6 +74,14 @@ export type ReponseAssistant = {
 // l'assistant allait l'annoncer sans succès de l'outil) : l'équipe confirme.
 export const MESSAGE_RDV_EQUIPE =
   "Je n'ai pas pu enregistrer ce rendez-vous moi-même : je transmets votre demande à l'équipe, qui vous le confirmera rapidement.";
+
+// Phrase envoyée quand un outil a échoué deux fois de suite dans la
+// conversation : l'assistant arrête de réessayer et passe la main.
+export const MESSAGE_ECHEC_OUTIL =
+  "Je n'arrive pas à faire cette modification moi-même : je transmets votre demande à l'équipe, qui revient vers vous rapidement.";
+
+// Nombre d'échecs consécutifs d'un même outil au-delà duquel on transfère.
+export const MAX_ECHECS_OUTIL = 2;
 
 // Outils qui changent l'agenda : seul leur succès autorise une annonce.
 const OUTILS_ACTION_RDV = new Set(["prendre_rendez_vous", "annuler_ou_reporter_rendez_vous"]);
@@ -149,7 +159,46 @@ export type ContexteAssistant = {
   // la génération : la date du jour est donnée au modèle à chaque réponse.
   fuseau?: string;
   maintenant?: Date;
+  // Échecs consécutifs de chaque outil dans les réponses précédentes de la
+  // conversation (voir echecsOutilsDepuisHistorique).
+  echecsOutils?: Record<string, number>;
 };
+
+// Message de l'historique tel que lu en base, pour compter les échecs
+// d'outils des tours précédents (messages.metadonnees.outils).
+export type MessageAvecTraces = {
+  auteur?: string | null;
+  contenu?: string | null;
+  metadonnees?: Record<string, unknown> | null;
+};
+
+// Met à jour les compteurs d'échecs consécutifs avec une trace : un succès
+// remet le compteur de l'outil à zéro, un créneau occupé ne compte pas.
+function compterTrace(compteurs: Record<string, number>, t: TraceOutil) {
+  if (t.succes) compteurs[t.outil] = 0;
+  else if (!t.indisponible) compteurs[t.outil] = (compteurs[t.outil] ?? 0) + 1;
+}
+
+// Échecs consécutifs par outil dans la conversation, remis à zéro par une
+// intervention de l'équipe (message humain ou système) ou un transfert.
+export function echecsOutilsDepuisHistorique(messages: MessageAvecTraces[]): Record<string, number> {
+  let compteurs: Record<string, number> = {};
+  for (const m of messages) {
+    if (m.auteur === "humain" || m.auteur === "systeme") {
+      compteurs = {};
+      continue;
+    }
+    if (m.auteur !== "ia") continue;
+    const outils = m.metadonnees?.outils;
+    if (Array.isArray(outils)) {
+      for (const t of outils) {
+        if (t && typeof t === "object" && typeof (t as TraceOutil).outil === "string") compterTrace(compteurs, t as TraceOutil);
+      }
+    }
+    if (m.contenu === MESSAGE_TRANSFERT || m.contenu === MESSAGE_RDV_EQUIPE || m.contenu === MESSAGE_ECHEC_OUTIL) compteurs = {};
+  }
+  return compteurs;
+}
 
 // Dépendances injectables (tests).
 export type DependancesAssistant = {
@@ -190,7 +239,7 @@ export function construireSystemPrompt(
   }
   if (parametres.outil_prise_rdv_actif && googleCalendarConnecte) {
     outils.push(
-      "- Tu peux prendre, reporter ou annuler un rendez-vous directement via les outils fournis (verifier_disponibilite, prendre_rendez_vous, annuler_ou_reporter_rendez_vous). Vérifie TOUJOURS la disponibilité avec verifier_disponibilite avant de proposer ou de confirmer un créneau — n'invente jamais une disponibilité que tu n'as pas vérifiée. Si tu collectes le nom et/ou l'email du client au cours de la conversation, transmets-les à prendre_rendez_vous via ses paramètres nom_contact et email_contact (pas seulement dans ton message de confirmation) afin qu'ils soient enregistrés sur sa fiche. Les paramètres date sont au format AAAA-MM-JJ et les heures HH:MM, dans le fuseau de l'entreprise, calculés à partir de la date du jour ci-dessus. RÈGLE ABSOLUE : n'annonce qu'un rendez-vous est pris, reporté ou annulé que si l'outil correspondant (prendre_rendez_vous ou annuler_ou_reporter_rendez_vous) vient de répondre \"succes\": true ; confirme alors clairement le jour, la date et l'heure. Si l'outil répond une erreur, n'annonce rien de tel : dis au client que l'équipe va lui confirmer le rendez-vous."
+      "- Tu peux prendre, reporter ou annuler un rendez-vous directement via les outils fournis (verifier_disponibilite, prendre_rendez_vous, lister_rendez_vous, annuler_ou_reporter_rendez_vous). Pour reporter ou annuler : appelle TOUJOURS d'abord lister_rendez_vous ; s'il y a plusieurs rendez-vous à venir, cite-les au client (jour et heure) et demande-lui lequel est concerné avant d'agir ; appelle ensuite annuler_ou_reporter_rendez_vous avec le rendez_vous_id exact renvoyé par lister_rendez_vous (jamais une date à la place de l'identifiant) et, pour un report, la nouvelle date et la nouvelle heure. Si un outil échoue, ne le rappelle pas en boucle avec les mêmes paramètres. Vérifie TOUJOURS la disponibilité avec verifier_disponibilite avant de proposer ou de confirmer un créneau — n'invente jamais une disponibilité que tu n'as pas vérifiée. Si tu collectes le nom et/ou l'email du client au cours de la conversation, transmets-les à prendre_rendez_vous via ses paramètres nom_contact et email_contact (pas seulement dans ton message de confirmation) afin qu'ils soient enregistrés sur sa fiche. Les paramètres date sont au format AAAA-MM-JJ et les heures HH:MM, dans le fuseau de l'entreprise, calculés à partir de la date du jour ci-dessus. RÈGLE ABSOLUE : n'annonce qu'un rendez-vous est pris, reporté ou annulé que si l'outil correspondant (prendre_rendez_vous ou annuler_ou_reporter_rendez_vous) vient de répondre \"succes\": true ; confirme alors clairement le jour, la date et l'heure. Si l'outil répond une erreur, n'annonce rien de tel : dis au client que l'équipe va lui confirmer le rendez-vous."
     );
   } else if (parametres.outil_prise_rdv_actif) {
     outils.push(
@@ -245,6 +294,7 @@ export async function genererReponseAssistant(
   const creerCompletion = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
   const executerOutil = deps.executerOutil ?? executerOutilRendezVous;
   const traces: TraceOutil[] = [];
+  const echecs: Record<string, number> = { ...(contexte.echecsOutils ?? {}) };
   const messagesHistorique: ChatCompletionMessageParam[] = historique
     .filter((m) => m.contenu && m.contenu.trim().length > 0)
     .map((m) => ({
@@ -319,6 +369,7 @@ export async function genererReponseAssistant(
       }
       messages.push(choix.message);
       let panneAgenda = false;
+      let outilEnEchec: string | null = null;
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
         const resultat = await executerOutil(appel.function.name, appel.function.arguments, {
@@ -330,6 +381,8 @@ export async function genererReponseAssistant(
         traces.push(trace.trace);
         console.info("[assistant] Outil appelé", { contact: contexte.contactId, ...trace.trace });
         if (trace.technique) panneAgenda = true;
+        compterTrace(echecs, trace.trace);
+        if ((echecs[trace.trace.outil] ?? 0) >= MAX_ECHECS_OUTIL) outilEnEchec = trace.trace.outil;
         messages.push({ role: "tool", tool_call_id: appel.id, content: resultat });
       }
       // Agenda injoignable ou déconnecté : pas de nouvel essai du modèle,
@@ -337,6 +390,15 @@ export async function genererReponseAssistant(
       if (panneAgenda) {
         console.warn("[assistant] Agenda indisponible pendant une demande de rendez-vous : transfert", { contact: contexte.contactId });
         return transfertRendezVous("l'agenda n'a pas pu être mis à jour.");
+      }
+      // Même outil en échec deux fois de suite dans la conversation : on
+      // arrête de réessayer, l'équipe prend le relais.
+      if (outilEnEchec) {
+        console.warn("[assistant] Outil en échec à répétition : transfert", { contact: contexte.contactId, outil: outilEnEchec });
+        return avecTraces({
+          texte: MESSAGE_ECHEC_OUTIL,
+          transfert: { raison: "hors_competence", resume: `Demande de rendez-vous à traiter : l'outil ${outilEnEchec} a échoué ${MAX_ECHECS_OUTIL} fois de suite.` },
+        });
       }
       continue;
     }
@@ -439,6 +501,7 @@ function tracerOutil(nom: string, argumentsJson: string, resultatJson: string): 
     ...(texte(args.date ?? args.nouvelle_date) ? { date: texte(args.date ?? args.nouvelle_date) } : {}),
     ...(texte(args.heure_debut ?? args.nouvelle_heure) ? { heure: texte(args.heure_debut ?? args.nouvelle_heure) } : {}),
     ...(resultat.succes !== true && typeof resultat.erreur === "string" ? { erreur: resultat.erreur.slice(0, 160) } : {}),
+    ...(resultat.disponible === false ? { indisponible: true } : {}),
   };
   return { trace, technique: resultat.technique === true };
 }

@@ -10,6 +10,7 @@ import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
 import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
+import { synchroniserRendezVous } from "@/lib/agenda/rendez-vous";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
@@ -161,8 +162,18 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Surveillance des comptes de publication impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons };
-  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons > 0) console.info("[reprise] Bilan", resume);
+  // Rendez-vous supprimés ou déplacés directement dans Google Agenda :
+  // miroir et rappels mis à jour.
+  let agenda = 0;
+  try {
+    const b = await synchroniserRendezVous(supabase);
+    agenda = b.annules + b.deplaces;
+  } catch (erreur) {
+    console.error("[reprise] Synchronisation des rendez-vous impossible", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons, agenda };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons + agenda > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }
 
