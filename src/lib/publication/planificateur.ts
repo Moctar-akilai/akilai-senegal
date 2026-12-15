@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { connecteurPublication } from "@/lib/canaux/publication";
-import type { ConnecteurPublication, Reseau } from "@/lib/canaux/publication/types";
+import type { ConnecteurPublication, ContexteConnecteur, Reseau, ResultatPublication } from "@/lib/canaux/publication/types";
 import { notifierEquipePublication, urlApplication } from "@/lib/assistant/notification-equipe";
 import { lireReglagesPublication, type ReglagesPublication } from "./modules";
 import { mediasPourVerification } from "./medias";
@@ -23,10 +23,24 @@ import { LIBELLE_RESEAU } from "./regles";
 //      WhatsApp de l'équipe si configuré) ;
 //    - échec temporaire → 3 nouvelles tentatives à 1, 5 et 15 min ;
 //    - échec définitif ou 4e échec → « échec » avec la raison en clair et
-//      notification.
+//      notification ;
+//    - travail en plusieurs passages (envoi par morceaux, traitement chez le
+//      réseau, attente de l'heure prévue, quota du jour) → de nouveau
+//      « planifié » plus tard, sans compter de tentative.
+// 3. Brouillons TikTok en attente de confirmation (non simulés) : état relu
+//    toutes les 15 min pendant 7 jours ; publiés depuis l'app → « publié ».
+// 4. Statistiques des versions publiées (non simulées) : relevées toutes les
+//    6 h pendant 30 jours, en respectant les quotas.
+// Budget de temps : 40 s par passage (fonction limitée à 60 s) ; ce qui
+// reste attend le passage suivant.
 // ============================================================================
 
 export const MAX_PAR_PASSAGE = 8;
+export const BUDGET_PASSAGE_MS = 40_000;
+export const INTERVALLE_CONFIRMATION_MS = 15 * 60 * 1000;
+export const INTERVALLE_STATISTIQUES_MS = 6 * 60 * 60 * 1000;
+export const DUREE_STATISTIQUES_MS = 30 * 24 * 60 * 60 * 1000;
+export const DUREE_CONFIRMATION_MS = 7 * 24 * 60 * 60 * 1000;
 export const DELAIS_NOUVELLES_TENTATIVES_MIN = [1, 5, 15];
 export const DELAI_INTERRUPTION_MS = 10 * 60 * 1000;
 
@@ -35,13 +49,29 @@ export type DependancesPlanificateur = {
   connecteur?: (reseau: Reseau, options: { simulation: boolean }) => ConnecteurPublication;
   attenteSimulationMs?: number;
   notifierEquipe?: typeof notifierEquipePublication;
+  requete?: ContexteConnecteur["requete"];
+  // Horloge réelle du budget de temps (tests : avancée à la main).
+  horloge?: () => number;
 };
 
-export type BilanPlanificateur = { publiees: number; a_confirmer: number; nouvelles_tentatives: number; echecs: number; interrompues: number };
+export type BilanPlanificateur = {
+  publiees: number;
+  a_confirmer: number;
+  nouvelles_tentatives: number;
+  echecs: number;
+  interrompues: number;
+  en_cours: number;
+  confirmees: number;
+  statistiques: number;
+};
 
 export async function traiterPublications(supabase: SupabaseClient, deps: DependancesPlanificateur = {}): Promise<BilanPlanificateur> {
   const maintenant = () => (deps.maintenant ?? (() => new Date()))();
-  const bilan: BilanPlanificateur = { publiees: 0, a_confirmer: 0, nouvelles_tentatives: 0, echecs: 0, interrompues: 0 };
+  const bilan: BilanPlanificateur = { publiees: 0, a_confirmer: 0, nouvelles_tentatives: 0, echecs: 0, interrompues: 0, en_cours: 0, confirmees: 0, statistiques: 0 };
+  const horloge = deps.horloge ?? Date.now;
+  const finPassage = horloge() + BUDGET_PASSAGE_MS;
+  const contexte = (prevueLe: string | null): ContexteConnecteur => ({ supabase, prevueLe, finPassage, maintenant: () => maintenant().getTime(), horloge, requete: deps.requete });
+  const fabrique = deps.connecteur ?? ((r: Reseau, o: { simulation: boolean }) => connecteurPublication(r, { ...o, attenteMs: deps.attenteSimulationMs }));
 
   // 1. Versions interrompues.
   const limite = new Date(maintenant().getTime() - DELAI_INTERRUPTION_MS).toISOString();
@@ -70,6 +100,8 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
 
   const reglagesParCompte = new Map<string, ReglagesPublication>();
   for (const version of (dues ?? []) as Version[]) {
+    // Budget épuisé : la version attend le passage suivant (toujours « planifié »).
+    if (horloge() > finPassage - 10_000) break;
     // Réservation : une seule exécution par version.
     const { data: reservee } = await supabase
       .from("publication_versions")
@@ -96,7 +128,6 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
     }
     // Simulation : compte admin ou de test ET réglage du backoffice, revérifiés ici.
     const simulation = reglages.simulation;
-    const fabrique = deps.connecteur ?? ((r: Reseau, o: { simulation: boolean }) => connecteurPublication(r, { ...o, attenteMs: deps.attenteSimulationMs }));
     const connecteur = fabrique(version.reseau, { simulation });
     const ids = [...new Set(version.medias.map((m) => m.media_id).concat(typeof version.options.miniature_id === "string" ? [version.options.miniature_id] : []))];
     const medias = await mediasPourVerification(supabase, version.gestionnaire_id, ids);
@@ -117,7 +148,8 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
           options: version.options,
           simulationEchec: simulation && version.simulation_echec,
         },
-        [...medias.values()]
+        [...medias.values()],
+        contexte(publication.prevue_le)
       );
     } catch (erreur) {
       console.error("[publication] Connecteur en erreur", { version: version.id, reseau: version.reseau, erreur: (erreur as Error)?.name });
@@ -125,7 +157,20 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
     }
 
     const date = maintenant().toISOString();
-    if (resultat.ok) {
+    if (resultat.ok === "continuer") {
+      await supabase
+        .from("publication_versions")
+        .update({
+          statut: "planifie",
+          prochain_essai_le: new Date(maintenant().getTime() + resultat.reprendreDansMs).toISOString(),
+          erreur: resultat.message?.slice(0, 500) ?? null,
+          code_erreur: resultat.message ? "report" : null,
+          reserve_le: null,
+          updated_at: date,
+        })
+        .eq("id", version.id);
+      bilan.en_cours++;
+    } else if (resultat.ok) {
       if (resultat.attenteConfirmation) {
         await supabase
           .from("publication_versions")
@@ -165,19 +210,24 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
             lien_publie: resultat.lien,
             publie_le: date,
             simulation: connecteur.simulation,
-            erreur: null,
-            code_erreur: null,
+            // Publiée avec une réserve (ex. miniature refusée).
+            erreur: resultat.avertissement?.slice(0, 500) ?? null,
+            code_erreur: resultat.avertissement ? "avertissement" : null,
             reserve_le: null,
+            // Vrais réseaux : premier relevé dans 6 h (rien à compter tout de suite).
+            stats_relevees_le: connecteur.simulation ? date : null,
             updated_at: date,
           })
           .eq("id", version.id);
         bilan.publiees++;
-        // Premier relevé de statistiques (simulation : valeurs fictives).
-        try {
-          const stats = await connecteur.releverStatistiques({ identifiantExterne: resultat.identifiantExterne, publieLe: date });
-          await supabase.from("publication_statistiques").insert({ version_id: version.id, gestionnaire_id: version.gestionnaire_id, ...stats, simulation: connecteur.simulation, releve_le: date });
-        } catch {
-          // Les statistiques seront relevées plus tard (phase 2b).
+        // Simulation : valeurs fictives tout de suite.
+        if (connecteur.simulation) {
+          try {
+            const stats = await connecteur.releverStatistiques({ identifiantExterne: resultat.identifiantExterne, publieLe: date });
+            if (stats) await supabase.from("publication_statistiques").insert({ version_id: version.id, gestionnaire_id: version.gestionnaire_id, ...stats, simulation: true, releve_le: date });
+          } catch {
+            // Sans conséquence.
+          }
         }
       }
     } else {
@@ -216,7 +266,109 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
     }
     await recalculerStatut(supabase, version.publication_id, { maintenant });
   }
+
+  // 3. Brouillons TikTok : publiés depuis l'application ?
+  if (horloge() < finPassage - 10_000) {
+    const { data: enAttente } = await supabase
+      .from("publication_versions")
+      .select(COLONNES_VERSION)
+      .eq("statut", "attente_confirmation")
+      .eq("simulation", false)
+      .lt("updated_at", new Date(maintenant().getTime() - INTERVALLE_CONFIRMATION_MS).toISOString())
+      .gt("attente_confirmation_le", new Date(maintenant().getTime() - DUREE_CONFIRMATION_MS).toISOString())
+      .order("updated_at", { ascending: true })
+      .limit(10);
+    for (const version of (enAttente ?? []) as Version[]) {
+      if (horloge() > finPassage - 10_000) break;
+      const connecteur = fabrique(version.reseau, { simulation: false });
+      if (!connecteur.verifierConfirmation || !version.identifiant_externe) continue;
+      const date = maintenant().toISOString();
+      let resultat: ResultatPublication;
+      try {
+        resultat = await connecteur.verifierConfirmation(versionAPublier(version, version.identifiant_externe), contexte(null));
+      } catch {
+        resultat = { ok: "continuer", reprendreDansMs: 0, message: null };
+      }
+      if (resultat.ok === "continuer") {
+        await supabase.from("publication_versions").update({ updated_at: date }).eq("id", version.id).eq("statut", "attente_confirmation");
+      } else if (resultat.ok) {
+        await supabase
+          .from("publication_versions")
+          .update({ statut: "publie", identifiant_externe: resultat.identifiantExterne, lien_publie: resultat.lien, publie_le: date, erreur: null, code_erreur: null, updated_at: date })
+          .eq("id", version.id)
+          .eq("statut", "attente_confirmation");
+        bilan.confirmees++;
+        await recalculerStatut(supabase, version.publication_id, { maintenant });
+      } else {
+        await supabase
+          .from("publication_versions")
+          .update({ statut: "echec", erreur: resultat.message.slice(0, 500), code_erreur: resultat.code.slice(0, 60), updated_at: date })
+          .eq("id", version.id)
+          .eq("statut", "attente_confirmation");
+        bilan.echecs++;
+        await apresEchec(supabase, version, resultat.message, maintenant);
+      }
+    }
+  }
+
+  // 4. Statistiques des vraies publications (toutes les 6 h pendant 30 jours).
+  if (horloge() < finPassage - 10_000) {
+    const m = maintenant().getTime();
+    const { data: publiees } = await supabase
+      .from("publication_versions")
+      .select(`${COLONNES_VERSION}, stats_relevees_le`)
+      .eq("statut", "publie")
+      .eq("simulation", false)
+      .gt("publie_le", new Date(m - DUREE_STATISTIQUES_MS).toISOString())
+      .lt("publie_le", new Date(m).toISOString())
+      .order("publie_le", { ascending: false })
+      .limit(40);
+    const aRelever = ((publiees ?? []) as (Version & { stats_relevees_le: string | null })[]).filter(
+      (v) => new Date(v.stats_relevees_le ?? v.publie_le!).getTime() < m - INTERVALLE_STATISTIQUES_MS
+    );
+    for (const version of aRelever.slice(0, 15)) {
+      if (horloge() > finPassage - 10_000) break;
+      const date = maintenant().toISOString();
+      // Marqué d'abord : une erreur ne fait pas boucler le relevé.
+      await supabase.from("publication_versions").update({ stats_relevees_le: date }).eq("id", version.id);
+      if (!version.identifiant_externe) continue;
+      try {
+        const stats = await fabrique(version.reseau, { simulation: false }).releverStatistiques(
+          {
+            identifiantExterne: version.identifiant_externe,
+            publieLe: version.publie_le,
+            gestionnaireId: version.gestionnaire_id,
+            channelAccountId: version.channel_account_id,
+            format: version.format,
+          },
+          contexte(null)
+        );
+        if (stats) {
+          await supabase.from("publication_statistiques").insert({ version_id: version.id, gestionnaire_id: version.gestionnaire_id, ...stats, simulation: false, releve_le: date });
+          bilan.statistiques++;
+        }
+      } catch (erreur) {
+        console.warn("[publication] Relevé des statistiques impossible", { version: version.id, reseau: version.reseau, erreur: (erreur as Error)?.name });
+      }
+    }
+  }
   return bilan;
+}
+
+function versionAPublier(version: Version, identifiantExterne: string) {
+  return {
+    id: version.id,
+    publicationId: version.publication_id,
+    gestionnaireId: version.gestionnaire_id,
+    reseau: version.reseau,
+    format: version.format,
+    channelAccountId: version.channel_account_id,
+    texte: version.texte,
+    hashtags: version.hashtags,
+    medias: version.medias,
+    options: version.options,
+    identifiantExterne,
+  };
 }
 
 async function apresEchec(supabase: SupabaseClient, version: Version, message: string, maintenant: () => Date) {

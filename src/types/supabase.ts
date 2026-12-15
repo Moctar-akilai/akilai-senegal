@@ -292,10 +292,14 @@ export type Database = {
       }
       channel_accounts: {
         Row: {
+          alerte_expiration_le: string | null
           alerte_surveillance: string | null
           alerte_surveillance_le: string | null
           automatisation_id: string | null
+          autorisations: string[]
+          avatar_url: string | null
           canal: string
+          compte_externe_id: string | null
           created_at: string
           dernier_echo_meta_le: string | null
           dernier_entrant_social_le: string | null
@@ -311,6 +315,7 @@ export type Database = {
           id: string
           ig_user_id: string | null
           ig_username: string | null
+          infos_compte: NonNullable<Json>
           jeton_chiffre: string | null
           jeton_expire_le: string | null
           jeton_invalide_le: string | null
@@ -331,6 +336,8 @@ export type Database = {
           phone_number_id: string | null
           qualite_lue_le: string | null
           qualite_numero: string | null
+          refresh_expire_le: string | null
+          refresh_jeton_chiffre: string | null
           repondre_commentaires: boolean
           sender_a_reenregistrer: boolean
           statut: string
@@ -345,15 +352,20 @@ export type Database = {
           tentatives: number
           twilio_sender_sid: string | null
           twilio_sous_compte_sid: string | null
+          type_compte: string | null
           updated_at: string
           waba_id: string | null
         }
         ComputedFields: never
         Insert: {
+          alerte_expiration_le?: string | null
           alerte_surveillance?: string | null
           alerte_surveillance_le?: string | null
           automatisation_id?: string | null
+          autorisations?: string[]
+          avatar_url?: string | null
           canal: string
+          compte_externe_id?: string | null
           created_at?: string
           dernier_echo_meta_le?: string | null
           dernier_entrant_social_le?: string | null
@@ -369,6 +381,7 @@ export type Database = {
           id?: string
           ig_user_id?: string | null
           ig_username?: string | null
+          infos_compte?: NonNullable<Json>
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
           jeton_invalide_le?: string | null
@@ -389,6 +402,8 @@ export type Database = {
           phone_number_id?: string | null
           qualite_lue_le?: string | null
           qualite_numero?: string | null
+          refresh_expire_le?: string | null
+          refresh_jeton_chiffre?: string | null
           repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -403,14 +418,19 @@ export type Database = {
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null
+          type_compte?: string | null
           updated_at?: string
           waba_id?: string | null
         }
         Update: {
+          alerte_expiration_le?: string | null
           alerte_surveillance?: string | null
           alerte_surveillance_le?: string | null
           automatisation_id?: string | null
+          autorisations?: string[]
+          avatar_url?: string | null
           canal?: string
+          compte_externe_id?: string | null
           created_at?: string
           dernier_echo_meta_le?: string | null
           dernier_entrant_social_le?: string | null
@@ -426,6 +446,7 @@ export type Database = {
           id?: string
           ig_user_id?: string | null
           ig_username?: string | null
+          infos_compte?: NonNullable<Json>
           jeton_chiffre?: string | null
           jeton_expire_le?: string | null
           jeton_invalide_le?: string | null
@@ -446,6 +467,8 @@ export type Database = {
           phone_number_id?: string | null
           qualite_lue_le?: string | null
           qualite_numero?: string | null
+          refresh_expire_le?: string | null
+          refresh_jeton_chiffre?: string | null
           repondre_commentaires?: boolean
           sender_a_reenregistrer?: boolean
           statut?: string
@@ -460,6 +483,7 @@ export type Database = {
           tentatives?: number
           twilio_sender_sid?: string | null
           twilio_sous_compte_sid?: string | null
+          type_compte?: string | null
           updated_at?: string
           waba_id?: string | null
         }
@@ -598,6 +622,42 @@ export type Database = {
             foreignKeyName: "comptes_credits_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: true
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      connexions_publication_en_attente: {
+        Row: {
+          created_at: string
+          donnees_chiffrees: string
+          expire_le: string
+          gestionnaire_id: string
+          id: string
+          reseau: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          donnees_chiffrees: string
+          expire_le?: string
+          gestionnaire_id: string
+          id?: string
+          reseau: string
+        }
+        Update: {
+          created_at?: string
+          donnees_chiffrees?: string
+          expire_le?: string
+          gestionnaire_id?: string
+          id?: string
+          reseau?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "connexions_publication_en_attente_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
             referencedRelation: "profils"
             referencedColumns: ["id"]
           },
@@ -1237,6 +1297,80 @@ export type Database = {
             columns: ["message_id"]
             isOneToOne: false
             referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      envois_media: {
+        Row: {
+          created_at: string
+          erreur: string | null
+          etat_chiffre: string | null
+          gestionnaire_id: string
+          id: string
+          identifiant_externe: string | null
+          media_id: string
+          octets_envoyes: number
+          passages: number
+          reseau: string
+          statut: string
+          taille_octets: number
+          updated_at: string
+          version_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          erreur?: string | null
+          etat_chiffre?: string | null
+          gestionnaire_id: string
+          id?: string
+          identifiant_externe?: string | null
+          media_id: string
+          octets_envoyes?: number
+          passages?: number
+          reseau: string
+          statut?: string
+          taille_octets: number
+          updated_at?: string
+          version_id: string
+        }
+        Update: {
+          created_at?: string
+          erreur?: string | null
+          etat_chiffre?: string | null
+          gestionnaire_id?: string
+          id?: string
+          identifiant_externe?: string | null
+          media_id?: string
+          octets_envoyes?: number
+          passages?: number
+          reseau?: string
+          statut?: string
+          taille_octets?: number
+          updated_at?: string
+          version_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "envois_media_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_media_media_id_fkey"
+            columns: ["media_id"]
+            isOneToOne: false
+            referencedRelation: "medias_publication"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "envois_media_version_id_fkey"
+            columns: ["version_id"]
+            isOneToOne: false
+            referencedRelation: "publication_versions"
             referencedColumns: ["id"]
           },
         ]
@@ -2314,6 +2448,7 @@ export type Database = {
           reserve_le: string | null
           simulation: boolean
           simulation_echec: boolean
+          stats_relevees_le: string | null
           statut: string
           tentatives: number
           texte: string
@@ -2341,6 +2476,7 @@ export type Database = {
           reserve_le?: string | null
           simulation?: boolean
           simulation_echec?: boolean
+          stats_relevees_le?: string | null
           statut?: string
           tentatives?: number
           texte?: string
@@ -2367,6 +2503,7 @@ export type Database = {
           reserve_le?: string | null
           simulation?: boolean
           simulation_echec?: boolean
+          stats_relevees_le?: string | null
           statut?: string
           tentatives?: number
           texte?: string
@@ -2481,6 +2618,31 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      quotas_api: {
+        Row: {
+          compteur: string
+          consomme: number
+          fournisseur: string
+          jour: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          compteur: string
+          consomme?: number
+          fournisseur: string
+          jour: string
+          updated_at?: string
+        }
+        Update: {
+          compteur?: string
+          consomme?: number
+          fournisseur?: string
+          jour?: string
+          updated_at?: string
+        }
+        Relationships: []
       }
       rendez_vous: {
         Row: {
@@ -2833,6 +2995,16 @@ export type Database = {
       }
       campagnes_a_traiter: {
         Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      consommer_quota_api: {
+        Args: {
+          p_compteur: string
+          p_fournisseur: string
+          p_jour: string
+          p_limite: number
+          p_quantite: number
+        }
         Returns: boolean
       }
       destinataires_modeles_depuis: {

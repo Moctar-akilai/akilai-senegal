@@ -7,6 +7,8 @@ import { RESEAUX, type ChoixMedia, type FormatMedia, type FormatPublication, typ
 import { lireReglagesPublication, type ReglagesPublication } from "./modules";
 import { LIBELLE_RESEAU, normaliserHashtag, verifierVersion, type ResultatVerification } from "./regles";
 import { mediasPourVerification } from "./medias";
+import { debutTraitement } from "./avance";
+import { abandonnerEnvoisAnticipes } from "@/lib/canaux/publication/reel/anticipes";
 
 // ============================================================================
 // Publications (module 2) : enregistrement, vérifications avant planification
@@ -83,7 +85,42 @@ export type Version = {
 
 export type Acteur = { id: string };
 
-export type DependancesPublication = { maintenant?: () => Date };
+export type DependancesPublication = {
+  maintenant?: () => Date;
+  // Abandon des envois faits à l'avance (YouTube programmé, vidéo LinkedIn).
+  abandonnerEnvois?: (supabase: SupabaseClient, gestionnaireId: string, versionIds: string[]) => Promise<void>;
+};
+
+async function abandonnerEnvois(supabase: SupabaseClient, gestionnaireId: string, versionIds: string[], deps: DependancesPublication) {
+  if (versionIds.length === 0) return;
+  try {
+    await (deps.abandonnerEnvois ?? abandonnerEnvoisAnticipes)(supabase, gestionnaireId, versionIds);
+  } catch (e) {
+    console.error("[publication] Abandon des envois anticipés impossible", { erreur: (e as Error)?.name });
+  }
+}
+
+// Heure du premier passage du planificateur pour chaque version (envoi à
+// l'avance pour YouTube et les vidéos LinkedIn).
+async function premiersPassages(supabase: SupabaseClient, gestionnaireId: string, versions: Pick<Version, "id" | "reseau" | "options" | "medias">[], prevueLe: string, maintenant: number, simulation: boolean) {
+  const ids = [...new Set(versions.flatMap((v) => v.medias.map((m) => m.media_id)))];
+  const medias = ids.length > 0 ? await mediasPourVerification(supabase, gestionnaireId, ids) : new Map<string, MediaPublication>();
+  return versions.map((v) => ({
+    id: v.id,
+    debut: debutTraitement({ reseau: v.reseau, options: v.options, contientVideo: v.medias.some((m) => medias.get(m.media_id)?.type === "video") }, prevueLe, maintenant, simulation),
+  }));
+}
+
+async function appliquerPremiersPassages(supabase: SupabaseClient, publication: Publication, deps: DependancesPublication, simulation: boolean) {
+  if (!publication.prevue_le) return;
+  const { data } = await supabase.from("publication_versions").select("id, reseau, options, medias").eq("publication_id", publication.id).eq("gestionnaire_id", publication.gestionnaire_id).eq("statut", "planifie");
+  const versions = (data ?? []) as Pick<Version, "id" | "reseau" | "options" | "medias">[];
+  const passages = await premiersPassages(supabase, publication.gestionnaire_id, versions, publication.prevue_le, maintenantDe(deps).getTime(), simulation);
+  for (const p of passages) {
+    if (p.debut === publication.prevue_le) continue;
+    await supabase.from("publication_versions").update({ prochain_essai_le: p.debut }).eq("id", p.id).eq("gestionnaire_id", publication.gestionnaire_id).eq("statut", "planifie");
+  }
+}
 
 const maintenantDe = (deps: DependancesPublication) => (deps.maintenant ?? (() => new Date()))();
 
@@ -187,7 +224,9 @@ function lireOptions(reseau: Reseau, v: unknown): Record<string, unknown> {
   };
   if (reseau === "tiktok") {
     chaine("confidentialite", 40);
-    ["autoriser_commentaires", "autoriser_duo", "autoriser_stitch", "contenu_commercial", "marque_propre", "contenu_de_marque"].forEach(bool);
+    // Brouillon dans l'app TikTok (par défaut) ou publication directe.
+    if (o.mode_tiktok === "direct" || o.mode_tiktok === "brouillon") garder.mode_tiktok = o.mode_tiktok;
+    ["autoriser_commentaires", "autoriser_duo", "autoriser_stitch", "contenu_commercial", "marque_propre", "contenu_de_marque", "consentement_tiktok"].forEach(bool);
   }
   if (reseau === "youtube") {
     chaine("titre", 300);
@@ -316,6 +355,7 @@ export async function enregistrerPublication(
       .eq("gestionnaire_id", gestionnaireId);
     if (error) throw new ErreurPublication("Enregistrement impossible.", 500);
     if (retour) await historiser(supabase, publication, "retour_brouillon", acteur.id, "Publication modifiée : nouvelle validation nécessaire.");
+    await abandonnerEnvois(supabase, gestionnaireId, lu.versions.map((v) => v.id), deps);
     publication = { ...publication, ...champs, statut: "brouillon" };
     const garder = new Set(versions.map((v) => v.reseau));
     const supprimer = lu.versions.filter((v) => !garder.has(v.reseau)).map((v) => v.id);
@@ -381,9 +421,21 @@ export async function verifierPublication(
   }
   const ids = [...new Set(versions.flatMap((v) => v.medias.map((m) => m.media_id).concat(typeof v.options.miniature_id === "string" ? [v.options.miniature_id] : [])))];
   const medias = await mediasPourVerification(supabase, publication.gestionnaire_id, ids);
+  const idsComptes = [...new Set(versions.map((v) => v.channel_account_id).filter((x): x is string => !!x))];
+  const comptes = new Map<string, { canal: string; statut: string; nom: string | null }>();
+  if (!reglages.simulation && idsComptes.length > 0) {
+    const { data } = await supabase.from("channel_accounts").select("id, canal, statut, nom").eq("gestionnaire_id", publication.gestionnaire_id).in("id", idsComptes);
+    for (const c of (data ?? []) as { id: string; canal: string; statut: string; nom: string | null }[]) comptes.set(c.id, c);
+  }
   const resultats = versions.map((v) => {
     const r = verifierVersion(v, medias);
     if (!reglages.simulation && !connecteurReelDisponible(v.reseau)) r.erreurs.unshift(MESSAGE_CONNECTEUR_INDISPONIBLE(v.reseau));
+    else if (!reglages.simulation) {
+      const compte = v.channel_account_id ? comptes.get(v.channel_account_id) : undefined;
+      if (!v.channel_account_id) r.erreurs.unshift(`Choisissez le compte ${capacitesPublication(v.reseau).libelle} sur lequel publier (connexion dans les Paramètres).`);
+      else if (!compte || compte.canal !== v.reseau) r.erreurs.unshift(`Le compte ${capacitesPublication(v.reseau).libelle} choisi n'est plus connecté.`);
+      else if (compte.statut !== "en_ligne") r.erreurs.unshift(`Le compte ${capacitesPublication(v.reseau).libelle} « ${compte.nom ?? ""} » doit être reconnecté dans les Paramètres.`);
+    }
     return { reseau: v.reseau, ...r };
   });
   const ok = erreurs.length === 0 && resultats.every((r) => r.erreurs.length === 0);
@@ -439,6 +491,8 @@ async function planifier(
     deps,
     depuis
   );
+  const reglages = await lireReglagesPublication(supabase, publication.gestionnaire_id);
+  await appliquerPremiersPassages(supabase, publication, deps, reglages.simulation);
 }
 
 // ---------------------------------------------------------------------------
@@ -548,12 +602,17 @@ export async function changerDate(
     .eq("statut", publication.statut);
   if (error) throw new ErreurPublication("Mise à jour impossible.", 500);
   if (publication.statut === "planifie") {
-    await supabase
+    const { data: planifiees } = await supabase
       .from("publication_versions")
       .update({ prochain_essai_le: prevue, updated_at: maintenant })
       .eq("publication_id", publication.id)
       .eq("gestionnaire_id", acteur.id)
-      .eq("statut", "planifie");
+      .eq("statut", "planifie")
+      .select("id");
+    // Vidéo déjà envoyée à l'avance pour l'ancienne date : refaite pour la nouvelle.
+    await abandonnerEnvois(supabase, acteur.id, ((planifiees ?? []) as { id: string }[]).map((v) => v.id), deps);
+    const reglages = await lireReglagesPublication(supabase, acteur.id);
+    await appliquerPremiersPassages(supabase, { ...publication, prevue_le: prevue }, deps, reglages.simulation);
   }
   const avant = publication.prevue_le ? formaterDateHeure(publication.prevue_le, publication.fuseau_horaire) : "sans date";
   await historiser(supabase, publication, "changement_date", acteur.id, `${avant} → ${formaterDateHeure(prevue, publication.fuseau_horaire)}`);
@@ -567,12 +626,14 @@ export async function annulerPublication(supabase: SupabaseClient, acteur: Acteu
     throw new ErreurPublication("Cette publication ne peut plus être annulée.", 409);
   }
   const maintenant = maintenantDe(deps).toISOString();
-  await supabase
+  const { data: annulees } = await supabase
     .from("publication_versions")
     .update({ statut: "annule", updated_at: maintenant })
     .eq("publication_id", publication.id)
     .eq("gestionnaire_id", acteur.id)
-    .in("statut", ["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"]);
+    .in("statut", ["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"])
+    .select("id");
+  await abandonnerEnvois(supabase, acteur.id, ((annulees ?? []) as { id: string }[]).map((v) => v.id), deps);
   const { data: restantes } = await supabase.from("publication_versions").select("statut").eq("publication_id", publication.id);
   const statut = statutDEnsemble(((restantes ?? []) as { statut: StatutPublication }[]).map((v) => v.statut), "annule");
   await supabase
@@ -634,12 +695,13 @@ export async function confirmerPublication(supabase: SupabaseClient, acteur: Act
     medias: version.medias,
     options: version.options,
     identifiantExterne: version.identifiant_externe,
-  });
+  }, { supabase, prevueLe: null, finPassage: Date.now() + 20_000, maintenant: () => maintenantDe(deps).getTime() });
+  if (resultat.ok === "continuer") throw new ErreurPublication(`${LIBELLE_RESEAU[version.reseau]} n'indique pas encore la publication : publiez-la depuis l'application, puis réessayez dans quelques minutes.`, 409);
   if (!resultat.ok) throw new ErreurPublication(`${LIBELLE_RESEAU[version.reseau]} n'a pas encore reçu votre confirmation : ${resultat.message}`, 409);
   const maintenant = maintenantDe(deps).toISOString();
   await supabase
     .from("publication_versions")
-    .update({ statut: "publie", lien_publie: resultat.lien, publie_le: maintenant, updated_at: maintenant })
+    .update({ statut: "publie", lien_publie: resultat.lien, identifiant_externe: resultat.identifiantExterne, publie_le: maintenant, updated_at: maintenant })
     .eq("id", version.id)
     .eq("gestionnaire_id", acteur.id);
   const { publication } = await lirePublication(supabase, acteur.id, version.publication_id);

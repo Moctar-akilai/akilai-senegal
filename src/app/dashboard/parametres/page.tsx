@@ -8,6 +8,11 @@ import { ConnexionMetaSocial, type CompteSocialVue } from "./ConnexionMetaSocial
 import { pagesProposeesSansJeton } from "@/lib/meta-social/connexion";
 import { FuseauForm } from "./FuseauForm";
 import { estFuseau, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { ConnexionPublication, type CarteFournisseurVue, type ComptePublicationVue, type SelectionVue } from "./ConnexionPublication";
+import { comptesProposesSansJeton, fournisseurDuCompte } from "@/lib/publication/comptes/comptes";
+import { FOURNISSEURS_COMPTES, fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
+import { limitesActuelles } from "@/lib/publication/comptes/limites";
+import { lireReglagesPublication } from "@/lib/publication/modules";
 
 export default async function ParametresPage({
   searchParams,
@@ -16,6 +21,8 @@ export default async function ParametresPage({
 }) {
   const params = await searchParams;
   const meta = typeof params.meta === "string" ? params.meta : null;
+  const pub = typeof params.pub === "string" ? params.pub : null;
+  const reseauPub = typeof params.reseau === "string" ? params.reseau : null;
   const attenteId = typeof params.s === "string" && /^[0-9a-f-]{36}$/.test(params.s) ? params.s : null;
   // Client service_role : la session est vérifiée par getGestionnaireActuel()
   // et chaque requête filtre explicitement par gestionnaire_id.
@@ -51,6 +58,35 @@ export default async function ParametresPage({
     meta === "choisir" && attenteId ? pagesProposeesSansJeton(supabase, user.id, attenteId) : Promise.resolve(null),
     supabase.from("parametres_compte").select("fuseau_horaire").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
+  // Comptes de publication (module « publication » seulement). Jamais de jeton ici.
+  const reglagesPublication = await lireReglagesPublication(supabase, user.id);
+  let publication: { cartes: CarteFournisseurVue[]; comptes: ComptePublicationVue[]; selection: SelectionVue | null } | null = null;
+  if (reglagesPublication.moduleActif) {
+    const [{ data: lignes }, proposes] = await Promise.all([
+      supabase
+        .from("channel_accounts")
+        .select("id, canal, nom, statut, infos_compte, jeton_expire_le, refresh_jeton_chiffre, refresh_expire_le, derniere_erreur")
+        .eq("gestionnaire_id", user.id)
+        .in("canal", ["linkedin", "tiktok", "youtube"])
+        .neq("statut", "deconnecte")
+        .order("created_at", { ascending: true }),
+      pub === "choisir" && attenteId ? comptesProposesSansJeton(supabase, user.id, attenteId) : Promise.resolve(null),
+    ]);
+    publication = {
+      cartes: FOURNISSEURS_COMPTES.map((f) => ({ fournisseur: f, configure: fournisseurComptes(f).configure(), limites: limitesActuelles(f) })),
+      comptes: ((lignes ?? []) as { id: string; canal: "linkedin" | "tiktok" | "youtube"; nom: string | null; statut: string; infos_compte: Record<string, unknown>; jeton_expire_le: string | null; refresh_jeton_chiffre: string | null; refresh_expire_le: string | null; derniere_erreur: string | null }[]).map((c) => ({
+        id: c.id,
+        fournisseur: fournisseurDuCompte(c),
+        nom: c.nom,
+        statut: c.statut,
+        // Seule la présence du jeton de renouvellement est lue, jamais sa valeur.
+        echeance: c.refresh_jeton_chiffre ? c.refresh_expire_le : c.jeton_expire_le,
+        erreur: c.derniere_erreur,
+      })),
+      selection: proposes && attenteId ? { attenteId, fournisseur: proposes.fournisseur, comptes: proposes.comptes } : null,
+    };
+  }
+
   const fuseau = estFuseau(parametres?.fuseau_horaire) ? parametres.fuseau_horaire : FUSEAU_PAR_DEFAUT;
 
   const comptesMeta: CompteSocialVue[] = (comptesSociaux ?? []).map((c) => ({
@@ -110,6 +146,22 @@ export default async function ParametresPage({
           notice={meta === "choisir" && !pagesProposees ? "erreur" : meta}
         />
       </section>
+
+      {publication && (
+        <section id="publication">
+          <h2 className="mb-1 text-lg font-medium text-encre">Comptes de publication</h2>
+          <p className="mb-4 text-sm text-texte-secondaire">
+            Les comptes sur lesquels AkilAI publie vos contenus programmés. Facebook et Instagram utilisent la connexion ci-dessus.
+          </p>
+          <ConnexionPublication
+            cartes={publication.cartes}
+            comptes={publication.comptes}
+            selection={publication.selection}
+            notice={pub === "choisir" && !publication.selection ? "erreur" : pub}
+            reseauNotice={reseauPub}
+          />
+        </section>
+      )}
 
       <section>
         <h2 className="mb-4 text-lg font-medium text-encre">Sécurité</h2>

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 // ============================================================================
 // Connecteurs de PUBLICATION (module 2 du cahier des charges), à côté des
 // connecteurs de messagerie (../types.ts).
@@ -105,7 +106,19 @@ export type VersionAPublier = {
 };
 
 export type ResultatPublication =
-  | { ok: true; identifiantExterne: string; lien: string | null; attenteConfirmation?: boolean }
+  | {
+      ok: true;
+      identifiantExterne: string;
+      lien: string | null;
+      attenteConfirmation?: boolean;
+      // Publiée, avec une réserve à montrer (ex. miniature YouTube refusée).
+      avertissement?: string;
+    }
+  // Travail en plusieurs passages (envoi par morceaux, traitement de la vidéo
+  // chez le réseau, attente de l'heure prévue, quota du jour atteint) : la
+  // version repasse « planifiée » et reprend plus tard, sans compter de
+  // tentative. message : explication montrée à l'entreprise (quota…).
+  | { ok: "continuer"; reprendreDansMs: number; message: string | null }
   // definitif : inutile de réessayer (format refusé, compte déconnecté…).
   | { ok: false; code: string; message: string; definitif: boolean };
 
@@ -117,12 +130,35 @@ export type StatistiquesPublication = {
   partages: number | null;
 };
 
+// Contexte donné aux vrais connecteurs par le planificateur.
+export type ContexteConnecteur = {
+  supabase: SupabaseClient;
+  // Heure prévue de la publication (ISO).
+  prevueLe: string | null;
+  // Fin du budget de temps de ce passage (ms depuis l'époque) : la fonction
+  // Vercel est limitée à 60 s, un envoi long continue au passage suivant.
+  finPassage: number;
+  maintenant: () => number;
+  // Horloge du budget de temps (par défaut : maintenant).
+  horloge?: () => number;
+  requete?: (url: string, init?: RequestInit) => Promise<Response>;
+};
+
+export type VersionPubliee = {
+  identifiantExterne: string;
+  publieLe: string | null;
+  gestionnaireId?: string;
+  channelAccountId?: string | null;
+  format?: FormatPublication;
+};
+
 export interface ConnecteurPublication {
   reseau: Reseau;
   simulation: boolean;
   capacites: CapacitesPublication;
-  publier(version: VersionAPublier, medias: MediaPublication[]): Promise<ResultatPublication>;
+  publier(version: VersionAPublier, medias: MediaPublication[], contexte?: ContexteConnecteur): Promise<ResultatPublication>;
   // Confirmation manuelle terminée côté réseau (TikTok) : vérifie l'état.
-  verifierConfirmation?(version: VersionAPublier & { identifiantExterne: string }): Promise<ResultatPublication>;
-  releverStatistiques(version: { identifiantExterne: string; publieLe: string | null }): Promise<StatistiquesPublication>;
+  verifierConfirmation?(version: VersionAPublier & { identifiantExterne: string }, contexte?: ContexteConnecteur): Promise<ResultatPublication>;
+  // null : le réseau ne donne pas de statistiques pour cette publication.
+  releverStatistiques(version: VersionPubliee, contexte?: ContexteConnecteur): Promise<StatistiquesPublication | null>;
 }

@@ -259,7 +259,9 @@ describe("Validations par réseau", () => {
   });
 
   it("TikTok : confidentialité obligatoire ; YouTube : titre et public visé obligatoires", () => {
-    expect(verifierVersion(v({ reseau: "tiktok", format: "video", medias: [{ media_id: VID, format: "original" }] }), medias).erreurs.join(" ")).toMatch(/TikTok l'exige/);
+    // Phase 2b : exigé en publication directe seulement (brouillon par défaut).
+    expect(verifierVersion(v({ reseau: "tiktok", format: "video", medias: [{ media_id: VID, format: "original" }], options: { mode_tiktok: "direct" } }), medias).erreurs.join(" ")).toMatch(/TikTok l'exige/);
+    expect(verifierVersion(v({ reseau: "tiktok", format: "video", medias: [{ media_id: VID, format: "original" }] }), medias).erreurs.join(" ")).not.toMatch(/TikTok l'exige/);
     const yt = verifierVersion(v({ reseau: "youtube", format: "video", medias: [{ media_id: VID, format: "original" }] }), medias).erreurs.join(" ");
     expect(yt).toMatch(/le titre est obligatoire/);
     expect(yt).toMatch(/conçue pour les enfants/);
@@ -333,7 +335,8 @@ describe("Circuit de validation", () => {
   it("refuse d'envoyer à valider une publication qu'un réseau refusera", async () => {
     const { supabase, g } = creerBase();
     const corps = corpsTroisReseaux();
-    (corps.versions[2] as Record<string, unknown>).options = {};
+    // Publication directe sans confidentialité choisie (règle d'interface TikTok).
+    (corps.versions[2] as Record<string, unknown>).options = { mode_tiktok: "direct" };
     const { id } = await enregistrerPublication(supabase, { id: g }, corps, horloge(DEPART));
     const e = await demanderValidation(supabase, { id: g }, id, horloge(DEPART)).catch((x) => x);
     expect(e).toBeInstanceOf(ErreurPublication);

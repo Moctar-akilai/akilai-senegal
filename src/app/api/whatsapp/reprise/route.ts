@@ -9,6 +9,7 @@ import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
 import { releverCouts } from "@/lib/whatsapp/couts";
+import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
@@ -151,8 +152,17 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Relevé des coûts impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts };
-  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts > 0) console.info("[reprise] Bilan", resume);
+  // Comptes de publication : jetons renouvelés avant expiration, alertes.
+  let jetons = 0;
+  try {
+    const b = await surveillerComptesPublication(supabase);
+    jetons = b.renouveles + b.a_reconnecter + b.alertes;
+  } catch (erreur) {
+    console.error("[reprise] Surveillance des comptes de publication impossible", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }
 

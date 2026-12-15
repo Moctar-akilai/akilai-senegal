@@ -1,14 +1,21 @@
 import { capacitesPublication } from "./capacites";
 import { connecteurSimulation } from "./simulation";
+import { connecteurLinkedIn } from "./reel/linkedin";
+import { connecteurTiktok } from "./reel/tiktok";
+import { connecteurYoutube } from "./reel/youtube";
 import type { ConnecteurPublication, Reseau } from "./types";
 
-// Registre des connecteurs de publication. Phase 2a : simulation seulement ;
-// les vrais connecteurs (Graph API Facebook / Instagram, TikTok Content
-// Posting API, LinkedIn Posts API, YouTube Data API v3) arrivent en phase 2b.
-const CONNECTEURS_REELS: Partial<Record<Reseau, ConnecteurPublication>> = {};
+// Registre des connecteurs de publication. Phase 2b : LinkedIn (Posts API),
+// TikTok (Content Posting API) et YouTube (Data API v3) réels ; Facebook et
+// Instagram restent en simulation (validation Meta en cours).
+const CONNECTEURS_REELS: Partial<Record<Reseau, ConnecteurPublication>> = {
+  linkedin: connecteurLinkedIn,
+  tiktok: connecteurTiktok,
+  youtube: connecteurYoutube,
+};
 
 export const MESSAGE_CONNECTEUR_INDISPONIBLE = (reseau: Reseau) =>
-  `La publication sur ${capacitesPublication(reseau).libelle} n'est pas encore disponible : elle arrivera avec la connexion de vos comptes.`;
+  `La publication sur ${capacitesPublication(reseau).libelle} n'est pas encore disponible.`;
 
 function connecteurIndisponible(reseau: Reseau): ConnecteurPublication {
   return {
@@ -19,7 +26,7 @@ function connecteurIndisponible(reseau: Reseau): ConnecteurPublication {
       return { ok: false, code: "connecteur_indisponible", message: MESSAGE_CONNECTEUR_INDISPONIBLE(reseau), definitif: true };
     },
     async releverStatistiques() {
-      return { portee: null, reactions: null, commentaires: null, vues: null, partages: null };
+      return null;
     },
   };
 }

@@ -302,9 +302,9 @@ Chaque réseau impose ses propres règles : le produit doit les respecter dès l
 | Messenger | Oui | — | — | Fenêtre de 24 h, pas de relance hors fenêtre sauf exceptions Meta | Nouvelle app review Meta |
 | Instagram | Oui (DM) | Oui, une réponse privée par commentaire | Photos, carrousels, Reels, stories ; comptes pro uniquement | Pas de planification native : la plateforme publie à l'heure ; environ 100 posts API par 24 h | Nouvelle app review Meta |
 | Facebook | Via Messenger | Oui, une réponse privée par commentaire | Texte, photo, vidéo, lien ; planification native possible | Pages uniquement, pas de profils personnels | Nouvelle app review Meta |
-| TikTok | Non (partenaires agréés uniquement) | Non confirmé | Vidéos et photos | L'utilisateur confirme chaque publication ; posts privés tant que l'audit n'est pas passé | App TikTok + audit (plusieurs semaines) |
-| LinkedIn | Non | Pages entreprise, sur validation | Profil : libre-service ; page entreprise : sur validation | Accès page entreprise sélectif | App LinkedIn + demande Community Management |
-| YouTube | Non | Oui | Vidéos et Shorts (titre, description, miniature) ; publication programmée native | Quota quotidien de l'API par projet Google Cloud ; vidéos verrouillées en privé tant que l'audit Google n'est pas passé | Projet Google Cloud (YouTube Data API v3) + vérification OAuth Google + audit de l'API |
+| TikTok | Non (partenaires agréés uniquement) | Non confirmé | Vidéos et photos | Par défaut, brouillon envoyé dans la boîte de réception TikTok, à finaliser dans l'app ; publication directe en option, uniquement « moi seulement » et compte privé tant que l'audit n'est pas passé (5 utilisateurs par 24 h) | App TikTok + audit (plusieurs semaines) |
+| LinkedIn | Non | Pages entreprise, sur validation | Texte, image, vidéo. Profil : app « AkilAI Profil » (Share on LinkedIn, libre-service) ; page entreprise : app « AkilAI » (Community Management API, seule dans son app) | Niveau Development : comptes de test seulement ; statistiques de page seulement (pas de statistiques de profil) | Demande du niveau Standard (vidéo de chaque cas d'usage) |
+| YouTube | Non | Oui | Vidéos et Shorts (titre, description, miniature) ; publication programmée native | Quota par projet Google Cloud : 100 envois de vidéos par jour par défaut (compteur à part) et 10 000 unités par jour pour le reste (miniature 50, lectures 1). Le verrouillage en privé des vidéos envoyées par un projet non audité n'existe plus (historique de révision de l'API YouTube, novembre 2026). En mode test de l'écran de consentement : 100 utilisateurs et reconnexion tous les 7 jours | Projet Google Cloud (YouTube Data API v3) + vérification OAuth Google + audit de l'API |
 
 À revérifier au moment de chaque développement : ces règles évoluent souvent, surtout chez TikTok, LinkedIn et YouTube.
 
@@ -370,7 +370,7 @@ La stack actuelle d'AkilAI Sénégal reste la base (Next.js sur Vercel, Supabase
 - App Meta n°2 (à créer) : Messenger, Instagram (DM, commentaires, publication), Pages Facebook.
 - App TikTok : publication.
 - App LinkedIn : partage sur profil, puis Community Management si validé.
-- Projet Google Cloud : YouTube Data API v3 (publication de vidéos et Shorts, commentaires), avec écran de consentement OAuth vérifié par Google et audit de l'API pour lever le verrouillage en privé et augmenter le quota.
+- Projet Google Cloud : YouTube Data API v3 (publication de vidéos et Shorts, commentaires), dans un projet séparé « AkilAI YouTube » (jamais celui de Google Agenda), avec écran de consentement OAuth vérifié par Google et audit de l'API pour augmenter le quota.
 
 ## Crédits et ressources consommables
 
@@ -428,7 +428,7 @@ On termine WhatsApp et on pose l'architecture multi-canal d'abord ; les validati
 - [ ] Créer l'app Meta n°2 et préparer sa review (Pages, publication Instagram, messagerie, commentaires)
 - [ ] Créer l'app TikTok for Developers et demander Content Posting API
 - [ ] Créer l'app LinkedIn et demander l'accès Community Management
-- [ ] Créer le projet Google Cloud (YouTube Data API v3), lancer la vérification OAuth et l'audit de l'API
+- [ ] Créer le projet Google Cloud séparé « AkilAI YouTube » (YouTube Data API v3), lancer la vérification OAuth et l'audit de l'API
 - [ ] Ouvrir un compte fal.ai et tester 3 ou 4 modèles d'image sur des cas réels (restaurant, salon, boutique)
 - [ ] Passer Supabase en plan Pro
 

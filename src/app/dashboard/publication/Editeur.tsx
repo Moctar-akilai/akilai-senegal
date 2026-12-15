@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, ExternalLink, ImagePlus, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { CAPACITES_PUBLICATION, CONFIDENTIALITES_TIKTOK, CONFIDENTIALITES_YOUTUBE, FORMATS_IMAGE } from "@/lib/canaux/publication/capacites";
+import { CAPACITES_PUBLICATION, CONFIDENTIALITES_YOUTUBE, FORMATS_IMAGE } from "@/lib/canaux/publication/capacites";
 import { RESEAUX, type ChoixMedia, type FormatImage, type FormatMedia, type FormatPublication, type MediaPublication, type Reseau, type StatutPublication } from "@/lib/canaux/publication/types";
 import {
   COULEUR_RESEAU,
@@ -21,6 +21,7 @@ import {
 import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
 import { BandeauSimulation } from "./BandeauSimulation";
+import { OptionsTiktok } from "./OptionsTiktok";
 import { dureeLisible, Vignette } from "./medias/Mediatheque";
 
 // Éditeur de publication : texte commun, puis une version par réseau
@@ -542,7 +543,18 @@ function OngletVersion({
               </select>
             ) : (
               <span className="block rounded-lg border border-dashed border-bordure px-3 py-2 text-xs text-texte-secondaire">
-                {simulation ? "Aucun compte connecté : publication simulée." : `Connexion du compte ${capacites.libelle} bientôt disponible.`}
+                {simulation ? (
+                  "Aucun compte connecté : publication simulée."
+                ) : version.reseau === "facebook" || version.reseau === "instagram" ? (
+                  `Publication ${capacites.libelle} bientôt disponible.`
+                ) : (
+                  <>
+                    Aucun compte {capacites.libelle} connecté.{" "}
+                    <Link href="/dashboard/parametres#publication" className="underline">
+                      Connecter
+                    </Link>
+                  </>
+                )}
               </span>
             )}
           </label>
@@ -654,46 +666,15 @@ function OngletVersion({
         </div>
 
         {version.reseau === "tiktok" && (
-          <fieldset className="space-y-2 rounded-lg border border-bordure p-3 text-sm" disabled={!modifiable}>
-            <legend className="px-1 text-texte-secondaire">Options TikTok</legend>
-            <p className="text-xs text-texte-secondaire">Qui peut voir cette publication ? (obligatoire, aucune valeur par défaut)</p>
-            <div className="flex flex-wrap gap-3">
-              {Object.entries(CONFIDENTIALITES_TIKTOK).map(([k, l]) => (
-                <label key={k} className="flex items-center gap-1.5">
-                  <input type="radio" name="confidentialite-tiktok" checked={o.confidentialite === k} onChange={() => majOption("confidentialite", k)} className="accent-argile-forte" />
-                  {l}
-                </label>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-4">
-              {[
-                ["autoriser_commentaires", "Commentaires"],
-                ["autoriser_duo", "Duo"],
-                ["autoriser_stitch", "Stitch"],
-              ].map(([k, l]) => (
-                <label key={k} className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={o[k] === true} onChange={(e) => majOption(k, e.target.checked)} className="accent-argile-forte" />
-                  {l}
-                </label>
-              ))}
-            </div>
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={o.contenu_commercial === true} onChange={(e) => majOption("contenu_commercial", e.target.checked)} className="accent-argile-forte" />
-              Contenu commercial
-            </label>
-            {o.contenu_commercial === true && (
-              <div className="ml-5 space-y-1">
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={o.marque_propre === true} onChange={(e) => majOption("marque_propre", e.target.checked)} className="accent-argile-forte" />
-                  Votre marque (promotion de votre entreprise)
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={o.contenu_de_marque === true} onChange={(e) => majOption("contenu_de_marque", e.target.checked)} className="accent-argile-forte" />
-                  Contenu de marque (partenariat rémunéré)
-                </label>
-              </div>
-            )}
-          </fieldset>
+          <OptionsTiktok
+            options={o}
+            majOption={majOption}
+            modifiable={modifiable}
+            compteId={version.channel_account_id}
+            photo={version.format === "photo"}
+            dureeVideo={version.medias.map((c) => parId.get(c.media_id)).find((m) => m?.type === "video")?.dureeSecondes ?? null}
+            simulation={simulation}
+          />
         )}
 
         {version.reseau === "youtube" && (

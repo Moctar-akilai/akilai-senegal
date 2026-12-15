@@ -2,7 +2,7 @@ import type { CapacitesPublication, FormatImage, Reseau } from "./types";
 
 // ============================================================================
 // Capacités et limites de publication par réseau (relevées en décembre 2026
-// dans la documentation des API ; à revérifier avant la phase 2b, ces règles
+// dans la documentation des API et revues pour la phase 2b ; ces règles
 // évoluent souvent). Utilisées par les vérifications de l'éditeur, par le
 // serveur avant toute planification et par les connecteurs de simulation.
 // Aucune dépendance serveur.
@@ -167,9 +167,9 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
     tailleMaxImageOctets: 20 * MO,
     tailleMaxVideoOctets: 4096 * MO,
     remarques: [
-      "Vous confirmez chaque publication dans l'application TikTok : AkilAI vous prévient quand c'est le moment.",
-      "La confidentialité doit être choisie à chaque publication (pas de valeur par défaut).",
-      "Tant que l'audit TikTok n'est pas passé, les publications restent privées.",
+      "Par défaut, la publication arrive en brouillon dans l'application TikTok : AkilAI vous prévient pour la finaliser.",
+      "Publication directe : la confidentialité est à choisir à chaque fois (pas de valeur par défaut) ; « Moi uniquement » seulement tant que l'audit TikTok n'est pas validé.",
+      "5 publications en attente au plus par compte et par 24 h.",
     ],
   },
   linkedin: {
@@ -199,7 +199,11 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
     typesMimeVideo: ["video/mp4"],
     tailleMaxImageOctets: 8 * MO,
     tailleMaxVideoOctets: 500 * MO,
-    remarques: ["Profil personnel d'abord ; page entreprise quand LinkedIn aura validé l'accès."],
+    remarques: [
+      "Page entreprise ou profil personnel, selon le compte choisi.",
+      "Les vidéos sont envoyées 30 min avant l'heure prévue, la publication part à l'heure.",
+      "Statistiques disponibles pour les pages seulement.",
+    ],
   },
   youtube: {
     reseau: "youtube",
@@ -242,7 +246,8 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
       "Titre obligatoire (100 caractères au plus) ; ni « < » ni « > » dans le titre et la description.",
       "Au-delà de 15 hashtags, YouTube les ignore tous.",
       "Chaîne non validée : vidéos de 15 minutes au plus.",
-      "Tant que l'audit Google n'est pas passé, les vidéos restent privées.",
+      "Vidéo publique : envoyée à YouTube 1 h 30 avant, en publication programmée ; YouTube la publie à l'heure prévue.",
+      "Quota partagé : 100 envois de vidéos par jour ; au-delà, l'envoi reprend le lendemain.",
     ],
   },
 };

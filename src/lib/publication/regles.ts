@@ -213,10 +213,14 @@ export function verifierVersion(version: VersionAVerifier, medias: Map<string, M
 
   // Options propres au réseau.
   const o = version.options;
-  if (version.reseau === "tiktok") {
+  // TikTok : en mode brouillon (par défaut), la personne règle tout dans
+  // l'application ; en publication directe, les règles d'interface de TikTok
+  // imposent ces choix dans AkilAI.
+  if (version.reseau === "tiktok" && o.mode_tiktok === "direct") {
     if (typeof o.confidentialite !== "string" || !(o.confidentialite in CONFIDENTIALITES_TIKTOK)) {
       refus("choisissez qui peut voir la publication (TikTok l'exige à chaque fois).");
     }
+    if (o.consentement_tiktok !== true) refus("acceptez les conditions de TikTok avant de publier directement.");
     if (o.contenu_commercial === true && o.marque_propre !== true && o.contenu_de_marque !== true) {
       refus("contenu commercial : précisez s'il s'agit de votre marque ou d'un partenariat.");
     }

@@ -16,6 +16,10 @@ import {
 } from "@/lib/publication/publications";
 import { ErreurMedia, finaliserImport, modifierEtiquettes, preparerImport, supprimerMedia } from "@/lib/publication/medias";
 import { lireReglagesPublication } from "@/lib/publication/modules";
+import { connecterComptesChoisis, deconnecterComptePublication, ErreurCompte, jetonValide, lireComptePublication } from "@/lib/publication/comptes/comptes";
+import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
+import { ErreurApi } from "@/lib/publication/comptes/http";
+import { tiktokAudite } from "@/lib/publication/comptes/limites";
 
 // ============================================================================
 // Actions du dashboard pour le module de publication (migration 033).
@@ -34,7 +38,7 @@ function ok<T>(data: T) {
   return NextResponse.json<Reponse<T>>({ ok: true, data });
 }
 
-export const PREFIXES_ACTIONS_PUBLICATION = ["publication.", "media.", "parametres.setValidationPublication"];
+export const PREFIXES_ACTIONS_PUBLICATION = ["publication.", "media.", "comptePublication.", "parametres.setValidationPublication"];
 
 export function estActionPublication(action: string) {
   return PREFIXES_ACTIONS_PUBLICATION.some((p) => action.startsWith(p));
@@ -43,7 +47,34 @@ export function estActionPublication(action: string) {
 export async function traiterActionPublication(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient) {
   const acteur = { id: gestionnaireId };
   try {
+    if (action.startsWith("comptePublication.")) {
+      // Comptes de publication : réservés aux comptes dont le module est actif.
+      const reglages = await lireReglagesPublication(supabase, gestionnaireId);
+      if (!reglages.moduleActif) return erreur("Le module de publication n'est pas activé pour votre compte.", 403);
+    }
     switch (action) {
+      case "comptePublication.connecter":
+        return ok(await connecterComptesChoisis(supabase, gestionnaireId, body.attenteId, body.ids));
+      case "comptePublication.deconnecter":
+        await deconnecterComptePublication(supabase, gestionnaireId, body.id);
+        return ok(undefined);
+      case "comptePublication.infosTiktok": {
+        // Règles d'interface TikTok : nom du compte, confidentialités proposées,
+        // interactions désactivées et durée maximale, relus avant chaque publication.
+        if (typeof body.id !== "string" || !/^[0-9a-f-]{36}$/.test(body.id)) return erreur("Compte invalide.");
+        const compte = await lireComptePublication(supabase, gestionnaireId, body.id);
+        if (!compte || compte.canal !== "tiktok") return erreur("Compte TikTok introuvable.", 404);
+        try {
+          const infos = await lireInfosCreateurTiktok(await jetonValide(supabase, compte));
+          return ok({ ...infos, audite: tiktokAudite() });
+        } catch (e) {
+          if (e instanceof ErreurCompte) return erreur(e.message, e.statut);
+          if (e instanceof ErreurApi && e.code === "spam_risk_too_many_pending_share") {
+            return erreur("TikTok refuse pour le moment : trop de publications en attente sur ce compte (5 par 24 h). Finalisez-les dans l'application TikTok.", 429);
+          }
+          return erreur("TikTok ne répond pas pour le moment. Réessayez dans quelques minutes.", 503);
+        }
+      }
       case "publication.enregistrer":
         return ok(await enregistrerPublication(supabase, acteur, body));
       case "publication.verifier": {
@@ -96,6 +127,7 @@ export async function traiterActionPublication(action: string, body: Record<stri
   } catch (e) {
     if (e instanceof ErreurPublication) return erreur(e.message, e.statut, e.details);
     if (e instanceof ErreurMedia) return erreur(e.message, e.statut);
+    if (e instanceof ErreurCompte) return erreur(e.message, e.statut);
     console.error("[publication] Action impossible", { action, erreur: (e as Error)?.name });
     return erreur("Une erreur est survenue.", 500);
   }
