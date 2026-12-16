@@ -18,11 +18,13 @@ import {
   texteFinal,
   verifierVersion,
   avertissementFormatYoutube,
+  ecartsCreateurTiktok,
 } from "@/lib/publication/regles";
 import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
 import { BandeauSimulation } from "./BandeauSimulation";
-import { OptionsTiktok } from "./OptionsTiktok";
+import { DeclarationTiktok, estContenuDeMarque, OptionsTiktok } from "./OptionsTiktok";
+import { useInfosTiktok, type EtatTiktok } from "./useInfosTiktok";
 import { dureeLisible, Vignette } from "./medias/Mediatheque";
 
 // Éditeur de publication : texte commun, puis une version par réseau
@@ -78,6 +80,9 @@ const LIBELLE_ACTION: Record<string, string> = {
   confirmation: "Confirmée",
 };
 
+// Message affiché après l'envoi d'une publication directe TikTok.
+const MESSAGE_DELAI_TIKTOK = "Une fois envoyée, la publication peut mettre quelques minutes à apparaître sur TikTok.";
+
 const MODIFIABLES: StatutPublication[] = ["brouillon", "a_valider", "planifie", "echec"];
 
 function versionVide(reseau: Reseau, texte: string): VersionEditeur {
@@ -88,7 +93,7 @@ function versionVide(reseau: Reseau, texte: string): VersionEditeur {
     texte,
     hashtags: [],
     medias: [],
-    options: reseau === "youtube" ? { confidentialite: "public" } : reseau === "tiktok" ? { autoriser_commentaires: true } : {},
+    options: reseau === "youtube" ? { confidentialite: "public" } : {},
     simulation_echec: false,
   };
 }
@@ -148,7 +153,23 @@ export function Editeur({
     [mediasPrets]
   );
   const parId = useMemo(() => new Map(medias.map((m) => [m.id, m])), [medias]);
-  const verifications = Object.fromEntries(versions.map((v) => [v.reseau, verifierVersion(v, carteMedias)]));
+  // Publication directe TikTok : réglages du compte de destination relus chez
+  // TikTok (creator_info) ; tant qu'ils ne sont pas lus, ou si TikTok refuse,
+  // l'envoi est bloqué.
+  const versionTiktok = versions.find((v) => v.reseau === "tiktok");
+  const tiktokDirect = versionTiktok?.options.mode_tiktok === "direct";
+  const etatTiktok = useInfosTiktok(tiktokDirect ? (versionTiktok?.channel_account_id ?? null) : null);
+  const dureeTiktok = versionTiktok?.medias.map((c) => parId.get(c.media_id)).find((m) => m?.type === "video")?.dureeSecondes ?? null;
+  const erreursTiktok = !tiktokDirect || !etatTiktok ? [] : etatTiktok.erreur ? [etatTiktok.erreur] : etatTiktok.infos ? ecartsCreateurTiktok(versionTiktok!.options, etatTiktok.infos, dureeTiktok) : [];
+  const verifications = Object.fromEntries(
+    versions.map((v) => {
+      // La déclaration TikTok est acceptée par le clic sur le bouton d'envoi,
+      // juste sous le texte de déclaration (consentement enregistré à ce moment).
+      const r = verifierVersion(v.reseau === "tiktok" ? { ...v, options: { ...v.options, consentement_tiktok: true } } : v, carteMedias);
+      return [v.reseau, v.reseau === "tiktok" ? { ...r, erreurs: [...erreursTiktok, ...r.erreurs] } : r];
+    })
+  );
+  const chargementTiktok = !!etatTiktok?.chargement;
   const erreursTotales = Object.values(verifications).reduce((n, r) => n + r.erreurs.length, 0) + (date ? 0 : 1);
   const version = versions.find((v) => v.reseau === onglet) ?? null;
 
@@ -157,8 +178,11 @@ export function Editeur({
     setVersions((l) => l.map((v) => (v.reseau === reseau ? { ...v, ...changement } : v)));
   }
   function majOption(reseau: Reseau, cle: string, valeur: unknown) {
-    const v = versions.find((x) => x.reseau === reseau)!;
-    maj(reseau, { options: { ...v.options, [cle]: valeur } });
+    majOptions(reseau, { [cle]: valeur });
+  }
+  function majOptions(reseau: Reseau, changements: Record<string, unknown>) {
+    setModifie(true);
+    setVersions((l) => l.map((v) => (v.reseau === reseau ? { ...v, options: { ...v.options, ...changements } } : v)));
   }
   function changerTexteCommun(t: string) {
     setModifie(true);
@@ -189,7 +213,7 @@ export function Editeur({
     setChoixMedias(null);
   }
 
-  async function enregistrer(): Promise<string | null> {
+  async function enregistrer(liste: VersionEditeur[] = versions): Promise<string | null> {
     const r = await ecrireDashboard<{ id: string }>("publication.enregistrer", {
       id: publication?.id,
       titre,
@@ -197,7 +221,7 @@ export function Editeur({
       theme,
       date: date || null,
       heure,
-      versions: versions.map((v) => ({
+      versions: liste.map((v) => ({
         reseau: v.reseau,
         format: v.format,
         channel_account_id: v.channel_account_id,
@@ -216,13 +240,14 @@ export function Editeur({
     return r.data.id;
   }
 
-  async function action(nom: string, payload: Record<string, unknown> = {}, succes = "Enregistré.") {
+  async function action(nom: string, payload: Record<string, unknown> = {}, succes = "Enregistré.", liste?: VersionEditeur[]) {
     setOccupe(true);
     setMessage(null);
     try {
       let id = publication?.id ?? null;
-      if (nom === "enregistrer" || ((nom === "publication.envoyer") && (modifie || !id))) {
-        id = await enregistrer();
+      if (nom === "enregistrer" || (nom === "publication.envoyer" && (modifie || !id || liste))) {
+        if (liste) setVersions(liste);
+        id = await enregistrer(liste);
         if (!id) return;
         if (nom === "enregistrer") {
           setMessage({ ok: true, texte: succes });
@@ -367,6 +392,8 @@ export function Editeur({
             }}
             maj={(c) => maj(version.reseau, c)}
             majOption={(k, val) => majOption(version.reseau, k, val)}
+            majOptions={(c) => majOptions(version.reseau, c)}
+            etatTiktok={etatTiktok}
             comptes={comptes.filter((c) => c.canal === version.reseau)}
             parId={parId}
             simulation={simulation}
@@ -384,6 +411,7 @@ export function Editeur({
       {message && <p className={`text-sm ${message.ok ? "text-succes" : "text-erreur"}`} role="status">{message.texte}</p>}
 
       <div className="sticky bottom-0 -mx-4 flex flex-wrap gap-2 border-t border-bordure bg-sable/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0">
+        {tiktokDirect && (statut === "brouillon" || statut === "echec" || statut === "a_valider") && <DeclarationTiktok contenuDeMarque={estContenuDeMarque(versionTiktok!.options)} />}
         {modifiable && (
           <button type="button" disabled={occupe || versions.length === 0} onClick={() => action("enregistrer", {}, "Brouillon enregistré.")} className={`${bouton} border border-bordure bg-carte text-encre`}>
             Enregistrer
@@ -392,8 +420,14 @@ export function Editeur({
         {(statut === "brouillon" || statut === "echec") && !(statut === "echec" && publication?.validee_le && !modifie) && (
           <button
             type="button"
-            disabled={occupe || versions.length === 0 || erreursTotales > 0}
-            onClick={() => action("publication.envoyer", {}, validationRequise ? "Envoyée à valider." : "Publication planifiée.")}
+            disabled={occupe || versions.length === 0 || erreursTotales > 0 || chargementTiktok}
+            onClick={() => {
+              const succes = validationRequise ? "Envoyée à valider." : "Publication planifiée.";
+              if (!tiktokDirect) return action("publication.envoyer", {}, succes);
+              // Clic sous la déclaration TikTok : consentement enregistré avec la version.
+              const liste = versions.map((v) => (v.reseau === "tiktok" ? { ...v, options: { ...v.options, consentement_tiktok: true } } : v));
+              return action("publication.envoyer", {}, `${succes} ${MESSAGE_DELAI_TIKTOK}`, liste);
+            }}
             className={`${bouton} bg-argile-forte text-white hover:bg-argile`}
             title={erreursTotales > 0 ? "Corrigez d'abord les problèmes signalés" : undefined}
           >
@@ -402,7 +436,12 @@ export function Editeur({
         )}
         {statut === "a_valider" && !modifie && (
           <>
-            <button type="button" disabled={occupe} onClick={() => action("publication.valider", {}, "Publication validée et planifiée.")} className={`${bouton} bg-succes text-white`}>
+            <button
+              type="button"
+              disabled={occupe || erreursTiktok.length > 0 || chargementTiktok}
+              onClick={() => action("publication.valider", {}, `Publication validée et planifiée.${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`)}
+              className={`${bouton} bg-succes text-white`}
+            >
               Valider
             </button>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -428,6 +467,7 @@ export function Editeur({
             Supprimer
           </button>
         )}
+        {chargementTiktok && modifiable && <p className="w-full text-xs text-texte-secondaire">Vérification du compte TikTok en cours…</p>}
         {erreursTotales > 0 && modifiable && <p className="w-full text-xs text-erreur">{date ? "" : "Choisissez une date. "}Corrigez les problèmes signalés dans les onglets avant d&apos;envoyer.</p>}
       </div>
 
@@ -476,6 +516,8 @@ function OngletVersion({
   setSynchro,
   maj,
   majOption,
+  majOptions,
+  etatTiktok,
   comptes,
   parId,
   simulation,
@@ -490,6 +532,8 @@ function OngletVersion({
   setSynchro: (b: boolean) => void;
   maj: (c: Partial<VersionEditeur>) => void;
   majOption: (cle: string, valeur: unknown) => void;
+  majOptions: (changements: Record<string, unknown>) => void;
+  etatTiktok: EtatTiktok | null;
   comptes: Compte[];
   parId: Map<string, MediaClient>;
   simulation: boolean;
@@ -682,7 +726,9 @@ function OngletVersion({
         {version.reseau === "tiktok" && (
           <OptionsTiktok
             options={o}
-            majOption={majOption}
+            majOptions={majOptions}
+            etat={etatTiktok}
+            texte={version.texte}
             modifiable={modifiable}
             compteId={version.channel_account_id}
             photo={version.format === "photo"}
@@ -811,6 +857,9 @@ function Resultats({ publicationId, versions }: { publicationId: string; version
                 </a>
               )}
             </div>
+            {v.reseau === "tiktok" && v.options.mode_tiktok === "direct" && (v.statut === "en_cours" || (v.statut === "publie" && !v.lien_publie)) && (
+              <p className="text-xs text-texte-secondaire">La publication a été envoyée à TikTok : elle peut mettre quelques minutes à apparaître sur votre profil.</p>
+            )}
             {v.erreur && (
               <p className="text-xs text-erreur">
                 {v.erreur}

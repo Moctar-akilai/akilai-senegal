@@ -204,7 +204,9 @@ function resultatStatut(
 
 async function publierPhotos(ctx: ContexteConnecteur, jeton: string, version: VersionAPublier, fichiers: FichierMedia[]): Promise<string> {
   const final = texteFinal(version.texte, version.hashtags);
-  const titre = titrePhotoTiktok(final);
+  // Titre saisi dans l'éditeur, sinon la première ligne du texte.
+  const saisi = typeof version.options.titre === "string" ? version.options.titre.trim() : "";
+  const titre = saisi ? couperUtf16(saisi, 90) : titrePhotoTiktok(final);
   const direct = estDirect(version);
   const images = await imagesPourTiktok(ctx, fichiers);
   const { corps } = await appelJson<{ data?: { publish_id?: string } }>(

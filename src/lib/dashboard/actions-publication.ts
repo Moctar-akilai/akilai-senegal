@@ -18,7 +18,7 @@ import { ErreurMedia, finaliserImport, modifierEtiquettes, preparerImport, suppr
 import { lireReglagesPublication } from "@/lib/publication/modules";
 import { connecterComptesChoisis, deconnecterComptePublication, ErreurCompte, jetonValide, lireComptePublication } from "@/lib/publication/comptes/comptes";
 import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
-import { ErreurApi } from "@/lib/publication/comptes/http";
+import { messageErreurCreateurTiktok } from "@/lib/publication/tiktok-direct";
 import { tiktokAudite } from "@/lib/publication/comptes/limites";
 
 // ============================================================================
@@ -68,11 +68,8 @@ export async function traiterActionPublication(action: string, body: Record<stri
           const infos = await lireInfosCreateurTiktok(await jetonValide(supabase, compte));
           return ok({ ...infos, audite: tiktokAudite() });
         } catch (e) {
-          if (e instanceof ErreurCompte) return erreur(e.message, e.statut);
-          if (e instanceof ErreurApi && e.code === "spam_risk_too_many_pending_share") {
-            return erreur("TikTok refuse pour le moment : trop de publications en attente sur ce compte (5 par 24 h). Finalisez-les dans l'application TikTok.", 429);
-          }
-          return erreur("TikTok ne répond pas pour le moment. Réessayez dans quelques minutes.", 503);
+          const { message, statut } = messageErreurCreateurTiktok(e);
+          return erreur(message, statut);
         }
       }
       case "publication.enregistrer":

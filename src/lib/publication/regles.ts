@@ -88,6 +88,28 @@ export function lireHashtags(texte: string): string[] {
 }
 
 // Texte réellement envoyé au réseau : texte + hashtags.
+// TikTok, photos : le titre est limité à 90 unités UTF-16 (doc Photo Post).
+export const TITRE_MAX_PHOTO_TIKTOK = 90;
+
+// Réglages du compte TikTok de destination (creator_info), relus avant
+// chaque publication directe.
+export type CreateurTiktok = { confidentialites: string[]; dureeMaxSecondes: number | null };
+
+// Écarts entre les choix de l'éditeur et ce que TikTok autorise pour ce
+// compte : visibilité hors de privacy_level_options, vidéo plus longue que
+// max_video_post_duration_sec. Utilisé par l'éditeur ET le serveur.
+export function ecartsCreateurTiktok(options: Record<string, unknown>, createur: CreateurTiktok, dureeVideoSecondes: number | null | undefined): string[] {
+  const ecarts: string[] = [];
+  const confidentialite = typeof options.confidentialite === "string" ? options.confidentialite : "";
+  if (confidentialite && createur.confidentialites.length > 0 && !createur.confidentialites.includes(confidentialite)) {
+    ecarts.push("La visibilité choisie n'est pas proposée par TikTok pour ce compte : choisissez-en une autre.");
+  }
+  if (dureeVideoSecondes && createur.dureeMaxSecondes && dureeVideoSecondes > createur.dureeMaxSecondes) {
+    ecarts.push(`Vidéo trop longue pour ce compte TikTok (${duree(dureeVideoSecondes)} pour ${duree(createur.dureeMaxSecondes)} au plus).`);
+  }
+  return ecarts;
+}
+
 export function texteFinal(texte: string, hashtags: string[]): string {
   const tags = hashtags.map((h) => `#${h}`).join(" ");
   return [texte.trim(), tags].filter(Boolean).join("\n\n");
@@ -265,8 +287,11 @@ export function verifierVersion(version: VersionAVerifier, medias: Map<string, M
       refus("contenu commercial : précisez s'il s'agit de votre marque ou d'un partenariat.");
     }
     if (o.contenu_de_marque === true && o.confidentialite === "SELF_ONLY") {
-      refus("un contenu de marque (partenariat) ne peut pas être privé.");
+      refus("un contenu de marque ne peut pas être visible par « Moi uniquement » : choisissez une autre visibilité.");
     }
+  }
+  if (version.reseau === "tiktok" && version.format === "photo" && typeof o.titre === "string" && o.titre.trim().length > TITRE_MAX_PHOTO_TIKTOK) {
+    refus(`titre trop long (${o.titre.trim().length} caractères pour ${TITRE_MAX_PHOTO_TIKTOK} au plus).`);
   }
   if (version.reseau === "youtube") {
     const titre = typeof o.titre === "string" ? o.titre.trim() : "";

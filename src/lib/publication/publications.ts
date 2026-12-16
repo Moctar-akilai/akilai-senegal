@@ -5,7 +5,8 @@ import { connecteurPublication, connecteurReelDisponible, MESSAGE_CONNECTEUR_IND
 import { capacitesPublication } from "@/lib/canaux/publication/capacites";
 import { RESEAUX, type ChoixMedia, type FormatMedia, type FormatPublication, type MediaPublication, type Reseau, type StatutPublication } from "@/lib/canaux/publication/types";
 import { lireReglagesPublication, type ReglagesPublication } from "./modules";
-import { LIBELLE_RESEAU, normaliserHashtag, verifierVersion, type ResultatVerification } from "./regles";
+import { ecartsCreateurTiktok, LIBELLE_RESEAU, normaliserHashtag, verifierVersion, type ResultatVerification } from "./regles";
+import { lireCreateurTiktok, messageErreurCreateurTiktok, type LecteurCreateurTiktok } from "./tiktok-direct";
 import { mediasPourVerification } from "./medias";
 import { debutTraitement } from "./avance";
 import { abandonnerEnvoisAnticipes } from "@/lib/canaux/publication/reel/anticipes";
@@ -93,6 +94,8 @@ export type DependancesPublication = {
   maintenant?: () => Date;
   // Abandon des envois faits à l'avance (YouTube programmé, vidéo LinkedIn).
   abandonnerEnvois?: (supabase: SupabaseClient, gestionnaireId: string, versionIds: string[]) => Promise<void>;
+  // Lecture de creator_info (publication directe TikTok).
+  lireCreateurTiktok?: LecteurCreateurTiktok;
 };
 
 async function abandonnerEnvois(supabase: SupabaseClient, gestionnaireId: string, versionIds: string[], deps: DependancesPublication) {
@@ -228,6 +231,8 @@ function lireOptions(reseau: Reseau, v: unknown): Record<string, unknown> {
   };
   if (reseau === "tiktok") {
     chaine("confidentialite", 40);
+    // Titre des photos (90 caractères) ; à défaut, la première ligne du texte.
+    chaine("titre", 300);
     // Brouillon dans l'app TikTok (par défaut) ou publication directe.
     if (o.mode_tiktok === "direct" || o.mode_tiktok === "brouillon") garder.mode_tiktok = o.mode_tiktok;
     ["autoriser_commentaires", "autoriser_duo", "autoriser_stitch", "contenu_commercial", "marque_propre", "contenu_de_marque", "consentement_tiktok"].forEach(bool);
@@ -442,6 +447,21 @@ export async function verifierPublication(
     }
     return { reseau: v.reseau, ...r };
   });
+  // Publication directe TikTok : réglages du compte relus chez TikTok
+  // (creator_info) au moment de l'envoi ou de la validation.
+  if (!reglages.simulation) {
+    for (const r of resultats) {
+      const v = versions.find((x) => x.reseau === r.reseau)!;
+      if (v.reseau !== "tiktok" || v.options.mode_tiktok !== "direct" || r.erreurs.length > 0 || !v.channel_account_id) continue;
+      try {
+        const createur = await (deps.lireCreateurTiktok ?? lireCreateurTiktok)(supabase, publication.gestionnaire_id, v.channel_account_id);
+        const video = v.medias.map((m) => medias.get(m.media_id)).find((m) => m?.type === "video");
+        r.erreurs.push(...ecartsCreateurTiktok(v.options, createur, video?.dureeSecondes));
+      } catch (e) {
+        r.erreurs.push(messageErreurCreateurTiktok(e).message);
+      }
+    }
+  }
   const ok = erreurs.length === 0 && resultats.every((r) => r.erreurs.length === 0);
   return { ok, erreurs, versions: resultats };
 }
