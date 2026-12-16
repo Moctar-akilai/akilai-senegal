@@ -28,9 +28,9 @@ export function limitesActuelles(fournisseur: IdFournisseur): string[] {
       return ["LinkedIn ne donne pas les statistiques des publications d'un profil personnel."];
     case "tiktok":
       return tiktokAudite()
-        ? ["Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app."]
+        ? ["Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.", "Les statistiques des vidéos TikTok ne sont pas relevées par AkilAI."]
         : [
-            "Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.",
+            "Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.", "Les statistiques des vidéos TikTok ne sont pas relevées par AkilAI.",
             "Publication directe : visible par vous seul (« Moi uniquement ») et compte TikTok privé, tant que l'audit TikTok n'est pas validé.",
           ];
     case "youtube":

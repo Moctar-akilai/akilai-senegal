@@ -378,24 +378,10 @@ async function verifierConfirmation(version: VersionAPublier & { identifiantExte
   }
 }
 
-async function releverStatistiques(
-  version: { identifiantExterne: string; gestionnaireId?: string; channelAccountId?: string | null },
-  contexte?: ContexteConnecteur
-) {
-  const ctx = exigerContexte(contexte);
-  // Sans identifiant public (« Moi uniquement »), pas de statistiques.
-  if (!/^\d+$/.test(version.identifiantExterne) || !version.gestionnaireId || !version.channelAccountId) return null;
-  const cj = await compteDeLaVersion(ctx, { gestionnaireId: version.gestionnaireId, channelAccountId: version.channelAccountId }, "tiktok", LIBELLE);
-  if (estResultat(cj)) return null;
-  const { corps } = await appelJson<{ data?: { videos?: { view_count?: number; like_count?: number; comment_count?: number; share_count?: number }[] } }>(
-    "tiktok",
-    `${API}/video/query/?fields=id,view_count,like_count,comment_count,share_count`,
-    { method: "POST", headers: entetes(cj.jeton), body: JSON.stringify({ filters: { video_ids: [version.identifiantExterne] } }) },
-    ctx.requete
-  );
-  const v = corps.data?.videos?.[0];
-  if (!v) return null;
-  return { portee: null, vues: v.view_count ?? null, reactions: v.like_count ?? null, commentaires: v.comment_count ?? null, partages: v.share_count ?? null };
+// Statistiques TikTok : elles exigeraient la portée video.list (video/query),
+// qu'AkilAI ne demande pas. Aucune statistique relevée pour TikTok.
+async function releverStatistiques() {
+  return null;
 }
 
 export const connecteurTiktok: ConnecteurPublication = {

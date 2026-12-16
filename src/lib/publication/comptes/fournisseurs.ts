@@ -233,7 +233,14 @@ function fournisseurLinkedIn(profil: boolean): FournisseurComptes {
 
 // --- TikTok ------------------------------------------------------------------------
 
-export const AUTORISATIONS_TIKTOK = ["user.info.basic", "video.upload", "video.publish", "video.list"];
+// Strict nécessaire (paramètre scope de l'URL d'autorisation) :
+// - user.info.basic : /v2/user/info (open_id, nom affiché, avatar du compte) ;
+// - video.upload : envoi en brouillon dans l'app TikTok (inbox/video/init,
+//   content/init en MEDIA_UPLOAD) et suivi par status/fetch ;
+// - video.publish : publication directe (video/init, content/init en
+//   DIRECT_POST) et creator_info/query (pseudo, visibilités, durée max).
+// video.list n'est pas demandé : AkilAI ne relève pas les statistiques TikTok.
+export const AUTORISATIONS_TIKTOK = ["user.info.basic", "video.upload", "video.publish"];
 
 const tiktok: FournisseurComptes = {
   id: "tiktok",
