@@ -17,6 +17,7 @@ import {
   longueur,
   texteFinal,
   verifierVersion,
+  avertissementFormatYoutube,
 } from "@/lib/publication/regles";
 import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
@@ -507,6 +508,10 @@ function OngletVersion({
     return { type: m?.type ?? "image", url: m ? (m.urls[c.format as FormatImage | "original"] ?? m.urls.original ?? null) : null };
   });
   const miniature = typeof o.miniature_id === "string" ? parId.get(o.miniature_id) : undefined;
+  // YouTube choisit lui-même Short ou vidéo classique d'après les
+  // proportions et la durée du fichier : on prévient, sans bloquer.
+  const avertissementYoutube =
+    version.reseau === "youtube" && version.medias[0] ? avertissementFormatYoutube(version.format, parId.get(version.medias[0].media_id)) : null;
 
   function deplacer(i: number, sens: -1 | 1) {
     const l = [...version.medias];
@@ -520,16 +525,23 @@ function OngletVersion({
     <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span className="text-texte-secondaire">Format</span>
-            <select value={version.format} disabled={!modifiable} onChange={(e) => maj({ format: e.target.value as FormatPublication })} className={champ}>
-              {Object.entries(capacites.formats).map(([f, r]) => (
-                <option key={f} value={f}>
-                  {r!.libelle}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div>
+            <label className="block text-sm">
+              <span className="text-texte-secondaire">Format</span>
+              <select value={version.format} disabled={!modifiable} onChange={(e) => maj({ format: e.target.value as FormatPublication })} className={champ}>
+                {Object.entries(capacites.formats).map(([f, r]) => (
+                  <option key={f} value={f}>
+                    {r!.libelle}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {avertissementYoutube && (
+              <p role="status" className="mt-1.5 rounded-lg bg-attention-pastel px-2.5 py-2 text-xs text-attention-pastel-texte">
+                {avertissementYoutube}
+              </p>
+            )}
+          </div>
           <label className="block text-sm">
             <span className="text-texte-secondaire">Compte</span>
             {comptes.length > 0 ? (

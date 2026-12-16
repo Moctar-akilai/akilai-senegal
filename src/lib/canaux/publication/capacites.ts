@@ -222,6 +222,10 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
         dureeMax: 12 * 60 * 60,
         formatImage: "1.91:1",
       },
+      // YouTube classe lui-même en Short toute vidéo verticale ou carrée
+      // de 3 min ou moins, quel que soit ce choix (l'API ne permet pas de
+      // le forcer) : rien n'est bloqué, l'éditeur prévient seulement
+      // (avertissementFormatYoutube dans src/lib/publication/regles.ts).
       short: {
         libelle: "Short",
         images: false,
@@ -230,9 +234,7 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
         minMedias: 1,
         maxMedias: 1,
         dureeMin: 1,
-        dureeMax: 3 * 60,
-        ratioMin: 0.01,
-        ratioMax: 1,
+        dureeMax: 12 * 60 * 60,
         formatImage: "9:16",
       },
     },

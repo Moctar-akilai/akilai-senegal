@@ -4,7 +4,14 @@ import { BaseMemoire } from "./base-memoire";
 import { planDeclinaison, zoneSure } from "@/lib/publication/recadrage";
 import { declinerTousLesFormats } from "@/lib/publication/declinaison";
 import { lireInfosVideo, typeReel } from "@/lib/publication/video";
-import { verifierVersion, type VersionAVerifier } from "@/lib/publication/regles";
+import {
+  AVERTISSEMENT_YOUTUBE_SHORT_IMPOSE,
+  AVERTISSEMENT_YOUTUBE_VIDEO_CLASSIQUE,
+  avertissementFormatYoutube,
+  formatYoutubeEffectif,
+  verifierVersion,
+  type VersionAVerifier,
+} from "@/lib/publication/regles";
 import type { MediaPublication } from "@/lib/canaux/publication/types";
 import {
   annulerPublication,
@@ -241,21 +248,39 @@ describe("Validations par réseau", () => {
     expect(verifierVersion(v({ reseau: "instagram", format: "post", medias: [{ media_id: IMG, format: "4:5" }] }), png).erreurs).toEqual([]);
   });
 
-  it("durées des vidéos : Reel Facebook 90 s, Short YouTube 3 min, vidéo TikTok 3 s minimum", () => {
+  it("durées des vidéos : Reel Facebook 90 s, vidéo TikTok 3 s minimum", () => {
     const longue = carte(video(VID, 120));
     expect(verifierVersion(v({ reseau: "facebook", format: "reel", medias: [{ media_id: VID, format: "original" }] }), longue).erreurs.join(" ")).toMatch(/vidéo trop longue \(2 min pour 1 min 30 s au plus\)/);
-    const tresLongue = carte(video(VID, 200));
-    expect(
-      verifierVersion(v({ reseau: "youtube", format: "short", medias: [{ media_id: VID, format: "original" }], options: { titre: "x", pour_enfants: false } }), tresLongue).erreurs.join(" ")
-    ).toMatch(/vidéo trop longue/);
     const courte = carte(video(VID, 2));
     expect(
       verifierVersion(v({ reseau: "tiktok", format: "video", medias: [{ media_id: VID, format: "original" }], options: { confidentialite: "SELF_ONLY" } }), courte).erreurs.join(" ")
     ).toMatch(/vidéo trop courte/);
-    const paysage = carte(video(VID, 30, 1920, 1080));
-    expect(
-      verifierVersion(v({ reseau: "youtube", format: "short", medias: [{ media_id: VID, format: "original" }], options: { titre: "x", pour_enfants: false } }), paysage).erreurs.join(" ")
-    ).toMatch(/proportions de la vidéo/);
+  });
+
+  it("YouTube classe lui-même Short ou vidéo : avertissement sous le sélecteur, rien n'est bloqué", () => {
+    const options = { titre: "x", pour_enfants: false };
+    const verticaleCourte = video(VID, 45, 1080, 1920);
+    const carree = video(VID, 180, 1080, 1080);
+    const verticaleLongue = video(VID, 200, 1080, 1920);
+    const paysage = video(VID, 30, 1920, 1080);
+    expect(formatYoutubeEffectif(verticaleCourte)).toBe("short");
+    expect(formatYoutubeEffectif(carree)).toBe("short"); // carrée, 3 min pile
+    expect(formatYoutubeEffectif(verticaleLongue)).toBe("video");
+    expect(formatYoutubeEffectif(paysage)).toBe("video");
+    expect(formatYoutubeEffectif({ largeur: null, hauteur: 1920, dureeSecondes: 30 })).toBeNull();
+    // « Vidéo » choisie, fichier vertical ou carré de 3 min ou moins.
+    expect(avertissementFormatYoutube("video", verticaleCourte)).toBe(AVERTISSEMENT_YOUTUBE_SHORT_IMPOSE);
+    expect(avertissementFormatYoutube("video", carree)).toBe(AVERTISSEMENT_YOUTUBE_SHORT_IMPOSE);
+    expect(avertissementFormatYoutube("video", paysage)).toBeNull();
+    // « Short » choisi, fichier horizontal ou de plus de 3 min.
+    expect(avertissementFormatYoutube("short", paysage)).toBe(AVERTISSEMENT_YOUTUBE_VIDEO_CLASSIQUE);
+    expect(avertissementFormatYoutube("short", verticaleLongue)).toBe(AVERTISSEMENT_YOUTUBE_VIDEO_CLASSIQUE);
+    expect(avertissementFormatYoutube("short", verticaleCourte)).toBeNull();
+    // Informatif seulement : aucune erreur de proportions ni de durée.
+    for (const [format, m] of [["video", verticaleCourte], ["short", paysage], ["short", verticaleLongue]] as const) {
+      const r = verifierVersion(v({ reseau: "youtube", format, medias: [{ media_id: VID, format: "original" }], options }), carte(m));
+      expect(r.erreurs).toEqual([]);
+    }
   });
 
   it("TikTok : confidentialité obligatoire ; YouTube : titre et public visé obligatoires", () => {

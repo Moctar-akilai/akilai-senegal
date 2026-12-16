@@ -129,6 +129,34 @@ function ratioEnvoye(media: MediaPublication, choix: ChoixMedia): number | null 
   return media.largeur && media.hauteur ? media.largeur / media.hauteur : null;
 }
 
+// Classement que YouTube fera de la vidéo : Short si elle est verticale ou
+// carrée ET dure 3 minutes ou moins, vidéo classique sinon. Null si la
+// largeur, la hauteur ou la durée ne sont pas connues.
+export const DUREE_MAX_SHORT_YOUTUBE = 3 * 60;
+
+export function formatYoutubeEffectif(media: { largeur: number | null; hauteur: number | null; dureeSecondes: number | null } | null | undefined): "short" | "video" | null {
+  if (!media || !media.largeur || !media.hauteur || media.dureeSecondes === null || media.dureeSecondes === undefined) return null;
+  const verticaleOuCarree = media.largeur <= media.hauteur;
+  return verticaleOuCarree && media.dureeSecondes <= DUREE_MAX_SHORT_YOUTUBE ? "short" : "video";
+}
+
+export const AVERTISSEMENT_YOUTUBE_SHORT_IMPOSE =
+  "YouTube publiera cette vidéo en Short, car elle est verticale et dure moins de 3 minutes. Pour une vidéo classique, utilisez un format horizontal (16:9).";
+export const AVERTISSEMENT_YOUTUBE_VIDEO_CLASSIQUE = "YouTube publiera cette vidéo comme une vidéo classique, pas comme un Short.";
+
+// Avertissement (informatif, rien n'est bloqué) quand le format choisi dans
+// AkilAI ne sera pas celui que YouTube appliquera.
+export function avertissementFormatYoutube(
+  format: string,
+  media: { type?: string; largeur: number | null; hauteur: number | null; dureeSecondes: number | null } | null | undefined
+): string | null {
+  if (!media || (media.type && media.type !== "video")) return null;
+  const effectif = formatYoutubeEffectif(media);
+  if (format === "video" && effectif === "short") return AVERTISSEMENT_YOUTUBE_SHORT_IMPOSE;
+  if (format === "short" && effectif === "video") return AVERTISSEMENT_YOUTUBE_VIDEO_CLASSIQUE;
+  return null;
+}
+
 export function verifierVersion(version: VersionAVerifier, medias: Map<string, MediaPublication>): ResultatVerification {
   const capacites = capacitesPublication(version.reseau);
   const nom = capacites.libelle;
