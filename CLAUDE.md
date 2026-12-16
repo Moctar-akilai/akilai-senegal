@@ -60,6 +60,8 @@
 9. **Interface en français, vocabulaire neutre.** AkilAI s'adresse aux TPE/PME comme aux grandes entreprises, agences et indépendants : écrire « votre entreprise », « votre équipe », « vos clients », « vos contacts », jamais « commerçant » (ni dans l'interface, ni dans les notifications, ni dans les messages d'erreur).
 10. Un échange de code OAuth contre un jeton se fait **toujours côté serveur**, jamais dans le navigateur ; toute donnée renvoyée par un flux côté navigateur (ex. `waba_id`) est revérifiée côté serveur avant d'être enregistrée.
 
+11. **Ne pas attendre les tâches automatiques pour conclure.** Ne jamais patienter pour le passage des tâches pg_cron (reprise, surveillance, campagnes, planificateur) ni pour les traitements chez les réseaux (Meta, TikTok, YouTube, LinkedIn, Twilio). On n'attend que le déploiement Vercel : une fois qu'il est READY, rendre le rapport en indiquant ce que l'utilisateur doit vérifier lui-même et à quel moment (par exemple « dans 10 minutes, après le prochain passage de la reprise »).
+
 ## Commandes
 
 Scripts de `package.json` :
