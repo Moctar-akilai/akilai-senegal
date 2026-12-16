@@ -23,6 +23,8 @@ import type { EtatTiktok } from "./useInfosTiktok";
 const LIEN_MUSIQUE = "https://www.tiktok.com/legal/page/global/music-usage-confirmation/en";
 const LIEN_CONTENU_DE_MARQUE = "https://www.tiktok.com/legal/page/global/bc-policy/en";
 
+const MOI_UNIQUEMENT_GRISE = "« Moi uniquement » est grisé : un contenu de marque ne peut pas être visible par vous seul sur TikTok.";
+
 type Confidentialite = keyof typeof CONFIDENTIALITES_TIKTOK;
 
 export function estContenuDeMarque(options: Record<string, unknown>) {
@@ -153,7 +155,7 @@ export function OptionsTiktok({
           ) : null}
 
           {/* Visibilité : liste de TikTok, aucune valeur présélectionnée */}
-          <label className="block">
+          <label className="block" title={marque && proposees.includes("SELF_ONLY") ? MOI_UNIQUEMENT_GRISE : undefined}>
             <span className="text-xs text-texte-secondaire">Qui peut voir cette publication ? (à choisir à chaque fois)</span>
             <select
               value={typeof options.confidentialite === "string" && proposees.includes(options.confidentialite as Confidentialite) ? options.confidentialite : ""}
@@ -168,7 +170,7 @@ export function OptionsTiktok({
                 const pourMarque = marque && k === "SELF_ONLY";
                 const nonAudite = !audite && k !== "SELF_ONLY";
                 return (
-                  <option key={k} value={k} disabled={pourMarque || nonAudite}>
+                  <option key={k} value={k} disabled={pourMarque || nonAudite} title={pourMarque ? MOI_UNIQUEMENT_GRISE : nonAudite ? "Disponible une fois l'audit TikTok validé." : undefined}>
                     {CONFIDENTIALITES_TIKTOK[k]}
                     {pourMarque ? " — impossible pour un contenu de marque" : nonAudite ? " — après l'audit TikTok" : ""}
                   </option>
@@ -177,7 +179,7 @@ export function OptionsTiktok({
             </select>
           </label>
           {marque && proposees.includes("SELF_ONLY") && (
-            <p className="-mt-2 text-xs text-texte-secondaire">« Moi uniquement » est grisé : un contenu de marque ne peut pas être privé sur TikTok.</p>
+            <p className="-mt-2 text-xs text-texte-secondaire">{MOI_UNIQUEMENT_GRISE}</p>
           )}
           {infos && !infos.audite && (
             <p className="-mt-2 text-xs text-attention-pastel-texte">
@@ -271,14 +273,14 @@ export function DeclarationTiktok({ contenuDeMarque }: { contenuDeMarque: boolea
       {contenuDeMarque && (
         <>
           la{" "}
-          <a href={LIEN_CONTENU_DE_MARQUE} target="_blank" rel="noreferrer" className={lien}>
+          <a href={LIEN_CONTENU_DE_MARQUE} target="_blank" rel="noopener noreferrer" className={lien}>
             Branded Content Policy
           </a>{" "}
           et{" "}
         </>
       )}
       la{" "}
-      <a href={LIEN_MUSIQUE} target="_blank" rel="noreferrer" className={lien}>
+      <a href={LIEN_MUSIQUE} target="_blank" rel="noopener noreferrer" className={lien}>
         Music Usage Confirmation
       </a>{" "}
       de TikTok.

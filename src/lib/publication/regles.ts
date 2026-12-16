@@ -284,7 +284,7 @@ export function verifierVersion(version: VersionAVerifier, medias: Map<string, M
     }
     if (o.consentement_tiktok !== true) refus("acceptez les conditions de TikTok avant de publier directement.");
     if (o.contenu_commercial === true && o.marque_propre !== true && o.contenu_de_marque !== true) {
-      refus("contenu commercial : précisez s'il s'agit de votre marque ou d'un partenariat.");
+      refus("contenu commercial activé sans choix : cochez « Votre marque », « Contenu de marque » ou les deux.");
     }
     if (o.contenu_de_marque === true && o.confidentialite === "SELF_ONLY") {
       refus("un contenu de marque ne peut pas être visible par « Moi uniquement » : choisissez une autre visibilité.");

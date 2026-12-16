@@ -81,7 +81,17 @@ const LIBELLE_ACTION: Record<string, string> = {
 };
 
 // Message affiché après l'envoi d'une publication directe TikTok.
-const MESSAGE_DELAI_TIKTOK = "Une fois envoyée, la publication peut mettre quelques minutes à apparaître sur TikTok.";
+const MESSAGE_DELAI_TIKTOK =
+  "À l'heure prévue, le contenu est envoyé à TikTok : il peut ensuite mettre quelques minutes à être traité et à apparaître sur votre profil TikTok. Le statut reste affiché sur cette publication.";
+
+// Suivi relevé chez TikTok, en clair.
+const SUIVI_TIKTOK: Record<string, string> = {
+  PROCESSING_UPLOAD: "TikTok traite le contenu",
+  PROCESSING_DOWNLOAD: "TikTok récupère et traite le contenu",
+  SEND_TO_USER_INBOX: "TikTok a envoyé une notification dans l'application",
+  PUBLISH_COMPLETE: "TikTok confirme la publication",
+  FAILED: "TikTok a refusé la publication",
+};
 
 const MODIFIABLES: StatutPublication[] = ["brouillon", "a_valider", "planifie", "echec"];
 
@@ -170,6 +180,19 @@ export function Editeur({
     })
   );
   const chargementTiktok = !!etatTiktok?.chargement;
+  // Raison pour laquelle « Planifier » / « Envoyer à valider » / « Valider »
+  // est désactivé : au survol (ordinateur) et en texte visible sous les
+  // boutons (téléphone).
+  const premiereErreur = versions.flatMap((v) => verifications[v.reseau].erreurs.map((e) => (e.includes(LIBELLE_RESEAU[v.reseau]) ? e : `${LIBELLE_RESEAU[v.reseau]} : ${e}`)))[0];
+  const raisonEnvoi =
+    versions.length === 0
+      ? "Choisissez au moins un réseau."
+      : chargementTiktok
+        ? "Vérification du compte TikTok en cours…"
+        : !date
+          ? "Choisissez la date de publication."
+          : (premiereErreur ?? null);
+  const raisonValidation = chargementTiktok ? "Vérification du compte TikTok en cours…" : erreursTiktok[0] ? `TikTok : ${erreursTiktok[0]}` : null;
   const erreursTotales = Object.values(verifications).reduce((n, r) => n + r.erreurs.length, 0) + (date ? 0 : 1);
   const version = versions.find((v) => v.reseau === onglet) ?? null;
 
@@ -418,9 +441,11 @@ export function Editeur({
           </button>
         )}
         {(statut === "brouillon" || statut === "echec") && !(statut === "echec" && publication?.validee_le && !modifie) && (
+          <span title={raisonEnvoi ?? undefined} className="inline-flex">
           <button
             type="button"
-            disabled={occupe || versions.length === 0 || erreursTotales > 0 || chargementTiktok}
+            aria-describedby={raisonEnvoi ? "raison-blocage" : undefined}
+            disabled={occupe || !!raisonEnvoi}
             onClick={() => {
               const succes = validationRequise ? "Envoyée à valider." : "Publication planifiée.";
               if (!tiktokDirect) return action("publication.envoyer", {}, succes);
@@ -428,22 +453,25 @@ export function Editeur({
               const liste = versions.map((v) => (v.reseau === "tiktok" ? { ...v, options: { ...v.options, consentement_tiktok: true } } : v));
               return action("publication.envoyer", {}, `${succes} ${MESSAGE_DELAI_TIKTOK}`, liste);
             }}
-            className={`${bouton} bg-argile-forte text-white hover:bg-argile`}
-            title={erreursTotales > 0 ? "Corrigez d'abord les problèmes signalés" : undefined}
+            className={`${bouton} bg-argile-forte text-white hover:bg-argile disabled:pointer-events-none`}
           >
             {validationRequise ? "Envoyer à valider" : "Planifier"}
           </button>
+          </span>
         )}
         {statut === "a_valider" && !modifie && (
           <>
-            <button
-              type="button"
-              disabled={occupe || erreursTiktok.length > 0 || chargementTiktok}
-              onClick={() => action("publication.valider", {}, `Publication validée et planifiée.${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`)}
-              className={`${bouton} bg-succes text-white`}
-            >
-              Valider
-            </button>
+            <span title={raisonValidation ?? undefined} className="inline-flex">
+              <button
+                type="button"
+                aria-describedby={raisonValidation ? "raison-blocage" : undefined}
+                disabled={occupe || !!raisonValidation}
+                onClick={() => action("publication.valider", {}, `Publication validée et planifiée.${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`)}
+                className={`${bouton} bg-succes text-white disabled:pointer-events-none`}
+              >
+                Valider
+              </button>
+            </span>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
               <input value={refus} onChange={(e) => setRefus(e.target.value)} placeholder="Ce qui doit changer (obligatoire pour refuser)" className={`${champ} sm:w-80`} maxLength={1000} />
               <button type="button" disabled={occupe || !refus.trim()} onClick={() => action("publication.refuser", { commentaire: refus }, "Publication refusée.")} className={`${bouton} border border-erreur text-erreur`}>
@@ -467,8 +495,12 @@ export function Editeur({
             Supprimer
           </button>
         )}
-        {chargementTiktok && modifiable && <p className="w-full text-xs text-texte-secondaire">Vérification du compte TikTok en cours…</p>}
-        {erreursTotales > 0 && modifiable && <p className="w-full text-xs text-erreur">{date ? "" : "Choisissez une date. "}Corrigez les problèmes signalés dans les onglets avant d&apos;envoyer.</p>}
+        {modifiable && (statut === "a_valider" && !modifie ? raisonValidation : statut === "brouillon" || statut === "echec" ? raisonEnvoi : null) && (
+          <p id="raison-blocage" className={`w-full text-xs ${chargementTiktok ? "text-texte-secondaire" : "text-erreur"}`}>
+            {statut === "a_valider" && !modifie ? raisonValidation : raisonEnvoi}
+            {!chargementTiktok && erreursTotales > 1 ? " (d'autres points sont signalés dans les onglets)" : ""}
+          </p>
+        )}
       </div>
 
       {historique.length > 0 && (
@@ -857,8 +889,18 @@ function Resultats({ publicationId, versions }: { publicationId: string; version
                 </a>
               )}
             </div>
-            {v.reseau === "tiktok" && v.options.mode_tiktok === "direct" && (v.statut === "en_cours" || (v.statut === "publie" && !v.lien_publie)) && (
-              <p className="text-xs text-texte-secondaire">La publication a été envoyée à TikTok : elle peut mettre quelques minutes à apparaître sur votre profil.</p>
+            {v.reseau === "tiktok" && v.options.mode_tiktok === "direct" && v.statut && ["planifie", "en_cours", "publie"].includes(v.statut) && (
+              <p className="text-xs text-texte-secondaire" role="status">
+                {v.statut === "planifie"
+                  ? "Envoi à TikTok à l'heure prévue : le contenu pourra ensuite mettre quelques minutes à être traité et à apparaître sur votre profil TikTok."
+                  : "Contenu envoyé à TikTok : il peut mettre quelques minutes à être traité et à apparaître sur votre profil TikTok."}
+                {v.suivi?.statut && SUIVI_TIKTOK[v.suivi.statut] && (
+                  <>
+                    {" "}
+                    {SUIVI_TIKTOK[v.suivi.statut]} (<span suppressHydrationWarning>{formaterReleve(v.suivi.releve_le)}</span>).
+                  </>
+                )}
+              </p>
             )}
             {v.erreur && (
               <p className="text-xs text-erreur">
