@@ -131,12 +131,21 @@ function jetonsDepuis(fournisseur: FournisseurApi, r: ReponseJetonOAuth, separat
   };
 }
 
+export const AUTORISATIONS_LINKEDIN_PAGE = ["rw_organization_admin", "w_organization_social"];
+
 function fournisseurLinkedIn(profil: boolean): FournisseurComptes {
   const idVar = profil ? "LINKEDIN_PROFIL_CLIENT_ID" : "LINKEDIN_CLIENT_ID";
   const secretVar = profil ? "LINKEDIN_PROFIL_CLIENT_SECRET" : "LINKEDIN_CLIENT_SECRET";
-  const autorisations = profil
-    ? ["openid", "profile", "w_member_social"]
-    : ["rw_organization_admin", "r_organization_social", "w_organization_social"];
+  // Page entreprise (Community Management API), strict nécessaire :
+  // - rw_organization_admin : pages administrées (organizationAcls), nom et
+  //   logo de la page (organizations/{id}, images), statistiques des
+  //   publications (organizationalEntityShareStatistics) ;
+  // - w_organization_social : envoi des images et vidéos (initializeUpload,
+  //   finalizeUpload, état de traitement) et création des publications (posts).
+  // r_organization_social n'est pas demandé : AkilAI ne lit ni les
+  // publications ni les commentaires des pages. La programmation est faite
+  // par le planificateur d'AkilAI, sans portée LinkedIn dédiée.
+  const autorisations = profil ? ["openid", "profile", "w_member_social"] : AUTORISATIONS_LINKEDIN_PAGE;
   return {
     id: profil ? "linkedin-profil" : "linkedin",
     reseau: "linkedin",
