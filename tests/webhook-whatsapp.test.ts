@@ -408,3 +408,113 @@ describe("écho de coexistence (hypothèse)", () => {
     expect(fin?.valeurs).toMatchObject({ type_evenement: "echo" });
   });
 });
+
+// --- Rappels de statut : sous-comptes et notifications d'équipe ---------------
+
+const URL_STATUT = "https://app.akilai.sn/api/whatsapp/statut";
+
+function requeteStatut(params: Record<string, string>, jeton: string) {
+  return new Request(URL_STATUT, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      host: "app.akilai.sn",
+      "x-forwarded-proto": "https",
+      "x-twilio-signature": twilio.getExpectedTwilioSignature(jeton, URL_STATUT, params),
+    },
+    body: new URLSearchParams(params).toString(),
+  });
+}
+
+describe("rappels de statut des sous-comptes (/api/whatsapp/statut)", () => {
+  const STATUT_SOUS_COMPTE = {
+    AccountSid: SID_SOUS_COMPTE,
+    MessageSid: "SM88888888888888888888888888888888",
+    MessageStatus: "delivered",
+    To: "whatsapp:+221770000002",
+    From: "whatsapp:+221770009999",
+  };
+
+  it("accepte un rappel signé avec la clé du sous-compte et le met en file", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => {
+      if (appel.table === "sous_comptes_twilio") return { data: { account_sid: SID_SOUS_COMPTE } };
+      if (appel.table === "webhook_events") return { data: [{ id: "evt-statut-sc" }] };
+      return {};
+    });
+    const lireJetonSousCompte = vi.fn().mockResolvedValue(JETON_SOUS_COMPTE);
+    const planifier = vi.fn();
+    const reponse = await recevoirWebhookTwilio(requeteStatut(STATUT_SOUS_COMPTE, JETON_SOUS_COMPTE), { supabase: () => client, planifier, lireJetonSousCompte });
+    expect(reponse.status).toBe(200);
+    expect(lireJetonSousCompte).toHaveBeenCalledWith(SID_SOUS_COMPTE);
+    expect(appels.find((a) => a.table === "webhook_events")?.valeurs).toMatchObject({
+      type_evenement: "statut",
+      identifiant_fournisseur: "SM88888888888888888888888888888888:delivered",
+      compte_fournisseur: SID_SOUS_COMPTE,
+    });
+    expect(planifier).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuse (403) un rappel d'un sous-compte signé avec la clé du compte principal, sans rien enregistrer", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => (appel.table === "sous_comptes_twilio" ? { data: { account_sid: SID_SOUS_COMPTE } } : {}));
+    const reponse = await recevoirWebhookTwilio(requeteStatut(STATUT_SOUS_COMPTE, JETON), {
+      supabase: () => client,
+      planifier: vi.fn(),
+      lireJetonSousCompte: vi.fn().mockResolvedValue(JETON_SOUS_COMPTE),
+    });
+    expect(reponse.status).toBe(403);
+    expect(appels.some((a) => a.table === "webhook_events")).toBe(false);
+  });
+});
+
+describe("rappel de statut d'une notification d'équipe", () => {
+  function evenement(statut: string, extra: Record<string, string> = {}) {
+    return {
+      id: "evt-notif",
+      type_evenement: "statut",
+      identifiant_fournisseur: `SM99999999999999999999999999999999:${statut}`,
+      compte_fournisseur: SID_COMPTE,
+      tentatives: 1,
+      charge_utile: { MessageSid: "SM99999999999999999999999999999999", MessageStatus: statut, AccountSid: SID_COMPTE, To: "whatsapp:+221770000003", ...extra },
+    };
+  }
+
+  it("sans ligne dans messages mais tracée comme notification d'équipe : traité, sans IA ni envoi", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => {
+      if (appel.rpc === "reserver_evenement_webhook") return { data: [evenement("delivered")] };
+      if (appel.table === "messages" && appel.operation === "select") return { data: null };
+      if (appel.table === "couts_messages") return { data: { id: "cout-1", gestionnaire_id: "g-1", nature: "notification_equipe" } };
+      return {};
+    });
+    const genererReponse = vi.fn();
+    const envoyer = vi.fn();
+    expect(await traiterEvenementWebhook("evt-notif", { supabase: client, genererReponse, envoyer })).toBe("traite");
+    expect(genererReponse).not.toHaveBeenCalled();
+    expect(envoyer).not.toHaveBeenCalled();
+    expect(appels.some((a) => a.table === "messages" && a.operation === "update")).toBe(false);
+    expect(appels.some((a) => a.table === "numeros_equipe_notification")).toBe(false);
+    expect(appels.find((a) => a.table === "webhook_events" && a.operation === "update")?.valeurs).toMatchObject({ statut: "traite" });
+  });
+
+  it("non livrée : l'erreur est signalée sur le numéro de l'équipe", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => {
+      if (appel.rpc === "reserver_evenement_webhook") return { data: [evenement("undelivered", { ErrorCode: "63016" })] };
+      if (appel.table === "messages" && appel.operation === "select") return { data: null };
+      if (appel.table === "couts_messages") return { data: { id: "cout-1", gestionnaire_id: "g-1", nature: "notification_equipe" } };
+      return {};
+    });
+    expect(await traiterEvenementWebhook("evt-notif", { supabase: client, genererReponse: vi.fn(), envoyer: vi.fn() })).toBe("traite");
+    const maj = appels.find((a) => a.table === "numeros_equipe_notification" && a.operation === "update");
+    expect(maj?.valeurs).toMatchObject({ derniere_erreur: "Notification non livrée par WhatsApp (code 63016)." });
+  });
+
+  it("message inconnu (ni message ni notification) : échec, repris plus tard", async () => {
+    const { client, appels } = creerFauxSupabase((appel) => {
+      if (appel.rpc === "reserver_evenement_webhook") return { data: [evenement("sent")] };
+      if (appel.table === "messages" && appel.operation === "select") return { data: null };
+      if (appel.table === "couts_messages") return { data: null };
+      return {};
+    });
+    expect(await traiterEvenementWebhook("evt-notif", { supabase: client, genererReponse: vi.fn(), envoyer: vi.fn() })).toBe("echec");
+    expect(appels.find((a) => a.table === "webhook_events" && a.operation === "update")?.valeurs).toMatchObject({ statut: "echec" });
+  });
+});

@@ -241,6 +241,37 @@ export async function traiterEvenementReserve(
 
 // --- Rappels de statut --------------------------------------------------------
 
+// Rappel de statut d'une notification d'équipe : rien à mettre à jour dans
+// `messages` ; un échec de livraison est signalé sur le numéro de l'équipe
+// (Réglages de l'assistant). Renvoie faux si ce n'est pas une notification
+// d'équipe connue.
+async function traiterStatutNotificationEquipe(
+  supabase: SupabaseClient,
+  messageSid: string,
+  nouveau: NonNullable<ReturnType<typeof statutLivraisonDepuisTwilio>>,
+  params: Params
+): Promise<boolean> {
+  const { data: cout, error } = await supabase
+    .from("couts_messages")
+    .select("id, gestionnaire_id, nature")
+    .eq("identifiant_fournisseur", messageSid)
+    .maybeSingle();
+  if (error) throw new ErreurTraitement("Lecture du coût du message impossible", error.code);
+  if (!cout || cout.nature !== "notification_equipe") return false;
+  if ((nouveau === "echec" || nouveau === "non_livre") && cout.gestionnaire_id) {
+    const telephone = (params.To ?? "").replace(/^whatsapp:/, "");
+    if (telephone) {
+      await supabase
+        .from("numeros_equipe_notification")
+        .update({ derniere_erreur: `Notification non livrée par WhatsApp${params.ErrorCode ? ` (code ${params.ErrorCode})` : ""}.` })
+        .eq("gestionnaire_id", cout.gestionnaire_id)
+        .eq("telephone", telephone);
+    }
+  }
+  console.info("[webhook] Statut d'une notification d'équipe", { cout: cout.id, statut: nouveau });
+  return true;
+}
+
 export async function traiterRappelStatut(params: Params, supabase: SupabaseClient) {
   const messageSid = params.MessageSid ?? params.SmsSid;
   // EventType=READ : accusé de lecture WhatsApp.
@@ -255,9 +286,15 @@ export async function traiterRappelStatut(params: Params, supabase: SupabaseClie
     .maybeSingle();
 
   if (erreurLecture) throw new ErreurTraitement("Lecture du message sortant impossible", erreurLecture.code);
-  // Le rappel peut arriver avant l'enregistrement du MessageSid : l'échec
-  // déclenche une reprise un peu plus tard (3 tentatives au plus).
-  if (!ligne) throw new ErreurTraitement("Message sortant introuvable pour ce rappel de statut");
+  if (!ligne) {
+    // Notifications d'équipe (transfert, publication à confirmer) : envoyées
+    // depuis le numéro d'AkilAI, sans ligne dans `messages` (ce ne sont pas
+    // des conversations), mais tracées dans couts_messages.
+    if (await traiterStatutNotificationEquipe(supabase, messageSid, nouveau, params)) return;
+    // Sinon, le rappel peut arriver avant l'enregistrement du MessageSid :
+    // l'échec déclenche une reprise un peu plus tard (3 tentatives au plus).
+    throw new ErreurTraitement("Message sortant introuvable pour ce rappel de statut");
+  }
 
   const remplacables = statutsRemplacablesPar(nouveau);
   if (ligne.statut_livraison && !remplacables.includes(ligne.statut_livraison)) return;
