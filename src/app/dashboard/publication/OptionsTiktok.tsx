@@ -1,5 +1,6 @@
 "use client";
 
+import { AvatarCompte } from "../AvatarCompte";
 import { CONFIDENTIALITES_TIKTOK } from "@/lib/canaux/publication/capacites";
 import { TITRE_MAX_PHOTO_TIKTOK } from "@/lib/publication/regles";
 import type { EtatTiktok } from "./useInfosTiktok";
@@ -36,12 +37,16 @@ export function OptionsTiktok({
   majOptions,
   modifiable,
   compteId,
+  avatarStocke = null,
   photo,
   dureeVideo,
   simulation,
   etat,
   texte,
 }: {
+  // Avatar stocké chez nous (URL signée) ; le pseudo reste celui renvoyé
+  // en direct par creator_info, comme l'exige TikTok.
+  avatarStocke?: string | null;
   options: Record<string, unknown>;
   majOptions: (changements: Record<string, unknown>) => void;
   modifiable: boolean;
@@ -129,14 +134,7 @@ export function OptionsTiktok({
           ) : (
             infos && (
               <div className="flex items-center gap-3 rounded-lg bg-sable/60 p-2">
-                {infos.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- avatar servi par TikTok (lien valable 2 h)
-                  <img src={infos.avatarUrl} alt="" width={40} height={40} referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                ) : (
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-encre text-sm font-semibold text-white" aria-hidden="true">
-                    {(infos.nickname ?? infos.username ?? "?").slice(0, 1).toUpperCase()}
-                  </span>
-                )}
+                <AvatarCompte url={avatarStocke ?? infos.avatarUrl} nom={infos.nickname ?? infos.username} canal="tiktok" taille={40} />
                 <span className="min-w-0 text-xs text-texte-secondaire">
                   Publication sur le compte TikTok
                   <span className="block truncate text-sm font-medium text-encre">

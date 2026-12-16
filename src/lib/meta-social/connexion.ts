@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { effacerAvatar } from "@/lib/comptes/avatars-stockage";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, cleMaitresse, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { appelGraph, ErreurGraph, identifiantsApp, VERSION_GRAPH, type Requete } from "./graph";
@@ -324,6 +325,8 @@ export async function connecterPages(
         meta_user_id: metaUserId,
         jeton_chiffre: chiffrerCleApi(page.jeton),
         jeton_invalide_le: null,
+        // Avatar stocké tout de suite après la connexion (avatars.ts).
+        avatar_maj_le: null,
         derniere_erreur: null,
         meta_connecte_le: maintenant,
         meta_deconnecte_le: null,
@@ -436,11 +439,12 @@ export async function deconnecterCompteSocial(
   }
   let requete = supabase
     .from("channel_accounts")
-    .update({ statut: "deconnecte", jeton_chiffre: null, meta_deconnecte_le: new Date().toISOString() })
+    .update({ statut: "deconnecte", jeton_chiffre: null, meta_deconnecte_le: new Date().toISOString(), avatar_chemin: null, avatar_maj_le: null })
     .eq("gestionnaire_id", gestionnaireId);
   requete = compte.canal === "facebook" ? requete.eq("page_id", compte.page_id).in("canal", ["facebook", "instagram"]) : requete.eq("id", compte.id);
-  const { error: erreurMaj } = await requete;
+  const { data: deconnectes, error: erreurMaj } = await requete.select("id");
   if (erreurMaj) throw new ErreurMetaSocial("Déconnexion impossible.", 500);
+  for (const d of (deconnectes ?? []) as { id: string }[]) await effacerAvatar(supabase, gestionnaireId, d.id);
   console.info("[meta-social] Compte déconnecté", { compte: compte.id, canal: compte.canal });
 }
 

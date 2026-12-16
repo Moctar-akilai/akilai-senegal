@@ -297,6 +297,9 @@ export type Database = {
           alerte_surveillance_le: string | null
           automatisation_id: string | null
           autorisations: string[]
+          avatar_chemin: string | null
+          avatar_erreur: string | null
+          avatar_maj_le: string | null
           avatar_url: string | null
           canal: string
           compte_externe_id: string | null
@@ -363,6 +366,9 @@ export type Database = {
           alerte_surveillance_le?: string | null
           automatisation_id?: string | null
           autorisations?: string[]
+          avatar_chemin?: string | null
+          avatar_erreur?: string | null
+          avatar_maj_le?: string | null
           avatar_url?: string | null
           canal: string
           compte_externe_id?: string | null
@@ -428,6 +434,9 @@ export type Database = {
           alerte_surveillance_le?: string | null
           automatisation_id?: string | null
           autorisations?: string[]
+          avatar_chemin?: string | null
+          avatar_erreur?: string | null
+          avatar_maj_le?: string | null
           avatar_url?: string | null
           canal?: string
           compte_externe_id?: string | null

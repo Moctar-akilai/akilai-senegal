@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { createClient as createClientSession } from "@/lib/supabase/server";
@@ -393,7 +394,10 @@ export async function POST(request: Request) {
       const pageIds = Array.isArray(body.pageIds) ? body.pageIds.filter(estString).slice(0, 50) : [];
       if (!estString(body.attenteId) || pageIds.length === 0) return erreur("Choisissez au moins une Page.");
       try {
-        return ok(await connecterPages(supabase, gestionnaire.id, body.attenteId, pageIds));
+        const resultat = await connecterPages(supabase, gestionnaire.id, body.attenteId, pageIds);
+        // Avatars des Pages et comptes Instagram, après la réponse.
+        after(() => rafraichirAvatarsDuGestionnaire(supabase, gestionnaire.id).catch(() => undefined));
+        return ok(resultat);
       } catch (e) {
         if (e instanceof ErreurMetaSocial) return erreur(e.message, e.statut);
         console.error("[dashboard/write] Connexion des Pages impossible", { erreur: (e as Error).name });

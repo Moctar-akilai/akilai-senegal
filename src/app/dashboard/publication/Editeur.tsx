@@ -24,6 +24,7 @@ import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
 import { BandeauSimulation } from "./BandeauSimulation";
 import { DeclarationTiktok, estContenuDeMarque, OptionsTiktok } from "./OptionsTiktok";
+import { AvatarCompte } from "../AvatarCompte";
 import { useInfosTiktok, type EtatTiktok } from "./useInfosTiktok";
 import { dureeLisible, Vignette } from "./medias/Mediatheque";
 
@@ -67,7 +68,8 @@ export type PublicationEditeur = {
 
 export type EvenementHistorique = { action: string; commentaire: string | null; date: string };
 
-type Compte = { id: string; canal: string; nom: string };
+// avatarUrl : avatar stocké chez nous (URL signée), jamais l'URL du réseau.
+type Compte = { id: string; canal: string; nom: string; avatarUrl: string | null };
 
 const LIBELLE_ACTION: Record<string, string> = {
   demande: "Envoyée à valider",
@@ -647,6 +649,12 @@ function OngletVersion({
                 )}
               </span>
             )}
+            {compte && (
+              <span className="mt-1.5 flex items-center gap-2 text-xs text-texte-secondaire">
+                <AvatarCompte url={compte.avatarUrl} nom={compte.nom} canal={compte.canal} taille={24} />
+                <span className="truncate">{compte.nom}</span>
+              </span>
+            )}
           </label>
         </div>
 
@@ -763,6 +771,7 @@ function OngletVersion({
             texte={version.texte}
             modifiable={modifiable}
             compteId={version.channel_account_id}
+            avatarStocke={compte?.avatarUrl ?? null}
             photo={version.format === "photo"}
             dureeVideo={version.medias.map((c) => parId.get(c.media_id)).find((m) => m?.type === "video")?.dureeSecondes ?? null}
             simulation={simulation}
@@ -851,6 +860,7 @@ function OngletVersion({
           texte={final}
           medias={apercuMedias}
           nom={compte?.nom ?? nomEntreprise}
+          avatarUrl={compte?.avatarUrl ?? null}
           titre={typeof o.titre === "string" ? o.titre : undefined}
           miniature={miniature ? { type: "image", url: miniature.urls["1.91:1"] ?? miniature.urls.original ?? null } : undefined}
         />

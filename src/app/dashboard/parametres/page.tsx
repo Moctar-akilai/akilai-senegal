@@ -13,6 +13,7 @@ import { comptesProposesSansJeton, fournisseurDuCompte } from "@/lib/publication
 import { FOURNISSEURS_COMPTES, fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
 import { limitesActuelles } from "@/lib/publication/comptes/limites";
 import { lireReglagesPublication } from "@/lib/publication/modules";
+import { urlsAvatars } from "@/lib/comptes/avatars-stockage";
 
 export default async function ParametresPage({
   searchParams,
@@ -49,7 +50,7 @@ export default async function ParametresPage({
     // Jamais jeton_chiffre ici.
     supabase
       .from("channel_accounts")
-      .select("id, canal, nom, page_id, statut, repondre_commentaires, automatisation_id, meta_abonnement_erreur")
+      .select("id, canal, nom, page_id, statut, repondre_commentaires, automatisation_id, meta_abonnement_erreur, avatar_chemin")
       .eq("gestionnaire_id", user.id)
       .in("canal", ["facebook", "instagram"])
       .neq("statut", "deconnecte")
@@ -65,19 +66,23 @@ export default async function ParametresPage({
     const [{ data: lignes }, proposes] = await Promise.all([
       supabase
         .from("channel_accounts")
-        .select("id, canal, nom, statut, infos_compte, jeton_expire_le, refresh_jeton_chiffre, refresh_expire_le, derniere_erreur")
+        .select("id, canal, nom, statut, infos_compte, jeton_expire_le, refresh_jeton_chiffre, refresh_expire_le, derniere_erreur, avatar_chemin")
         .eq("gestionnaire_id", user.id)
         .in("canal", ["linkedin", "tiktok", "youtube"])
         .neq("statut", "deconnecte")
         .order("created_at", { ascending: true }),
       pub === "choisir" && attenteId ? comptesProposesSansJeton(supabase, user.id, attenteId) : Promise.resolve(null),
     ]);
+    const lignesPublication = (lignes ?? []) as { id: string; canal: "linkedin" | "tiktok" | "youtube"; nom: string | null; statut: string; infos_compte: Record<string, unknown>; jeton_expire_le: string | null; refresh_jeton_chiffre: string | null; refresh_expire_le: string | null; derniere_erreur: string | null; avatar_chemin: string | null }[];
+    const avatarsPublication = await urlsAvatars(supabase, lignesPublication.map((c) => c.avatar_chemin));
     publication = {
       cartes: FOURNISSEURS_COMPTES.map((f) => ({ fournisseur: f, configure: fournisseurComptes(f).configure(), limites: limitesActuelles(f) })),
-      comptes: ((lignes ?? []) as { id: string; canal: "linkedin" | "tiktok" | "youtube"; nom: string | null; statut: string; infos_compte: Record<string, unknown>; jeton_expire_le: string | null; refresh_jeton_chiffre: string | null; refresh_expire_le: string | null; derniere_erreur: string | null }[]).map((c) => ({
+      comptes: lignesPublication.map((c) => ({
         id: c.id,
         fournisseur: fournisseurDuCompte(c),
+        canal: c.canal,
         nom: c.nom,
+        avatarUrl: c.avatar_chemin ? (avatarsPublication.get(c.avatar_chemin) ?? null) : null,
         statut: c.statut,
         // Seule la présence du jeton de renouvellement est lue, jamais sa valeur.
         echeance: c.refresh_jeton_chiffre ? c.refresh_expire_le : c.jeton_expire_le,
@@ -89,10 +94,12 @@ export default async function ParametresPage({
 
   const fuseau = estFuseau(parametres?.fuseau_horaire) ? parametres.fuseau_horaire : FUSEAU_PAR_DEFAUT;
 
+  const avatarsMeta = await urlsAvatars(supabase, (comptesSociaux ?? []).map((c) => c.avatar_chemin));
   const comptesMeta: CompteSocialVue[] = (comptesSociaux ?? []).map((c) => ({
     id: c.id,
     canal: c.canal as CompteSocialVue["canal"],
     nom: c.nom,
+    avatarUrl: c.avatar_chemin ? (avatarsMeta.get(c.avatar_chemin) ?? null) : null,
     pageId: c.page_id,
     statut: c.statut,
     repondreCommentaires: c.repondre_commentaires,

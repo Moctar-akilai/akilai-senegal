@@ -10,6 +10,7 @@ import {
   type ReseauCompte,
 } from "./fournisseurs";
 import { ErreurApi, estErreurAutorisation, type Requete } from "./http";
+import { effacerAvatar } from "@/lib/comptes/avatars-stockage";
 
 // ============================================================================
 // Comptes de publication LinkedIn, TikTok et YouTube (phase 2b, migration 034).
@@ -190,6 +191,8 @@ export async function enregistrerComptes(
       etape: "termine",
       nom: compte.nom.slice(0, 200),
       avatar_url: compte.avatarUrl?.slice(0, 1000) ?? null,
+      // Avatar stocké tout de suite après la connexion (avatars.ts).
+      avatar_maj_le: null,
       compte_externe_id: compte.compteExterneId,
       type_compte: compte.type,
       infos_compte: { ...compte.infos, app: fournisseur },
@@ -350,6 +353,8 @@ async function renouveler(supabase: SupabaseClient, compte: ComptePublication, d
   if (jetons.refreshToken) maj.refresh_jeton_chiffre = chiffrerCleApi(jetons.refreshToken);
   if (jetons.refreshExpireDansS) maj.refresh_expire_le = dateDans(jetons.refreshExpireDansS, maintenant);
   if (jetons.autorisations.length > 0) maj.autorisations = jetons.autorisations;
+  // Avatar relu au prochain passage du job de reprise (URL signées des réseaux).
+  maj.avatar_maj_le = null;
   // Un autre passage a pu renouveler en même temps : on n'écrase que la version lue.
   const { data } = await supabase
     .from("channel_accounts")
@@ -395,11 +400,14 @@ export async function deconnecterComptePublication(supabase: SupabaseClient, ges
       refresh_expire_le: null,
       autorisations: [],
       alerte_expiration_le: null,
+      avatar_chemin: null,
+      avatar_maj_le: null,
       updated_at: date,
     })
     .eq("id", compte.id)
     .eq("gestionnaire_id", gestionnaireId);
   if (error) throw new ErreurCompte("Déconnexion impossible.", 500);
+  await effacerAvatar(supabase, gestionnaireId, compte.id);
   console.info("[publication] Compte de publication déconnecté", { compte: compte.id, canal: compte.canal });
 }
 

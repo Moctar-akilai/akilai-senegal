@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { AvatarCompte } from "../AvatarCompte";
 
 // ============================================================================
 // Paramètres > Facebook & Instagram (app Meta « AkilAI Social »).
@@ -22,6 +23,8 @@ export type CompteSocialVue = {
   id: string;
   canal: "facebook" | "instagram";
   nom: string | null;
+  // URL signée de l'avatar stocké chez nous (jamais l'URL du réseau).
+  avatarUrl: string | null;
   pageId: string | null;
   statut: string;
   repondreCommentaires: boolean;
@@ -193,9 +196,12 @@ function CarteCompte({ compte, assistants }: { compte: CompteSocialVue; assistan
   return (
     <div className="space-y-3 rounded-xl border border-bordure p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs text-texte-secondaire">{libelleCanal}</p>
-          <p className="truncate font-medium text-encre">{compte.nom ?? "—"}</p>
+        <div className="flex min-w-0 items-center gap-3">
+          <AvatarCompte url={compte.avatarUrl} nom={compte.nom} canal={compte.canal} taille={40} />
+          <div className="min-w-0">
+            <p className="text-xs text-texte-secondaire">{libelleCanal}</p>
+            <p className="truncate font-medium text-encre">{compte.nom ?? "—"}</p>
+          </div>
         </div>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statut.classe}`}>{statut.texte}</span>
       </div>

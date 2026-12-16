@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { AvatarCompte } from "../AvatarCompte";
 
 // ============================================================================
 // Paramètres > Comptes de publication (phase 2b) : LinkedIn (page entreprise
@@ -20,7 +21,10 @@ export type FournisseurVue = "linkedin" | "linkedin-profil" | "tiktok" | "youtub
 export type ComptePublicationVue = {
   id: string;
   fournisseur: FournisseurVue;
+  canal: "linkedin" | "tiktok" | "youtube";
   nom: string | null;
+  // URL signée de l'avatar stocké chez nous (jamais l'URL du réseau).
+  avatarUrl: string | null;
   statut: string;
   // Échéance de l'autorisation (jeton de renouvellement, sinon jeton d'accès).
   echeance: string | null;
@@ -177,9 +181,7 @@ function LigneCompte({ compte }: { compte: ComptePublicationVue }) {
   return (
     <li className="space-y-2 rounded-lg bg-sable/60 p-3">
       <div className="flex items-center gap-3">
-        <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-bordure text-sm font-medium text-encre">
-          {(compte.nom ?? "?").replace(/^@/, "").charAt(0).toUpperCase()}
-        </span>
+        <AvatarCompte url={compte.avatarUrl} nom={compte.nom} canal={compte.canal} taille={40} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-encre">{compte.nom ?? "—"}</p>
           {compte.echeance && compte.statut === "en_ligne" && (

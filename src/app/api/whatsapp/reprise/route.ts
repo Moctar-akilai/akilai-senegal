@@ -10,6 +10,7 @@ import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
 import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
+import { rafraichirAvatarsAFaire } from "@/lib/comptes/avatars";
 import { synchroniserRendezVous } from "@/lib/agenda/rendez-vous";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
@@ -162,6 +163,16 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Surveillance des comptes de publication impossible", { erreur: (erreur as Error).name });
   }
 
+  // Avatars des comptes connectés : au plus une fois par jour par compte,
+  // tout de suite après une connexion ou un renouvellement de jeton.
+  let avatars = 0;
+  try {
+    const b = await rafraichirAvatarsAFaire(supabase);
+    avatars = b.stockes + b.absents + b.erreurs;
+  } catch (erreur) {
+    console.error("[reprise] Rafraîchissement des avatars impossible", { erreur: (erreur as Error).name });
+  }
+
   // Rendez-vous supprimés ou déplacés directement dans Google Agenda :
   // miroir et rappels mis à jour.
   let agenda = 0;
@@ -172,7 +183,7 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Synchronisation des rendez-vous impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons, agenda };
+  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons, avatars, agenda };
   if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons + agenda > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }

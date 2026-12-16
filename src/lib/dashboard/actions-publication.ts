@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   annulerPublication,
@@ -54,7 +55,12 @@ export async function traiterActionPublication(action: string, body: Record<stri
     }
     switch (action) {
       case "comptePublication.connecter":
-        return ok(await connecterComptesChoisis(supabase, gestionnaireId, body.attenteId, body.ids));
+      {
+        const resultat = await connecterComptesChoisis(supabase, gestionnaireId, body.attenteId, body.ids);
+        // Avatars des comptes connectés, après la réponse.
+        after(() => rafraichirAvatarsDuGestionnaire(supabase, gestionnaireId).catch(() => undefined));
+        return ok(resultat);
+      }
       case "comptePublication.deconnecter":
         await deconnecterComptePublication(supabase, gestionnaireId, body.id);
         return ok(undefined);

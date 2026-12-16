@@ -1,5 +1,6 @@
 "use client";
 
+import { createContext, useContext, type ComponentProps } from "react";
 import { Bookmark, Globe2, Heart, MessageCircle, Music2, Play, Repeat2, Send, Share2, ThumbsUp } from "lucide-react";
 import type { FormatPublication, Reseau } from "@/lib/canaux/publication/types";
 
@@ -17,7 +18,16 @@ function Media({ media, className }: { media: MediaApercu | undefined; className
   return <img src={media.url} alt="" className={`object-cover ${className}`} />;
 }
 
+// Avatar stocké du compte choisi (URL signée), transmis sans le passer à
+// chaque gabarit de réseau.
+const AvatarApercu = createContext<string | null>(null);
+
 function Avatar({ nom, sombre = false }: { nom: string; sombre?: boolean }) {
+  const url = useContext(AvatarApercu);
+  if (url) {
+    // eslint-disable-next-line @next/next/no-img-element -- URL signée de notre stockage
+    return <img src={url} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-full bg-bordure object-cover" />;
+  }
   return (
     <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${sombre ? "bg-white/20 text-white" : "bg-argile-forte text-white"}`}>
       {nom.slice(0, 1).toUpperCase()}
@@ -65,7 +75,15 @@ function Vertical({ media, nom, texte, reseau, titre }: { media: MediaApercu | u
   );
 }
 
-export function Apercu({
+export function Apercu({ avatarUrl = null, ...props }: ComponentProps<typeof ApercuReseau> & { avatarUrl?: string | null }) {
+  return (
+    <AvatarApercu.Provider value={avatarUrl}>
+      <ApercuReseau {...props} />
+    </AvatarApercu.Provider>
+  );
+}
+
+function ApercuReseau({
   reseau,
   format,
   texte,

@@ -83,6 +83,25 @@ export function versionLinkedIn() {
   return process.env.LINKEDIN_API_VERSION || "202611";
 }
 
+// Logo d'une page LinkedIn : logoV2 (urn:li:digitalmediaAsset:…) → Images
+// API (urn:li:image:…, même identifiant) → downloadUrl signée. Au mieux :
+// null si illisible (les initiales s'affichent).
+async function logoPageLinkedIn(jeton: string, asset: string | undefined, requete?: Requete): Promise<string | null> {
+  const id = asset?.split(":").pop();
+  if (!id) return null;
+  try {
+    const { corps } = await appelJson<{ downloadUrl?: string }>(
+      "linkedin",
+      `https://api.linkedin.com/rest/images/${encodeURIComponent(`urn:li:image:${id}`)}`,
+      { headers: entetesLinkedIn(jeton) },
+      requete
+    );
+    return corps.downloadUrl ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function entetesLinkedIn(jeton: string): Record<string, string> {
   return {
     Authorization: `Bearer ${jeton}`,
@@ -191,8 +210,9 @@ function fournisseurLinkedIn(profil: boolean): FournisseurComptes {
         const id = urn.split(":").pop()!;
         let nom = `Page ${id}`;
         let vanity: string | null = null;
+        let avatarUrl: string | null = null;
         try {
-          const { corps: org } = await appelJson<{ localizedName?: string; vanityName?: string }>(
+          const { corps: org } = await appelJson<{ localizedName?: string; vanityName?: string; logoV2?: { original?: string; cropped?: string } }>(
             "linkedin",
             `https://api.linkedin.com/rest/organizations/${encodeURIComponent(id)}`,
             { headers: entetesLinkedIn(jetons.accessToken) },
@@ -200,10 +220,11 @@ function fournisseurLinkedIn(profil: boolean): FournisseurComptes {
           );
           nom = org.localizedName || nom;
           vanity = org.vanityName ?? null;
+          avatarUrl = await logoPageLinkedIn(jetons.accessToken, org.logoV2?.cropped ?? org.logoV2?.original, requete);
         } catch {
           // Nom illisible : la page reste proposée avec son numéro.
         }
-        comptes.push({ compteExterneId: urn, type: "page", nom, avatarUrl: null, infos: { vanity } });
+        comptes.push({ compteExterneId: urn, type: "page", nom, avatarUrl, infos: { vanity } });
       }
       return comptes;
     },
