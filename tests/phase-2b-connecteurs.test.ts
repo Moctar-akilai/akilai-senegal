@@ -248,7 +248,9 @@ describe("erreurs des plateformes traduites", () => {
     expect(traduireRaisonTiktok("spam_risk_too_many_pending_share").message).toContain("5 par 24 h");
     expect(traduireRaisonTiktok("video_pull_failed").definitif).toBe(false);
     expect(traduireRaisonTiktok("auth_removed").reconnecter).toBe(true);
-    expect(traduireRaisonTiktok("code_inconnu")).toMatchObject({ code: "tiktok_refus", definitif: true });
+    expect(traduireRaisonTiktok("code_inconnu")).toMatchObject({ code: "tiktok_code_inconnu", definitif: true });
+    expect(traduireRaisonTiktok("code_inconnu").message).toContain("code_inconnu");
+    expect(traduireRaisonTiktok(null)).toMatchObject({ code: "tiktok_refus", definitif: true });
   });
 
   it("LinkedIn", () => {

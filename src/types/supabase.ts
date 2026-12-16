@@ -2449,6 +2449,7 @@ export type Database = {
           simulation: boolean
           simulation_echec: boolean
           stats_relevees_le: string | null
+          suivi_reseau: Json | null
           statut: string
           tentatives: number
           texte: string
@@ -2477,6 +2478,7 @@ export type Database = {
           simulation?: boolean
           simulation_echec?: boolean
           stats_relevees_le?: string | null
+          suivi_reseau?: Json | null
           statut?: string
           tentatives?: number
           texte?: string
@@ -2504,6 +2506,7 @@ export type Database = {
           simulation?: boolean
           simulation_echec?: boolean
           stats_relevees_le?: string | null
+          suivi_reseau?: Json | null
           statut?: string
           tentatives?: number
           texte?: string

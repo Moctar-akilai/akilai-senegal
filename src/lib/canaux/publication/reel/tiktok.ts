@@ -1,4 +1,6 @@
+import sharp from "sharp";
 import { longueur, texteFinal } from "@/lib/publication/regles";
+import { BUCKET_MEDIAS_PUBLICATION } from "@/lib/publication/medias";
 import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
 import { appelJson, ErreurApi, requeteParDefaut } from "@/lib/publication/comptes/http";
 import { tiktokAudite } from "@/lib/publication/comptes/limites";
@@ -22,6 +24,7 @@ import {
   resteDuTemps,
   resultatErreur,
   supprimerEnvoi,
+  telechargerEntier,
   urlMediaTemporaire,
   type FichierMedia,
 } from "./commun";
@@ -97,14 +100,75 @@ async function verifierDirect(ctx: ContexteConnecteur, jeton: string, version: V
   return null;
 }
 
-async function suivreStatut(ctx: ContexteConnecteur, jeton: string, publishId: string) {
-  const { corps } = await appelJson<{ data?: { status?: string; fail_reason?: string; publicaly_available_post_id?: (string | number)[] } }>(
+type StatutTiktok = { status?: string; fail_reason?: string; publicaly_available_post_id?: (string | number)[]; downloaded_bytes?: number };
+
+// État de la publication chez TikTok (post/publish/status/fetch). Le statut
+// brut et le motif d'échec sont gardés dans publication_versions.suivi_reseau
+// (diagnostic, affichage) et journalisés (identifiants techniques seulement).
+async function suivreStatut(ctx: ContexteConnecteur, jeton: string, publishId: string, versionId: string): Promise<StatutTiktok> {
+  const { corps } = await appelJson<{ data?: StatutTiktok }>(
     "tiktok",
     `${API}/post/publish/status/fetch/`,
     { method: "POST", headers: entetes(jeton), body: JSON.stringify({ publish_id: publishId }) },
     ctx.requete
   );
-  return corps.data ?? {};
+  const statut = corps.data ?? {};
+  const suivi = {
+    statut: statut.status ?? null,
+    raison: statut.fail_reason ?? null,
+    octets_telecharges: typeof statut.downloaded_bytes === "number" ? statut.downloaded_bytes : null,
+    identifiant: publishId,
+    releve_le: new Date(ctx.maintenant()).toISOString(),
+  };
+  console.info("[publication] TikTok : statut", { version: versionId, statut: suivi.statut, raison: suivi.raison });
+  await ctx.supabase.from("publication_versions").update({ suivi_reseau: suivi }).eq("id", versionId);
+  return statut;
+}
+
+// Formats d'image acceptés par TikTok (photos) : JPEG et WEBP. Les autres
+// (PNG) sont convertis en JPEG qualité 90, fond blanc sous la transparence,
+// dans un fichier à part ({gestionnaire}/formats/{media}/tiktok.jpg) :
+// l'original de la médiathèque n'est jamais modifié.
+export const TYPES_IMAGE_TIKTOK = ["image/jpeg", "image/webp"];
+
+export function cheminJpegTiktok(cheminOriginal: string, mediaId: string) {
+  const gestionnaire = cheminOriginal.split("/")[0];
+  return `${gestionnaire}/formats/${mediaId}/tiktok.jpg`;
+}
+
+export async function convertirEnJpeg(octets: Buffer): Promise<Buffer> {
+  return sharp(octets).rotate().flatten({ background: "#ffffff" }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+}
+
+async function imagesPourTiktok(ctx: ContexteConnecteur, fichiers: FichierMedia[]): Promise<FichierMedia[]> {
+  const resultat: FichierMedia[] = [];
+  for (const f of fichiers) {
+    if (f.type !== "image" || TYPES_IMAGE_TIKTOK.includes(f.typeMime)) {
+      resultat.push(f);
+      continue;
+    }
+    const jpeg = await convertirEnJpeg(await telechargerEntier(ctx.supabase, f.chemin));
+    const chemin = cheminJpegTiktok(f.chemin, f.mediaId);
+    const { error } = await ctx.supabase.storage.from(BUCKET_MEDIAS_PUBLICATION).upload(chemin, jpeg, { contentType: "image/jpeg", upsert: true });
+    if (error) throw new Error("Conversion JPEG impossible.");
+    resultat.push({ ...f, chemin, typeMime: "image/jpeg", taille: jpeg.length });
+  }
+  return resultat;
+}
+
+// TikTok compte les longueurs des photos en unités UTF-16 (titre 90,
+// description 4 000) : coupe sans casser un caractère.
+export function couperUtf16(texte: string, max: number) {
+  let resultat = "";
+  for (const c of texte) {
+    if (resultat.length + c.length > max) break;
+    resultat += c;
+  }
+  return resultat;
+}
+
+export function titrePhotoTiktok(texte: string) {
+  return couperUtf16(texte.split("\n")[0] ?? "", 90);
 }
 
 function lienTiktok(username: unknown, postId: string, photo: boolean) {
@@ -113,7 +177,7 @@ function lienTiktok(username: unknown, postId: string, photo: boolean) {
 
 // Résultat d'après l'état chez TikTok.
 function resultatStatut(
-  statut: { status?: string; fail_reason?: string; publicaly_available_post_id?: (string | number)[] },
+  statut: StatutTiktok,
   publishId: string,
   username: unknown,
   photo: boolean,
@@ -140,8 +204,9 @@ function resultatStatut(
 
 async function publierPhotos(ctx: ContexteConnecteur, jeton: string, version: VersionAPublier, fichiers: FichierMedia[]): Promise<string> {
   const final = texteFinal(version.texte, version.hashtags);
-  const titre = [...(final.split("\n")[0] ?? "")].slice(0, 90).join("");
+  const titre = titrePhotoTiktok(final);
   const direct = estDirect(version);
+  const images = await imagesPourTiktok(ctx, fichiers);
   const { corps } = await appelJson<{ data?: { publish_id?: string } }>(
     "tiktok",
     `${API}/post/publish/content/init/`,
@@ -152,15 +217,15 @@ async function publierPhotos(ctx: ContexteConnecteur, jeton: string, version: Ve
         post_info: direct
           ? {
               title: titre,
-              description: [...final].slice(0, 4000).join(""),
+              description: couperUtf16(final, 4000),
               auto_add_music: true,
               privacy_level: infosPublication(version).privacy_level,
               disable_comment: infosPublication(version).disable_comment,
               brand_content_toggle: infosPublication(version).brand_content_toggle,
               brand_organic_toggle: infosPublication(version).brand_organic_toggle,
             }
-          : { title: titre, description: [...final].slice(0, 4000).join("") },
-        source_info: { source: "PULL_FROM_URL", photo_cover_index: 0, photo_images: fichiers.map((f) => urlMediaTemporaire(f, ctx.maintenant())) },
+          : { title: titre, description: couperUtf16(final, 4000) },
+        source_info: { source: "PULL_FROM_URL", photo_cover_index: 0, photo_images: images.map((f) => urlMediaTemporaire(f, ctx.maintenant())) },
         post_mode: direct ? "DIRECT_POST" : "MEDIA_UPLOAD",
         media_type: "PHOTO",
       }),
@@ -269,8 +334,16 @@ async function publier(version: VersionAPublier, medias: MediaPublication[], con
       if (!("publishId" in r)) return r;
       publishId = r.publishId;
     }
-    const statut = await suivreStatut(ctx, jeton, publishId);
-    return resultatStatut(statut, publishId, compte.infos_compte?.username, photo, brouillon);
+    const statut = await suivreStatut(ctx, jeton, publishId, version.id);
+    const resultat = resultatStatut(statut, publishId, compte.infos_compte?.username, photo, brouillon);
+    // Échec passager chez TikTok (téléchargement des photos, erreur
+    // interne) : ce publish_id est terminé ; le prochain essai repart d'un
+    // nouvel envoi complet.
+    if (statut.status === "FAILED" && resultat.ok === false && !resultat.definitif) {
+      const envoi = await lireEnvoi(ctx.supabase, version.id, (video ?? fichiers[0]).mediaId);
+      if (envoi) await supprimerEnvoi(ctx.supabase, envoi.id);
+    }
+    return resultat;
   } catch (e) {
     const t = traduireErreurTiktok(e);
     console.warn("[publication] TikTok : échec", { version: version.id, statut: e instanceof ErreurApi ? e.statut : undefined, code: t.code });
@@ -286,7 +359,13 @@ async function verifierConfirmation(version: VersionAPublier & { identifiantExte
   if (estResultat(cj)) return cj;
   try {
     const publishId = version.identifiantExterne.slice("publish:".length);
-    const statut = await suivreStatut(ctx, cj.jeton, publishId);
+    const statut = await suivreStatut(ctx, cj.jeton, publishId, version.id);
+    // Échec chez TikTok après l'envoi dans la boîte de réception : définitif
+    // pour cette version (motif traduit affiché à l'entreprise).
+    if (statut.status === "FAILED") {
+      const t = traduireRaisonTiktok(statut.fail_reason);
+      return refus(t.code, t.message, true);
+    }
     if (statut.status === "SEND_TO_USER_INBOX" || !statut.status || statut.status.startsWith("PROCESSING")) {
       return continuer(15 * 60_000, "Pas encore publiée depuis l'application TikTok.");
     }

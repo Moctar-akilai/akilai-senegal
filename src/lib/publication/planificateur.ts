@@ -289,7 +289,9 @@ export async function traiterPublications(supabase: SupabaseClient, deps: Depend
       } catch {
         resultat = { ok: "continuer", reprendreDansMs: 0, message: null };
       }
-      if (resultat.ok === "continuer") {
+      // Erreur passagère pendant la vérification (réseau injoignable, limite
+      // de requêtes) : on réessaie au passage suivant, sans échec.
+      if (resultat.ok === "continuer" || (resultat.ok === false && !resultat.definitif)) {
         await supabase.from("publication_versions").update({ updated_at: date }).eq("id", version.id).eq("statut", "attente_confirmation");
       } else if (resultat.ok) {
         await supabase

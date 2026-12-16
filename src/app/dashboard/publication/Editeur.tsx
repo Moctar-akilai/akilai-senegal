@@ -47,6 +47,8 @@ export type VersionEditeur = {
   tentatives?: number;
   simulation?: boolean;
   statistiques?: { portee: number | null; reactions: number | null; commentaires: number | null; vues: number | null; releve_le: string } | null;
+  // Dernier état relu chez le réseau (TikTok).
+  suivi?: { statut: string | null; raison: string | null; releve_le: string } | null;
 };
 
 export type PublicationEditeur = {
@@ -817,7 +819,13 @@ function Resultats({ publicationId, versions }: { publicationId: string; version
             )}
             {v.statut === "attente_confirmation" && v.id && (
               <div className="rounded-lg bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
-                Ouvrez l&apos;application {LIBELLE_RESEAU[v.reseau]} pour confirmer la publication, puis{" "}
+                {v.reseau === "tiktok" && v.suivi?.statut === "SEND_TO_USER_INBOX" && (
+                  <>
+                    TikTok confirme avoir envoyé la notification (<span suppressHydrationWarning>{formaterReleve(v.suivi.releve_le)}</span>) : dans l&apos;application TikTok,
+                    ouvrez la Boîte de réception et ses notifications pour finaliser la publication. Ensuite,{" "}
+                  </>
+                )}
+                {!(v.reseau === "tiktok" && v.suivi?.statut === "SEND_TO_USER_INBOX") && <>Ouvrez l&apos;application {LIBELLE_RESEAU[v.reseau]} pour confirmer la publication, puis </>}
                 <button type="button" onClick={() => confirmer(v.id!)} className="font-medium underline">
                   indiquez que c&apos;est fait
                 </button>
@@ -839,6 +847,11 @@ function Resultats({ publicationId, versions }: { publicationId: string; version
       </Link>
     </section>
   );
+}
+
+function formaterReleve(iso: string) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : `relevé le ${d.toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
 }
 
 function SelecteurMedias({ medias, choisir, fermer }: { medias: MediaClient[]; choisir: (m: MediaClient) => void; fermer: () => void }) {

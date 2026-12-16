@@ -245,7 +245,8 @@ export async function supprimerMedia(supabase: SupabaseClient, gestionnaireId: s
     (v) => v.medias.some((m) => m.media_id === id) || v.options?.miniature_id === id
   );
   if (utilise) throw new ErreurMedia("Ce média est utilisé par une publication à venir : retirez-le d'abord de la publication.", 409);
-  const chemins = [media.chemin, ...Object.values(media.formats ?? {}).map((f) => f!.chemin)];
+  // + la copie JPEG envoyée à TikTok pour une photo PNG (si elle existe).
+  const chemins = [media.chemin, ...Object.values(media.formats ?? {}).map((f) => f!.chemin), `${gestionnaireId}/formats/${id}/tiktok.jpg`];
   await supabase.storage.from(BUCKET_MEDIAS_PUBLICATION).remove(chemins);
   await supabase.from("medias_publication").delete().eq("id", id).eq("gestionnaire_id", gestionnaireId);
 }

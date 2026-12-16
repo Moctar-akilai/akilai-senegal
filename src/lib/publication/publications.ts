@@ -35,7 +35,7 @@ export class ErreurPublication extends Error {
 export const COLONNES_PUBLICATION =
   "id, gestionnaire_id, titre, texte_commun, theme, statut, prevue_le, fuseau_horaire, auteur_id, validation_requise, validation_demandee_le, validee_par, validee_le, refus_commentaire, annulee_le, publiee_le, created_at, updated_at";
 export const COLONNES_VERSION =
-  "id, publication_id, gestionnaire_id, reseau, format, channel_account_id, texte, hashtags, medias, options, statut, lien_publie, identifiant_externe, erreur, code_erreur, tentatives, prochain_essai_le, reserve_le, publie_le, attente_confirmation_le, simulation, simulation_echec, created_at, updated_at";
+  "id, publication_id, gestionnaire_id, reseau, format, channel_account_id, texte, hashtags, medias, options, statut, lien_publie, identifiant_externe, erreur, code_erreur, tentatives, prochain_essai_le, reserve_le, publie_le, attente_confirmation_le, simulation, simulation_echec, suivi_reseau, created_at, updated_at";
 
 export type Publication = {
   id: string;
@@ -81,7 +81,11 @@ export type Version = {
   attente_confirmation_le: string | null;
   simulation: boolean;
   simulation_echec: boolean;
+  // Dernier état relu chez le réseau (TikTok : status / fail_reason).
+  suivi_reseau?: SuiviReseau | null;
 };
+
+export type SuiviReseau = { statut: string | null; raison: string | null; releve_le: string; identifiant?: string; octets_telecharges?: number | null };
 
 export type Acteur = { id: string };
 

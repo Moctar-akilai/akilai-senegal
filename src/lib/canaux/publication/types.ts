@@ -71,6 +71,12 @@ export type CapacitesPublication = {
   typesMimeVideo: string[];
   tailleMaxImageOctets: number;
   tailleMaxVideoOctets: number;
+  // Types d'image convertis automatiquement en JPEG avant l'envoi (TikTok :
+  // PNG), sans toucher à l'original de la médiathèque.
+  imagesConvertiesEnJpeg?: string[];
+  // Dimensions maximales d'une photo envoyée telle quelle (TikTok : 1080p,
+  // soit 1080 px sur le petit côté et 1920 px sur le grand).
+  dimensionsMaxImage?: { petitCote: number; grandCote: number };
   // Remarques affichées dans l'éditeur.
   remarques: string[];
 };

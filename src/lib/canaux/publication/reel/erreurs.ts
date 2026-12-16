@@ -43,10 +43,10 @@ const TIKTOK: Record<string, { message: string; definitif: boolean }> = {
   privacy_level_option_mismatch: { message: "La confidentialité choisie n'est pas disponible pour ce compte TikTok : choisissez-en une autre.", definitif: true },
   url_ownership_unverified: { message: "TikTok n'a pas pu récupérer les photos (adresse d'AkilAI non vérifiée chez TikTok). Notre équipe est prévenue.", definitif: true },
   invalid_params: { message: "TikTok a refusé les paramètres de la publication.", definitif: true },
-  file_format_check_failed: { message: "TikTok n'accepte pas le format de cette vidéo (MP4 ou MOV, H.264 conseillé).", definitif: true },
+  file_format_check_failed: { message: "TikTok n'accepte pas le format du fichier (vidéo : MP4 ou MOV, H.264 conseillé ; photo : JPEG ou WEBP).", definitif: true },
   duration_check_failed: { message: "Durée de la vidéo refusée par TikTok pour ce compte.", definitif: true },
   frame_rate_check_failed: { message: "Fréquence d'images refusée par TikTok (23 à 60 images par seconde).", definitif: true },
-  picture_size_check_failed: { message: "Dimensions refusées par TikTok (360 px au moins de côté pour une vidéo, 1080 px au plus pour une photo).", definitif: true },
+  picture_size_check_failed: { message: "Dimensions refusées par TikTok (vidéo : 360 à 4 096 px de côté ; photo : 1080 × 1920 px au plus).", definitif: true },
   video_pull_failed: { message: "TikTok n'a pas pu récupérer la vidéo : nouvel essai automatique.", definitif: false },
   photo_pull_failed: { message: "TikTok n'a pas pu récupérer les photos : nouvel essai automatique.", definitif: false },
   publish_cancelled: { message: "La publication a été annulée dans TikTok.", definitif: true },
@@ -59,7 +59,8 @@ export function traduireRaisonTiktok(raison: string | null | undefined): ErreurT
   const r = (raison ?? "").trim();
   const connu = TIKTOK[r];
   if (connu) return { code: `tiktok_${r}`.slice(0, 60), ...connu, reconnecter: r === "auth_removed" };
-  return { code: "tiktok_refus", message: "TikTok a refusé la publication.", definitif: true };
+  // Motif inconnu : on le montre tel quel pour pouvoir le comprendre.
+  return { code: r ? `tiktok_${r}`.slice(0, 60) : "tiktok_refus", message: r ? `TikTok a refusé la publication (motif : ${r.slice(0, 80)}).` : "TikTok a refusé la publication.", definitif: true };
 }
 
 export function traduireErreurTiktok(e: unknown): ErreurTraduite {

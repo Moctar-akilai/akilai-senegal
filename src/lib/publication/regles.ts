@@ -206,11 +206,23 @@ export function verifierVersion(version: VersionAVerifier, medias: Map<string, M
     const rang = presents.length > 1 ? ` (média ${i + 1})` : "";
     if (media.type === "image") {
       if (choix.format === "original") {
-        if (!capacites.typesMimeImage.includes(media.typeMime)) {
+        const convertie = !capacites.typesMimeImage.includes(media.typeMime) && !!capacites.imagesConvertiesEnJpeg?.includes(media.typeMime);
+        if (!capacites.typesMimeImage.includes(media.typeMime) && !convertie) {
           refus(`format de photo non accepté${rang} : choisissez un format décliné (${FORMATS_IMAGE[regle.formatImage].libelle}).`);
         }
-        if (media.tailleOctets && media.tailleOctets > capacites.tailleMaxImageOctets) {
+        if (convertie) avertissements.push(`${nom} : photo PNG convertie automatiquement en JPEG à l'envoi${rang} (l'original n'est pas modifié).`);
+        if (!convertie && media.tailleOctets && media.tailleOctets > capacites.tailleMaxImageOctets) {
           refus(`photo trop lourde${rang} : ${mo(capacites.tailleMaxImageOctets)} au plus ; choisissez un format décliné.`);
+        }
+        const dims = capacites.dimensionsMaxImage;
+        if (dims && media.largeur && media.hauteur) {
+          const petit = Math.min(media.largeur, media.hauteur);
+          const grand = Math.max(media.largeur, media.hauteur);
+          if (petit > dims.petitCote || grand > dims.grandCote) {
+            refus(
+              `photo trop grande${rang} (${media.largeur} × ${media.hauteur} px pour ${dims.petitCote} × ${dims.grandCote} px au plus) : choisissez le format décliné ${FORMATS_IMAGE[regle.formatImage].libelle}.`
+            );
+          }
         }
       } else if (!media.formats.includes(choix.format as FormatImage)) {
         refus(`le format ${choix.format} de cette photo n'a pas encore été préparé${rang}.`);

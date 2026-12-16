@@ -50,6 +50,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
     tentatives: v.tentatives,
     simulation: v.simulation,
     statistiques: derniereStat.get(v.id) ?? null,
+    suivi: v.suivi_reseau ? { statut: v.suivi_reseau.statut, raison: v.suivi_reseau.raison, releve_le: v.suivi_reseau.releve_le } : null,
   }));
 
   return (
