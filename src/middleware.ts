@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { ACCUEIL_PARCOURS, pageAutorisee, parcoursExamenDe } from "@/lib/auth/parcours-examen";
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -34,6 +35,12 @@ export async function middleware(request: NextRequest) {
 
   if (!user && isDashboardRoute) {
     return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Compte d'examen : seulement les pages du parcours examiné.
+  const parcours = parcoursExamenDe(user);
+  if (parcours && isDashboardRoute && !pageAutorisee(parcours, request.nextUrl.pathname)) {
+    return NextResponse.redirect(new URL(ACCUEIL_PARCOURS[parcours], request.url));
   }
 
   if (user && isAuthRoute) {

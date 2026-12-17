@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { parcoursExamenDe } from "./parcours-examen";
 
 // Résout le gestionnaire actuellement authentifié à partir de la session
 // Supabase (cookies lus par @/lib/supabase/server). Utilisée par toutes
@@ -20,5 +21,7 @@ export async function getGestionnaireActuel() {
     throw new Error("Aucun utilisateur authentifié.");
   }
 
-  return { id: user.id };
+  // parcoursExamen : compte de démonstration limité (app_metadata, réglé
+  // côté serveur seulement).
+  return { id: user.id, parcoursExamen: parcoursExamenDe(user) };
 }

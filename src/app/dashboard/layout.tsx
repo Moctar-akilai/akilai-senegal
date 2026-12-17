@@ -34,6 +34,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   let solde = 0;
   let soldeFaible = false;
   let modules: string[] = [];
+  const parcours = user.parcoursExamen;
   if (user) {
     const [{ data: profil }, { data: parametresCompte }, { data: compteCredits }] = await Promise.all([
       supabase.from("profils").select("nom").eq("id", user.id).single(),
@@ -72,7 +73,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
 
         <nav className="nav-scroll flex-1 overflow-y-auto px-3 pb-4">
-          <NavLinks modules={modules} />
+          <NavLinks modules={modules} parcours={parcours} />
         </nav>
 
         {/* Zone fixe en bas de la sidebar, hors du scroll de la nav
@@ -98,8 +99,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
         {/* Hauteur fixe (h-14) : la boîte de réception s'en sert pour
             occuper exactement le reste de l'écran. */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-bordure bg-sable px-4 lg:static lg:justify-end lg:px-8">
-          <MenuMobile nom={nom} plan={plan} modules={modules} />
+          <MenuMobile nom={nom} plan={plan} modules={modules} parcours={parcours} />
           <div className="flex items-center gap-2">
+            {!parcours && (
             <Link
               href="/dashboard/credits"
               className={`rounded-full px-3 py-1 text-xs font-medium ${soldeFaible ? "bg-attention-pastel text-attention-pastel-texte" : "bg-bordure text-encre"}`}
@@ -107,6 +109,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             >
               {libelleCredits(solde)}
             </Link>
+            )}
             <NotificationBell notificationsInitiales={notifications ?? []} />
           </div>
         </header>

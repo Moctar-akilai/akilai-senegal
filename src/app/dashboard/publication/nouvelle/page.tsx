@@ -1,3 +1,5 @@
+import { RESEAUX_PARCOURS } from "@/lib/auth/parcours-examen";
+import type { Reseau } from "@/lib/canaux/publication/types";
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
@@ -40,6 +42,7 @@ export default async function NouvellePublicationPage({ searchParams }: { search
         fuseauLibelle={libelleFuseau(reglages.fuseau)}
         nomEntreprise={contexte.nomEntreprise}
         aujourdhui={aujourdhui}
+        reseaux={user.parcoursExamen ? (RESEAUX_PARCOURS[user.parcoursExamen] as Reseau[]) : undefined}
       />
     </div>
   );

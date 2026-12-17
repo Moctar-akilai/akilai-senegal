@@ -14,6 +14,7 @@ import { FOURNISSEURS_COMPTES, fournisseurComptes } from "@/lib/publication/comp
 import { limitesActuelles } from "@/lib/publication/comptes/limites";
 import { lireReglagesPublication } from "@/lib/publication/modules";
 import { urlsAvatars } from "@/lib/comptes/avatars-stockage";
+import { FOURNISSEURS_PARCOURS } from "@/lib/auth/parcours-examen";
 
 export default async function ParametresPage({
   searchParams,
@@ -76,7 +77,8 @@ export default async function ParametresPage({
     const lignesPublication = (lignes ?? []) as { id: string; canal: "linkedin" | "tiktok" | "youtube"; nom: string | null; statut: string; infos_compte: Record<string, unknown>; jeton_expire_le: string | null; refresh_jeton_chiffre: string | null; refresh_expire_le: string | null; derniere_erreur: string | null; avatar_chemin: string | null }[];
     const avatarsPublication = await urlsAvatars(supabase, lignesPublication.map((c) => c.avatar_chemin));
     publication = {
-      cartes: FOURNISSEURS_COMPTES.map((f) => ({ fournisseur: f, configure: fournisseurComptes(f).configure(), limites: limitesActuelles(f) })),
+      // Compte d'examen : seulement les fournisseurs du parcours.
+      cartes: FOURNISSEURS_COMPTES.filter((f) => !user.parcoursExamen || FOURNISSEURS_PARCOURS[user.parcoursExamen].includes(f)).map((f) => ({ fournisseur: f, configure: fournisseurComptes(f).configure(), limites: limitesActuelles(f) })),
       comptes: lignesPublication.map((c) => ({
         id: c.id,
         fournisseur: fournisseurDuCompte(c),
@@ -130,6 +132,8 @@ export default async function ParametresPage({
         </div>
       </section>
 
+      {!user.parcoursExamen && (
+      <>
       <section id="whatsapp">
         <h2 className="mb-1 text-lg font-medium text-encre">WhatsApp</h2>
         <p className="mb-4 text-sm text-texte-secondaire">
@@ -153,12 +157,14 @@ export default async function ParametresPage({
           notice={meta === "choisir" && !pagesProposees ? "erreur" : meta}
         />
       </section>
+      </>
+      )}
 
       {publication && (
         <section id="publication">
           <h2 className="mb-1 text-lg font-medium text-encre">Comptes de publication</h2>
           <p className="mb-4 text-sm text-texte-secondaire">
-            Les comptes sur lesquels AkilAI publie vos contenus programmés. Facebook et Instagram utilisent la connexion ci-dessus.
+            Les comptes sur lesquels AkilAI publie vos contenus programmés.{user.parcoursExamen ? "" : " Facebook et Instagram utilisent la connexion ci-dessus."}
           </p>
           <ConnexionPublication
             cartes={publication.cartes}

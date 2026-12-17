@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { cheminCookie, cookieNonce, nouveauNonce, signerState, urlRetourPublication } from "@/lib/publication/comptes/comptes";
 import { estIdFournisseur, fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
 import { lireReglagesPublication } from "@/lib/publication/modules";
+import { FOURNISSEURS_PARCOURS } from "@/lib/auth/parcours-examen";
 
 // « Connecter LinkedIn / TikTok / YouTube » (navigation complète) :
 // /api/auth/linkedin|linkedin-profil|tiktok|youtube/connecter. state signé lié
@@ -22,11 +23,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { fournisseur } = await params;
   if (!estIdFournisseur(fournisseur)) return NextResponse.json({ ok: false, error: "Introuvable." }, { status: 404 });
 
-  let gestionnaire: { id: string };
+  let gestionnaire: Awaited<ReturnType<typeof getGestionnaireActuel>>;
   try {
     gestionnaire = await getGestionnaireActuel();
   } catch {
     return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Compte d'examen : seulement les fournisseurs du parcours.
+  if (gestionnaire.parcoursExamen && !FOURNISSEURS_PARCOURS[gestionnaire.parcoursExamen].includes(fournisseur)) {
+    return NextResponse.json({ ok: false, error: "Introuvable." }, { status: 404 });
   }
 
   const reglages = await lireReglagesPublication(createServiceClient(), gestionnaire.id);

@@ -15,12 +15,14 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  let gestionnaire: { id: string };
+  let gestionnaire: Awaited<ReturnType<typeof getGestionnaireActuel>>;
   try {
     gestionnaire = await getGestionnaireActuel();
   } catch {
     return NextResponse.redirect(new URL("/login", request.url));
   }
+  // Compte d'examen (parcours limité) : pas de connexion Facebook/Instagram.
+  if (gestionnaire.parcoursExamen) return NextResponse.json({ ok: false, error: "Introuvable." }, { status: 404 });
 
   try {
     const nonce = nouveauNonce();

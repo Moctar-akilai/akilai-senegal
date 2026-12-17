@@ -22,6 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { lienActif, liensVisibles } from "@/lib/dashboard/navigation";
+import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 
 const ICONES: Record<string, LucideIcon> = {
   LayoutDashboard,
@@ -44,9 +45,9 @@ const ICONES: Record<string, LucideIcon> = {
 
 // modules : modules à la carte actifs pour le compte (lus côté serveur par
 // le layout) ; les liens d'un module inactif ne sont pas affichés.
-export function NavLinks({ modules = [] }: { modules?: string[] }) {
+export function NavLinks({ modules = [], parcours = null }: { modules?: string[]; parcours?: ParcoursExamen | null }) {
   const pathname = usePathname();
-  const liens = liensVisibles(modules);
+  const liens = liensVisibles(modules, parcours);
   const actif = lienActif(liens, pathname);
 
   return (

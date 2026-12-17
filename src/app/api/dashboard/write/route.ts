@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { actionAutorisee, versionsAutorisees } from "@/lib/auth/parcours-examen";
 import { createClient as createClientSession } from "@/lib/supabase/server";
 import { dependancesConnexionParDefaut, ErreurConnexion, relancerConnexion } from "@/lib/whatsapp/connexion";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
     return erreur("Requête invalide.");
   }
 
-  let gestionnaire: { id: string };
+  let gestionnaire: Awaited<ReturnType<typeof getGestionnaireActuel>>;
   try {
     gestionnaire = await getGestionnaireActuel();
   } catch {
@@ -76,6 +77,10 @@ export async function POST(request: Request) {
   }
   const supabase = createServiceClient();
   const action = body.action as string;
+  // Compte d'examen : seulement les actions du parcours examiné.
+  if (gestionnaire.parcoursExamen && (!actionAutorisee(gestionnaire.parcoursExamen, action) || (action === "publication.enregistrer" && !versionsAutorisees(gestionnaire.parcoursExamen, body.versions)))) {
+    return NextResponse.json({ ok: false, error: "Action non disponible sur ce compte de démonstration." }, { status: 403 });
+  }
 
   // Campagnes, segments, rappels, fuseau, crédits (étape B).
   if (estActionCampagnes(action)) return traiterActionCampagnes(action, body, gestionnaire.id, supabase);

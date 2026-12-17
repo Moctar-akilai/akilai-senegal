@@ -1,5 +1,6 @@
 "use client";
 
+import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -8,7 +9,7 @@ import { NavLinks } from "./NavLinks";
 
 // Menu du dashboard sur téléphone et tablette (sous 1024 px) : la barre
 // latérale fixe est cachée et remplacée par ce tiroir.
-export function MenuMobile({ nom, plan, modules = [] }: { nom: string; plan: string; modules?: string[] }) {
+export function MenuMobile({ nom, plan, modules = [], parcours = null }: { nom: string; plan: string; modules?: string[]; parcours?: ParcoursExamen | null }) {
   const [ouvert, setOuvert] = useState(false);
 
   return (
@@ -46,7 +47,7 @@ export function MenuMobile({ nom, plan, modules = [] }: { nom: string; plan: str
                 if ((e.target as HTMLElement).closest("a")) setOuvert(false);
               }}
             >
-              <NavLinks modules={modules} />
+              <NavLinks modules={modules} parcours={parcours} />
             </nav>
             <div className="shrink-0 border-t border-white/10 px-4 py-4">
               <p className="truncate text-sm font-medium text-blanc-casse">{nom || "—"}</p>

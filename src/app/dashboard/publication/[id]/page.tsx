@@ -1,3 +1,5 @@
+import type { Reseau } from "@/lib/canaux/publication/types";
+import { RESEAUX_PARCOURS } from "@/lib/auth/parcours-examen";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -88,6 +90,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
         fuseauLibelle={libelleFuseau(reglages.fuseau)}
         nomEntreprise={contexte.nomEntreprise}
         aujourdhui={utcVersLocal(new Date(), reglages.fuseau).date}
+        reseaux={user.parcoursExamen ? (RESEAUX_PARCOURS[user.parcoursExamen] as Reseau[]) : undefined}
       />
     </div>
   );

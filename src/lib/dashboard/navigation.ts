@@ -1,4 +1,5 @@
 import type { Module } from "@/lib/publication/modules";
+import { pageAutorisee, type ParcoursExamen } from "@/lib/auth/parcours-examen";
 
 // Liens du menu du dashboard. Un lien rattaché à un module (modules à la
 // carte, migration 033) n'apparaît que si le module est actif pour le compte.
@@ -23,8 +24,9 @@ export const LIENS_DASHBOARD: LienNavigation[] = [
   { href: "/dashboard/parametres", label: "Paramètres", icone: "Settings" },
 ];
 
-export function liensVisibles(modules: readonly string[]): LienNavigation[] {
-  return LIENS_DASHBOARD.filter((l) => !l.module || modules.includes(l.module));
+// parcours : compte d'examen (parcours limité, voir parcours-examen.ts).
+export function liensVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): LienNavigation[] {
+  return LIENS_DASHBOARD.filter((l) => (!l.module || modules.includes(l.module)) && (!parcours || pageAutorisee(parcours, l.href)));
 }
 
 // Lien actif : le plus long préfixe correspondant (« Médiathèque » ne doit

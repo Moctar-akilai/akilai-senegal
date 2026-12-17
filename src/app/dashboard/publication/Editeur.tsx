@@ -122,7 +122,10 @@ export function Editeur({
   fuseauLibelle,
   nomEntreprise,
   aujourdhui,
+  reseaux = RESEAUX,
 }: {
+  // Réseaux proposés (compte d'examen : son seul réseau).
+  reseaux?: readonly Reseau[];
   // Pour une nouvelle publication, seules les valeurs de départ (date) servent.
   publication: PublicationEditeur | null;
   nouvelle?: boolean;
@@ -367,7 +370,7 @@ export function Editeur({
       <section className="space-y-3">
         <h2 className="font-medium text-encre">Réseaux</h2>
         <div className="flex flex-wrap gap-2">
-          {RESEAUX.map((r) => {
+          {reseaux.map((r) => {
             const actif = versions.some((v) => v.reseau === r);
             return (
               <button
