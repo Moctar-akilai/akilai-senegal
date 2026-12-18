@@ -78,7 +78,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
               required
               value={titre}
               onChange={(e) => setTitre(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
 
@@ -90,7 +90,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
             <div>
@@ -100,7 +100,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
                 type="time"
                 value={heureDebut}
                 onChange={(e) => setHeureDebut(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
             <div>
@@ -110,7 +110,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
                 type="time"
                 value={heureFin}
                 onChange={(e) => setHeureFin(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
           </div>
@@ -122,12 +122,12 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
                 value={recherche}
                 onChange={(e) => setRecherche(e.target.value)}
                 placeholder="Rechercher un nom ou un numéro"
-                className="mb-2 w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="mb-2 w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
               <select
                 value={contactId}
                 onChange={(e) => setContactId(e.target.value)}
-                className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu"
               >
                 <option value="">Aucun contact</option>
                 {contactsFiltres.map((c) => (
@@ -147,7 +147,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
 
@@ -164,7 +164,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
             <button
               type="submit"
               disabled={chargement}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "Création..." : "Créer le rendez-vous"}
             </button>

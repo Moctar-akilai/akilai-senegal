@@ -133,7 +133,7 @@ export function NotificationEquipe({
       )}
 
       {numeros.length < 10 && (
-        <div className="space-y-3 rounded-lg bg-sable p-3">
+        <div className="space-y-3 rounded-lg bg-brume p-3">
           <div className="grid gap-2 sm:grid-cols-2">
             <input
               value={telephone}
@@ -141,7 +141,7 @@ export function NotificationEquipe({
               inputMode="tel"
               placeholder="+221 77 123 45 67"
               aria-label="Numéro WhatsApp"
-              className="rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              className="rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
             />
             <input
               value={nom}
@@ -149,7 +149,7 @@ export function NotificationEquipe({
               maxLength={80}
               placeholder="Nom (facultatif)"
               aria-label="Nom"
-              className="rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              className="rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
             />
           </div>
           <label className="flex items-start gap-2 text-xs text-encre">
@@ -160,7 +160,7 @@ export function NotificationEquipe({
             type="button"
             onClick={ajouter}
             disabled={!telephone.trim() || !accord || !!occupe}
-            className="rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+            className="rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
           >
             {occupe === "ajout" ? "Ajout…" : "Ajouter ce numéro"}
           </button>

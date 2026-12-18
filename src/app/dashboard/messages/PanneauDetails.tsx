@@ -66,7 +66,7 @@ export function PanneauDetails({
 
   return (
     <div className="absolute inset-0 z-10 flex justify-end">
-      <div className="absolute inset-0 hidden bg-indigo-profond/20 sm:block" onClick={onFermer} />
+      <div className="absolute inset-0 hidden bg-nuit/20 sm:block" onClick={onFermer} />
       <aside
         className="relative flex h-full w-full flex-col bg-carte shadow-[var(--shadow-flottant)] sm:w-80 sm:border-l sm:border-bordure"
         aria-label="Étiquettes et notes internes"
@@ -90,7 +90,7 @@ export function PanneauDetails({
             <div className="flex flex-wrap gap-1.5">
               {etiquettes.length === 0 && <p className="text-xs text-texte-secondaire">Aucune étiquette.</p>}
               {etiquettes.map((e) => (
-                <span key={e} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-sable py-1 pl-2.5 pr-1 text-xs text-encre">
+                <span key={e} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-brume py-1 pl-2.5 pr-1 text-xs text-encre">
                   {e}
                   <button
                     type="button"
@@ -117,12 +117,12 @@ export function PanneauDetails({
                   maxLength={30}
                   placeholder="Nouvelle étiquette"
                   aria-label="Nouvelle étiquette"
-                  className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-1.5 text-base outline-none focus:border-argile-forte sm:text-sm"
+                  className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-1.5 text-base outline-none focus:border-bleu sm:text-sm"
                 />
                 <button
                   type="submit"
                   disabled={!nouvelle.trim()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-argile-forte px-3 py-1.5 text-xs font-medium text-white hover:bg-argile disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-lg bg-encre px-3 py-1.5 text-xs font-medium text-white hover:bg-encre-survol disabled:opacity-40"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Ajouter
@@ -136,7 +136,7 @@ export function PanneauDetails({
                     key={e}
                     type="button"
                     onClick={() => ajouter(e)}
-                    className="rounded-full border border-dashed border-bordure px-2.5 py-1 text-xs text-texte-secondaire hover:border-indigo-moyen hover:text-encre"
+                    className="rounded-full border border-dashed border-bordure px-2.5 py-1 text-xs text-texte-secondaire hover:border-encre hover:text-encre"
                   >
                     + {e}
                   </button>
@@ -174,12 +174,12 @@ export function PanneauDetails({
                 maxLength={5000}
                 placeholder="Ajouter une note pour l'équipe…"
                 aria-label="Nouvelle note interne"
-                className="w-full resize-none rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+                className="w-full resize-none rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
               />
               <button
                 type="submit"
                 disabled={!note.trim() || enCours}
-                className="w-full rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-40"
+                className="w-full rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-40"
               >
                 {enCours ? "Enregistrement…" : "Enregistrer la note"}
               </button>

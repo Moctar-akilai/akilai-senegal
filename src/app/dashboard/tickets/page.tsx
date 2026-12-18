@@ -62,7 +62,7 @@ export default async function TicketsPage({
           <select
             name="statut"
             defaultValue={filtreStatut}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Tous</option>
             {STATUTS.map((s) => (
@@ -77,7 +77,7 @@ export default async function TicketsPage({
           <select
             name="priorite"
             defaultValue={filtrePriorite}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Toutes</option>
             {PRIORITES.map((p) => (

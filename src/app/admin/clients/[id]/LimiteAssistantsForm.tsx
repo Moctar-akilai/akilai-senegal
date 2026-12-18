@@ -39,12 +39,12 @@ export function LimiteAssistantsForm({
         min="1"
         value={limite}
         onChange={(e) => setLimite(e.target.value)}
-        className="w-16 rounded-lg border border-bordure px-2 py-1 text-sm outline-none focus:border-argile-forte"
+        className="w-16 rounded-lg border border-bordure px-2 py-1 text-sm outline-none focus:border-bleu"
       />
       <button
         type="submit"
         disabled={chargement}
-        className="rounded-lg bg-argile-forte px-3 py-1 text-xs font-medium text-white hover:bg-argile disabled:opacity-50"
+        className="rounded-lg bg-encre px-3 py-1 text-xs font-medium text-white hover:bg-encre-survol disabled:opacity-50"
       >
         {chargement ? "..." : "Enregistrer"}
       </button>

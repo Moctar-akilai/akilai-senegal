@@ -29,7 +29,7 @@ const LIBELLE_CANAL: Record<string, string> = { whatsapp: "WhatsApp", messenger:
 const LIBELLE_STATUT: Record<string, string> = { prospect: "Prospect", contacte: "Contacté", client: "Client", inactif: "Inactif" };
 const LIBELLE_ACCORD: Record<string, string> = { oui: "Accord donné", non: "Refus", inconnu: "Inconnu" };
 
-const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte";
+const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 
 function basculer<T extends string>(liste: T[] | undefined, v: T): T[] | undefined {
   const l = liste ?? [];
@@ -42,7 +42,7 @@ function Puce({ actif, onClick, children }: { actif: boolean; onClick: () => voi
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-3 py-1 text-xs font-medium ${actif ? "border-encre bg-encre text-blanc-casse" : "border-bordure text-encre hover:bg-bordure/60"}`}
+      className={`rounded-full border px-3 py-1 text-xs font-medium ${actif ? "border-encre bg-encre text-white" : "border-bordure text-encre hover:bg-bordure/60"}`}
     >
       {children}
     </button>
@@ -56,7 +56,7 @@ export function Segments({ segments, etiquettes }: { segments: SegmentVue[]; eti
       {edition ? (
         <EditeurSegment key={edition === "nouveau" ? "nouveau" : edition.id} segment={edition === "nouveau" ? null : edition} etiquettes={etiquettes} onFermer={() => setEdition(null)} />
       ) : (
-        <button type="button" onClick={() => setEdition("nouveau")} className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile">
+        <button type="button" onClick={() => setEdition("nouveau")} className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol">
           Nouveau segment
         </button>
       )}
@@ -292,7 +292,7 @@ function EditeurSegment({ segment, etiquettes, onFermer }: { segment: SegmentVue
       </div>
 
       {apercu && (
-        <div className="space-y-2 rounded-lg bg-sable p-3 text-sm">
+        <div className="space-y-2 rounded-lg bg-brume p-3 text-sm">
           <p className="font-medium text-encre">
             {apercu.retenus} contact(s) retenu(s) sur {apercu.total}
             {apercu.tronque ? " (limité à 10 000)" : ""}
@@ -329,7 +329,7 @@ function EditeurSegment({ segment, etiquettes, onFermer }: { segment: SegmentVue
         <button type="button" onClick={calculer} disabled={chargement} className="rounded-lg border border-bordure px-4 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50">
           Calculer l&apos;aperçu
         </button>
-        <button type="button" onClick={enregistrer} disabled={chargement || !nom.trim()} className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50">
+        <button type="button" onClick={enregistrer} disabled={chargement || !nom.trim()} className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50">
           Enregistrer le segment
         </button>
         <button type="button" onClick={onFermer} className="rounded-lg px-4 py-2 text-sm text-texte-secondaire hover:bg-bordure/60">

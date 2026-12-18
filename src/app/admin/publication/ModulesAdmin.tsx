@@ -54,7 +54,7 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
               <div className="min-w-0">
                 <p className="truncate font-medium text-encre">
                   {c.nom || "Sans nom"}
-                  {c.estAdmin && <span className="ml-2 rounded bg-indigo-moyen px-1.5 py-0.5 text-[11px] text-blanc-casse">admin</span>}
+                  {c.estAdmin && <span className="ml-2 rounded bg-nuit px-1.5 py-0.5 text-[11px] text-white">admin</span>}
                   {c.compteTest && <span className="ml-2 rounded bg-attention-pastel px-1.5 py-0.5 text-[11px] text-attention-pastel-texte">test</span>}
                 </p>
                 <p className="text-xs text-texte-secondaire">
@@ -74,7 +74,7 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
                         onChange={() =>
                           ecrire(`${c.id}-m`, "modules.set", { gestionnaireId: c.id, modules: actif ? c.modules.filter((x) => x !== m) : [...c.modules, m] })
                         }
-                        className="accent-argile-forte"
+                        className="accent-encre"
                       />
                       {LIBELLE_MODULE[m]}
                     </label>
@@ -87,7 +87,7 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
                       checked={c.compteTest}
                       disabled={occupe !== null}
                       onChange={() => ecrire(`${c.id}-t`, "modules.setCompteTest", { gestionnaireId: c.id, actif: !c.compteTest })}
-                      className="accent-argile-forte"
+                      className="accent-encre"
                     />
                     Compte de test
                   </label>
@@ -98,7 +98,7 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
                     checked={c.simulation}
                     disabled={occupe !== null || !c.aParametres || (!simulationPossible && !c.simulation)}
                     onChange={() => ecrire(`${c.id}-s`, "modules.setSimulation", { gestionnaireId: c.id, actif: !c.simulation })}
-                    className="accent-argile-forte"
+                    className="accent-encre"
                   />
                   Simulation des réseaux
                 </label>

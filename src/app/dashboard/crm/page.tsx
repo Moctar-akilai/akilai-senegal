@@ -143,7 +143,7 @@ function EtatCrmNotion({ titre, message }: { titre: string; message: string }) {
         <p className="mt-1 text-sm text-texte-secondaire">{message}</p>
         <Link
           href="/dashboard/integrations"
-          className="mt-4 inline-block rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+          className="mt-4 inline-block rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
         >
           Aller à Intégrations
         </Link>
@@ -252,7 +252,7 @@ export default async function CrmPage({
             name="q"
             defaultValue={recherche}
             placeholder="Nom, téléphone ou email…"
-            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
         </div>
         <div>
@@ -260,7 +260,7 @@ export default async function CrmPage({
           <select
             name="statut"
             defaultValue={filtreStatut}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Tous</option>
             {STATUTS.map((s) => (

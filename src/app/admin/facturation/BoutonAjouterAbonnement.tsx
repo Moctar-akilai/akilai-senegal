@@ -19,7 +19,7 @@ export function BoutonAjouterAbonnement({
       <button
         type="button"
         onClick={() => setOuvert(true)}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
       >
         + Ajouter un abonnement
       </button>

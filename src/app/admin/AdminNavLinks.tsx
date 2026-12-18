@@ -28,16 +28,18 @@ export function AdminNavLinks({ nbTicketsOuverts }: { nbTicketsOuverts: number }
           <li key={lien.href}>
             <Link
               href={lien.href}
-              className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                actif ? "bg-indigo-moyen text-blanc-casse" : "text-nav-inactif hover:bg-white/5 hover:text-blanc-casse"
+              aria-current={actif ? "page" : undefined}
+              className={`relative flex min-h-10 items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                actif ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/5 hover:text-white"
               }`}
             >
+              {actif && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-bleu" aria-hidden="true" />}
               <span className="flex min-w-0 items-center gap-3">
                 <Icone className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">{lien.label}</span>
               </span>
               {lien.href === "/admin/tickets" && nbTicketsOuverts > 0 && (
-                <span className="shrink-0 rounded-full bg-erreur px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                <span className="shrink-0 rounded-full bg-bleu px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
                   {nbTicketsOuverts}
                 </span>
               )}

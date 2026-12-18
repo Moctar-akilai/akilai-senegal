@@ -84,14 +84,14 @@ export function ImportContactsModal() {
                 accept=".csv,text/csv"
                 required
                 onChange={(e) => setFichier(e.target.files?.[0] ?? null)}
-                className="block w-full text-sm text-encre file:mr-3 file:rounded-lg file:border file:border-bordure file:bg-sable file:px-3 file:py-1.5 file:text-sm"
+                className="block w-full text-sm text-encre file:mr-3 file:rounded-lg file:border file:border-bordure file:bg-brume file:px-3 file:py-1.5 file:text-sm"
               />
               <div>
                 <label className="mb-1 block text-sm font-medium text-encre">Comment l&apos;accord a-t-il été recueilli ?</label>
                 <select
                   value={source}
                   onChange={(e) => setSource(e.target.value as SourceConsentement)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 >
                   {SOURCES_SAISIES.map((s) => (
                     <option key={s} value={s}>
@@ -107,7 +107,7 @@ export function ImportContactsModal() {
                   onChange={(e) => setPreuve(e.target.value)}
                   maxLength={500}
                   placeholder="Ex. : inscriptions au salon du 12 mars, case cochée"
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <p className="text-xs text-texte-secondaire">
@@ -122,7 +122,7 @@ export function ImportContactsModal() {
                 <button
                   type="submit"
                   disabled={envoi || !fichier}
-                  className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                  className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
                 >
                   {envoi ? "Import…" : "Importer"}
                 </button>

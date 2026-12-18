@@ -70,7 +70,7 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
           <select
             value={cible.id}
             onChange={(e) => setChoisi(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base text-encre outline-none focus:border-argile-forte sm:text-sm"
+            className="mt-1 w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base text-encre outline-none focus:border-bleu sm:text-sm"
           >
             {commentaires.map((c) => (
               <option key={c.id} value={c.id}>
@@ -87,14 +87,14 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
         maxLength={1000}
         placeholder="Votre réponse…"
         aria-label="Votre réponse au commentaire"
-        className="field-sizing-content max-h-36 min-h-16 w-full resize-none rounded-lg border border-bordure bg-sable px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+        className="field-sizing-content max-h-36 min-h-16 w-full resize-none rounded-lg border border-bordure bg-brume px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
       />
       <div className="mt-2 flex flex-col gap-2 sm:flex-row">
         <button
           type="button"
           onClick={() => envoyer("public")}
           disabled={!texte.trim() || envoi !== null}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto"
         >
           <Globe className="h-4 w-4" aria-hidden="true" />
           {envoi === "public" ? "Publication…" : "Répondre publiquement"}

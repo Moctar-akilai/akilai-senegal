@@ -44,14 +44,14 @@ export function TicketReplyForm({ ticketId }: { ticketId: string }) {
         onChange={(e) => setContenu(e.target.value)}
         rows={3}
         placeholder="Écrire un message à l'équipe support AkilAI…"
-        className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+        className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
       />
       {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
       <div className="mt-2 flex justify-end">
         <button
           type="submit"
           disabled={chargement || !contenu.trim()}
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
         >
           {chargement ? "Envoi..." : "Envoyer"}
         </button>

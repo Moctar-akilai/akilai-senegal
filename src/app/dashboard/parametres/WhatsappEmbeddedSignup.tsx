@@ -356,7 +356,7 @@ export function WhatsappEmbeddedSignup({
             setFormulaireOuvert(true);
             setErreur(null);
           }}
-          className="w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile sm:w-auto"
+          className="w-full rounded-lg bg-encre px-4 py-2.5 text-sm font-medium text-white hover:bg-encre-survol sm:w-auto"
         >
           {connexions.length > 0 ? "Connecter un autre numéro WhatsApp" : "Connecter mon WhatsApp"}
         </button>
@@ -375,7 +375,7 @@ export function WhatsappEmbeddedSignup({
                 id="assistant-whatsapp"
                 value={assistantChoisi}
                 onChange={(e) => setAssistantChoisi(e.target.value)}
-                className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:max-w-sm sm:text-sm"
+                className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:max-w-sm sm:text-sm"
               >
                 {assistants.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -398,7 +398,7 @@ export function WhatsappEmbeddedSignup({
                 type="checkbox"
                 checked={reglesAcceptees}
                 onChange={(e) => setReglesAcceptees(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-encre"
               />
               J&apos;ai lu ces règles et je les accepte.
             </label>
@@ -409,7 +409,7 @@ export function WhatsappEmbeddedSignup({
               type="button"
               onClick={() => lancerMeta()}
               disabled={enCours || assistants.length === 0 || !reglesAcceptees}
-              className="w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+              className="w-full rounded-lg bg-encre px-4 py-2.5 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto"
             >
               {enCours ? "Connexion en cours…" : "Continuer avec Facebook"}
             </button>
@@ -500,7 +500,7 @@ function CarteConnexion({
           type="button"
           onClick={onReconnecter}
           disabled={occupe}
-          className="w-full rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+          className="w-full rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto"
         >
           {occupe ? "Connexion en cours…" : "Reconnecter mon WhatsApp"}
         </button>
@@ -522,7 +522,7 @@ function CarteConnexion({
               type="button"
               onClick={onReconnecter}
               disabled={occupe}
-              className="w-full rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto"
+              className="w-full rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto"
             >
               {occupe
                 ? "Connexion en cours…"
@@ -544,7 +544,7 @@ function CarteConnexion({
               id={`assistant-${connexion.id}`}
               value={assistant}
               onChange={(e) => setAssistant(e.target.value)}
-              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
             >
               {!assistant && <option value="">Choisir…</option>}
               {assistants.map((a) => (

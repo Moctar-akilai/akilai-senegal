@@ -1,0 +1,55 @@
+import Link from "next/link";
+import type { ComponentProps, ReactNode } from "react";
+
+// ============================================================================
+// Bouton de la charte Akilai. Quatre variantes :
+// - principal : fond Encre, texte blanc (une action principale par zone) ;
+// - secondaire : fond blanc, bordure, texte Encre ;
+// - discret : sans fond ni bordure (actions de second plan, barres d'outils) ;
+// - danger : suppression, déconnexion d'un compte, action irréversible.
+// Tailles : « normal » (40 px, 44 px sur téléphone) et « petit » (32 px).
+// `classesBouton()` donne les mêmes classes pour un élément existant.
+// ============================================================================
+
+export type VarianteBouton = "principal" | "secondaire" | "discret" | "danger";
+export type TailleBouton = "normal" | "petit";
+
+const BASE =
+  "inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
+
+const VARIANTES: Record<VarianteBouton, string> = {
+  principal: "bg-encre text-white hover:bg-encre-survol active:bg-nuit",
+  secondaire: "border border-bordure-forte bg-carte text-encre hover:bg-brume active:bg-bordure",
+  discret: "text-texte-secondaire hover:bg-brume hover:text-encre active:bg-bordure",
+  danger: "border border-erreur/30 bg-carte text-erreur-pastel-texte hover:bg-erreur-pastel active:bg-erreur-pastel",
+};
+
+const TAILLES: Record<TailleBouton, string> = {
+  normal: "min-h-11 px-4 text-sm lg:min-h-10",
+  petit: "min-h-8 px-3 text-xs",
+};
+
+export function classesBouton(variante: VarianteBouton = "principal", taille: TailleBouton = "normal", extra = "") {
+  return `${BASE} ${VARIANTES[variante]} ${TAILLES[taille]} ${extra}`.trim();
+}
+
+type Commun = { variante?: VarianteBouton; taille?: TailleBouton; icone?: ReactNode; className?: string; children?: ReactNode };
+
+export function Bouton({ variante = "principal", taille = "normal", icone, className = "", children, type = "button", ...reste }: Commun & ComponentProps<"button">) {
+  return (
+    <button type={type} className={classesBouton(variante, taille, className)} {...reste}>
+      {icone}
+      {children}
+    </button>
+  );
+}
+
+// Même apparence, pour une navigation (lien interne).
+export function BoutonLien({ variante = "principal", taille = "normal", icone, className = "", children, ...reste }: Commun & ComponentProps<typeof Link>) {
+  return (
+    <Link className={classesBouton(variante, taille, className)} {...reste}>
+      {icone}
+      {children}
+    </Link>
+  );
+}

@@ -47,7 +47,7 @@ export function AssistantsListe({
             type="button"
             disabled={limiteAtteinte}
             onClick={() => setOuvert(true)}
-            className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:cursor-not-allowed disabled:opacity-50"
           >
             + Nouvel assistant
           </button>

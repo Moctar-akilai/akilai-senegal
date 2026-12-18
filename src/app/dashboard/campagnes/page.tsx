@@ -27,7 +27,7 @@ export default async function CampagnesPage({ searchParams }: { searchParams: Pr
 
   const onglet = vue === "segments" ? "segments" : vue === "nouvelle" ? "nouvelle" : "liste";
   const classeOnglet = (actif: boolean) =>
-    `rounded-lg px-3 py-2 text-sm font-medium ${actif ? "bg-encre text-blanc-casse" : "text-texte-secondaire hover:bg-bordure/60"}`;
+    `rounded-lg px-3 py-2 text-sm font-medium ${actif ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"}`;
 
   return (
     <div className="space-y-6">
@@ -78,7 +78,7 @@ export default async function CampagnesPage({ searchParams }: { searchParams: Pr
           <ul className="divide-y divide-bordure rounded-lg border border-bordure bg-carte">
             {(campagnes ?? []).map((c) => (
               <li key={c.id}>
-                <Link href={`/dashboard/campagnes/${c.id}`} className="flex flex-col gap-1 p-4 hover:bg-sable sm:flex-row sm:items-center sm:justify-between">
+                <Link href={`/dashboard/campagnes/${c.id}`} className="flex flex-col gap-1 p-4 hover:bg-brume sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <p className="truncate font-medium text-encre">{c.nom}</p>
                     <p className="text-xs text-texte-secondaire">

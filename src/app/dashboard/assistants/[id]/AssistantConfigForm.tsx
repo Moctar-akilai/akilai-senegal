@@ -119,7 +119,7 @@ export function AssistantConfigForm({
           required
           value={parametres.nom}
           onChange={(e) => set("nom", e.target.value)}
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
 
@@ -129,7 +129,7 @@ export function AssistantConfigForm({
           <select
             value={parametres.langue}
             onChange={(e) => set("langue", e.target.value)}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="Français">Français</option>
             <option value="Anglais">Anglais</option>
@@ -142,7 +142,7 @@ export function AssistantConfigForm({
           <select
             value={parametres.ton}
             onChange={(e) => set("ton", e.target.value as ParametresAssistant["ton"])}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="professionnel">Professionnel</option>
             <option value="amical">Amical</option>
@@ -172,7 +172,7 @@ export function AssistantConfigForm({
           onChange={(e) => set("prompt", e.target.value)}
           rows={6}
           placeholder="Décris ton activité, ce que l'assistant doit savoir répondre, tes horaires, tes produits/services…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
         <p className="mt-1 text-xs text-texte-secondaire">
           Ce texte est entièrement libre — il guide toutes les réponses de l&apos;assistant.
@@ -187,7 +187,7 @@ export function AssistantConfigForm({
               type="checkbox"
               checked={parametres[outil.cle]}
               onChange={(e) => set(outil.cle, e.target.checked)}
-              className="h-4 w-4 accent-argile-forte"
+              className="h-4 w-4 accent-encre"
             />
             <span className="text-sm text-encre">{outil.label}</span>
           </label>
@@ -198,7 +198,7 @@ export function AssistantConfigForm({
             type="checkbox"
             checked={googleCalendarConnecte}
             disabled
-            className="h-4 w-4 accent-argile-forte"
+            className="h-4 w-4 accent-encre"
           />
           <span className={`text-sm ${googleCalendarConnecte ? "text-encre" : "text-texte-secondaire"}`}>
             Gestion de rendez-vous (Google Calendar)
@@ -212,7 +212,7 @@ export function AssistantConfigForm({
 
         {OUTILS_A_VENIR.map((nom) => (
           <label key={nom} className="flex items-center gap-2 opacity-60">
-            <input type="checkbox" disabled className="h-4 w-4 accent-argile-forte" />
+            <input type="checkbox" disabled className="h-4 w-4 accent-encre" />
             <span className="text-sm text-texte-secondaire">{nom}</span>
             <span className="rounded-full bg-attention-pastel px-2 py-0.5 text-xs font-medium text-attention-pastel-texte">
               Bientôt disponible
@@ -240,7 +240,7 @@ export function AssistantConfigForm({
           <div className="mb-2 flex flex-wrap gap-1.5">
             {parametres.sujets_sensibles.length === 0 && <span className="text-xs text-texte-secondaire">Aucun sujet pour l&apos;instant.</span>}
             {parametres.sujets_sensibles.map((sujet) => (
-              <span key={sujet} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-sable py-1 pl-2.5 pr-1 text-xs text-encre">
+              <span key={sujet} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-brume py-1 pl-2.5 pr-1 text-xs text-encre">
                 {sujet}
                 <button
                   type="button"
@@ -267,7 +267,7 @@ export function AssistantConfigForm({
                 }}
                 maxLength={80}
                 placeholder="Ex. : remboursement, réclamation, prix de gros"
-                className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+                className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
               />
               <button
                 type="button"
@@ -295,7 +295,7 @@ export function AssistantConfigForm({
               step={0.5}
               value={delaiHeures}
               onChange={(e) => changerDelai(e.target.value)}
-              className="w-24 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              className="w-24 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
             />
             <span className="text-sm text-encre">heures</span>
           </div>
@@ -310,7 +310,7 @@ export function AssistantConfigForm({
       <button
         type="submit"
         disabled={chargement}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
       >
         {chargement ? "Enregistrement..." : "Enregistrer"}
       </button>

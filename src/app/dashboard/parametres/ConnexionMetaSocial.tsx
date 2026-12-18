@@ -51,7 +51,7 @@ const STATUTS: Record<string, { texte: string; classe: string }> = {
 };
 
 const bouton =
-  "w-full rounded-lg bg-argile-forte px-4 py-2.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto";
+  "w-full rounded-lg bg-encre px-4 py-2.5 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto";
 const boutonSecondaire =
   "w-full rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto";
 
@@ -143,7 +143,7 @@ function ChoixPages({ selection }: { selection: { attenteId: string; pages: Page
             <label className="flex items-start gap-3 text-sm text-encre">
               <input
                 type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-encre"
                 checked={coches.includes(p.pageId)}
                 onChange={(e) =>
                   setCoches((liste) => (e.target.checked ? [...liste, p.pageId] : liste.filter((id) => id !== p.pageId)))
@@ -240,7 +240,7 @@ function CarteCompte({ compte, assistants }: { compte: CompteSocialVue; assistan
       <label className="flex items-start gap-2 text-sm text-encre">
         <input
           type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 accent-argile-forte"
+          className="mt-0.5 h-4 w-4 shrink-0 accent-encre"
           checked={compte.repondreCommentaires}
           disabled={chargement !== null}
           onChange={(e) => action("metaSocial.setRepondreCommentaires", { actif: e.target.checked })}
@@ -265,7 +265,7 @@ function CarteCompte({ compte, assistants }: { compte: CompteSocialVue; assistan
               value={compte.automatisationId ?? ""}
               disabled={chargement !== null}
               onChange={(e) => e.target.value && action("metaSocial.changerAssistant", { automatisationId: e.target.value }, "Assistant mis à jour.")}
-              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
             >
               <option value="">Aucun (pas de réponse automatique)</option>
               {assistants.map((a) => (

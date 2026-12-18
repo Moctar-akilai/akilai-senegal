@@ -18,7 +18,7 @@ function IndicateurMode({ mode }: { mode: ModeActualisation }) {
       title={direct ? "Les nouveaux messages s'affichent dès leur arrivée." : "Le direct est indisponible : la liste se met à jour toutes les 30 secondes."}
       role="status"
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${direct ? "bg-succes" : mode === "connexion" ? "bg-gris-chaud" : "bg-attention"}`} aria-hidden="true" />
+      <span className={`h-1.5 w-1.5 rounded-full ${direct ? "bg-succes" : mode === "connexion" ? "bg-gris" : "bg-attention"}`} aria-hidden="true" />
       {libelle}
     </span>
   );
@@ -34,7 +34,7 @@ function Puce({ actif, onClick, children }: { actif: boolean; onClick: () => voi
       onClick={onClick}
       aria-pressed={actif}
       className={`${CLASSE_PUCE} ${
-        actif ? "border-indigo-moyen bg-indigo-moyen text-blanc-casse" : "border-bordure bg-carte text-encre hover:bg-bordure/60"
+        actif ? "border-encre bg-nuit text-white" : "border-bordure bg-carte text-encre hover:bg-bordure/60"
       }`}
     >
       {children}
@@ -60,8 +60,8 @@ function ChoixPuce({
       value={valeur}
       onChange={(e) => onChange(e.target.value)}
       aria-label={etiquette}
-      className={`${CLASSE_PUCE} appearance-none pr-3 outline-none focus:border-argile-forte ${
-        valeur ? "border-indigo-moyen bg-indigo-moyen text-blanc-casse" : "border-bordure bg-carte text-encre"
+      className={`${CLASSE_PUCE} appearance-none pr-3 outline-none focus:border-bleu ${
+        valeur ? "border-encre bg-nuit text-white" : "border-bordure bg-carte text-encre"
       }`}
     >
       <option value="">{libelleVide}</option>
@@ -130,20 +130,20 @@ export function ListeConversations({
           {enCours ? <span className="text-xs text-texte-secondaire">Mise à jour…</span> : <IndicateurMode mode={mode} />}
         </div>
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gris-chaud" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gris" aria-hidden="true" />
           <input
             type="search"
             value={recherche}
             onChange={(e) => setRecherche(e.target.value)}
             placeholder="Nom, numéro ou message…"
             aria-label="Rechercher une conversation"
-            className="w-full rounded-lg border border-bordure bg-sable py-2 pl-9 pr-9 text-base outline-none focus:border-argile-forte sm:text-sm"
+            className="w-full rounded-lg border border-bordure bg-brume py-2 pl-9 pr-9 text-base outline-none focus:border-bleu sm:text-sm"
           />
           {recherche && (
             <button
               type="button"
               onClick={() => setRecherche("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-gris-chaud hover:text-encre"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-gris hover:text-encre"
               aria-label="Effacer la recherche"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -193,7 +193,7 @@ export function ListeConversations({
                 Aucune conversation ne correspond.{" "}
                 <button
                   type="button"
-                  className="font-medium text-argile-forte underline-offset-2 hover:underline"
+                  className="font-medium text-encre underline-offset-2 hover:underline"
                   onClick={() => {
                     setRecherche("");
                     changer({ q: "", canal: "", statut: "", pause: "", nonlus: "", etiquette: "" });
@@ -220,7 +220,7 @@ export function ListeConversations({
                 scroll={false}
                 aria-current={choisie ? "true" : undefined}
                 className={`flex gap-3 border-b border-bordure/70 px-4 py-3 transition-colors ${
-                  choisie ? "bg-bordure/70" : transferee ? "bg-attention-pastel/50 hover:bg-attention-pastel/80" : "hover:bg-sable"
+                  choisie ? "bg-bordure/70" : transferee ? "bg-attention-pastel/50 hover:bg-attention-pastel/80" : "hover:bg-brume"
                 }`}
               >
                 <span
@@ -235,7 +235,7 @@ export function ListeConversations({
                     <span className={`truncate text-sm ${nonLu ? "font-semibold text-encre" : "font-medium text-encre"}`}>
                       {nomContact(c.contact)}
                     </span>
-                    <span className={`shrink-0 text-xs ${nonLu ? "font-medium text-argile-forte" : "text-texte-secondaire"}`}>
+                    <span className={`shrink-0 text-xs ${nonLu ? "font-medium text-encre" : "text-texte-secondaire"}`}>
                       {heureListe(c.dernier_message_le)}
                     </span>
                   </span>
@@ -244,7 +244,7 @@ export function ListeConversations({
                       {c.dernier_message_apercu || "—"}
                     </span>
                     {nonLu && (
-                      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-argile px-1.5 text-[11px] font-semibold text-white">
+                      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-bleu px-1.5 text-[11px] font-semibold text-white">
                         {c.non_lus > 99 ? "99+" : c.non_lus}
                         <span className="sr-only"> non lus</span>
                       </span>

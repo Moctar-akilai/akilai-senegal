@@ -73,7 +73,7 @@ const CLASSE_STATUT: Record<StatutModele, string> = {
   erreur: "bg-erreur-pastel text-erreur-pastel-texte",
 };
 
-const champ = "w-full rounded-lg border border-bordure bg-white px-3 py-2 text-sm outline-none focus:border-argile-forte";
+const champ = "w-full rounded-lg border border-bordure bg-white px-3 py-2 text-sm outline-none focus:border-bleu";
 
 function nomTechnique(texte: string) {
   return texte
@@ -140,7 +140,7 @@ function ExplicationsMeta() {
           </li>
           <li>Un modèle trop souvent bloqué ou signalé par vos contacts est mis en pause quelques heures, puis désactivé.</li>
           <li>
-            Variables : écrivez-les ainsi <code className="rounded bg-sable px-1">{"{{prenom}}"}</code>, jamais au tout début ni à la
+            Variables : écrivez-les ainsi <code className="rounded bg-brume px-1">{"{{prenom}}"}</code>, jamais au tout début ni à la
             toute fin du message, et jamais deux à la suite. Donnez un exemple pour chacune.
           </li>
           <li>Langues acceptées par Meta : français et anglais (le wolof n&apos;est pas proposé par Meta).</li>
@@ -219,7 +219,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
               {(["utilitaire", "marketing"] as const).map((c) => (
                 <label
                   key={c}
-                  className={`cursor-pointer rounded-lg border p-3 text-sm ${b.categorie === c ? "border-argile-forte bg-attention-pastel/40" : "border-bordure"}`}
+                  className={`cursor-pointer rounded-lg border p-3 text-sm ${b.categorie === c ? "border-encre bg-attention-pastel/40" : "border-bordure"}`}
                 >
                   <input type="radio" name="categorie" className="sr-only" checked={b.categorie === c} onChange={() => set("categorie", c)} />
                   <span className="font-medium text-encre">{LIBELLE_CATEGORIE[c]}</span>
@@ -254,7 +254,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
               <button
                 type="button"
                 onClick={() => set("corps", `${b.corps}${b.corps && !b.corps.endsWith(" ") ? " " : ""}{{prenom}}`)}
-                className="font-medium text-argile-forte hover:underline"
+                className="font-medium text-encre hover:underline"
               >
                 Insérer {"{{prenom}}"}
               </button>
@@ -262,7 +262,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
           </div>
 
           {noms.length > 0 && (
-            <div className="space-y-2 rounded-lg bg-sable p-3">
+            <div className="space-y-2 rounded-lg bg-brume p-3">
               <p className="text-xs font-medium text-encre">Exemples pour l&apos;examen de Meta</p>
               {noms.map((n) => (
                 <div key={n} className="flex items-center gap-2">
@@ -370,7 +370,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
         <button
           type="submit"
           disabled={envoi}
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-60"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-60"
         >
           {envoi ? "Envoi à Meta…" : "Soumettre à l'approbation de Meta"}
         </button>
@@ -486,7 +486,7 @@ export function ModelesWhatsApp({ numeros, modeles }: { numeros: NumeroVue[]; mo
         <button
           type="button"
           onClick={() => setFormulaire(VIDE)}
-          className="inline-flex items-center gap-2 rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+          className="inline-flex items-center gap-2 rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
         >
           <Plus className="h-4 w-4" aria-hidden="true" /> Nouveau modèle
         </button>

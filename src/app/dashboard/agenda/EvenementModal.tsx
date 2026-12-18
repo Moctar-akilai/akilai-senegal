@@ -83,7 +83,7 @@ function DetailEvenement({
     onFermer();
   }
 
-  const champ = "w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte";
+  const champ = "w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={onFermer}>
@@ -158,7 +158,7 @@ function DetailEvenement({
               <button
                 type="submit"
                 disabled={chargement}
-                className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
               >
                 {chargement ? "Enregistrement…" : "Enregistrer"}
               </button>

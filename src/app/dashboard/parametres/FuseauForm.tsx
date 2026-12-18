@@ -34,7 +34,7 @@ export function FuseauForm({ fuseauInitial }: { fuseauInitial: Fuseau }) {
         id="fuseau"
         value={fuseau}
         onChange={(e) => changer(e.target.value as Fuseau)}
-        className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte"
+        className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu"
       >
         {FUSEAUX.map((f) => (
           <option key={f} value={f}>

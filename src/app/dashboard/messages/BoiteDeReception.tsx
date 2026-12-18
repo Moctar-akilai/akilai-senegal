@@ -30,7 +30,7 @@ export function BoiteDeReception({
   return (
     // Occupe tout l'écran sous l'en-tête (h-14) ; sur téléphone, sans les
     // marges du dashboard, la liste OU la conversation en plein écran.
-    <div className="-mx-4 -my-5 flex h-[calc(100dvh-3.5rem)] overflow-hidden bg-carte lg:mx-0 lg:my-0 lg:h-[calc(100dvh-3.5rem-4rem)] lg:rounded-lg lg:border lg:border-bordure lg:shadow-[var(--shadow-carte)]">
+    <div className="-mx-4 -mt-5 -mb-5 flex h-[calc(100dvh-3.5rem-var(--hauteur-barre-basse))] overflow-hidden bg-carte lg:mx-0 lg:my-0 lg:h-[calc(100dvh-3.5rem-4rem)] lg:rounded-lg lg:border lg:border-bordure lg:shadow-[var(--shadow-carte)]">
       <div
         className={`${conversationOuverte ? "hidden lg:flex" : "flex"} w-full min-w-0 flex-col border-bordure lg:w-[360px] lg:shrink-0 lg:border-r`}
       >
@@ -49,7 +49,7 @@ export function BoiteDeReception({
           <VueConversation key={detail.id} conversation={detail} etiquettesConnues={etiquettesConnues} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-            <MessagesSquare className="h-10 w-10 text-gris-chaud" strokeWidth={1.5} aria-hidden="true" />
+            <MessagesSquare className="h-10 w-10 text-gris" strokeWidth={1.5} aria-hidden="true" />
             <p className="text-sm text-texte-secondaire">
               {idChoisi ? "Cette conversation est introuvable." : "Choisissez une conversation pour l'afficher."}
             </p>

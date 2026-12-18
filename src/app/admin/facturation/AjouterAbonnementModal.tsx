@@ -104,7 +104,7 @@ function FormulaireAjoutAbonnement({
               <select
                 value={gestionnaireId}
                 onChange={(e) => changerClient(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               >
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -122,7 +122,7 @@ function FormulaireAjoutAbonnement({
                 min="1"
                 value={montant}
                 onChange={(e) => setMontant(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
 
@@ -134,7 +134,7 @@ function FormulaireAjoutAbonnement({
                   type="date"
                   value={dateSignature}
                   onChange={(e) => setDateSignature(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -144,7 +144,7 @@ function FormulaireAjoutAbonnement({
                   type="date"
                   value={dateProchainPaiement}
                   onChange={(e) => setDateProchainPaiement(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
             </div>
@@ -162,7 +162,7 @@ function FormulaireAjoutAbonnement({
               <button
                 type="submit"
                 disabled={chargement}
-                className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
               >
                 {chargement ? "Enregistrement..." : "Ajouter"}
               </button>

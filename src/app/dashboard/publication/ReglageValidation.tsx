@@ -25,7 +25,7 @@ export function ReglageValidation({ actif }: { actif: boolean }) {
 
   return (
     <label className="flex items-start gap-3 rounded-lg border border-bordure bg-carte p-3 text-sm">
-      <input type="checkbox" checked={valeur} onChange={(e) => changer(e.target.checked)} className="mt-0.5 h-4 w-4 accent-argile-forte" />
+      <input type="checkbox" checked={valeur} onChange={(e) => changer(e.target.checked)} className="mt-0.5 h-4 w-4 accent-encre" />
       <span>
         <span className="font-medium text-encre">Validation de chaque publication avant envoi</span>
         <span className="block text-xs text-texte-secondaire">

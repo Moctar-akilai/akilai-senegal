@@ -41,7 +41,7 @@ export function TicketPrioriteForm({
         <select
           value={priorite}
           onChange={(e) => changerPriorite(e.target.value as PrioriteTicket)}
-          className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-argile-forte"
+          className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-bleu"
         >
           {PRIORITES.map((p) => (
             <option key={p} value={p}>

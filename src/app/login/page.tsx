@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { Bouton, Champ, Logo } from "@/components/ui";
 
 // Traduit les erreurs Supabase Auth les plus courantes.
 function messageErreur(code: string | undefined, message: string) {
@@ -62,53 +63,40 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-neutral-50 px-4">
-      <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <h1 className="mb-1 text-xl font-semibold text-neutral-900">Connexion</h1>
-        <p className="mb-6 text-sm text-neutral-500">
-          AkilAI — l&apos;assistant WhatsApp de votre entreprise
-        </p>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-brume px-4 py-10">
+      {/* Zone de protection du logo : marge libre au moins égale à la hauteur du « k ». */}
+      <div className="mb-8 p-3">
+        <Logo variante="logo" hauteur={40} />
+      </div>
+      <div className="w-full max-w-sm rounded-lg border border-bordure bg-carte p-6 shadow-[var(--shadow-carte)] sm:p-8">
+        <h1 className="mb-1 font-display text-2xl font-semibold text-encre">Connexion</h1>
+        <p className="mb-6 text-sm text-texte-secondaire">L&apos;assistant IA qui répond aux clients de votre entreprise.</p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="email" className="mb-1 block text-sm font-medium text-neutral-700">
-              E-mail
-            </label>
-            <input
-              id="email"
-              required
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-base outline-none focus:border-neutral-900 sm:text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="mot-de-passe" className="mb-1 block text-sm font-medium text-neutral-700">
-              Mot de passe
-            </label>
-            <input
-              id="mot-de-passe"
-              required
-              type="password"
-              autoComplete="current-password"
-              value={motDePasse}
-              onChange={(e) => setMotDePasse(e.target.value)}
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-base outline-none focus:border-neutral-900 sm:text-sm"
-            />
-          </div>
+          <Champ
+            id="email"
+            label="E-mail"
+            required
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <Champ
+            id="mot-de-passe"
+            label="Mot de passe"
+            required
+            type="password"
+            autoComplete="current-password"
+            value={motDePasse}
+            onChange={(e) => setMotDePasse(e.target.value)}
+          />
 
-          <button
-            type="submit"
-            disabled={chargement}
-            aria-busy={chargement}
-            className="w-full rounded-md bg-neutral-900 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-          >
+          <Bouton type="submit" disabled={chargement} aria-busy={chargement} className="w-full">
             {chargement ? "Connexion…" : "Se connecter"}
-          </button>
+          </Bouton>
 
-          <p role="alert" aria-live="polite" className="min-h-5 text-sm text-red-600">
+          <p role="alert" aria-live="polite" className="min-h-5 text-sm text-erreur">
             {erreur}
           </p>
         </form>

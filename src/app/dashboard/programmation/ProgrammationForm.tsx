@@ -106,7 +106,7 @@ export function ProgrammationForm({
         <select
           value={automatisationId}
           onChange={(e) => changerAutomatisation(e.target.value)}
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         >
           {automatisations.map((a) => (
             <option key={a.id} value={a.id}>
@@ -121,7 +121,7 @@ export function ProgrammationForm({
           type="checkbox"
           checked={programmation.actif}
           onChange={(e) => setProgrammation((p) => ({ ...p, actif: e.target.checked }))}
-          className="h-4 w-4 accent-argile-forte"
+          className="h-4 w-4 accent-encre"
         />
         <span className="text-sm font-medium text-encre">
           Activer une programmation horaire
@@ -143,7 +143,7 @@ export function ProgrammationForm({
                 onClick={() => basculerJour(jour.valeur)}
                 className={`rounded-lg border px-3 py-1.5 text-sm ${
                   actif
-                    ? "border-argile-forte bg-argile-forte text-white"
+                    ? "border-encre bg-encre text-white"
                     : "border-bordure text-texte-secondaire hover:border-texte-secondaire"
                 }`}
               >
@@ -161,7 +161,7 @@ export function ProgrammationForm({
             type="time"
             value={programmation.heure_debut}
             onChange={(e) => setProgrammation((p) => ({ ...p, heure_debut: e.target.value }))}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
         </div>
         <div>
@@ -170,7 +170,7 @@ export function ProgrammationForm({
             type="time"
             value={programmation.heure_fin}
             onChange={(e) => setProgrammation((p) => ({ ...p, heure_fin: e.target.value }))}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
         </div>
       </div>
@@ -184,7 +184,7 @@ export function ProgrammationForm({
       <button
         type="submit"
         disabled={chargement}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
       >
         {chargement ? "Enregistrement..." : "Enregistrer"}
       </button>

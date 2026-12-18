@@ -46,7 +46,7 @@ export function RaisonPerteModal({
           onChange={(e) => setRaison(e.target.value)}
           rows={3}
           placeholder="Raison de la perte…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
         {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
         <div className="mt-3 flex gap-2">

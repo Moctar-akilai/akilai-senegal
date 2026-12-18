@@ -68,7 +68,7 @@ export function ConsentementForm({
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-medium text-encre">Accord marketing WhatsApp</p>
         {!edition && (
-          <button type="button" onClick={() => setEdition(true)} className="text-xs font-medium text-argile-forte hover:underline">
+          <button type="button" onClick={() => setEdition(true)} className="text-xs font-medium text-encre hover:underline">
             Modifier
           </button>
         )}
@@ -91,7 +91,7 @@ export function ConsentementForm({
           <select
             value={valeur}
             onChange={(e) => setValeur(e.target.value as Consentement)}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             aria-label="Accord"
           >
             <option value="oui">Oui, accord donné</option>
@@ -102,7 +102,7 @@ export function ConsentementForm({
             <select
               value={origine}
               onChange={(e) => setOrigine(e.target.value as SourceConsentement)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               aria-label="Source"
             >
               <option value="">Comment l&apos;accord a-t-il été recueilli ?</option>
@@ -118,14 +118,14 @@ export function ConsentementForm({
             onChange={(e) => setTexte(e.target.value)}
             maxLength={500}
             placeholder="Preuve (facultatif) : formulaire du 3 mars, case cochée…"
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
           <div className="flex gap-2">
             <button
               type="button"
               onClick={enregistrer}
               disabled={envoi || (valeur !== "inconnu" && !origine)}
-              className="rounded-lg bg-argile-forte px-3 py-1.5 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="rounded-lg bg-encre px-3 py-1.5 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {envoi ? "Enregistrement…" : "Enregistrer"}
             </button>

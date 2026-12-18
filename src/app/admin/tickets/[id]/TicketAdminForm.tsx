@@ -77,7 +77,7 @@ export function TicketAdminForm({
           <select
             value={statut}
             onChange={(e) => changerStatut(e.target.value as StatutTicket)}
-            className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-bleu"
           >
             {STATUTS.map((s) => (
               <option key={s} value={s}>
@@ -91,7 +91,7 @@ export function TicketAdminForm({
           <select
             value={priorite}
             onChange={(e) => changerPriorite(e.target.value as PrioriteTicket)}
-            className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-1.5 text-sm outline-none focus:border-bleu"
           >
             {PRIORITES.map((p) => (
               <option key={p} value={p}>
@@ -109,7 +109,7 @@ export function TicketAdminForm({
           onChange={(e) => setContenu(e.target.value)}
           rows={3}
           placeholder="Répondre au client…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
         {erreurReponse && <p className="mt-1 text-sm text-erreur">{erreurReponse}</p>}
         <div className="mt-2 flex items-center justify-between">
@@ -119,7 +119,7 @@ export function TicketAdminForm({
           <button
             type="submit"
             disabled={chargementReponse || !contenu.trim()}
-            className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+            className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
           >
             {chargementReponse ? "Envoi..." : "Répondre"}
           </button>

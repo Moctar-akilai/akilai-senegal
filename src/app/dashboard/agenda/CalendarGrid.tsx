@@ -70,13 +70,13 @@ function MoisGrid({
             <div
               key={jour.toISOString()}
               className={`min-h-[90px] border-b border-r border-bordure p-1.5 ${
-                horsMois ? "bg-sable" : "bg-carte"
+                horsMois ? "bg-brume" : "bg-carte"
               }`}
             >
               <span
                 className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs ${
                   memeJour(jour, aujourdHui)
-                    ? "bg-argile-forte font-medium text-white"
+                    ? "bg-encre font-medium text-white"
                     : horsMois
                       ? "text-texte-secondaire"
                       : "text-encre"
@@ -89,7 +89,7 @@ function MoisGrid({
                   <button
                     key={e.id}
                     onClick={() => onSelectEvent(e)}
-                    className="block w-full truncate rounded bg-argile-forte px-1.5 py-0.5 text-left text-[11px] text-white hover:bg-argile"
+                    className="block w-full truncate rounded bg-encre px-1.5 py-0.5 text-left text-[11px] text-white hover:bg-encre-survol"
                   >
                     {e.titre}
                   </button>
@@ -150,7 +150,7 @@ function GrilleHoraire({
                     <button
                       key={e.id}
                       onClick={() => onSelectEvent(e)}
-                      className="block w-full truncate rounded bg-argile-forte px-1.5 py-0.5 text-left text-[11px] text-white hover:bg-argile"
+                      className="block w-full truncate rounded bg-encre px-1.5 py-0.5 text-left text-[11px] text-white hover:bg-encre-survol"
                     >
                       {e.titre}
                     </button>

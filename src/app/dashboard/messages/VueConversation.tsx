@@ -195,7 +195,7 @@ export function VueConversation({
       )}
 
       {/* Messages */}
-      <div ref={fil} className="min-h-0 flex-1 overflow-y-auto bg-sable px-3 py-4 sm:px-5">
+      <div ref={fil} className="min-h-0 flex-1 overflow-y-auto bg-brume px-3 py-4 sm:px-5">
         {nbMessages === 0 && <p className="py-10 text-center text-sm text-texte-secondaire">Aucun message pour l&apos;instant.</p>}
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
           {conversation.messages.map((m, i) => {

@@ -74,7 +74,7 @@ export function CoutsInfraForm({
         <select
           value={moisSelectionne}
           onChange={(e) => changerMois(e.target.value)}
-          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         >
           {moisDisponibles.map((m) => (
             <option key={m.value} value={m.value}>
@@ -112,7 +112,7 @@ export function CoutsInfraForm({
               type="button"
               disabled={chargement}
               onClick={() => enregistrerValeurs(confirmation)}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "..." : "Confirmer"}
             </button>
@@ -131,7 +131,7 @@ export function CoutsInfraForm({
                   min="0"
                   value={valeurs[poste] ?? 0}
                   onChange={(e) => changerValeur(poste, e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
             ))}
@@ -140,7 +140,7 @@ export function CoutsInfraForm({
           <button
             type="submit"
             disabled={chargement}
-            className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+            className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
           >
             {chargement ? "Enregistrement..." : "Enregistrer"}
           </button>

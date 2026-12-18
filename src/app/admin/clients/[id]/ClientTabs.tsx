@@ -95,7 +95,7 @@ export function ClientTabs({
             type="button"
             onClick={() => setOnglet(o)}
             className={`px-4 py-3 text-sm font-medium ${
-              onglet === o ? "border-b-2 border-argile-forte text-encre" : "text-texte-secondaire hover:text-encre"
+              onglet === o ? "border-b-2 border-encre text-encre" : "text-texte-secondaire hover:text-encre"
             }`}
           >
             {o}

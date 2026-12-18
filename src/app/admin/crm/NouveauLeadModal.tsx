@@ -70,7 +70,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
               required
               value={nom}
               onChange={(e) => setNom(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
           <div>
@@ -78,7 +78,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
             <input
               value={entreprise}
               onChange={(e) => setEntreprise(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -87,7 +87,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
               <input
                 value={telephone}
                 onChange={(e) => setTelephone(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
             <div>
@@ -96,7 +96,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
           </div>
@@ -107,7 +107,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
                 value={source}
                 onChange={(e) => setSource(e.target.value)}
                 placeholder="closer, entrant…"
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               />
             </div>
             <div>
@@ -115,7 +115,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
               <select
                 value={planEstime}
                 onChange={(e) => setPlanEstime(e.target.value)}
-                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
               >
                 <option value="">—</option>
                 {PLANS.map((p) => (
@@ -138,7 +138,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
             <button
               type="submit"
               disabled={chargement}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "Création..." : "Créer"}
             </button>

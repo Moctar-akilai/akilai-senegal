@@ -10,7 +10,7 @@ export function LeadCard({ lead, onClick }: { lead: Lead; onClick: () => void })
       draggable
       onDragStart={(e) => e.dataTransfer.setData("text/plain", lead.id)}
       onClick={onClick}
-      className="cursor-grab rounded-lg border border-bordure bg-carte p-3 shadow-[var(--shadow-carte)] hover:border-argile-forte active:cursor-grabbing"
+      className="cursor-grab rounded-lg border border-bordure bg-carte p-3 shadow-[var(--shadow-carte)] hover:border-encre active:cursor-grabbing"
     >
       <p className="truncate text-sm font-medium text-encre">{lead.nom}</p>
       {lead.entreprise && <p className="truncate text-xs text-texte-secondaire">{lead.entreprise}</p>}

@@ -138,7 +138,7 @@ function FormulaireConfigNotion({
                 value={databaseId}
                 onChange={(e) => setDatabaseId(e.target.value)}
                 placeholder={DATABASE_ID_EXEMPLE}
-                className="w-full rounded-lg border border-bordure px-3 py-2 font-mono text-xs outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 font-mono text-xs outline-none focus:border-bleu"
               />
               <button
                 type="button"
@@ -200,7 +200,7 @@ function FormulaireConfigNotion({
               type="button"
               onClick={enregistrer}
               disabled={!pretAEnregistrer || chargementEnregistrement}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargementEnregistrement ? "Enregistrement..." : "Enregistrer la configuration"}
             </button>
@@ -230,7 +230,7 @@ function SelectPropriete({
       <select
         value={valeur}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+        className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
       >
         <option value="">{optionnel ? "— Aucune —" : "Choisir une colonne"}</option>
         {proprietes.map((p) => (

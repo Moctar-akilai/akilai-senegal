@@ -47,15 +47,15 @@ export function dateHeure(date: string) {
 
 export const CANAUX: Record<string, { libelle: string; icone: LucideIcon; couleur: string }> = {
   whatsapp: { libelle: "WhatsApp", icone: MessageCircle, couleur: "bg-succes text-white" },
-  messenger: { libelle: "Messenger", icone: MessagesSquare, couleur: "bg-indigo-moyen text-white" },
-  facebook: { libelle: "Commentaires Facebook", icone: MessageSquareQuote, couleur: "bg-indigo-profond text-white" },
-  instagram: { libelle: "Instagram", icone: Camera, couleur: "bg-argile-forte text-white" },
+  messenger: { libelle: "Messenger", icone: MessagesSquare, couleur: "bg-nuit text-white" },
+  facebook: { libelle: "Commentaires Facebook", icone: MessageSquareQuote, couleur: "bg-nuit text-white" },
+  instagram: { libelle: "Instagram", icone: Camera, couleur: "bg-encre text-white" },
 };
 
 // Un fil de commentaires Instagram partage le canal « instagram » avec les
 // messages Direct : il est signalé par sa publication.
 export function infosCanal(canal: string, commentaires = false) {
-  const infos = CANAUX[canal] ?? { libelle: canal, icone: MessageCircle, couleur: "bg-indigo-moyen text-white" };
+  const infos = CANAUX[canal] ?? { libelle: canal, icone: MessageCircle, couleur: "bg-nuit text-white" };
   if (commentaires && canal === "instagram") return { ...infos, libelle: "Commentaires Instagram", icone: MessageSquareQuote };
   return infos;
 }

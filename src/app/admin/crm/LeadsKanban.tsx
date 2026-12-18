@@ -63,7 +63,7 @@ export function LeadsKanban({ leadsInitiaux }: { leadsInitiaux: Lead[] }) {
           <select
             value={filtreStatut}
             onChange={(e) => setFiltreStatut(e.target.value as StatutLead | "")}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Tous</option>
             {COLONNES_LEAD.map((c) => (
@@ -80,7 +80,7 @@ export function LeadsKanban({ leadsInitiaux }: { leadsInitiaux: Lead[] }) {
             value={recherche}
             onChange={(e) => setRecherche(e.target.value)}
             placeholder="Nom ou entreprise…"
-            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
         </div>
       </div>
@@ -103,7 +103,7 @@ export function LeadsKanban({ leadsInitiaux }: { leadsInitiaux: Lead[] }) {
                 if (leadId) deplacer(leadId, c.id);
               }}
               className={`min-h-[240px] rounded-lg border p-2 transition-colors ${
-                colonneSurvolee === c.id ? "border-argile-forte bg-argile-forte/5" : "border-bordure bg-sable"
+                colonneSurvolee === c.id ? "border-encre bg-bleu-pale" : "border-bordure bg-brume"
               }`}
             >
               <p className="mb-2 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-texte-secondaire">

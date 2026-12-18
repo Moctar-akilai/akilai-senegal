@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { libelleCredits } from "@/lib/credits/credits-commun";
 
-const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte";
-const bouton = "rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50";
+const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
+const bouton = "rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50";
 
 function Message({ m }: { m: { ok: boolean; texte: string } | null }) {
   return m ? <p className={`text-sm ${m.ok ? "text-succes" : "text-erreur"}`}>{m.texte}</p> : null;
@@ -39,7 +39,7 @@ export function ReglagesCredits({ mode, seuilDefaut }: { mode: "mesure" | "actif
             key={m}
             type="button"
             onClick={() => changerMode(m)}
-            className={`rounded-lg border px-4 py-2 text-left text-sm ${mode === m ? "border-encre bg-encre text-blanc-casse" : "border-bordure text-encre hover:bg-bordure/60"}`}
+            className={`rounded-lg border px-4 py-2 text-left text-sm ${mode === m ? "border-encre bg-encre text-white" : "border-bordure text-encre hover:bg-bordure/60"}`}
           >
             <span className="font-medium">{m === "mesure" ? "Mesure seulement" : "Actif"}</span>
             <span className="block text-xs opacity-80">

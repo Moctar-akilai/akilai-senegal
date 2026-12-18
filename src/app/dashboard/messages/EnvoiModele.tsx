@@ -80,7 +80,7 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
           <button
             type="button"
             onClick={() => setOuvert(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-argile-forte px-3 py-2 text-sm font-medium text-white hover:bg-argile"
+            className="inline-flex items-center gap-2 rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white hover:bg-encre-survol"
           >
             <FileStack className="h-4 w-4" aria-hidden="true" /> Envoyer un modèle
           </button>
@@ -127,7 +127,7 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
                 maxLength={250}
                 onChange={(e) => setValeurs((v) => ({ ...v, [n]: e.target.value }))}
                 placeholder={modele?.variables.find((v) => v.nom === n)?.exemple}
-                className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+                className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
               />
             </div>
           ))}
@@ -165,7 +165,7 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
           type="button"
           onClick={envoyer}
           disabled={envoi || !modele || incomplet || marketingInterdit}
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
         >
           {envoi ? "Envoi…" : "Envoyer le modèle"}
         </button>

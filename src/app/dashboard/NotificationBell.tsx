@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { Compteur } from "@/components/ui";
 
 export type NotificationDashboard = {
   id: string;
@@ -73,14 +74,13 @@ export function NotificationBell({
       <button
         type="button"
         onClick={() => setOuvert((o) => !o)}
-        className="relative rounded-lg p-2 text-texte-secondaire transition-colors hover:bg-bordure/60 hover:text-encre"
-        aria-label="Notifications"
+        className="relative flex h-11 w-11 items-center justify-center rounded-lg text-texte-secondaire transition-colors hover:bg-brume hover:text-encre lg:h-10 lg:w-10"
+        aria-label={nonLues > 0 ? `Notifications, ${nonLues} non lues` : "Notifications"}
+        aria-expanded={ouvert}
       >
         <Bell className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
         {nonLues > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-argile px-1 text-[10px] font-medium text-white">
-            {nonLues > 9 ? "9+" : nonLues}
-          </span>
+          <Compteur valeur={nonLues} max={9} className="absolute right-1 top-1 ring-2 ring-carte" />
         )}
       </button>
 
@@ -89,7 +89,7 @@ export function NotificationBell({
           <div className="fixed inset-0 z-40" onClick={() => setOuvert(false)} />
           <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-bordure bg-carte shadow-[var(--shadow-flottant)]">
             <div className="flex items-center justify-between border-b border-bordure px-4 py-2.5">
-              <span className="text-sm font-medium text-encre">Notifications</span>
+              <span className="font-display text-sm font-semibold text-encre">Notifications</span>
               {notifications.length > 0 && (
                 <button
                   type="button"
@@ -111,8 +111,8 @@ export function NotificationBell({
                   {notifications.map((n) => (
                     <li
                       key={n.id}
-                      className={`group flex items-start gap-2 px-4 py-3 hover:bg-bordure/60 ${
-                        !n.lu ? "bg-attention-pastel/40" : ""
+                      className={`group flex items-start gap-2 px-4 py-3 hover:bg-brume ${
+                        !n.lu ? "bg-bleu-pale/60" : ""
                       }`}
                     >
                       <button
@@ -121,7 +121,7 @@ export function NotificationBell({
                         className="min-w-0 flex-1 text-left"
                       >
                         <p className="flex items-center gap-1.5 text-sm font-medium text-encre">
-                          {!n.lu && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-argile" />}
+                          {!n.lu && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-bleu" />}
                           {n.titre}
                         </p>
                         {n.message && (

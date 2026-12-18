@@ -58,7 +58,7 @@ export function NouveauContactModal() {
       <button
         type="button"
         onClick={() => setOuvert(true)}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
       >
         + Nouveau contact
       </button>
@@ -79,7 +79,7 @@ export function NouveauContactModal() {
                 <input
                   value={nom}
                   onChange={(e) => setNom(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -89,7 +89,7 @@ export function NouveauContactModal() {
                   placeholder="+221771234567"
                   value={telephone}
                   onChange={(e) => setTelephone(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -98,7 +98,7 @@ export function NouveauContactModal() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -106,7 +106,7 @@ export function NouveauContactModal() {
                 <select
                   value={statut}
                   onChange={(e) => setStatut(e.target.value as Statut)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 >
                   <option value="prospect">Prospect</option>
                   <option value="contacte">Contacté</option>
@@ -120,7 +120,7 @@ export function NouveauContactModal() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={3}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
 
@@ -137,7 +137,7 @@ export function NouveauContactModal() {
                 <button
                   type="submit"
                   disabled={chargement}
-                  className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                  className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
                 >
                   {chargement ? "Ajout..." : "Ajouter"}
                 </button>

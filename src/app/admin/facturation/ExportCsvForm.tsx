@@ -30,7 +30,7 @@ export function ExportCsvForm() {
           name="debut"
           value={debut}
           onChange={(e) => setDebut(e.target.value)}
-          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <div>
@@ -40,7 +40,7 @@ export function ExportCsvForm() {
           name="fin"
           value={fin}
           onChange={(e) => setFin(e.target.value)}
-          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <button

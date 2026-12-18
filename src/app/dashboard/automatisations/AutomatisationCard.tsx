@@ -61,7 +61,7 @@ export function AutomatisationCard({
             disabled={chargement || statut === "erreur"}
             onClick={basculer}
             className={`relative h-6 w-11 shrink-0 rounded-full p-0 transition-colors disabled:opacity-50 ${
-              statut === "actif" ? "bg-argile-forte" : "bg-bordure"
+              statut === "actif" ? "bg-encre" : "bg-bordure"
             }`}
           >
             {/* Position explicite (left-0.5/top-0.5) plutôt que de compter sur

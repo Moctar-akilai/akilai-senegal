@@ -4,14 +4,14 @@ import type { MessageVue } from "./types";
 
 // Une bulle par message, distinguée par son auteur :
 // - client : à gauche, fond clair ;
-// - assistant (IA) : à droite, fond indigo pâle, avec l'icône du robot ;
+// - assistant (IA) : à droite, fond gris-bleu pâle, avec l'icône du robot ;
 // - humain (équipe, depuis l'app WhatsApp Business ou le dashboard) : à
-//   droite, couleur argile ;
+//   droite, fond Encre ;
 // - système (message automatique) : au centre, discret.
 
 function StatutLivraison({ statut }: { statut: string | null }) {
   if (!statut) return null;
-  if (statut === "lu") return <CheckCheck className="h-3.5 w-3.5 text-indigo-moyen" aria-label="Lu" />;
+  if (statut === "lu") return <CheckCheck className="h-3.5 w-3.5 text-bleu-texte" aria-label="Lu" />;
   if (statut === "livre") return <CheckCheck className="h-3.5 w-3.5" aria-label="Livré" />;
   if (statut === "envoye") return <Check className="h-3.5 w-3.5" aria-label="Envoyé" />;
   if (statut === "en_attente" || statut === "en_file") return <Clock className="h-3 w-3" aria-label="En cours d'envoi" />;
@@ -58,7 +58,7 @@ function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
         href={message.mediaSigne}
         target="_blank"
         rel="noopener noreferrer"
-        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${clair ? "bg-sable text-encre" : "bg-black/10"}`}
+        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${clair ? "bg-brume text-encre" : "bg-black/10"}`}
       >
         <FileText className="h-5 w-5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">{message.nomFichier || "Document"}</span>
@@ -126,7 +126,7 @@ export function Bulle({ message }: { message: MessageVue }) {
     ? "bg-carte text-encre border border-bordure"
     : ia
       ? "bg-neutre-pastel text-neutre-pastel-texte"
-      : "bg-argile-forte text-white";
+      : "bg-encre text-white";
   const auteur = entrant
     ? null
     : ia

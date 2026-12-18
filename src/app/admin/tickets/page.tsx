@@ -77,7 +77,7 @@ export default async function AdminTicketsPage({
             name="q"
             defaultValue={q ?? ""}
             placeholder="Gestionnaire ou titre…"
-            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="w-64 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           />
         </div>
         <div>
@@ -85,7 +85,7 @@ export default async function AdminTicketsPage({
           <select
             name="statut"
             defaultValue={filtreStatut}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Tous</option>
             {STATUTS.map((s) => (
@@ -100,7 +100,7 @@ export default async function AdminTicketsPage({
           <select
             name="priorite"
             defaultValue={filtrePriorite}
-            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+            className="rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
           >
             <option value="">Toutes</option>
             {PRIORITES.map((p) => (
@@ -112,7 +112,7 @@ export default async function AdminTicketsPage({
         </div>
         <button
           type="submit"
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
         >
           Filtrer
         </button>

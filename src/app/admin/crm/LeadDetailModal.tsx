@@ -90,7 +90,7 @@ export function LeadDetailModal({
                 <input
                   value={nom}
                   onChange={(e) => setNom(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -98,7 +98,7 @@ export function LeadDetailModal({
                 <input
                   value={entreprise}
                   onChange={(e) => setEntreprise(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -107,7 +107,7 @@ export function LeadDetailModal({
                   <input
                     value={telephone}
                     onChange={(e) => setTelephone(e.target.value)}
-                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                   />
                 </div>
                 <div>
@@ -116,7 +116,7 @@ export function LeadDetailModal({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                   />
                 </div>
               </div>
@@ -127,7 +127,7 @@ export function LeadDetailModal({
                     value={source}
                     onChange={(e) => setSource(e.target.value)}
                     placeholder="closer, entrant…"
-                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                   />
                 </div>
                 <div>
@@ -135,7 +135,7 @@ export function LeadDetailModal({
                   <select
                     value={planEstime}
                     onChange={(e) => setPlanEstime(e.target.value)}
-                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                    className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                   >
                     <option value="">—</option>
                     {PLANS.map((p) => (
@@ -152,7 +152,7 @@ export function LeadDetailModal({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={3}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
 
@@ -188,7 +188,7 @@ export function LeadDetailModal({
                   type="button"
                   disabled={chargement}
                   onClick={enregistrer}
-                  className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                  className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
                 >
                   {chargement ? "Enregistrement..." : "Enregistrer"}
                 </button>
@@ -275,7 +275,7 @@ function ConvertirClientForm({
         <p className="text-sm text-texte-secondaire">
           Communiquez ces identifiants au client — le mot de passe ne sera plus jamais affiché.
         </p>
-        <div className="space-y-1 rounded-lg border border-bordure bg-sable p-3 text-sm">
+        <div className="space-y-1 rounded-lg border border-bordure bg-brume p-3 text-sm">
           <p>
             <span className="text-texte-secondaire">Email : </span>
             {email}
@@ -288,7 +288,7 @@ function ConvertirClientForm({
         <div className="flex gap-2">
           <Link
             href={`/admin/clients/${resultatSucces.gestionnaireId}`}
-            className="flex-1 rounded-lg bg-argile-forte py-2 text-center text-sm font-medium text-white hover:bg-argile"
+            className="flex-1 rounded-lg bg-encre py-2 text-center text-sm font-medium text-white hover:bg-encre-survol"
           >
             Voir la fiche client
           </Link>
@@ -314,7 +314,7 @@ function ConvertirClientForm({
           required
           value={nom}
           onChange={(e) => setNom(e.target.value)}
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <div>
@@ -324,7 +324,7 @@ function ConvertirClientForm({
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <div>
@@ -333,7 +333,7 @@ function ConvertirClientForm({
           required
           value={telephone}
           onChange={(e) => setTelephone(e.target.value)}
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       {erreur && <p className="text-sm text-erreur">{erreur}</p>}
@@ -348,7 +348,7 @@ function ConvertirClientForm({
         <button
           type="submit"
           disabled={chargement}
-          className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+          className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
         >
           {chargement ? "Création..." : "Créer le compte"}
         </button>

@@ -307,7 +307,7 @@ export function Editeur({
   }
 
   const bouton = "rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50";
-  const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte disabled:bg-sable";
+  const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu disabled:bg-brume";
 
   return (
     <div className="space-y-5">
@@ -412,7 +412,7 @@ export function Editeur({
                   key={v.reseau}
                   type="button"
                   onClick={() => setOnglet(v.reseau)}
-                  className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${onglet === v.reseau ? "border-argile-forte font-medium text-encre" : "border-transparent text-texte-secondaire"}`}
+                  className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${onglet === v.reseau ? "border-encre font-medium text-encre" : "border-transparent text-texte-secondaire"}`}
                 >
                   {LIBELLE_RESEAU[v.reseau]}
                   {n > 0 ? <AlertTriangle className="h-3.5 w-3.5 text-erreur" aria-label={`${n} problème(s)`} /> : <CheckCircle2 className="h-3.5 w-3.5 text-succes" aria-label="Prêt" />}
@@ -453,7 +453,7 @@ export function Editeur({
 
       {message && <p className={`text-sm ${message.ok ? "text-succes" : "text-erreur"}`} role="status">{message.texte}</p>}
 
-      <div className="sticky bottom-0 -mx-4 flex flex-wrap gap-2 border-t border-bordure bg-sable/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0">
+      <div className="sticky bottom-[var(--hauteur-barre-basse)] -mx-4 flex flex-wrap gap-2 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0">
         {tiktokDirect && (statut === "brouillon" || statut === "echec" || statut === "a_valider") && <DeclarationTiktok contenuDeMarque={estContenuDeMarque(versionTiktok!.options)} />}
         {modifiable && (
           <button type="button" disabled={occupe || versions.length === 0} onClick={() => action("enregistrer", {}, "Brouillon enregistré.")} className={`${bouton} border border-bordure bg-carte text-encre`}>
@@ -473,7 +473,7 @@ export function Editeur({
               const liste = versions.map((v) => (v.reseau === "tiktok" ? { ...v, options: { ...v.options, consentement_tiktok: true } } : v));
               return action("publication.envoyer", {}, `${succes} ${MESSAGE_DELAI_TIKTOK}`, liste);
             }}
-            className={`${bouton} bg-argile-forte text-white hover:bg-argile disabled:pointer-events-none`}
+            className={`${bouton} bg-encre text-white hover:bg-encre-survol disabled:pointer-events-none`}
           >
             {validationRequise ? "Envoyer à valider" : "Planifier"}
           </button>
@@ -501,7 +501,7 @@ export function Editeur({
           </>
         )}
         {statut === "echec" && publication?.validee_le && !modifie && (
-          <button type="button" disabled={occupe} onClick={() => action("publication.reessayer", {}, "Nouvelle tentative planifiée.")} className={`${bouton} bg-argile-forte text-white`}>
+          <button type="button" disabled={occupe} onClick={() => action("publication.reessayer", {}, "Nouvelle tentative planifiée.")} className={`${bouton} bg-encre text-white`}>
             Réessayer maintenant
           </button>
         )}
@@ -597,7 +597,7 @@ function OngletVersion({
   const regle = capacites.formats[version.format]!;
   const [hashtagsTexte, setHashtagsTexte] = useState(version.hashtags.map((h) => `#${h}`).join(" "));
   const final = texteFinal(version.texte, version.hashtags);
-  const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte disabled:bg-sable";
+  const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu disabled:bg-brume";
   const o = version.options;
   const compte = comptes.find((c) => c.id === version.channel_account_id);
 
@@ -693,7 +693,7 @@ function OngletVersion({
               className={champ}
             />
             <label className="flex items-center gap-2 text-xs text-texte-secondaire">
-              <input type="checkbox" checked={synchro} disabled={!modifiable} onChange={(e) => setSynchro(e.target.checked)} className="accent-argile-forte" />
+              <input type="checkbox" checked={synchro} disabled={!modifiable} onChange={(e) => setSynchro(e.target.checked)} className="accent-encre" />
               Suivre le texte commun
             </label>
           </div>
@@ -819,10 +819,10 @@ function OngletVersion({
               <p className="text-texte-secondaire">Vidéo conçue pour les enfants ? (obligation légale)</p>
               <div className="mt-1 flex gap-4">
                 <label className="flex items-center gap-1.5">
-                  <input type="radio" name="enfants" checked={o.pour_enfants === true} onChange={() => majOption("pour_enfants", true)} className="accent-argile-forte" /> Oui
+                  <input type="radio" name="enfants" checked={o.pour_enfants === true} onChange={() => majOption("pour_enfants", true)} className="accent-encre" /> Oui
                 </label>
                 <label className="flex items-center gap-1.5">
-                  <input type="radio" name="enfants" checked={o.pour_enfants === false} onChange={() => majOption("pour_enfants", false)} className="accent-argile-forte" /> Non
+                  <input type="radio" name="enfants" checked={o.pour_enfants === false} onChange={() => majOption("pour_enfants", false)} className="accent-encre" /> Non
                 </label>
               </div>
             </div>
@@ -844,7 +844,7 @@ function OngletVersion({
 
         {simulation && modifiable && (
           <label className="flex items-center gap-2 rounded-lg border border-dashed border-attention p-2 text-xs text-attention-pastel-texte">
-            <input type="checkbox" checked={version.simulation_echec} onChange={(e) => maj({ simulation_echec: e.target.checked })} className="accent-argile-forte" />
+            <input type="checkbox" checked={version.simulation_echec} onChange={(e) => maj({ simulation_echec: e.target.checked })} className="accent-encre" />
             Simuler un échec de publication sur {capacites.libelle} (test)
           </label>
         )}
@@ -978,7 +978,7 @@ function SelecteurMedias({ medias, choisir, fermer }: { medias: MediaClient[]; c
   const etiquettes = [...new Set(medias.flatMap((m) => m.etiquettes))].sort();
   const liste = etiquette ? medias.filter((m) => m.etiquettes.includes(etiquette)) : medias;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-indigo-profond/40 sm:items-center" role="dialog" aria-modal="true" onClick={fermer}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-nuit/40 sm:items-center" role="dialog" aria-modal="true" onClick={fermer}>
       <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-carte p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
           <p className="font-medium text-encre">Choisir dans la médiathèque</p>
@@ -989,7 +989,7 @@ function SelecteurMedias({ medias, choisir, fermer }: { medias: MediaClient[]; c
         {etiquettes.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-2">
             {etiquettes.map((e) => (
-              <button key={e} type="button" onClick={() => setEtiquette(etiquette === e ? null : e)} className={`rounded-full px-3 py-1 text-xs ${etiquette === e ? "bg-encre text-blanc-casse" : "bg-bordure/70 text-encre"}`}>
+              <button key={e} type="button" onClick={() => setEtiquette(etiquette === e ? null : e)} className={`rounded-full px-3 py-1 text-xs ${etiquette === e ? "bg-encre text-white" : "bg-bordure/70 text-encre"}`}>
                 #{e}
               </button>
             ))}
@@ -1006,9 +1006,9 @@ function SelecteurMedias({ medias, choisir, fermer }: { medias: MediaClient[]; c
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {liste.map((m) => (
               <li key={m.id}>
-                <button type="button" onClick={() => choisir(m)} className="relative block w-full overflow-hidden rounded-lg border border-bordure hover:border-argile-forte">
+                <button type="button" onClick={() => choisir(m)} className="relative block w-full overflow-hidden rounded-lg border border-bordure hover:border-encre">
                   <Vignette media={m} className="aspect-square w-full" />
-                  {m.type === "video" && <span className="absolute bottom-1 left-1 rounded bg-encre/70 px-1 text-[10px] text-blanc-casse">{dureeLisible(m.dureeSecondes)}</span>}
+                  {m.type === "video" && <span className="absolute bottom-1 left-1 rounded bg-encre/70 px-1 text-[10px] text-white">{dureeLisible(m.dureeSecondes)}</span>}
                 </button>
               </li>
             ))}

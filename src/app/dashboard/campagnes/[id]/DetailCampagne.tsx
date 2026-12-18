@@ -40,8 +40,8 @@ type CampagneVue = {
   devise: string | null;
 };
 
-const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte";
-const boutonPrincipal = "rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50";
+const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
+const boutonPrincipal = "rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50";
 const boutonSecondaire = "rounded-lg border border-bordure px-4 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50";
 
 export function DetailCampagne({
@@ -191,7 +191,7 @@ function Brouillon({
               <p className="text-xs text-texte-secondaire">{recap.estimation.sansTarif} destinataire(s) dans un pays sans tarif : coût estimé avec le tarif par défaut.</p>
             )}
             {recap.apercu && (
-              <div className="rounded-lg bg-sable p-3">
+              <div className="rounded-lg bg-brume p-3">
                 <p className="mb-1 text-xs font-medium text-texte-secondaire">Aperçu pour le premier contact</p>
                 <p className="whitespace-pre-wrap text-encre">{recap.apercu}</p>
               </div>
@@ -238,7 +238,7 @@ function Brouillon({
 
 function Chiffre({ libelle, valeur }: { libelle: string; valeur: string | number }) {
   return (
-    <div className="rounded-lg bg-sable p-3">
+    <div className="rounded-lg bg-brume p-3">
       <p className="text-xs text-texte-secondaire">{libelle}</p>
       <p className="text-lg font-semibold text-encre">{valeur}</p>
     </div>

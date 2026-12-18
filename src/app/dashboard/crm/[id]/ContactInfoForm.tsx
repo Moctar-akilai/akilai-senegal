@@ -54,7 +54,7 @@ export function ContactInfoForm({
         <select
           value={statut}
           onChange={(e) => changerStatut(e.target.value as StatutContact)}
-          className="w-full max-w-xs rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full max-w-xs rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         >
           {STATUTS.map((s) => (
             <option key={s} value={s}>
@@ -72,14 +72,14 @@ export function ContactInfoForm({
           onChange={(e) => setNotes(e.target.value)}
           rows={5}
           placeholder="Notes internes sur ce contact…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
         <div className="mt-2 flex items-center gap-3">
           <button
             type="button"
             disabled={chargementNotes}
             onClick={enregistrerNotes}
-            className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+            className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
           >
             {chargementNotes ? "Enregistrement..." : "Enregistrer"}
           </button>

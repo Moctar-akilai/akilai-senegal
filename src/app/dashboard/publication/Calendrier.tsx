@@ -103,8 +103,8 @@ export function Calendrier({
     router.refresh();
   }
 
-  const classeOnglet = (actif: boolean) => `rounded-lg px-3 py-1.5 text-sm font-medium ${actif ? "bg-encre text-blanc-casse" : "text-texte-secondaire hover:bg-bordure/60"}`;
-  const classeFiltre = (actif: boolean) => `rounded-full px-3 py-1 text-xs font-medium ${actif ? "bg-encre text-blanc-casse" : "bg-bordure/70 text-encre hover:bg-bordure"}`;
+  const classeOnglet = (actif: boolean) => `rounded-lg px-3 py-1.5 text-sm font-medium ${actif ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"}`;
+  const classeFiltre = (actif: boolean) => `rounded-full px-3 py-1 text-xs font-medium ${actif ? "bg-encre text-white" : "bg-bordure/70 text-encre hover:bg-bordure"}`;
 
   // Fonctions de rendu (pas des composants) : un composant recréé à chaque
   // rendu serait remonté en plein glisser-déposer.
@@ -121,7 +121,7 @@ export function Calendrier({
           setGlisse(p.id);
         }}
         onDragEnd={() => setGlisse(null)}
-        className={`block rounded-md border border-bordure bg-carte px-2 py-1 text-left hover:border-argile-forte ${deplacable ? "cursor-grab" : ""} ${glisse === p.id ? "opacity-50" : ""}`}
+        className={`block rounded-md border border-bordure bg-carte px-2 py-1 text-left hover:border-encre ${deplacable ? "cursor-grab" : ""} ${glisse === p.id ? "opacity-50" : ""}`}
         style={couleur ? { borderLeft: `4px solid ${couleur}` } : undefined}
         title={`${p.titre} — ${LIBELLE_STATUT[p.statut]}`}
       >
@@ -172,7 +172,7 @@ export function Calendrier({
         </div>
         <Link
           href="/dashboard/publication/nouvelle"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
         >
           <Plus className="h-4 w-4" aria-hidden="true" /> Nouvelle publication
         </Link>
@@ -250,15 +250,15 @@ export function Calendrier({
         <div className="overflow-x-auto">
           <div className="grid min-w-[640px] grid-cols-7 gap-px overflow-hidden rounded-lg border border-bordure bg-bordure">
             {JOURS.map((j) => (
-              <div key={j} className="bg-sable px-2 py-1 text-xs font-medium text-texte-secondaire">
+              <div key={j} className="bg-brume px-2 py-1 text-xs font-medium text-texte-secondaire">
                 {j}
               </div>
             ))}
             {Array.from({ length: 42 }, (_, i) => ajouter(lundi(premierDuMois(reference)), i)).map((d) => {
               const elements = parJour.get(d) ?? [];
               const horsMois = d.slice(0, 7) !== reference.slice(0, 7);
-              return caseJour(d, `min-h-24 space-y-1 p-1 ${horsMois ? "bg-sable/60" : "bg-carte"}`, <>
-                  <p className={`text-right text-[11px] ${d === aujourdhui ? "font-semibold text-argile-forte" : "text-texte-secondaire"}`}>{Number(d.slice(8))}</p>
+              return caseJour(d, `min-h-24 space-y-1 p-1 ${horsMois ? "bg-brume/60" : "bg-carte"}`, <>
+                  <p className={`text-right text-[11px] ${d === aujourdhui ? "font-semibold text-encre" : "text-texte-secondaire"}`}>{Number(d.slice(8))}</p>
                   {elements.slice(0, 3).map((p) => (
                     element(p, true)
                   ))}
@@ -278,7 +278,7 @@ export function Calendrier({
           {Array.from({ length: 7 }, (_, i) => ajouter(debutSemaine, i)).map((d) => {
             const elements = parJour.get(d) ?? [];
             return caseJour(d, "min-h-16 rounded-lg border border-bordure bg-carte p-2 lg:min-h-64", <>
-                <p className={`mb-2 text-xs font-medium capitalize ${d === aujourdhui ? "text-argile-forte" : "text-texte-secondaire"}`}>{libelleJour(d)}</p>
+                <p className={`mb-2 text-xs font-medium capitalize ${d === aujourdhui ? "text-encre" : "text-texte-secondaire"}`}>{libelleJour(d)}</p>
                 <div className="space-y-1.5">
                   {elements.length === 0 ? <p className="text-xs text-texte-secondaire lg:hidden">Rien de prévu</p> : elements.map((p) => element(p))}
                 </div>

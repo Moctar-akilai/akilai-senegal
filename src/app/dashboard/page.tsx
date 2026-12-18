@@ -186,7 +186,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-encre">Vue d&apos;ensemble</h1>
+      <h1 className="font-display text-2xl font-semibold text-encre">Accueil</h1>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {kpis.map((kpi) => (

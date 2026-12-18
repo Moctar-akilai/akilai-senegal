@@ -132,7 +132,7 @@ export function AgendaView({
           type="button"
           disabled={!integrationConnectee}
           onClick={() => setModaleNouveauRdvOuverte(true)}
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
         >
           + Nouveau RDV
         </button>
@@ -146,7 +146,7 @@ export function AgendaView({
           <div className="flex justify-center gap-3">
             <a
               href="/api/integrations/google-calendar/autoriser"
-              className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+              className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
             >
               Connecter Google Calendar
             </a>
@@ -211,7 +211,7 @@ export function AgendaView({
                     onClick={() => setVueCalendrier(v)}
                     className={`rounded px-3 py-1 capitalize ${
                       vueCalendrier === v
-                        ? "bg-argile-forte text-white"
+                        ? "bg-encre text-white"
                         : "text-texte-secondaire hover:bg-bordure/60"
                     }`}
                   >
@@ -225,7 +225,7 @@ export function AgendaView({
                 type="button"
                 onClick={() => setVue("calendrier")}
                 className={`rounded px-3 py-1 ${
-                  vue === "calendrier" ? "bg-argile-forte text-white" : "text-texte-secondaire hover:bg-bordure/60"
+                  vue === "calendrier" ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"
                 }`}
               >
                 Calendrier
@@ -234,7 +234,7 @@ export function AgendaView({
                 type="button"
                 onClick={() => setVue("liste")}
                 className={`rounded px-3 py-1 ${
-                  vue === "liste" ? "bg-argile-forte text-white" : "text-texte-secondaire hover:bg-bordure/60"
+                  vue === "liste" ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"
                 }`}
               >
                 Liste

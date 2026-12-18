@@ -37,13 +37,13 @@ export function DepenseAcquisitionForm({ moisISO, montantInitial }: { moisISO: s
           min="0"
           value={montant}
           onChange={(e) => setMontant(e.target.value)}
-          className="w-40 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-40 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <button
         type="submit"
         disabled={chargement}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
       >
         {chargement ? "..." : "Enregistrer"}
       </button>

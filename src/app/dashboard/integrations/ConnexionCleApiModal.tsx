@@ -77,7 +77,7 @@ export function ConnexionCleApiModal({
                 value={cleApi}
                 onChange={(e) => setCleApi(e.target.value)}
                 placeholder="Collez votre clé ici"
-                className="w-full rounded-lg border border-bordure px-3 py-2 pr-10 text-sm outline-none focus:border-argile-forte"
+                className="w-full rounded-lg border border-bordure px-3 py-2 pr-10 text-sm outline-none focus:border-bleu"
               />
               <button
                 type="button"
@@ -118,7 +118,7 @@ export function ConnexionCleApiModal({
             <button
               type="submit"
               disabled={chargement || !cleApi.trim()}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "Vérification..." : "Vérifier et connecter"}
             </button>

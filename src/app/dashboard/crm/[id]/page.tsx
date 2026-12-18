@@ -71,7 +71,7 @@ async function FicheContactNotion({ gestionnaireId, pageId }: { gestionnaireId: 
           <p className="mt-1 text-sm text-texte-secondaire">{erreurLecture}</p>
           <Link
             href="/dashboard/integrations"
-            className="mt-4 inline-block rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+            className="mt-4 inline-block rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
           >
             Aller à Intégrations
           </Link>

@@ -98,7 +98,7 @@ export function AbonnementLigne({ abonnement }: { abonnement: AbonnementAffiche 
                 type="button"
                 disabled={chargementMontant}
                 onClick={confirmerMontant}
-                className="rounded-lg bg-argile-forte px-2 py-1 text-xs font-medium text-white hover:bg-argile disabled:opacity-50"
+                className="rounded-lg bg-encre px-2 py-1 text-xs font-medium text-white hover:bg-encre-survol disabled:opacity-50"
               >
                 {chargementMontant ? "..." : "Confirmer"}
               </button>
@@ -119,13 +119,13 @@ export function AbonnementLigne({ abonnement }: { abonnement: AbonnementAffiche 
               autoFocus
               value={nouveauMontant}
               onChange={(e) => setNouveauMontant(e.target.value)}
-              className="w-24 rounded-lg border border-bordure px-2 py-1 text-sm outline-none focus:border-argile-forte"
+              className="w-24 rounded-lg border border-bordure px-2 py-1 text-sm outline-none focus:border-bleu"
             />
             <button
               type="button"
               onClick={() => setConfirmationMontant(true)}
               disabled={!Number(nouveauMontant) || Number(nouveauMontant) <= 0}
-              className="rounded-lg bg-argile-forte px-2 py-1 text-xs font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="rounded-lg bg-encre px-2 py-1 text-xs font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               OK
             </button>
@@ -242,7 +242,7 @@ function ModalePaiement({
               type="date"
               value={dateEncaissement}
               onChange={(e) => setDateEncaissement(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
           <div>
@@ -253,7 +253,7 @@ function ModalePaiement({
               min="1"
               value={montant}
               onChange={(e) => setMontant(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
           {erreur && <p className="text-sm text-erreur">{erreur}</p>}
@@ -268,7 +268,7 @@ function ModalePaiement({
             <button
               type="submit"
               disabled={chargement}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "Enregistrement..." : "Confirmer le paiement"}
             </button>
@@ -318,7 +318,7 @@ function ModaleResiliation({ gestionnaireId, onFermer }: { gestionnaireId: strin
           onChange={(e) => setRaison(e.target.value)}
           rows={3}
           placeholder="Raison de la résiliation…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
         {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
         <div className="mt-3 flex gap-2">

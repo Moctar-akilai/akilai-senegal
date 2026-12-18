@@ -25,7 +25,7 @@ export function SeuilAlerte({ seuilInitial }: { seuilInitial: number }) {
           step={1}
           value={seuil}
           onChange={(e) => setSeuil(e.target.value)}
-          className="mt-1 block w-32 rounded-lg border border-bordure bg-carte px-3 py-2 text-sm text-encre outline-none focus:border-argile-forte"
+          className="mt-1 block w-32 rounded-lg border border-bordure bg-carte px-3 py-2 text-sm text-encre outline-none focus:border-bleu"
         />
       </label>
       <button type="button" onClick={enregistrer} className="rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60">

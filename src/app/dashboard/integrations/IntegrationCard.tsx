@@ -173,7 +173,7 @@ export function IntegrationCard({
               <button
                 type="button"
                 onClick={() => setModaleOuverte(true)}
-                className="rounded-lg bg-argile-forte px-3 py-1.5 text-xs font-medium text-white hover:bg-argile"
+                className="rounded-lg bg-encre px-3 py-1.5 text-xs font-medium text-white hover:bg-encre-survol"
               >
                 Connecter
               </button>
@@ -190,7 +190,7 @@ export function IntegrationCard({
           ) : methode === "oauth" && urlAutorisation ? (
             <a
               href={urlAutorisation}
-              className="inline-block rounded-lg bg-argile-forte px-3 py-1.5 text-center text-xs font-medium text-white hover:bg-argile"
+              className="inline-block rounded-lg bg-encre px-3 py-1.5 text-center text-xs font-medium text-white hover:bg-encre-survol"
             >
               {statut === "erreur" ? "Réessayer" : "Connecter"}
             </a>
@@ -198,7 +198,7 @@ export function IntegrationCard({
             <button
               type="button"
               onClick={() => setModaleOuverte(true)}
-              className="rounded-lg bg-argile-forte px-3 py-1.5 text-xs font-medium text-white hover:bg-argile"
+              className="rounded-lg bg-encre px-3 py-1.5 text-xs font-medium text-white hover:bg-encre-survol"
             >
               {statut === "erreur" ? "Réessayer" : "Connecter"}
             </button>

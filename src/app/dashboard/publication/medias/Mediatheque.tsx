@@ -52,7 +52,7 @@ export function Vignette({ media, className = "" }: { media: MediaClient; classN
     return media.urls.original ? (
       <video src={`${media.urls.original}#t=0.5`} preload="metadata" muted playsInline className={`bg-encre object-cover ${className}`} />
     ) : (
-      <div className={`flex items-center justify-center bg-encre text-blanc-casse ${className}`}>
+      <div className={`flex items-center justify-center bg-encre text-white ${className}`}>
         <Film className="h-6 w-6" aria-hidden="true" />
       </div>
     );
@@ -96,7 +96,7 @@ export function Mediatheque({ medias }: { medias: MediaClient[] }) {
   }
 
   const classeFiltre = (actif: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-medium ${actif ? "bg-encre text-blanc-casse" : "bg-bordure/70 text-encre hover:bg-bordure"}`;
+    `rounded-full px-3 py-1 text-xs font-medium ${actif ? "bg-encre text-white" : "bg-bordure/70 text-encre hover:bg-bordure"}`;
 
   return (
     <div className="space-y-5">
@@ -109,7 +109,7 @@ export function Mediatheque({ medias }: { medias: MediaClient[] }) {
           <button
             type="button"
             onClick={() => selecteur.current?.click()}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
           >
             <Upload className="h-4 w-4" aria-hidden="true" /> Choisir des fichiers
           </button>
@@ -157,7 +157,7 @@ export function Mediatheque({ medias }: { medias: MediaClient[] }) {
             value={recherche}
             onChange={(e) => setRecherche(e.target.value)}
             placeholder="Rechercher un nom ou une étiquette"
-            className="w-full rounded-lg border border-bordure bg-carte py-2 pl-9 pr-3 text-sm outline-none focus:border-argile-forte"
+            className="w-full rounded-lg border border-bordure bg-carte py-2 pl-9 pr-3 text-sm outline-none focus:border-bleu"
           />
         </label>
         <div className="flex gap-2">
@@ -186,10 +186,10 @@ export function Mediatheque({ medias }: { medias: MediaClient[] }) {
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {filtres.map((m) => (
             <li key={m.id}>
-              <button type="button" onClick={() => setOuvert(m)} className="block w-full overflow-hidden rounded-lg border border-bordure bg-carte text-left hover:border-argile-forte">
+              <button type="button" onClick={() => setOuvert(m)} className="block w-full overflow-hidden rounded-lg border border-bordure bg-carte text-left hover:border-encre">
                 <div className="relative">
                   <Vignette media={m} className="aspect-square w-full" />
-                  <span className="absolute left-2 top-2 rounded bg-encre/70 px-1.5 py-0.5 text-[11px] text-blanc-casse">
+                  <span className="absolute left-2 top-2 rounded bg-encre/70 px-1.5 py-0.5 text-[11px] text-white">
                     {m.type === "video" ? dureeLisible(m.dureeSecondes) : "Photo"}
                   </span>
                 </div>
@@ -234,7 +234,7 @@ function DetailMedia({ media, fermer }: { media: MediaClient; fermer: () => void
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-indigo-profond/40 sm:items-center" role="dialog" aria-modal="true" onClick={fermer}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-nuit/40 sm:items-center" role="dialog" aria-modal="true" onClick={fermer}>
       <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-2xl bg-carte p-4 sm:rounded-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -260,7 +260,7 @@ function DetailMedia({ media, fermer }: { media: MediaClient; fermer: () => void
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {LISTE_FORMATS_IMAGE.map((f) => (
               <figure key={f} className="space-y-1">
-                <div className="flex aspect-[3/4] items-center justify-center rounded-lg bg-sable p-1">
+                <div className="flex aspect-[3/4] items-center justify-center rounded-lg bg-brume p-1">
                   {media.urls[f] ? (
                     // eslint-disable-next-line @next/next/no-img-element -- URL signée temporaire
                     <img src={media.urls[f]} alt={`Format ${f}`} className="max-h-full max-w-full rounded shadow-sm" />
@@ -307,9 +307,9 @@ function DetailMedia({ media, fermer }: { media: MediaClient; fermer: () => void
               onChange={(e) => setSaisie(e.target.value)}
               placeholder="Nouvelle étiquette"
               maxLength={30}
-              className="flex-1 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="flex-1 rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
-            <button type="submit" className="rounded-lg bg-encre px-3 py-2 text-sm font-medium text-blanc-casse">
+            <button type="submit" className="rounded-lg bg-encre px-3 py-2 text-sm font-medium text-white">
               Ajouter
             </button>
           </form>

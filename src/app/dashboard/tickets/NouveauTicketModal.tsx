@@ -56,7 +56,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
       <button
         type="button"
         onClick={() => setOuvert(true)}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
       >
         + Nouveau ticket
       </button>
@@ -78,7 +78,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                   required
                   value={titre}
                   onChange={(e) => setTitre(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -87,7 +87,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   rows={3}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 />
               </div>
               <div>
@@ -97,7 +97,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                 <select
                   value={automatisationId}
                   onChange={(e) => setAutomatisationId(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 >
                   <option value="">Aucune</option>
                   {automatisations.map((a) => (
@@ -112,7 +112,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                 <select
                   value={priorite}
                   onChange={(e) => setPriorite(e.target.value as PrioriteTicket)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
                 >
                   <option value="basse">Basse</option>
                   <option value="normale">Normale</option>
@@ -134,7 +134,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                 <button
                   type="submit"
                   disabled={chargement}
-                  className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+                  className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
                 >
                   {chargement ? "Création..." : "Créer"}
                 </button>

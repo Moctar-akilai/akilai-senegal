@@ -122,7 +122,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
         </p>
       )}
       {fichier && (
-        <div className="mb-2 flex items-center gap-2 rounded-lg border border-bordure bg-sable px-3 py-2 text-xs text-encre">
+        <div className="mb-2 flex items-center gap-2 rounded-lg border border-bordure bg-brume px-3 py-2 text-xs text-encre">
           <FileText className="h-4 w-4 shrink-0 text-texte-secondaire" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{fichier.name}</span>
           <span className="shrink-0 text-texte-secondaire">{taille(fichier.size)}</span>
@@ -178,12 +178,12 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
           maxLength={conversation.longueurMax}
           placeholder="Écrire au client…"
           aria-label="Votre réponse"
-          className="field-sizing-content max-h-36 min-h-10 flex-1 resize-none rounded-lg border border-bordure bg-sable px-3 py-2 text-base outline-none focus:border-argile-forte sm:text-sm"
+          className="field-sizing-content max-h-36 min-h-10 flex-1 resize-none rounded-lg border border-bordure bg-brume px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
         />
         <button
           type="submit"
           disabled={envoi || (!texte.trim() && !fichier)}
-          className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-argile-forte text-white transition-colors hover:bg-argile disabled:opacity-40"
+          className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-encre text-white transition-colors hover:bg-encre-survol disabled:opacity-40"
           aria-label="Envoyer"
         >
           <SendHorizontal className="h-4 w-4" aria-hidden="true" />

@@ -2,14 +2,14 @@
 
 import { Bar, BarChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Cell, Legend } from "recharts";
 
-const COULEUR_BARRE = "#A45628"; // argile forte — accent principal
-const COULEUR_GRILLE = "#E8E2D6"; // bordure
-const COULEUR_AXE = "#6E6A60"; // texte secondaire
+const COULEUR_BARRE = "#4F9BD6"; // Bleu Akilai — accent
+const COULEUR_GRILLE = "#DCE3EA"; // bordure
+const COULEUR_AXE = "#555C67"; // texte secondaire
 
 const PLAN_COULEURS: Record<string, string> = {
-  Essentiel: "#C9C2B4", // sable foncé neutre
-  Croissance: "#A45628", // argile forte
-  Pro: "#1B2440", // indigo profond
+  Essentiel: "#C9D2DB", // bordure forte, neutre
+  Croissance: "#4F9BD6", // Bleu Akilai
+  Pro: "#0E1014", // Encre
 };
 
 export function MessagesBarChart({ data }: { data: { date: string; messages: number }[] }) {
@@ -64,7 +64,7 @@ export function RepartitionPlansChart({ data }: { data: { plan: string; count: n
           strokeWidth={2}
         >
           {data.map((entree) => (
-            <Cell key={entree.plan} fill={PLAN_COULEURS[entree.plan] ?? "#c3c2b7"} />
+            <Cell key={entree.plan} fill={PLAN_COULEURS[entree.plan] ?? "#C9D2DB"} />
           ))}
         </Pie>
         <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: COULEUR_GRILLE }} />

@@ -51,7 +51,7 @@ function FormulaireNouvelAssistant({ onFermer }: { onFermer: () => void }) {
               autoFocus
               value={nom}
               onChange={(e) => setNom(e.target.value)}
-              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+              className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
           {erreur && <p className="text-sm text-erreur">{erreur}</p>}
@@ -66,7 +66,7 @@ function FormulaireNouvelAssistant({ onFermer }: { onFermer: () => void }) {
             <button
               type="submit"
               disabled={chargement}
-              className="flex-1 rounded-lg bg-argile-forte py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+              className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
             >
               {chargement ? "Création..." : "Créer"}
             </button>

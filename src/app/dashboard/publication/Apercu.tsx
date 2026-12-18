@@ -29,7 +29,7 @@ function Avatar({ nom, sombre = false }: { nom: string; sombre?: boolean }) {
     return <img src={url} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-full bg-bordure object-cover" />;
   }
   return (
-    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${sombre ? "bg-white/20 text-white" : "bg-argile-forte text-white"}`}>
+    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${sombre ? "bg-white/20 text-white" : "bg-encre text-white"}`}>
       {nom.slice(0, 1).toUpperCase()}
     </span>
   );

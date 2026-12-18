@@ -76,7 +76,7 @@ const STATUTS: Record<string, { texte: string; classe: string }> = {
 };
 
 const bouton =
-  "inline-block w-full rounded-lg bg-argile-forte px-4 py-2.5 text-center text-sm font-medium text-white hover:bg-argile disabled:opacity-50 sm:w-auto";
+  "inline-block w-full rounded-lg bg-encre px-4 py-2.5 text-center text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50 sm:w-auto";
 const boutonSecondaire =
   "w-full rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto";
 
@@ -179,7 +179,7 @@ function LigneCompte({ compte }: { compte: ComptePublicationVue }) {
   }
 
   return (
-    <li className="space-y-2 rounded-lg bg-sable/60 p-3">
+    <li className="space-y-2 rounded-lg bg-brume/60 p-3">
       <div className="flex items-center gap-3">
         <AvatarCompte url={compte.avatarUrl} nom={compte.nom} canal={compte.canal} taille={40} />
         <div className="min-w-0 flex-1">
@@ -228,7 +228,7 @@ function ChoixComptes({ selection }: { selection: SelectionVue }) {
             <label className="flex items-center gap-3 text-sm text-encre">
               <input
                 type="checkbox"
-                className="h-4 w-4 shrink-0 accent-argile-forte"
+                className="h-4 w-4 shrink-0 accent-encre"
                 checked={coches.includes(c.compteExterneId)}
                 onChange={(e) => setCoches((l) => (e.target.checked ? [...l, c.compteExterneId] : l.filter((x) => x !== c.compteExterneId)))}
               />

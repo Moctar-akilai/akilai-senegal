@@ -45,7 +45,7 @@ export function CompteForm({
           required
           value={nom}
           onChange={(e) => setNom(e.target.value)}
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       <div>
@@ -54,7 +54,7 @@ export function CompteForm({
           required
           value={telephone}
           onChange={(e) => setTelephone(e.target.value)}
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-argile-forte"
+          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
       {message && (
@@ -66,7 +66,7 @@ export function CompteForm({
       <button
         type="submit"
         disabled={chargement}
-        className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
       >
         {chargement ? "Enregistrement..." : "Enregistrer"}
       </button>

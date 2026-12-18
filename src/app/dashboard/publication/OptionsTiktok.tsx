@@ -83,7 +83,7 @@ export function OptionsTiktok({
 
       <div className="space-y-2">
         <label className="flex items-start gap-2">
-          <input type="radio" name="mode-tiktok" checked={!direct} onChange={() => majOptions({ mode_tiktok: "brouillon" })} className="mt-0.5 accent-argile-forte" />
+          <input type="radio" name="mode-tiktok" checked={!direct} onChange={() => majOptions({ mode_tiktok: "brouillon" })} className="mt-0.5 accent-encre" />
           <span>
             Brouillon à finaliser dans l&apos;application TikTok <span className="text-xs text-texte-secondaire">(recommandé)</span>
             <span className="block text-xs text-texte-secondaire">
@@ -94,7 +94,7 @@ export function OptionsTiktok({
           </span>
         </label>
         <label className="flex items-start gap-2">
-          <input type="radio" name="mode-tiktok" checked={direct} onChange={() => majOptions({ mode_tiktok: "direct" })} className="mt-0.5 accent-argile-forte" />
+          <input type="radio" name="mode-tiktok" checked={direct} onChange={() => majOptions({ mode_tiktok: "direct" })} className="mt-0.5 accent-encre" />
           <span>
             Publication directe
             <span className="block text-xs text-texte-secondaire">Rien ne part sans votre action : la publication est envoyée à l&apos;heure prévue une fois que vous l&apos;avez planifiée ou validée.</span>
@@ -115,7 +115,7 @@ export function OptionsTiktok({
             onChange={(e) => majOptions({ titre: e.target.value })}
             placeholder={texte.split("\n")[0]?.slice(0, TITRE_MAX_PHOTO_TIKTOK) || "Par défaut : la première ligne du texte"}
             maxLength={300}
-            className="mt-1 w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte disabled:bg-sable"
+            className="mt-1 w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu disabled:bg-brume"
           />
         </label>
       )}
@@ -133,7 +133,7 @@ export function OptionsTiktok({
             </p>
           ) : (
             infos && (
-              <div className="flex items-center gap-3 rounded-lg bg-sable/60 p-2">
+              <div className="flex items-center gap-3 rounded-lg bg-brume/60 p-2">
                 <AvatarCompte url={avatarStocke ?? infos.avatarUrl} nom={infos.nickname ?? infos.username} canal="tiktok" taille={40} />
                 <span className="min-w-0 text-xs text-texte-secondaire">
                   Publication sur le compte TikTok
@@ -159,7 +159,7 @@ export function OptionsTiktok({
               value={typeof options.confidentialite === "string" && proposees.includes(options.confidentialite as Confidentialite) ? options.confidentialite : ""}
               onChange={(e) => majOptions({ confidentialite: e.target.value || undefined })}
               disabled={proposees.length === 0}
-              className="mt-1 w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte disabled:bg-sable"
+              className="mt-1 w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu disabled:bg-brume"
             >
               <option value="" disabled>
                 Choisissez la visibilité
@@ -196,7 +196,7 @@ export function OptionsTiktok({
                 ] as const
               ).map(([k, l, desactive]) => (
                 <label key={k} className={`flex items-center gap-1.5 ${desactive ? "opacity-50" : ""}`} title={desactive ? "Désactivé dans les réglages de confidentialité de votre compte TikTok" : undefined}>
-                  <input type="checkbox" disabled={!!desactive} checked={!desactive && options[k] === true} onChange={(e) => majOptions({ [k]: e.target.checked })} className="accent-argile-forte" />
+                  <input type="checkbox" disabled={!!desactive} checked={!desactive && options[k] === true} onChange={(e) => majOptions({ [k]: e.target.checked })} className="accent-encre" />
                   {l}
                   {desactive && <span className="text-xs text-texte-secondaire">(désactivé dans TikTok)</span>}
                 </label>
@@ -217,22 +217,22 @@ export function OptionsTiktok({
                 aria-checked={commercial}
                 aria-label="Déclarer un contenu commercial"
                 onClick={() => majOptions(commercial ? { contenu_commercial: false } : { contenu_commercial: true, marque_propre: false, contenu_de_marque: false })}
-                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${commercial ? "bg-argile-forte" : "bg-bordure"}`}
+                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${commercial ? "bg-encre" : "bg-bordure"}`}
               >
                 <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${commercial ? "translate-x-5" : "translate-x-0.5"}`} />
               </button>
             </div>
             {commercial && (
-              <div className="space-y-2 rounded-lg bg-sable/60 p-2">
+              <div className="space-y-2 rounded-lg bg-brume/60 p-2">
                 <label className="flex items-start gap-2">
-                  <input type="checkbox" checked={options.marque_propre === true} onChange={(e) => majOptions({ marque_propre: e.target.checked })} className="mt-0.5 accent-argile-forte" />
+                  <input type="checkbox" checked={options.marque_propre === true} onChange={(e) => majOptions({ marque_propre: e.target.checked })} className="mt-0.5 accent-encre" />
                   <span>
                     Votre marque
                     <span className="block text-xs text-texte-secondaire">Vous faites la promotion de vous-même ou de votre entreprise.</span>
                   </span>
                 </label>
                 <label className={`flex items-start gap-2 ${!audite ? "opacity-50" : ""}`}>
-                  <input type="checkbox" disabled={!audite} checked={options.contenu_de_marque === true} onChange={(e) => choisirContenuDeMarque(e.target.checked)} className="mt-0.5 accent-argile-forte" />
+                  <input type="checkbox" disabled={!audite} checked={options.contenu_de_marque === true} onChange={(e) => choisirContenuDeMarque(e.target.checked)} className="mt-0.5 accent-encre" />
                   <span>
                     Contenu de marque
                     <span className="block text-xs text-texte-secondaire">

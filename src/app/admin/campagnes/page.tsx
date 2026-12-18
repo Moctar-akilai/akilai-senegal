@@ -28,7 +28,7 @@ export default async function AdminCampagnesPage({ searchParams }: { searchParam
       : Promise.resolve({ data: [] }),
   ]);
   const noms = new Map((profils ?? []).map((p) => [p.id, p.nom]));
-  const classe = (actif: boolean) => `rounded-lg px-3 py-2 text-sm font-medium ${actif ? "bg-encre text-blanc-casse" : "text-texte-secondaire hover:bg-bordure/60"}`;
+  const classe = (actif: boolean) => `rounded-lg px-3 py-2 text-sm font-medium ${actif ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"}`;
 
   return (
     <div className="space-y-6">

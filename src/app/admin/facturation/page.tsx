@@ -95,7 +95,7 @@ export default async function AdminFacturationPage({
               href={`/admin/facturation?onglet=${o.id}`}
               className={`flex-1 rounded-lg px-4 py-2 text-center text-sm font-medium ${
                 ongletActif.id === o.id
-                  ? "bg-argile-forte text-white"
+                  ? "bg-encre text-white"
                   : "text-texte-secondaire hover:bg-bordure/60"
               }`}
             >

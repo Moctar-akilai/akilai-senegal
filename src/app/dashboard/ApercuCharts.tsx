@@ -14,14 +14,14 @@ import {
   Legend,
 } from "recharts";
 
-const COULEUR_LIGNE = "#A45628"; // argile forte — accent principal
-const COULEUR_GRILLE = "#E8E2D6"; // bordure
-const COULEUR_AXE = "#6E6A60"; // texte secondaire
+const COULEUR_LIGNE = "#4F9BD6"; // Bleu Akilai — accent
+const COULEUR_GRILLE = "#DCE3EA"; // bordure
+const COULEUR_AXE = "#555C67"; // texte secondaire
 
 const STATUT_COULEURS: Record<string, string> = {
-  actif: "#3F7D58", // succès
-  inactif: "#C9C2B4", // sable foncé neutre
-  erreur: "#B23A34", // erreur
+  actif: "#237A4B", // succès
+  inactif: "#C9D2DB", // bordure forte, neutre
+  erreur: "#C2372C", // erreur
 };
 
 const STATUT_LABELS: Record<string, string> = {
@@ -94,7 +94,7 @@ export function StatutsAutomatisationsChart({
             strokeWidth={2}
           >
             {data.map((entree) => (
-              <Cell key={entree.statut} fill={STATUT_COULEURS[entree.statut] ?? "#c3c2b7"} />
+              <Cell key={entree.statut} fill={STATUT_COULEURS[entree.statut] ?? "#C9D2DB"} />
             ))}
           </Pie>
           <Tooltip

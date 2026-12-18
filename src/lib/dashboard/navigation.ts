@@ -1,37 +1,148 @@
 import type { Module } from "@/lib/publication/modules";
 import { pageAutorisee, type ParcoursExamen } from "@/lib/auth/parcours-examen";
 
-// Liens du menu du dashboard. Un lien rattaché à un module (modules à la
-// carte, migration 033) n'apparaît que si le module est actif pour le compte.
+// ============================================================================
+// Menu du dashboard, organisé par rubriques (barre d'icônes) et sous-menus.
+// Chaque rubrique pointe vers des pages existantes ; une rubrique rattachée
+// à un module à la carte (migration 033) n'apparaît que si le module est
+// actif pour le compte, et un compte d'examen ne voit que les pages de son
+// parcours (parcours-examen.ts).
+//
+// Libellés et chemins utilisés par les examinateurs (Meta, TikTok, LinkedIn,
+// Google) : « Boîte de réception », « Publications », « Paramètres » et
+// « Intégrations » (Google Agenda) gardent leur nom et leur page.
+// ============================================================================
+
+// Lien d'un sous-menu. Un href avec paramètres (ex. ?vue=segments) n'est
+// actif que si ces paramètres sont présents dans l'adresse courante.
 export type LienNavigation = { href: string; label: string; icone: string; module?: Module };
 
-export const LIENS_DASHBOARD: LienNavigation[] = [
-  { href: "/dashboard", label: "Vue d'ensemble", icone: "LayoutDashboard" },
-  { href: "/dashboard/automatisations", label: "Automatisations", icone: "Workflow" },
-  { href: "/dashboard/messages", label: "Boîte de réception", icone: "MessageCircle" },
-  { href: "/dashboard/publication", label: "Publications", icone: "CalendarDays", module: "publication" },
-  { href: "/dashboard/publication/medias", label: "Médiathèque", icone: "Images", module: "publication" },
-  { href: "/dashboard/modeles", label: "Modèles de messages", icone: "FileStack" },
-  { href: "/dashboard/campagnes", label: "Campagnes", icone: "Megaphone" },
-  { href: "/dashboard/assistants", label: "Assistants", icone: "Bot" },
-  { href: "/dashboard/programmation", label: "Programmation", icone: "CalendarClock" },
-  { href: "/dashboard/integrations", label: "Intégrations", icone: "Plug" },
-  { href: "/dashboard/agenda", label: "Agenda", icone: "Calendar" },
-  { href: "/dashboard/crm", label: "CRM", icone: "Users" },
-  { href: "/dashboard/tickets", label: "Tickets", icone: "Ticket" },
-  { href: "/dashboard/factures", label: "Mes factures", icone: "Receipt" },
-  { href: "/dashboard/credits", label: "Crédits", icone: "Coins" },
-  { href: "/dashboard/parametres", label: "Paramètres", icone: "Settings" },
+export type RubriqueNavigation = {
+  id: string;
+  label: string;
+  icone: string;
+  module?: Module;
+  // Sous-pages ; le premier lien est la page d'arrivée de la rubrique.
+  liens: { href: string; label: string }[];
+};
+
+export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
+  { id: "accueil", label: "Accueil", icone: "House", liens: [{ href: "/dashboard", label: "Accueil" }] },
+  { id: "messages", label: "Boîte de réception", icone: "MessageCircle", liens: [{ href: "/dashboard/messages", label: "Boîte de réception" }] },
+  {
+    id: "contacts",
+    label: "Contacts",
+    icone: "Users",
+    liens: [
+      { href: "/dashboard/crm", label: "Fiches contacts" },
+      { href: "/dashboard/campagnes?vue=segments", label: "Segments" },
+    ],
+  },
+  {
+    id: "publications",
+    label: "Publications",
+    icone: "SquarePen",
+    module: "publication",
+    liens: [
+      { href: "/dashboard/publication", label: "Calendrier" },
+      { href: "/dashboard/publication/medias", label: "Médiathèque" },
+    ],
+  },
+  {
+    id: "campagnes",
+    label: "Campagnes",
+    icone: "Megaphone",
+    liens: [
+      { href: "/dashboard/campagnes", label: "Envois" },
+      { href: "/dashboard/modeles", label: "Modèles WhatsApp" },
+    ],
+  },
+  {
+    id: "assistant",
+    label: "Assistant IA",
+    icone: "Bot",
+    liens: [
+      { href: "/dashboard/assistants", label: "Assistants" },
+      { href: "/dashboard/automatisations", label: "Automatisations" },
+      { href: "/dashboard/programmation", label: "Programmation" },
+    ],
+  },
+  { id: "agenda", label: "Agenda", icone: "Calendar", liens: [{ href: "/dashboard/agenda", label: "Agenda" }] },
+  { id: "statistiques", label: "Statistiques", icone: "ChartColumn", liens: [{ href: "/dashboard/statistiques", label: "Statistiques" }] },
+  // Rubrique gardée au premier niveau : l'examen Google suit le chemin
+  // « Intégrations → Google Agenda → Déconnecter ».
+  { id: "integrations", label: "Intégrations", icone: "Plug", liens: [{ href: "/dashboard/integrations", label: "Intégrations" }] },
+  {
+    id: "parametres",
+    label: "Paramètres",
+    icone: "Settings",
+    liens: [
+      { href: "/dashboard/parametres", label: "Compte et canaux" },
+      { href: "/dashboard/equipe", label: "Équipe" },
+      { href: "/dashboard/credits", label: "Crédits" },
+      { href: "/dashboard/factures", label: "Facturation" },
+      { href: "/dashboard/tickets", label: "Support" },
+    ],
+  },
 ];
 
-// parcours : compte d'examen (parcours limité, voir parcours-examen.ts).
-export function liensVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): LienNavigation[] {
-  return LIENS_DASHBOARD.filter((l) => (!l.module || modules.includes(l.module)) && (!parcours || pageAutorisee(parcours, l.href)));
+// Entrées de la barre du bas sur téléphone (les autres passent par « Plus »).
+export const RUBRIQUES_BARRE_MOBILE = ["accueil", "messages", "publications", "agenda"];
+
+function cheminDe(href: string) {
+  return href.split("?")[0];
 }
 
-// Lien actif : le plus long préfixe correspondant (« Médiathèque » ne doit
-// pas allumer aussi « Publications »).
-export function lienActif(liens: LienNavigation[], pathname: string): string | null {
-  const candidats = liens.filter((l) => (l.href === "/dashboard" ? pathname === l.href : pathname === l.href || pathname.startsWith(`${l.href}/`)));
-  return candidats.sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
+// Rubriques visibles pour le compte, avec seulement leurs liens autorisés.
+export function rubriquesVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): RubriqueNavigation[] {
+  return RUBRIQUES_DASHBOARD.filter((r) => !r.module || modules.includes(r.module))
+    .map((r) => ({ ...r, liens: r.liens.filter((l) => !parcours || pageAutorisee(parcours, cheminDe(l.href))) }))
+    .filter((r) => r.liens.length > 0);
 }
+
+// Liste à plat des pages accessibles depuis le menu (une entrée par lien).
+export function liensVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): LienNavigation[] {
+  return rubriquesVisibles(modules, parcours).flatMap((r) =>
+    r.liens.map((l) => ({ href: l.href, label: l.label, icone: r.icone, module: r.module }))
+  );
+}
+
+// Lien actif d'une liste à plat : le plus long préfixe correspondant
+// (« Médiathèque » ne doit pas allumer aussi « Publications »).
+export function lienActif(liens: { href: string }[], pathname: string): string | null {
+  const candidats = liens.filter((l) => {
+    const chemin = cheminDe(l.href);
+    return chemin === "/dashboard" ? pathname === chemin : pathname === chemin || pathname.startsWith(`${chemin}/`);
+  });
+  return candidats.sort((a, b) => cheminDe(b.href).length - cheminDe(a.href).length)[0]?.href ?? null;
+}
+
+// Rubrique et lien actifs, en tenant compte des paramètres d'adresse
+// (/dashboard/campagnes?vue=segments appartient à Contacts, pas à Campagnes).
+export function navigationActive(
+  rubriques: RubriqueNavigation[],
+  pathname: string,
+  params: URLSearchParams | null
+): { rubrique: RubriqueNavigation | null; href: string | null } {
+  let meilleur: { rubrique: RubriqueNavigation; href: string; score: number } | null = null;
+  for (const rubrique of rubriques) {
+    for (const lien of rubrique.liens) {
+      const [chemin, requete] = lien.href.split("?");
+      const cheminOk = chemin === "/dashboard" ? pathname === chemin : pathname === chemin || pathname.startsWith(`${chemin}/`);
+      if (!cheminOk) continue;
+      const attendus = new URLSearchParams(requete ?? "");
+      let ok = true;
+      attendus.forEach((valeur, cle) => {
+        if (params?.get(cle) !== valeur) ok = false;
+      });
+      if (!ok) continue;
+      // Les paramètres correspondants comptent plus que la longueur du chemin.
+      const score = [...attendus.keys()].length * 1000 + chemin.length;
+      if (!meilleur || score > meilleur.score) meilleur = { rubrique, href: lien.href, score };
+    }
+  }
+  return { rubrique: meilleur?.rubrique ?? null, href: meilleur?.href ?? null };
+}
+
+// Cookie du choix « menu déplié » (ordinateur), lu par le layout du dashboard.
+export const COOKIE_MENU_DEPLIE = "menu_deplie";

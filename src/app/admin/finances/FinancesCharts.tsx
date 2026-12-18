@@ -2,10 +2,10 @@
 
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Legend } from "recharts";
 
-const COULEUR_MRR = "#3F7D58"; // succès
-const COULEUR_COUTS = "#B23A34"; // erreur
-const COULEUR_GRILLE = "#E8E2D6"; // bordure
-const COULEUR_AXE = "#6E6A60"; // texte secondaire
+const COULEUR_MRR = "#237A4B"; // succès
+const COULEUR_COUTS = "#C2372C"; // erreur
+const COULEUR_GRILLE = "#DCE3EA"; // bordure
+const COULEUR_AXE = "#555C67"; // texte secondaire
 
 const NOMS: Record<string, string> = { mrr: "MRR", couts: "Coûts" };
 

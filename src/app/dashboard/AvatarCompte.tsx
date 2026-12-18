@@ -13,7 +13,7 @@ const FONDS: Record<string, string> = {
   messenger: "#1877F2",
   instagram: "#C13584",
   linkedin: "#0A66C2",
-  tiktok: "#1C1A17",
+  tiktok: "#0E1014",
   youtube: "#CC0000",
 };
 
@@ -60,7 +60,7 @@ export function AvatarCompte({
   return (
     <span
       aria-hidden="true"
-      style={{ ...style, backgroundColor: FONDS[canal] ?? "#A45628", fontSize: Math.max(10, Math.round(taille * 0.38)) }}
+      style={{ ...style, backgroundColor: FONDS[canal] ?? "#555C67", fontSize: Math.max(10, Math.round(taille * 0.38)) }}
       className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${className}`}
     >
       {initialesCompte(nom)}

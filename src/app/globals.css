@@ -1,74 +1,88 @@
 @import "tailwindcss";
 
 /*
- * Identité visuelle AkilAI — palette indigo/argile/sable.
+ * Identité visuelle Akilai — charte graphique v2.0 (dossier
+ * « Akilai - Identite visuelle » du dépôt). Seul endroit où les couleurs,
+ * ombres et rayons de l'interface sont définis : les composants n'utilisent
+ * que ces noms (bg-brume, text-encre, border-bordure…), jamais de valeur en dur.
  *
- * Deux couleurs de la palette demandée échouaient au contraste AA
- * (4.5:1) une fois vérifiées comme texte ou comme fond de bouton plein
- * avec du texte blanc dessus (voir calculs en commit) :
- *   - argile (#C1652F) : 3.80:1 en texte sur sable, 4.06:1 en fond de
- *     bouton avec texte blanc — sous le seuil AA dans les deux cas.
- *   - gris-chaud (#8A8478) : 3.48:1 en texte sur sable — sous le seuil.
- * Plutôt que d'utiliser ces valeurs telles quelles pour du texte ou des
- * boutons, deux variantes assombries couvrent ces usages :
- *   - --color-argile-forte (#A45628) : 4.99:1 en texte, 5.33:1 en fond
- *     avec texte blanc. Utilisée pour les boutons pleins et les liens.
- *   - --color-texte-secondaire (#6E6A60) : 5.05:1 sur sable, 5.31:1 sur
- *     carte. Utilisée pour tout texte secondaire réel (labels, aide,
- *     métadonnées) ; #8A8478 reste disponible pour un usage strictement
- *     décoratif (jamais du texte).
- * --color-argile (#C1652F, tel quel) reste utilisé là où le contraste
- * direct ne s'applique pas : fonds pastel de badges (associés à un texte
- * foncé dédié, pas à --color-argile lui-même) et accents décoratifs.
+ * Couleurs de la charte :
+ *   Blanc  #FFFFFF  fond principal des zones de travail (cartes, panneaux)
+ *   Brume  #EEF2F5  fond de page, aplats ; les bordures en dérivent
+ *   Encre  #0E1014  textes principaux et boutons principaux
+ *   Bleu   #4F9BD6  accent seulement (élément actif, pastilles, focus) ;
+ *                   3,00:1 sur blanc : jamais pour du petit texte → bleu-texte
+ *   Nuit   #121820  rares fonds sombres (backoffice)
+ *
+ * Contrastes vérifiés (WCAG AA, 4,5:1 pour le texte) :
+ *   texte-secondaire #555C67 : 6,75:1 sur blanc, 5,99:1 sur brume
+ *   bleu-texte       #2B6CA3 : 5,56:1 sur blanc, 4,82:1 sur bleu-pale
+ *   succes-pastel-texte 5,60:1, attention-pastel-texte 5,65:1,
+ *   erreur-pastel-texte 6,00:1, neutre-pastel-texte 8,42:1 sur leur pastel
+ *   succes #237A4B 5,31:1, attention #9A5D00 5,33:1, erreur #C2372C 5,42:1
+ *   sur blanc (textes d'état courts, messages sous un champ)
+ *   gris #8A929C : 3,15:1, décoratif seulement (jamais du texte utile)
  */
 :root {
-  --color-sable: #faf7f2;
-  --color-carte: #fefdfb;
-  --color-indigo-profond: #1b2440;
-  --color-indigo-moyen: #3d4a73;
-  --color-blanc-casse: #f5f3ee;
-  --color-nav-inactif: #999ca5;
+  --color-blanc: #ffffff;
+  --color-carte: #ffffff;
+  --color-brume: #eef2f5;
+  --color-encre: #0e1014;
+  --color-encre-survol: #262b33;
+  --color-nuit: #121820;
+  --color-bleu: #4f9bd6;
+  --color-bleu-texte: #2b6ca3;
+  --color-bleu-pale: #e6f0f9;
 
-  --color-argile: #c1652f;
-  --color-argile-forte: #a45628;
+  --color-texte-secondaire: #555c67;
+  --color-gris: #8a929c;
+  --color-bordure: #dce3ea;
+  --color-bordure-forte: #c9d2db;
 
-  --color-encre: #1c1a17;
-  --color-gris-chaud: #8a8478;
-  --color-texte-secondaire: #6e6a60;
-  --color-bordure: #e8e2d6;
+  --color-succes: #237a4b;
+  --color-succes-pastel: #e4f2ea;
+  --color-succes-pastel-texte: #1f6b45;
 
-  --color-succes: #3f7d58;
-  --color-succes-pastel: #dce6de;
-  --color-succes-pastel-texte: #295139;
+  --color-attention: #9a5d00;
+  --color-attention-pastel: #fcf1dc;
+  --color-attention-pastel-texte: #8a5300;
 
-  --color-attention: #c1652f;
-  --color-attention-pastel: #f3e2d6;
-  --color-attention-pastel-texte: #7d421f;
+  --color-erreur: #c2372c;
+  --color-erreur-pastel: #fbe9e7;
+  --color-erreur-pastel-texte: #a8281e;
 
-  --color-erreur: #b23a34;
-  --color-erreur-pastel: #f0dad7;
-  --color-erreur-pastel-texte: #742622;
+  --color-neutre-pastel: #e7ecf1;
+  --color-neutre-pastel-texte: #3a4350;
 
-  --color-neutre-pastel: #dbdde3;
-  --color-neutre-pastel-texte: #28304b;
+  /* Ombres très légères : la séparation vient surtout des bordures. */
+  --shadow-carte: 0 1px 2px rgba(14, 16, 20, 0.04);
+  --shadow-flottant: 0 8px 24px -12px rgba(14, 16, 20, 0.18), 0 1px 3px rgba(14, 16, 20, 0.06);
 
-  --shadow-carte: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-flottant: 0 12px 32px -8px rgba(27, 36, 64, 0.25);
+  /* Hauteur de la barre de navigation du bas (téléphone et tablette) ;
+     0 sur ordinateur. Les éléments collés en bas d'écran s'en servent. */
+  --hauteur-barre-basse: calc(4rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --hauteur-barre-basse: 0px;
+  }
 }
 
 @theme inline {
-  --color-sable: var(--color-sable);
+  --color-blanc: var(--color-blanc);
   --color-carte: var(--color-carte);
-  --color-indigo-profond: var(--color-indigo-profond);
-  --color-indigo-moyen: var(--color-indigo-moyen);
-  --color-blanc-casse: var(--color-blanc-casse);
-  --color-nav-inactif: var(--color-nav-inactif);
-  --color-argile: var(--color-argile);
-  --color-argile-forte: var(--color-argile-forte);
+  --color-brume: var(--color-brume);
   --color-encre: var(--color-encre);
-  --color-gris-chaud: var(--color-gris-chaud);
+  --color-encre-survol: var(--color-encre-survol);
+  --color-nuit: var(--color-nuit);
+  --color-bleu: var(--color-bleu);
+  --color-bleu-texte: var(--color-bleu-texte);
+  --color-bleu-pale: var(--color-bleu-pale);
   --color-texte-secondaire: var(--color-texte-secondaire);
+  --color-gris: var(--color-gris);
   --color-bordure: var(--color-bordure);
+  --color-bordure-forte: var(--color-bordure-forte);
   --color-succes: var(--color-succes);
   --color-succes-pastel: var(--color-succes-pastel);
   --color-succes-pastel-texte: var(--color-succes-pastel-texte);
@@ -84,47 +98,69 @@
   --shadow-carte: var(--shadow-carte);
   --shadow-flottant: var(--shadow-flottant);
 
-  --font-display: var(--font-space-grotesk);
-  --font-sans: var(--font-space-grotesk);
+  /* Coins arrondis modérés (charte : 6 à 8 px). */
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 8px;
+  --radius-2xl: 8px;
+
+  /* Quicksand : titres (600), sous-titres et chiffres clés (500).
+     Instrument Sans : tout le reste (400 et 500). */
+  --font-display: var(--font-quicksand);
+  --font-sans: var(--font-instrument-sans);
 }
 
 body {
-  background: var(--color-sable);
+  background: var(--color-brume);
   color: var(--color-encre);
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-/* Focus clavier visible et cohérent partout, sans dépendre d'un
-   focus:ring ajouté au cas par cas sur chaque élément interactif. */
+/* Titres en Quicksand partout, sans dépendre d'une classe par page. */
+h1,
+h2,
+h3 {
+  font-family: var(--font-display), var(--font-sans), Arial, sans-serif;
+}
+
+h1 {
+  font-weight: 600;
+}
+
+/* Focus clavier visible et cohérent partout, en Bleu Akilai (accent). */
 :focus-visible {
-  outline: 2px solid var(--color-argile-forte);
+  outline: 2px solid var(--color-bleu);
   outline-offset: 2px;
 }
 
-/* Scrollbar fine et discrète pour la nav de la sidebar, à la place de la
-   scrollbar système épaisse/grise par défaut. rgba() plutôt que
-   color-mix() ici pour un support navigateur plus large ; valeurs dérivées
-   de --color-indigo-moyen (#3d4a73 = rgb(61,74,115)). */
+/* Barre de défilement fine et discrète pour les menus. */
 .nav-scroll {
-  scrollbar-width: thin; /* Firefox */
-  scrollbar-color: rgba(61, 74, 115, 0.55) transparent; /* Firefox : curseur, piste */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(14, 16, 20, 0.2) transparent;
 }
 
 .nav-scroll::-webkit-scrollbar {
-  width: 7px;
-}
-
-.nav-scroll::-webkit-scrollbar-track {
-  background: rgba(61, 74, 115, 0.12);
+  width: 6px;
 }
 
 .nav-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(61, 74, 115, 0.55);
+  background-color: rgba(14, 16, 20, 0.2);
   border-radius: 9999px;
 }
 
-.nav-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(61, 74, 115, 0.85);
+/* Variante pour les fonds sombres (backoffice). */
+.nav-scroll-sombre {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+
+.nav-scroll-sombre::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nav-scroll-sombre::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.25);
+  border-radius: 9999px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -15,7 +15,7 @@ import {
 import { utcVersLocal } from "@/lib/fuseau";
 import type { CampagneFormulaire, ModeleCampagne, NumeroCampagne, SegmentVue } from "./donnees";
 
-const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-argile-forte";
+const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 
 export function FormulaireCampagne({
   numeros,
@@ -199,7 +199,7 @@ export function FormulaireCampagne({
           type="button"
           onClick={enregistrer}
           disabled={chargement || !nom.trim() || !modeleId || !segmentId}
-          className="rounded-lg bg-argile-forte px-4 py-2 text-sm font-medium text-white hover:bg-argile disabled:opacity-50"
+          className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
         >
           {campagne ? "Enregistrer" : "Continuer vers le récapitulatif"}
         </button>

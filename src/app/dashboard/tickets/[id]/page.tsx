@@ -106,7 +106,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
               <div key={m.id} className={`flex flex-col ${estClient ? "items-end" : "items-start"}`}>
                 <div
                   className={`max-w-[75%] rounded-2xl px-4 py-2 text-sm ${
-                    estClient ? "bg-argile-forte text-white" : "bg-bordure text-encre"
+                    estClient ? "bg-encre text-white" : "bg-bordure text-encre"
                   }`}
                 >
                   <p className="whitespace-pre-wrap">{m.contenu}</p>

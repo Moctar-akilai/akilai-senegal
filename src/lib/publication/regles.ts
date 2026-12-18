@@ -55,7 +55,7 @@ export const COULEUR_STATUT: Record<StatutPublication, string> = {
 };
 
 // Couleur d'un thème : stable, calculée depuis son nom.
-const COULEURS_THEME = ["#c2410c", "#0f766e", "#7c3aed", "#b45309", "#be185d", "#15803d", "#1d4ed8", "#4d7c0f"];
+const COULEURS_THEME = ["#c2410c", "#0f766e", "#2b6ca3", "#b45309", "#be185d", "#15803d", "#1d4ed8", "#4d7c0f"];
 export function couleurTheme(theme: string | null | undefined): string | null {
   if (!theme) return null;
   let h = 0;
