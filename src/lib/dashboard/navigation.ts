@@ -23,7 +23,8 @@ export type RubriqueNavigation = {
   icone: string;
   module?: Module;
   // Sous-pages ; le premier lien est la page d'arrivée de la rubrique.
-  liens: { href: string; label: string }[];
+  // `horsParcours` : jamais proposé à un compte d'examen.
+  liens: { href: string; label: string; horsParcours?: boolean }[];
 };
 
 export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
@@ -78,6 +79,7 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
     icone: "Settings",
     liens: [
       { href: "/dashboard/parametres", label: "Compte et canaux" },
+      { href: "/dashboard/parametres/entreprise", label: "Profil de l'entreprise", horsParcours: true },
       { href: "/dashboard/equipe", label: "Équipe" },
       { href: "/dashboard/credits", label: "Crédits" },
       { href: "/dashboard/factures", label: "Facturation" },
@@ -96,7 +98,7 @@ function cheminDe(href: string) {
 // Rubriques visibles pour le compte, avec seulement leurs liens autorisés.
 export function rubriquesVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): RubriqueNavigation[] {
   return RUBRIQUES_DASHBOARD.filter((r) => !r.module || modules.includes(r.module))
-    .map((r) => ({ ...r, liens: r.liens.filter((l) => !parcours || pageAutorisee(parcours, cheminDe(l.href))) }))
+    .map((r) => ({ ...r, liens: r.liens.filter((l) => !parcours || (!l.horsParcours && pageAutorisee(parcours, cheminDe(l.href)))) }))
     .filter((r) => r.liens.length > 0);
 }
 

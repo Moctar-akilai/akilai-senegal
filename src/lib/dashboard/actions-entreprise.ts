@@ -1,0 +1,54 @@
+import { NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { validerProfil } from "@/lib/entreprise/profil-commun";
+import { ecrireProfilEntreprise } from "@/lib/entreprise/profil";
+
+// ============================================================================
+// Actions du profil de l'entreprise et du démarrage guidé (migration 038) :
+// - entreprise.enregistrerProfil : réponses du questionnaire (accueil ou
+//   Paramètres → Profil de l'entreprise) ;
+// - entreprise.passerQuestionnaire : bouton « Passer » ;
+// - demarrage.masquer : carte « Démarrage » masquée avant la fin ;
+// - demarrage.terminerVu : félicitations vues, la carte disparaît.
+// Toujours sur la ligne du compte de la session (gestionnaireId).
+// ============================================================================
+
+type Reponse<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
+
+function erreur(message: string, status = 400) {
+  return NextResponse.json<Reponse>({ ok: false, error: message }, { status });
+}
+
+export function estActionEntreprise(action: string) {
+  return action.startsWith("entreprise.") || action.startsWith("demarrage.");
+}
+
+export async function traiterActionEntreprise(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient) {
+  const maintenant = new Date().toISOString();
+  let valeurs: Record<string, unknown>;
+  switch (action) {
+    case "entreprise.enregistrerProfil": {
+      const resultat = validerProfil(body);
+      if (!resultat.ok) return erreur(resultat.erreur);
+      valeurs = { ...resultat.profil, questionnaire_rempli_le: maintenant };
+      break;
+    }
+    case "entreprise.passerQuestionnaire":
+      valeurs = { questionnaire_passe_le: maintenant };
+      break;
+    case "demarrage.masquer":
+      valeurs = { demarrage_masque_le: maintenant };
+      break;
+    case "demarrage.terminerVu":
+      valeurs = { demarrage_termine_vu_le: maintenant };
+      break;
+    default:
+      return erreur("Action inconnue.");
+  }
+  const err = await ecrireProfilEntreprise(supabase, gestionnaireId, valeurs);
+  if (err) {
+    console.error("[entreprise] Écriture du profil impossible", err.message);
+    return erreur("Enregistrement impossible pour le moment. Réessayez.", 500);
+  }
+  return NextResponse.json<Reponse>({ ok: true, data: undefined });
+}

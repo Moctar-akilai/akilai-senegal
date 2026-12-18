@@ -13,6 +13,7 @@ import { MenuProfil } from "./cadre/MenuProfil";
 import { CompteurDemarrage } from "./cadre/CompteurDemarrage";
 import { BarreBasMobile } from "./cadre/BarreBasMobile";
 import { libelleCredits } from "@/lib/credits/credits-commun";
+import { lireEtatDemarrage } from "@/lib/demarrage/demarrage";
 
 const NB_NOTIFICATIONS_AFFICHEES = 20;
 
@@ -64,6 +65,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const deplie = (await cookies()).get(COOKIE_MENU_DEPLIE)?.value === "1";
 
+  // Démarrage guidé : compteur de la barre du haut, jamais pour un compte
+  // d'examen (mêmes écrans qu'avant pour les examinateurs).
+  const demarrage = parcours ? null : await lireEtatDemarrage(supabase, user.id, modules);
+
   return (
     <div className="flex min-h-screen bg-brume">
       <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} />
@@ -98,7 +103,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           )}
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <CompteurDemarrage />
+            {demarrage?.compteurVisible && <CompteurDemarrage faites={demarrage.faites} total={demarrage.total} />}
             {!parcours && (
               <Link
                 href="/dashboard/credits"

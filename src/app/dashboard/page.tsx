@@ -1,232 +1,394 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Bot, Calendar, ChevronRight, Coins, MessageCircle, SquarePen, UserRound, Users } from "lucide-react";
+import type { ReactNode } from "react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
-import { MessagesParJourChart, StatutsAutomatisationsChart } from "./ApercuCharts";
+import { ACCUEIL_PARCOURS } from "@/lib/auth/parcours-examen";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
+import { questionnaireAAfficher } from "@/lib/entreprise/profil";
+import { lireEtatDemarrage } from "@/lib/demarrage/demarrage";
+import { BoutonLien, Carte, Compteur, PageVide, Pastille } from "@/components/ui";
+import { CarteDemarrage } from "./CarteDemarrage";
 
-const NB_JOURS_GRAPHIQUE = 30;
+// ============================================================================
+// Accueil du dashboard : salutation, démarrage guidé, chiffres du jour (seuls
+// les modules actifs), conversations à traiter et prochaines échéances.
+// Client service_role : session vérifiée par getGestionnaireActuel(), chaque
+// requête filtrée par gestionnaire_id.
+// ============================================================================
 
-function debutMoisISO() {
-  const maintenant = new Date();
-  return new Date(maintenant.getFullYear(), maintenant.getMonth(), 1).toISOString();
+const NB_LIGNES = 5;
+
+const LIBELLES_CANAL: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  messenger: "Messenger",
+  facebook: "Facebook",
+  instagram: "Instagram",
+};
+
+const LIBELLES_RESEAU: Record<string, string> = {
+  facebook: "Facebook",
+  instagram: "Instagram",
+  linkedin: "LinkedIn",
+  tiktok: "TikTok",
+  youtube: "YouTube",
+};
+
+// Jour local « AAAA-MM-JJ » décalé de n jours (calcul sur la date seule).
+function decalerJour(jour: string, n: number) {
+  const [a, m, j] = jour.split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, j + n)).toISOString().slice(0, 10);
 }
 
-function ilYaNJoursISO(n: number) {
-  return new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+function bornesDuJour(maintenant: Date, fuseau: string) {
+  const aujourdhui = utcVersLocal(maintenant, fuseau).date;
+  // Lundi = 0 … dimanche = 6, dans le fuseau de l'entreprise.
+  const [a, m, j] = aujourdhui.split("-").map(Number);
+  const rangJour = (new Date(Date.UTC(a, m - 1, j)).getUTCDay() + 6) % 7;
+  return {
+    debutJour: localVersUtc(aujourdhui, "00:00", fuseau) ?? maintenant,
+    finSemaine: localVersUtc(decalerJour(aujourdhui, 7 - rangJour), "00:00", fuseau) ?? maintenant,
+  };
 }
 
-function jourISO(date: Date) {
-  return date.toISOString().slice(0, 10); // YYYY-MM-DD
+function premierPrenom(nom: string | null | undefined) {
+  const premier = (nom ?? "").trim().split(/\s+/)[0];
+  return premier || null;
 }
 
-function derniersNJours(n: number) {
-  const jours: string[] = [];
-  for (let i = n - 1; i >= 0; i--) {
-    const d = new Date();
-    d.setUTCDate(d.getUTCDate() - i);
-    jours.push(jourISO(d));
-  }
-  return jours;
+function formater(instant: string, fuseau: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("fr-FR", { timeZone: fuseau, ...options }).format(new Date(instant));
 }
 
-function formatJourCourt(jourISOStr: string) {
-  const [, mois, jour] = jourISOStr.split("-");
-  return `${jour}/${mois}`;
+// Heure seule si c'est aujourd'hui, sinon jour et mois.
+function quand(instant: string, fuseau: string, maintenant: Date) {
+  const memeJour = utcVersLocal(instant, fuseau).date === utcVersLocal(maintenant, fuseau).date;
+  return memeJour ? formater(instant, fuseau, { hour: "2-digit", minute: "2-digit" }) : formater(instant, fuseau, { day: "numeric", month: "short" });
 }
 
-export default async function DashboardPage() {
-  // Client service_role : la session est vérifiée par getGestionnaireActuel()
-  // et chaque requête filtre explicitement par gestionnaire_id.
+function jourEtHeure(instant: string, fuseau: string) {
+  return formater(instant, fuseau, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+type Contact = { nom: string | null; telephone: string | null } | null;
+
+function un<T>(v: T | T[] | null | undefined): T | null {
+  return Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
+}
+
+function Chiffre({ libelle, valeur, icone, href, accent = false }: { libelle: string; valeur: ReactNode; icone: ReactNode; href: string; accent?: boolean }) {
+  return (
+    <Link
+      href={href}
+      className="group flex flex-col justify-between gap-3 rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)] transition-colors hover:border-bordure-forte"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm leading-snug text-texte-secondaire">{libelle}</p>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${accent ? "bg-attention-pastel text-attention-pastel-texte" : "bg-brume text-texte-secondaire"}`} aria-hidden="true">
+          {icone}
+        </span>
+      </div>
+      <p className="font-display text-3xl font-semibold tabular-nums text-encre">{valeur}</p>
+    </Link>
+  );
+}
+
+function EnTeteBloc({ titre, lien }: { titre: ReactNode; lien?: { href: string; label: string } }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-bordure px-4 py-3 sm:px-5">
+      <h2 className="flex items-center gap-2 font-display text-base font-semibold text-encre">{titre}</h2>
+      {lien && (
+        <Link href={lien.href} className="shrink-0 rounded-md text-sm font-medium text-bleu-texte hover:underline">
+          {lien.label}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+export default async function AccueilPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
+  if (user.parcoursExamen) redirect(ACCUEIL_PARCOURS[user.parcoursExamen]);
+  if (await questionnaireAAfficher(supabase, user)) redirect("/dashboard/bienvenue");
 
-  const debut30Jours = ilYaNJoursISO(NB_JOURS_GRAPHIQUE);
-  const debut7Jours = ilYaNJoursISO(7);
-  const debut24h = ilYaNJoursISO(1);
+  const maintenant = new Date();
+  const [fuseau, { data: profil }, { data: parametres }] = await Promise.all([
+    lireFuseau(supabase, user.id),
+    supabase.from("profils").select("nom").eq("id", user.id).maybeSingle(),
+    supabase.from("parametres_compte").select("modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
+  ]);
+  const modules = ((parametres as { modules_actifs?: string[] | null } | null)?.modules_actifs ?? []) as string[];
+  const publicationActive = modules.includes("publication");
+  const { debutJour, finSemaine } = bornesDuJour(maintenant, fuseau);
+  const maintenantIso = maintenant.toISOString();
 
   const [
-    { count: totalContacts },
-    { count: conversationsActives },
-    { count: messagesCeMois },
-    { count: messagesCetteSemaine },
-    { data: messages30Jours },
-    { data: automatisations },
-    { data: derniersMessages },
+    demarrage,
+    { count: conversationsDuJour },
+    { count: messagesIa },
+    { count: enAttente },
+    { count: rdvAVenir },
+    { count: publicationsSemaine },
+    { data: credits },
+    { data: aTraiter },
+    { data: prochainsRdv },
+    { data: prochainesPublications },
   ] = await Promise.all([
+    lireEtatDemarrage(supabase, user.id, modules),
+    supabase.from("conversations").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).gte("dernier_message_le", debutJour.toISOString()),
+    supabase.from("messages").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("auteur", "ia").gte("created_at", debutJour.toISOString()),
+    // Même règle que la boîte de réception (estTransfereeNonTraitee).
     supabase
-      .from("contacts")
-      .select("id", { count: "exact", head: true })
-      .eq("gestionnaire_id", user.id),
-    supabase
-      .from("contacts")
-      .select("id", { count: "exact", head: true })
-      .eq("gestionnaire_id", user.id)
-      .gte("derniere_interaction", debut7Jours),
-    supabase
-      .from("messages")
+      .from("conversations")
       .select("id", { count: "exact", head: true })
       .eq("gestionnaire_id", user.id)
-      .gte("created_at", debutMoisISO()),
+      .eq("ia_active", false)
+      .eq("ia_pause_raison", "transfert_outil")
+      .neq("statut", "resolu"),
+    supabase.from("rendez_vous").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("statut", "prevu").gte("debut", maintenantIso),
+    publicationActive
+      ? supabase
+          .from("publications")
+          .select("id", { count: "exact", head: true })
+          .eq("gestionnaire_id", user.id)
+          .eq("statut", "planifie")
+          .gte("prevue_le", maintenantIso)
+          .lt("prevue_le", finSemaine.toISOString())
+      : Promise.resolve({ count: 0 }),
+    supabase.from("comptes_credits").select("solde").eq("gestionnaire_id", user.id).maybeSingle(),
     supabase
-      .from("messages")
-      .select("id", { count: "exact", head: true })
+      .from("conversations")
+      .select("id, canal, dernier_message_apercu, dernier_message_le, ia_pause_le, non_lus, contacts(nom, telephone)")
       .eq("gestionnaire_id", user.id)
-      .gte("created_at", debut7Jours),
+      .eq("ia_active", false)
+      .eq("ia_pause_raison", "transfert_outil")
+      .neq("statut", "resolu")
+      .order("dernier_message_le", { ascending: false, nullsFirst: false })
+      .limit(NB_LIGNES),
     supabase
-      .from("messages")
-      .select("created_at")
+      .from("rendez_vous")
+      .select("id, titre, debut, contacts(nom, telephone)")
       .eq("gestionnaire_id", user.id)
-      .gte("created_at", debut30Jours),
-    supabase.from("automatisations").select("statut").eq("gestionnaire_id", user.id),
-    // Utilisé pour repérer les contacts sans réponse depuis > 24h : on
-    // prend les messages récents et on ne garde en JS que le dernier par
-    // contact (PostgREST ne fait pas de "top 1 par groupe" nativement).
-    supabase
-      .from("messages")
-      .select("contact_id, direction, created_at, contacts(nom, telephone)")
-      .eq("gestionnaire_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(300),
+      .eq("statut", "prevu")
+      .gte("debut", maintenantIso)
+      .order("debut", { ascending: true })
+      .limit(NB_LIGNES),
+    publicationActive
+      ? supabase
+          .from("publications")
+          .select("id, titre, texte_commun, prevue_le, publication_versions(reseau)")
+          .eq("gestionnaire_id", user.id)
+          .eq("statut", "planifie")
+          .gte("prevue_le", maintenantIso)
+          .order("prevue_le", { ascending: true })
+          .limit(NB_LIGNES)
+      : Promise.resolve({ data: [] }),
   ]);
 
-  // ---- Contacts distincts cette semaine (résumé de la période) ----
-  const { data: contactsSemaine } = await supabase
-    .from("messages")
-    .select("contact_id")
-    .eq("gestionnaire_id", user.id)
-    .gte("created_at", debut7Jours);
-  const nbContactsDistinctsSemaine = new Set((contactsSemaine ?? []).map((m) => m.contact_id)).size;
+  const prenom = premierPrenom(profil?.nom);
+  const dateDuJour = formater(maintenantIso, fuseau, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const solde = Number((credits as { solde?: number } | null)?.solde ?? 0);
 
-  // ---- Taux d'escalade ----
-  // Transferts à un humain par l'assistant (une notification par transfert,
-  // depuis la phase 1a) sur les 30 derniers jours.
-  const { count: transferts } = await supabase
-    .from("notifications")
-    .select("id", { count: "exact", head: true })
-    .eq("gestionnaire_id", user.id)
-    .eq("type", "transfert_humain")
-    .gte("created_at", debut30Jours);
-  const conversationsEscaladees = transferts ?? 0;
-  const tauxEscalade =
-    (totalContacts ?? 0) > 0 ? Math.round((conversationsEscaladees / (totalContacts ?? 1)) * 100) : 0;
+  const conversations = (aTraiter ?? []) as unknown as {
+    id: string;
+    canal: string;
+    dernier_message_apercu: string | null;
+    dernier_message_le: string | null;
+    ia_pause_le: string | null;
+    non_lus: number;
+    contacts: Contact | Contact[];
+  }[];
+  const rdv = (prochainsRdv ?? []) as unknown as { id: string; titre: string | null; debut: string; contacts: Contact | Contact[] }[];
+  const publications = (prochainesPublications ?? []) as unknown as {
+    id: string;
+    titre: string | null;
+    texte_commun: string;
+    prevue_le: string;
+    publication_versions: { reseau: string }[] | null;
+  }[];
+  const echeances = [
+    ...rdv.map((r) => {
+      const contact = un(r.contacts);
+      return {
+        cle: `rdv-${r.id}`,
+        type: "rdv" as const,
+        quand: r.debut,
+        titre: r.titre?.trim() || "Rendez-vous",
+        detail: contact?.nom || contact?.telephone || null,
+        href: "/dashboard/agenda",
+      };
+    }),
+    ...publications.map((p) => ({
+      cle: `pub-${p.id}`,
+      type: "publication" as const,
+      quand: p.prevue_le,
+      titre: p.titre?.trim() || p.texte_commun.trim().slice(0, 80) || "Publication",
+      detail: [...new Set((p.publication_versions ?? []).map((v) => LIBELLES_RESEAU[v.reseau] ?? v.reseau))].join(", ") || null,
+      href: `/dashboard/publication/${p.id}`,
+    })),
+  ]
+    .sort((a, b) => a.quand.localeCompare(b.quand))
+    .slice(0, NB_LIGNES);
 
-  const kpis = [
-    { label: "Messages WhatsApp (ce mois)", valeur: messagesCeMois ?? 0 },
-    { label: "Contacts (total)", valeur: totalContacts ?? 0 },
-    { label: "Conversations actives (7 derniers jours)", valeur: conversationsActives ?? 0 },
-    { label: "Taux d'escalade", valeur: `${tauxEscalade}%` },
-  ];
-
-  // ---- Graphique messages / jour (30 jours) ----
-  const compteParJour = new Map<string, number>();
-  for (const m of messages30Jours ?? []) {
-    const jour = jourISO(new Date(m.created_at));
-    compteParJour.set(jour, (compteParJour.get(jour) ?? 0) + 1);
-  }
-  const donneesGraphique = derniersNJours(NB_JOURS_GRAPHIQUE).map((jour) => ({
-    date: formatJourCourt(jour),
-    messages: compteParJour.get(jour) ?? 0,
-  }));
-
-  // ---- Donut statuts automatisations ----
-  const compteParStatut = new Map<string, number>();
-  for (const a of automatisations ?? []) {
-    compteParStatut.set(a.statut, (compteParStatut.get(a.statut) ?? 0) + 1);
-  }
-  const donneesStatuts = ["actif", "inactif", "erreur"]
-    .map((statut) => ({ statut, count: compteParStatut.get(statut) ?? 0 }))
-    .filter((entree) => entree.count > 0);
-
-  // ---- Contacts sans réponse depuis plus de 24h ----
-  const dernierMessageParContact = new Map<
-    string,
-    { direction: string; created_at: string; nom: string | null; telephone: string }
-  >();
-  for (const m of derniersMessages ?? []) {
-    if (!dernierMessageParContact.has(m.contact_id)) {
-      const contact = Array.isArray(m.contacts) ? m.contacts[0] : m.contacts;
-      dernierMessageParContact.set(m.contact_id, {
-        direction: m.direction,
-        created_at: m.created_at,
-        nom: contact?.nom ?? null,
-        telephone: contact?.telephone ?? "",
-      });
-    }
-  }
-  const contactsSansReponse = Array.from(dernierMessageParContact.values()).filter(
-    (m) => m.direction === "entrant" && m.created_at < debut24h
-  );
-
-  // ---- Résumé de la période ----
-  const resume = `Cette semaine, vous avez échangé ${messagesCetteSemaine ?? 0} message${
-    (messagesCetteSemaine ?? 0) > 1 ? "s" : ""
-  } avec ${nbContactsDistinctsSemaine} contact${
-    nbContactsDistinctsSemaine > 1 ? "s" : ""
-  }. ${conversationsActives ?? 0} conversation${
-    (conversationsActives ?? 0) > 1 ? "s sont actuellement actives" : " est actuellement active"
-  }.`;
-
-  // ---- Recommandations AkilAI ----
-  const recommandations: string[] = [];
-  if ((messagesCetteSemaine ?? 0) === 0) {
-    recommandations.push(
-      "Aucun message envoyé cette semaine — vérifiez que l'assistant est bien activé."
-    );
-  }
-  if (contactsSansReponse.length > 0) {
-    recommandations.push(
-      `Vous avez ${contactsSansReponse.length} contact${
-        contactsSansReponse.length > 1 ? "s" : ""
-      } sans réponse depuis plus de 24h.`
-    );
-  }
-  if (recommandations.length === 0) {
-    recommandations.push(
-      "Tout fonctionne normalement — continuez à surveiller vos conversations pour rester réactif."
-    );
-  }
+  const canalConnecte = demarrage.etapes.find((e) => e.id === "canal")?.faite ?? true;
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-encre">Accueil</h1>
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {kpis.map((kpi) => (
-          <div key={kpi.label} className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
-            <p className="h-10 line-clamp-2 text-sm text-texte-secondaire">{kpi.label}</p>
-            <p className="mt-2 font-display text-4xl font-semibold text-encre tabular-nums">{kpi.valeur}</p>
-          </div>
-        ))}
+      <div>
+        <h1 className="font-display text-2xl font-semibold text-encre">{prenom ? `Bonjour ${prenom}` : "Bonjour"}</h1>
+        <p className="mt-1 text-sm text-texte-secondaire first-letter:uppercase">{dateDuJour}</p>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5 lg:col-span-2">
-          <h2 className="mb-2 text-sm font-medium text-encre">
-            Messages WhatsApp (30 jours)
-          </h2>
-          <MessagesParJourChart data={donneesGraphique} />
+      {demarrage.carteVisible && <CarteDemarrage etapes={demarrage.etapes} faites={demarrage.faites} total={demarrage.total} termine={demarrage.termine} />}
+
+      <section aria-labelledby="titre-chiffres">
+        <h2 id="titre-chiffres" className="mb-3 text-sm font-medium text-texte-secondaire">
+          Aujourd&apos;hui
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+          <Chiffre libelle="Conversations" valeur={conversationsDuJour ?? 0} icone={<MessageCircle className="h-4 w-4" strokeWidth={1.75} />} href="/dashboard/messages" />
+          <Chiffre libelle="Messages traités par l'assistant" valeur={messagesIa ?? 0} icone={<Bot className="h-4 w-4" strokeWidth={1.75} />} href="/dashboard/messages" />
+          <Chiffre
+            libelle="En attente d'un humain"
+            valeur={enAttente ?? 0}
+            icone={<UserRound className="h-4 w-4" strokeWidth={1.75} />}
+            href="/dashboard/messages"
+            accent={(enAttente ?? 0) > 0}
+          />
+          <Chiffre libelle="Rendez-vous à venir" valeur={rdvAVenir ?? 0} icone={<Calendar className="h-4 w-4" strokeWidth={1.75} />} href="/dashboard/agenda" />
+          {publicationActive && (
+            <Chiffre libelle="Publications cette semaine" valeur={publicationsSemaine ?? 0} icone={<SquarePen className="h-4 w-4" strokeWidth={1.75} />} href="/dashboard/publication" />
+          )}
+          <Chiffre libelle="Crédits restants" valeur={new Intl.NumberFormat("fr-FR").format(solde)} icone={<Coins className="h-4 w-4" strokeWidth={1.75} />} href="/dashboard/credits" />
         </div>
-        <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
-          <h2 className="mb-2 text-sm font-medium text-encre">Statuts automatisations</h2>
-          <StatutsAutomatisationsChart data={donneesStatuts} />
-        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
+        <section aria-labelledby="titre-a-traiter" className="min-w-0">
+          <Carte padding={false} className="h-full">
+            <EnTeteBloc
+              titre={
+                <span id="titre-a-traiter" className="flex items-center gap-2">
+                  À traiter <Compteur valeur={enAttente ?? 0} />
+                </span>
+              }
+              lien={conversations.length > 0 ? { href: "/dashboard/messages", label: "Tout voir" } : undefined}
+            />
+            {conversations.length > 0 ? (
+              <ul className="divide-y divide-bordure">
+                {conversations.map((c) => {
+                  const contact = un(c.contacts);
+                  const nom = contact?.nom || contact?.telephone || "Contact";
+                  return (
+                    <li key={c.id}>
+                      <Link href={`/dashboard/messages?c=${c.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-brume sm:px-5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brume font-display text-sm font-semibold text-encre" aria-hidden="true">
+                          {/^\p{L}/u.test(nom) ? nom.charAt(0).toUpperCase() : <UserRound className="h-4 w-4 text-texte-secondaire" strokeWidth={1.75} />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2">
+                            <span className="truncate text-sm font-medium text-encre">{nom}</span>
+                            <Pastille ton="neutre" className="shrink-0">
+                              {LIBELLES_CANAL[c.canal] ?? c.canal}
+                            </Pastille>
+                          </span>
+                          <span className="mt-0.5 block truncate text-sm text-texte-secondaire">{c.dernier_message_apercu || "Transférée par l'assistant"}</span>
+                        </span>
+                        <span className="flex shrink-0 flex-col items-end gap-1">
+                          {c.dernier_message_le && <span className="text-xs text-texte-secondaire">{quand(c.dernier_message_le, fuseau, maintenant)}</span>}
+                          <Compteur valeur={c.non_lus} />
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-gris" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : canalConnecte ? (
+              <PageVide
+                className="m-4 border-0 py-10 sm:m-5"
+                icone={<Users className="h-5 w-5" strokeWidth={1.75} />}
+                titre="Rien à traiter"
+                aide="Quand l'assistant transfère une conversation à votre équipe, elle apparaît ici."
+                action={
+                  <BoutonLien href="/dashboard/messages" variante="secondaire" taille="petit">
+                    Ouvrir la boîte de réception
+                  </BoutonLien>
+                }
+              />
+            ) : (
+              <PageVide
+                className="m-4 border-0 py-10 sm:m-5"
+                icone={<MessageCircle className="h-5 w-5" strokeWidth={1.75} />}
+                titre="Aucun canal connecté"
+                aide="Connectez WhatsApp, une Page Facebook ou Instagram : les conversations qui demandent une réponse de votre équipe s'afficheront ici."
+                action={
+                  <BoutonLien href="/dashboard/parametres#whatsapp" taille="petit">
+                    Connecter WhatsApp
+                  </BoutonLien>
+                }
+              />
+            )}
+          </Carte>
+        </section>
+
+        <section aria-labelledby="titre-a-venir" className="min-w-0">
+          <Carte padding={false} className="h-full">
+            <EnTeteBloc
+              titre={<span id="titre-a-venir">À venir</span>}
+              lien={echeances.length > 0 ? { href: publicationActive ? "/dashboard/publication" : "/dashboard/agenda", label: publicationActive ? "Calendrier" : "Agenda" } : undefined}
+            />
+            {echeances.length > 0 ? (
+              <ul className="divide-y divide-bordure">
+                {echeances.map((e) => (
+                  <li key={e.cle}>
+                    <Link href={e.href} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-brume sm:px-5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-bleu-pale text-bleu-texte" aria-hidden="true">
+                        {e.type === "rdv" ? <Calendar className="h-4 w-4" strokeWidth={1.75} /> : <SquarePen className="h-4 w-4" strokeWidth={1.75} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-encre">{e.titre}</span>
+                        <span className="mt-0.5 block truncate text-sm text-texte-secondaire">
+                          {e.type === "rdv" ? "Rendez-vous" : "Publication"}
+                          {e.detail ? ` · ${e.detail}` : ""}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right text-xs text-texte-secondaire first-letter:uppercase">{jourEtHeure(e.quand, fuseau)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <PageVide
+                className="m-4 border-0 py-10 sm:m-5"
+                icone={<Calendar className="h-5 w-5" strokeWidth={1.75} />}
+                titre="Rien de prévu pour l'instant"
+                aide={
+                  publicationActive
+                    ? "Vos prochains rendez-vous et vos publications programmées s'afficheront ici."
+                    : "Vos prochains rendez-vous, pris par l'assistant ou ajoutés dans l'agenda, s'afficheront ici."
+                }
+                action={
+                  <>
+                    {publicationActive && (
+                      <BoutonLien href="/dashboard/publication/nouvelle" taille="petit">
+                        Créer une publication
+                      </BoutonLien>
+                    )}
+                    <BoutonLien href="/dashboard/agenda" variante="secondaire" taille="petit">
+                      Ouvrir l&apos;agenda
+                    </BoutonLien>
+                  </>
+                }
+              />
+            )}
+          </Carte>
+        </section>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
-          <h2 className="mb-2 text-sm font-medium text-encre">Résumé de la période</h2>
-          <p className="text-sm text-encre">{resume}</p>
-        </div>
-        <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
-          <h2 className="mb-2 text-sm font-medium text-encre">Recommandations AkilAI</h2>
-          <ul className="space-y-2">
-            {recommandations.map((r) => (
-              <li key={r} className="flex gap-2 text-sm text-encre">
-                <span className="text-texte-secondaire">•</span>
-                {r}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
     </div>
   );
 }

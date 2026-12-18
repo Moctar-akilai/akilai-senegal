@@ -2288,6 +2288,65 @@ export type Database = {
         }
         Relationships: []
       }
+      profils_entreprise: {
+        Row: {
+          created_at: string
+          demarrage_masque_le: string | null
+          demarrage_termine_vu_le: string | null
+          gestionnaire_id: string
+          langue_autre: string | null
+          langues: string[]
+          objectifs: string[]
+          questionnaire_passe_le: string | null
+          questionnaire_rempli_le: string | null
+          secteur_code: string | null
+          secteur_libelle: string | null
+          site_web: string | null
+          taille: string | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          demarrage_masque_le?: string | null
+          demarrage_termine_vu_le?: string | null
+          gestionnaire_id: string
+          langue_autre?: string | null
+          langues?: string[]
+          objectifs?: string[]
+          questionnaire_passe_le?: string | null
+          questionnaire_rempli_le?: string | null
+          secteur_code?: string | null
+          secteur_libelle?: string | null
+          site_web?: string | null
+          taille?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          demarrage_masque_le?: string | null
+          demarrage_termine_vu_le?: string | null
+          gestionnaire_id?: string
+          langue_autre?: string | null
+          langues?: string[]
+          objectifs?: string[]
+          questionnaire_passe_le?: string | null
+          questionnaire_rempli_le?: string | null
+          secteur_code?: string | null
+          secteur_libelle?: string | null
+          site_web?: string | null
+          taille?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profils_entreprise_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: true
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       programmations: {
         Row: {
           actif: boolean

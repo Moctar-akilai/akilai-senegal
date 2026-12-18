@@ -1,19 +1,19 @@
 import Link from "next/link";
 
 // ============================================================================
-// Emplacement du compteur « Démarrage x/5 » de la barre du haut. La liste des
-// étapes et leur calcul viendront à une étape suivante : tant que `faites`
-// n'est pas fourni, rien n'est affiché (pas de chiffre inventé).
+// Compteur « Démarrage x/n » de la barre du haut (démarrage guidé, étape 2 de
+// la refonte). Le total dépend des modules actifs du compte ; le compteur
+// disparaît quand tout est fait, quand le client a masqué le démarrage, ou
+// pour un compte d'examen (le layout ne passe alors aucune valeur).
 // ============================================================================
-export const NB_ETAPES_DEMARRAGE = 5;
-
-export function CompteurDemarrage({ faites, href = "/dashboard" }: { faites?: number; href?: string }) {
-  if (faites === undefined || faites >= NB_ETAPES_DEMARRAGE) return null;
-  const angle = Math.round((faites / NB_ETAPES_DEMARRAGE) * 360);
+export function CompteurDemarrage({ faites, total, href = "/dashboard#demarrage" }: { faites?: number; total?: number; href?: string }) {
+  if (faites === undefined || !total || faites >= total) return null;
+  const angle = Math.round((faites / total) * 360);
   return (
     <Link
       href={href}
       className="hidden h-9 items-center gap-2 rounded-full border border-bordure bg-carte pl-1.5 pr-3 text-sm font-medium text-encre transition-colors hover:bg-brume md:inline-flex"
+      aria-label={`Démarrage : ${faites} étape${faites > 1 ? "s" : ""} sur ${total}`}
     >
       <span
         className="relative h-6 w-6 rounded-full"
@@ -24,7 +24,7 @@ export function CompteurDemarrage({ faites, href = "/dashboard" }: { faites?: nu
       </span>
       Démarrage{" "}
       <span className="font-display tabular-nums">
-        {faites}/{NB_ETAPES_DEMARRAGE}
+        {faites}/{total}
       </span>
     </Link>
   );

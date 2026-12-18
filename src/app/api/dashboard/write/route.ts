@@ -19,6 +19,7 @@ import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } f
 import { estActionCampagnes, traiterActionCampagnes } from "@/lib/dashboard/actions-campagnes";
 import { estActionAgenda, traiterActionAgenda } from "@/lib/dashboard/actions-agenda";
 import { estActionPublication, traiterActionPublication } from "@/lib/dashboard/actions-publication";
+import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/actions-entreprise";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -88,6 +89,8 @@ export async function POST(request: Request) {
   if (estActionAgenda(action)) return traiterActionAgenda(action, body, gestionnaire.id, supabase);
   // Publication, médiathèque et circuit de validation (phase 2a).
   if (estActionPublication(action)) return traiterActionPublication(action, body, gestionnaire.id, supabase);
+  // Profil de l'entreprise (questionnaire) et démarrage guidé (migration 038).
+  if (estActionEntreprise(action)) return traiterActionEntreprise(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {
