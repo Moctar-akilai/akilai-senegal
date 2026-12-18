@@ -4,6 +4,8 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { motifRefusEnClair } from "@/lib/whatsapp/modeles";
 import type { Bouton, Categorie, StatutModele, VariableModele } from "@/lib/whatsapp/modeles-commun";
 import { ModelesWhatsApp, type ModeleVue, type NumeroVue } from "./ModelesWhatsApp";
+import { BibliothequeModeles } from "./BibliothequeModeles";
+import { estCodeMetier } from "@/lib/metiers/metiers";
 
 // Modèles de messages WhatsApp : un ensemble par numéro connecté (le
 // modèle est approuvé par Meta pour le WABA de ce numéro). Le numéro
@@ -12,14 +14,18 @@ export default async function ModelesPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const { data: numeros } = await supabase
-    .from("channel_accounts")
-    .select("id, numero_e164, statut, twilio_sous_compte_sid")
-    .eq("gestionnaire_id", user.id)
-    .eq("canal", "whatsapp")
-    .eq("numero_interne", false)
-    .neq("statut", "deconnecte")
-    .order("created_at", { ascending: true });
+  const [{ data: numeros }, { data: profil }] = await Promise.all([
+    supabase
+      .from("channel_accounts")
+      .select("id, numero_e164, statut, twilio_sous_compte_sid")
+      .eq("gestionnaire_id", user.id)
+      .eq("canal", "whatsapp")
+      .eq("numero_interne", false)
+      .neq("statut", "deconnecte")
+      .order("created_at", { ascending: true }),
+    supabase.from("profils_entreprise").select("secteur_code").eq("gestionnaire_id", user.id).maybeSingle(),
+  ]);
+  const metierCompte = estCodeMetier(profil?.secteur_code) ? profil.secteur_code : null;
 
   const ids = (numeros ?? []).map((n) => n.id);
   const { data: modeles } = ids.length
@@ -69,15 +75,18 @@ export default async function ModelesPage() {
       </div>
 
       {numerosVue.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-bordure p-8 text-center text-sm text-texte-secondaire">
-          Connectez d&apos;abord un numéro WhatsApp dans{" "}
-          <Link href="/dashboard/parametres" className="font-medium text-encre underline">
-            Paramètres
-          </Link>
-          .
-        </div>
+        <>
+          <div className="rounded-lg border border-dashed border-bordure p-8 text-center text-sm text-texte-secondaire">
+            Connectez d&apos;abord un numéro WhatsApp dans{" "}
+            <Link href="/dashboard/parametres" className="font-medium text-encre underline">
+              Paramètres
+            </Link>
+            .
+          </div>
+          <BibliothequeModeles metierCompte={metierCompte} />
+        </>
       ) : (
-        <ModelesWhatsApp numeros={numerosVue} modeles={modelesVue} />
+        <ModelesWhatsApp numeros={numerosVue} modeles={modelesVue} metierCompte={metierCompte} />
       )}
     </div>
   );

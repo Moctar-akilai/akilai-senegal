@@ -5,6 +5,7 @@ import { OUTILS_RENDEZ_VOUS, executerOutilRendezVous } from "./outils-rendezvous
 import type { CapacitesCanal } from "@/lib/canaux/types";
 import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { contexteDateActuelle } from "./date-du-jour";
+import { contientCrochets, questionsPourAssistant, type QuestionFrequente } from "@/lib/metiers/metiers";
 
 // ============================================================================
 // Assistant IA, indépendant du canal : il reçoit l'historique d'une
@@ -38,6 +39,9 @@ export type ParametresAssistant = {
   outil_infos_pratiques_actif: boolean;
   // Sujets pour lesquels l'assistant passe la main (modifiables par assistant).
   sujets_sensibles: string[];
+  // Questions fréquentes et leurs réponses (migration 039) ; seules les
+  // réponses complètes (sans crochets à compléter) sont données à l'IA.
+  questions_frequentes?: QuestionFrequente[];
 };
 
 export type MessageHistorique = {
@@ -234,8 +238,13 @@ export function construireSystemPrompt(
   fuseau: string = FUSEAU_PAR_DEFAUT
 ) {
   const outils: string[] = [];
+  const questions = parametres.outil_faq_actif ? questionsPourAssistant(parametres.questions_frequentes ?? []) : [];
   if (parametres.outil_faq_actif) {
-    outils.push("- Tu peux répondre aux questions fréquentes sur l'entreprise, ses produits ou ses services.");
+    outils.push(
+      questions.length > 0
+        ? "- Tu peux répondre aux questions fréquentes sur l'entreprise, ses produits ou ses services ; appuie-toi sur les réponses validées par l'entreprise ci-dessous."
+        : "- Tu peux répondre aux questions fréquentes sur l'entreprise, ses produits ou ses services."
+    );
   }
   if (parametres.outil_prise_rdv_actif && googleCalendarConnecte) {
     outils.push(
@@ -272,6 +281,15 @@ export function construireSystemPrompt(
     "",
     "Instructions données par l'entreprise (à suivre en priorité, tant qu'elles restent légales et raisonnables) :",
     parametres.assistant_prompt?.trim() || "(aucune instruction spécifique fournie)",
+    ...(contientCrochets(parametres.assistant_prompt)
+      ? [
+          "",
+          "Important : un passage entre crochets dans ces instructions (par exemple [horaires]) est une information que l'entreprise n'a pas encore renseignée. Ne le recopie jamais et n'invente pas la réponse : dis que l'équipe confirmera ce point.",
+        ]
+      : []),
+    ...(questions.length > 0
+      ? ["", "Questions fréquentes (réponses validées par l'entreprise) :", ...questions.map((q) => `- Q : ${q.question}\n  R : ${q.reponse}`)]
+      : []),
     "",
     "Outils et comportements activés :",
     outils.length > 0 ? outils.join("\n") : "- Aucun outil spécifique activé : réponds simplement de façon utile et polie.",

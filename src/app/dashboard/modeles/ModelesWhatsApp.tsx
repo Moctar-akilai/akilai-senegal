@@ -4,12 +4,12 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink, Plus, Reply, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { BibliothequeModeles } from "./BibliothequeModeles";
 import {
   aBoutonDesinscription,
   BOUTON_DESINSCRIPTION,
   LIBELLE_CATEGORIE,
   LIBELLE_STATUT,
-  MODELES_DE_DEPART,
   remplirCorps,
   variablesDuCorps,
   type Bouton,
@@ -445,12 +445,11 @@ function CarteModele({ modele }: { modele: ModeleVue }) {
   );
 }
 
-export function ModelesWhatsApp({ numeros, modeles }: { numeros: NumeroVue[]; modeles: ModeleVue[] }) {
+export function ModelesWhatsApp({ numeros, modeles, metierCompte }: { numeros: NumeroVue[]; modeles: ModeleVue[]; metierCompte: string | null }) {
   const [numeroId, setNumeroId] = useState(numeros[0].id);
   const [formulaire, setFormulaire] = useState<Brouillon | null>(null);
   const numero = numeros.find((n) => n.id === numeroId) ?? numeros[0];
   const liste = modeles.filter((m) => m.numeroId === numero.id);
-  const suggestions = MODELES_DE_DEPART.filter((d) => !liste.some((m) => m.nom === d.nom));
 
   return (
     <div className="space-y-6">
@@ -481,7 +480,9 @@ export function ModelesWhatsApp({ numeros, modeles }: { numeros: NumeroVue[]; mo
           Ce numéro termine sa connexion : les modèles seront disponibles dès qu&apos;il sera en ligne.
         </p>
       ) : formulaire ? (
-        <Formulaire key={`${numero.id}-${formulaire.nom}`} numeroId={numero.id} initial={formulaire} onFermer={() => setFormulaire(null)} />
+        <div id="formulaire-modele" className="scroll-mt-20">
+          <Formulaire key={`${numero.id}-${formulaire.nom}`} numeroId={numero.id} initial={formulaire} onFermer={() => setFormulaire(null)} />
+        </div>
       ) : (
         <button
           type="button"
@@ -490,40 +491,6 @@ export function ModelesWhatsApp({ numeros, modeles }: { numeros: NumeroVue[]; mo
         >
           <Plus className="h-4 w-4" aria-hidden="true" /> Nouveau modèle
         </button>
-      )}
-
-      {numero.pret && !formulaire && suggestions.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium text-encre">Modèles proposés pour démarrer</h2>
-          <ul className="grid gap-3 md:grid-cols-3">
-            {suggestions.map((d) => (
-              <li key={d.nom} className="flex flex-col rounded-lg border border-dashed border-bordure p-4">
-                <p className="font-medium text-encre">{d.titre}</p>
-                <p className="mt-1 flex-1 text-xs text-texte-secondaire">{d.description}</p>
-                <p className="mt-2 line-clamp-3 text-xs italic text-texte-secondaire">{d.corps}</p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFormulaire({
-                      nom: d.nom,
-                      langue: d.langue,
-                      categorie: "utilitaire",
-                      corps: d.corps,
-                      exemples: Object.fromEntries(d.variables.map((v) => [v.nom, v.exemple])),
-                      entete: "",
-                      pied: "",
-                      boutons: [],
-                      origine: "depart",
-                    })
-                  }
-                  className="mt-3 self-start rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60"
-                >
-                  Utiliser ce modèle
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
       )}
 
       <section className="space-y-3">
@@ -538,6 +505,31 @@ export function ModelesWhatsApp({ numeros, modeles }: { numeros: NumeroVue[]; mo
           </ul>
         )}
       </section>
+
+      {!formulaire && (
+        <BibliothequeModeles
+          metierCompte={metierCompte}
+          nomsExistants={liste.map((m) => m.nom)}
+          onUtiliser={
+            numero.pret
+              ? (m) => {
+                  setFormulaire({
+                    nom: m.nom,
+                    langue: m.langue,
+                    categorie: m.categorie === "marketing" ? "marketing" : "utilitaire",
+                    corps: m.corps,
+                    exemples: Object.fromEntries(m.variables.map((v) => [v.nom, v.exemple])),
+                    entete: m.entete ?? "",
+                    pied: m.pied ?? "",
+                    boutons: m.boutons.map((x) => ({ ...x })),
+                    origine: "depart",
+                  });
+                  requestAnimationFrame(() => document.getElementById("formulaire-modele")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }

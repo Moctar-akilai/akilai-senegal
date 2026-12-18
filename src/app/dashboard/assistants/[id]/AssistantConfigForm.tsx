@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { Bouton, Carte, CLASSES_CHAMP, Champ, EnTeteCarte, ListeDeroulante } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { champsACompleter, type QuestionFrequente } from "@/lib/metiers/metiers";
+import { AvertissementCrochets, ChoixOutils, CrochetsRestants, EditeurQuestions, EditeurSujets } from "../metier/composants";
 
 type ParametresAssistant = {
   nom: string;
@@ -15,6 +18,7 @@ type ParametresAssistant = {
   outil_transfert_humain_actif: boolean;
   outil_infos_pratiques_actif: boolean;
   sujets_sensibles: string[];
+  questions_frequentes: QuestionFrequente[];
   delai_reprise_ia_minutes: number;
 };
 
@@ -36,43 +40,24 @@ function formatDelai(minutes: number) {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-const OUTILS_ACTIFS: {
-  cle: keyof Pick<
-    ParametresAssistant,
-    "outil_faq_actif" | "outil_prise_rdv_actif" | "outil_transfert_humain_actif" | "outil_infos_pratiques_actif"
-  >;
-  label: string;
-}[] = [
-  { cle: "outil_faq_actif", label: "Questions fréquentes (FAQ)" },
-  { cle: "outil_prise_rdv_actif", label: "Prise de rendez-vous" },
-  { cle: "outil_transfert_humain_actif", label: "Transfert vers un humain" },
-  { cle: "outil_infos_pratiques_actif", label: "Infos pratiques (horaires, localisation…)" },
-];
-
-const OUTILS_A_VENIR = ["Calendly", "CRM AkilAI"];
-
 export function AssistantConfigForm({
   assistantId,
   googleCalendarConnecte,
+  rendezVousConseille = false,
   parametresInitiaux,
 }: {
   assistantId: string;
   googleCalendarConnecte: boolean;
+  rendezVousConseille?: boolean;
   parametresInitiaux: ParametresAssistant;
 }) {
   const [parametres, setParametres] = useState(parametresInitiaux);
   const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(null);
   const [chargement, setChargement] = useState(false);
-  const [nouveauSujet, setNouveauSujet] = useState("");
+  const [avertir, setAvertir] = useState(false);
   const [delaiHeures, setDelaiHeures] = useState(String(parametresInitiaux.delai_reprise_ia_minutes / 60));
 
-  function ajouterSujet() {
-    const sujet = nouveauSujet.trim().replace(/\s+/g, " ").slice(0, 80);
-    setNouveauSujet("");
-    if (!sujet || parametres.sujets_sensibles.length >= 20) return;
-    if (parametres.sujets_sensibles.some((s) => s.toLowerCase() === sujet.toLowerCase())) return;
-    set("sujets_sensibles", [...parametres.sujets_sensibles, sujet]);
-  }
+  const restants = champsACompleter([parametres.prompt, ...parametres.questions_frequentes.flatMap((q) => [q.question, q.reponse])]);
 
   function changerDelai(valeur: string) {
     setDelaiHeures(valeur);
@@ -84,13 +69,23 @@ export function AssistantConfigForm({
 
   function set<K extends keyof ParametresAssistant>(cle: K, valeur: ParametresAssistant[K]) {
     setParametres((p) => ({ ...p, [cle]: valeur }));
+    setAvertir(false);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function enregistrer(forcer: boolean) {
     const heures = Number(delaiHeures.replace(",", "."));
     if (delaiHeures.trim() === "" || !Number.isFinite(heures) || heures < 0 || heures > DELAI_MAX_HEURES) {
       setMessage({ type: "erreur", texte: `Délai de reprise : entre 0 et ${DELAI_MAX_HEURES} heures (0 = jamais).` });
+      return;
+    }
+    if (!parametres.nom.trim()) {
+      setMessage({ type: "erreur", texte: "Donnez un nom à votre assistant." });
+      return;
+    }
+    // Crochets non remplis : avertissement, sans blocage.
+    if (!forcer && restants.length > 0) {
+      setAvertir(true);
+      setMessage(null);
       return;
     }
     setChargement(true);
@@ -101,219 +96,143 @@ export function AssistantConfigForm({
     const resultat = await ecrireDashboard("assistant.updateConfig", {
       id: assistantId,
       ...parametres,
+      questions_frequentes: parametres.questions_frequentes.filter((q) => q.question.trim() || q.reponse.trim()),
     });
 
-    setMessage(
-      !resultat.ok
-        ? { type: "erreur", texte: resultat.error }
-        : { type: "succes", texte: "Configuration mise à jour." }
-    );
+    setAvertir(false);
+    setMessage(!resultat.ok ? { type: "erreur", texte: resultat.error } : { type: "succes", texte: "Configuration mise à jour." });
     setChargement(false);
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      <div>
-        <label className="mb-1 block text-sm font-medium text-encre">Nom de l&apos;assistant</label>
-        <input
-          required
-          value={parametres.nom}
-          onChange={(e) => set("nom", e.target.value)}
-          className="w-full max-w-sm rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-        />
-      </div>
-
-      <div className="grid gap-6 sm:grid-cols-2">
-        <div>
-          <label className="mb-1 block text-sm font-medium text-encre">Langue</label>
-          <select
-            value={parametres.langue}
-            onChange={(e) => set("langue", e.target.value)}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-          >
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        enregistrer(false);
+      }}
+      className="space-y-5"
+    >
+      <Carte>
+        <EnTeteCarte titre="Général" />
+        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <Champ label="Nom de l'assistant" required value={parametres.nom} maxLength={80} onChange={(e) => set("nom", e.target.value)} />
+          <ListeDeroulante label="Langue principale" value={parametres.langue} onChange={(e) => set("langue", e.target.value)}>
             <option value="Français">Français</option>
             <option value="Anglais">Anglais</option>
             <option value="Wolof">Wolof</option>
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-sm font-medium text-encre">Ton</label>
-          <select
-            value={parametres.ton}
-            onChange={(e) => set("ton", e.target.value as ParametresAssistant["ton"])}
-            className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-          >
-            <option value="professionnel">Professionnel</option>
-            <option value="amical">Amical</option>
+          </ListeDeroulante>
+          <ListeDeroulante label="Ton" value={parametres.ton} onChange={(e) => set("ton", e.target.value as ParametresAssistant["ton"])}>
+            <option value="professionnel">Formel</option>
+            <option value="amical">Chaleureux</option>
             <option value="decontracte">Décontracté</option>
-          </select>
+          </ListeDeroulante>
         </div>
-      </div>
+        <div className="mt-4">
+          <p className="text-sm font-medium text-encre">Numéro WhatsApp</p>
+          <p className="mt-0.5 text-sm text-encre">{parametres.numeroWhatsapp ? parametres.numeroWhatsapp.replace(/^whatsapp:/, "") : "Aucun numéro relié"}</p>
+          <p className="mt-1 text-xs text-texte-secondaire">
+            Le numéro se connecte et se relie à un assistant dans{" "}
+            <Link href="/dashboard/parametres#whatsapp" className="underline">
+              Paramètres → WhatsApp
+            </Link>
+            .
+          </p>
+        </div>
+      </Carte>
 
-      <div>
-        <p className="mb-1 block text-sm font-medium text-encre">Numéro WhatsApp</p>
-        <p className="text-sm text-encre">
-          {parametres.numeroWhatsapp ? parametres.numeroWhatsapp.replace(/^whatsapp:/, "") : "Aucun numéro relié"}
-        </p>
-        <p className="mt-1 text-xs text-texte-secondaire">
-          Le numéro se connecte et se relie à un assistant dans{" "}
-          <Link href="/dashboard/parametres#whatsapp" className="underline">
-            Paramètres → WhatsApp
-          </Link>
-          .
-        </p>
-      </div>
-
-      <div>
-        <label className="mb-1 block text-sm font-medium text-encre">Prompt système</label>
+      <Carte>
+        <EnTeteCarte titre="Consignes" description="Ce que l'assistant sait de votre entreprise et sa façon de répondre. Il ne cite jamais un passage resté entre crochets." />
+        <label htmlFor="consignes" className="sr-only">
+          Consignes de l&apos;assistant
+        </label>
         <textarea
+          id="consignes"
           value={parametres.prompt}
           onChange={(e) => set("prompt", e.target.value)}
-          rows={6}
-          placeholder="Décris ton activité, ce que l'assistant doit savoir répondre, tes horaires, tes produits/services…"
-          className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
+          rows={12}
+          maxLength={20000}
+          placeholder="Décrivez votre activité, ce que l'assistant doit savoir répondre, vos horaires, vos produits ou services…"
+          className={`${CLASSES_CHAMP} mt-4 py-2 font-mono text-[13px] leading-relaxed sm:text-[13px]`}
         />
-        <p className="mt-1 text-xs text-texte-secondaire">
-          Ce texte est entièrement libre — il guide toutes les réponses de l&apos;assistant.
-        </p>
-      </div>
+        <CrochetsRestants textes={[parametres.prompt]} />
+      </Carte>
 
-      <div className="space-y-2">
-        <p className="text-sm font-medium text-encre">Outils actifs</p>
-        {OUTILS_ACTIFS.map((outil) => (
-          <label key={outil.cle} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={parametres[outil.cle]}
-              onChange={(e) => set(outil.cle, e.target.checked)}
-              className="h-4 w-4 accent-encre"
-            />
-            <span className="text-sm text-encre">{outil.label}</span>
-          </label>
-        ))}
+      <Carte>
+        <EnTeteCarte titre="Questions fréquentes" description="Les réponses validées que l'assistant reprend. Une question dont la réponse contient encore des crochets n'est pas utilisée." />
+        <div className="mt-4">
+          <EditeurQuestions questions={parametres.questions_frequentes} onChange={(q) => set("questions_frequentes", q)} />
+        </div>
+      </Carte>
 
-        <label className={`flex items-center gap-2 ${googleCalendarConnecte ? "" : "opacity-60"}`}>
-          <input
-            type="checkbox"
-            checked={googleCalendarConnecte}
-            disabled
-            className="h-4 w-4 accent-encre"
+      <Carte>
+        <EnTeteCarte titre="Outils" description="Ce que l'assistant peut faire pendant la conversation." />
+        <div className="mt-4">
+          <ChoixOutils
+            outils={parametres}
+            onChange={(o) => setParametres((p) => ({ ...p, ...o, outil_prise_rdv_actif: googleCalendarConnecte ? o.outil_prise_rdv_actif : p.outil_prise_rdv_actif }))}
+            agendaConnecte={googleCalendarConnecte}
+            rendezVousConseille={rendezVousConseille || parametres.outil_prise_rdv_actif}
           />
-          <span className={`text-sm ${googleCalendarConnecte ? "text-encre" : "text-texte-secondaire"}`}>
-            Gestion de rendez-vous (Google Calendar)
-          </span>
-          {!googleCalendarConnecte && (
-            <span className="rounded-full bg-attention-pastel px-2 py-0.5 text-xs font-medium text-attention-pastel-texte">
-              Connectez Google Calendar dans Intégrations pour activer
-            </span>
-          )}
-        </label>
+        </div>
+      </Carte>
 
-        {OUTILS_A_VENIR.map((nom) => (
-          <label key={nom} className="flex items-center gap-2 opacity-60">
-            <input type="checkbox" disabled className="h-4 w-4 accent-encre" />
-            <span className="text-sm text-texte-secondaire">{nom}</span>
-            <span className="rounded-full bg-attention-pastel px-2 py-0.5 text-xs font-medium text-attention-pastel-texte">
-              Bientôt disponible
-            </span>
-          </label>
-        ))}
-      </div>
-
-      <fieldset className="space-y-4 rounded-lg border border-bordure bg-carte p-4">
-        <legend className="px-1 text-sm font-medium text-encre">Passage à votre équipe</legend>
-        <p className="text-sm text-texte-secondaire">{explicationPassageDeMain(parametres.delai_reprise_ia_minutes)}</p>
-
-        <div>
-          <label htmlFor="nouveau-sujet" className="mb-1 block text-sm font-medium text-encre">
-            Sujets sensibles
-          </label>
-          <p className="mb-2 text-xs text-texte-secondaire">
-            Sur ces sujets, l&apos;assistant ne répond pas lui-même : il transfère la conversation à votre équipe. 20 sujets au plus.
-          </p>
-          {!parametres.outil_transfert_humain_actif && (
-            <p className="mb-2 rounded-lg bg-attention-pastel px-3 py-2 text-xs text-attention-pastel-texte">
-              Activez l&apos;outil « Transfert vers un humain » ci-dessus pour que ces sujets soient transférés.
+      <Carte>
+        <EnTeteCarte titre="Passage à votre équipe" description={explicationPassageDeMain(parametres.delai_reprise_ia_minutes)} />
+        <div className="mt-4 space-y-5">
+          <div>
+            <p className="text-sm font-medium text-encre">Sujets à transférer</p>
+            <p className="mb-2 mt-0.5 text-xs text-texte-secondaire">
+              Sur ces sujets, l&apos;assistant ne répond pas lui-même : il transfère la conversation à votre équipe. 20 sujets au plus.
             </p>
-          )}
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {parametres.sujets_sensibles.length === 0 && <span className="text-xs text-texte-secondaire">Aucun sujet pour l&apos;instant.</span>}
-            {parametres.sujets_sensibles.map((sujet) => (
-              <span key={sujet} className="inline-flex items-center gap-1 rounded-full border border-bordure bg-brume py-1 pl-2.5 pr-1 text-xs text-encre">
-                {sujet}
-                <button
-                  type="button"
-                  onClick={() => set("sujets_sensibles", parametres.sujets_sensibles.filter((s) => s !== sujet))}
-                  className="rounded-full px-1 text-texte-secondaire hover:bg-bordure hover:text-encre"
-                  aria-label={`Retirer le sujet ${sujet}`}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+            {!parametres.outil_transfert_humain_actif && (
+              <p className="mb-2 rounded-lg bg-attention-pastel px-3 py-2 text-xs text-attention-pastel-texte">
+                Activez l&apos;outil « Transfert à votre équipe » ci-dessus pour que ces sujets soient transférés.
+              </p>
+            )}
+            <EditeurSujets sujets={parametres.sujets_sensibles} onChange={(s) => set("sujets_sensibles", s)} />
           </div>
-          {parametres.sujets_sensibles.length < 20 && (
-            <div className="flex gap-2">
-              <input
-                id="nouveau-sujet"
-                value={nouveauSujet}
-                onChange={(e) => setNouveauSujet(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    ajouterSujet();
-                  }
-                }}
-                maxLength={80}
-                placeholder="Ex. : remboursement, réclamation, prix de gros"
-                className="min-w-0 flex-1 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
-              />
-              <button
-                type="button"
-                onClick={ajouterSujet}
-                disabled={!nouveauSujet.trim()}
-                className="rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-40"
-              >
-                Ajouter
-              </button>
-            </div>
-          )}
-        </div>
 
-        <div>
-          <label htmlFor="delai-reprise" className="mb-1 block text-sm font-medium text-encre">
-            Reprise automatique de l&apos;assistant
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id="delai-reprise"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={DELAI_MAX_HEURES}
-              step={0.5}
-              value={delaiHeures}
-              onChange={(e) => changerDelai(e.target.value)}
-              className="w-24 rounded-lg border border-bordure px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
-            />
-            <span className="text-sm text-encre">heures</span>
+          <div>
+            <label htmlFor="delai-reprise" className="mb-1.5 block text-sm font-medium text-encre">
+              Reprise automatique de l&apos;assistant
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="delai-reprise"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={DELAI_MAX_HEURES}
+                step={0.5}
+                value={delaiHeures}
+                onChange={(e) => changerDelai(e.target.value)}
+                className={`${CLASSES_CHAMP} h-10 w-24`}
+              />
+              <span className="text-sm text-encre">heures</span>
+            </div>
+            <p className="mt-1.5 text-xs text-texte-secondaire">0 = l&apos;assistant ne reprend jamais seul. 2 heures par défaut.</p>
           </div>
-          <p className="mt-1 text-xs text-texte-secondaire">0 = l&apos;assistant ne reprend jamais seul. 2 heures par défaut.</p>
         </div>
-      </fieldset>
+      </Carte>
+
+      {avertir && restants.length > 0 && <AvertissementCrochets champs={restants} envoi={chargement} onEnregistrer={() => enregistrer(true)} onCompleter={() => setAvertir(false)} />}
 
       {message && (
-        <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>{message.texte}</p>
+        <p role={message.type === "erreur" ? "alert" : "status"} className={`text-sm font-medium ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>
+          {message.texte}
+        </p>
       )}
 
-      <button
-        type="submit"
-        disabled={chargement}
-        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
-      >
-        {chargement ? "Enregistrement..." : "Enregistrer"}
-      </button>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Bouton type="submit" disabled={chargement || avertir}>
+          {chargement ? "Enregistrement…" : "Enregistrer"}
+        </Bouton>
+        {restants.length > 0 && !avertir && (
+          <span className="text-xs text-attention-pastel-texte">
+            {restants.length} information{restants.length > 1 ? "s" : ""} entre crochets à compléter
+          </span>
+        )}
+      </div>
     </form>
   );
 }

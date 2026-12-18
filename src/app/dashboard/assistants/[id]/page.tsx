@@ -6,6 +6,9 @@ import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
 import { AssistantConfigForm } from "./AssistantConfigForm";
 import { NotificationEquipe, type NumeroEquipeVue } from "./NotificationEquipe";
 import { lireModeleInterne } from "@/lib/whatsapp/modeles";
+import { AppliquerModeleMetier } from "./AppliquerModeleMetier";
+import { estCodeMetier, libelleMetier, lireQuestionsFrequentes, modeleMetier, tonMetierDepuis } from "@/lib/metiers/metiers";
+import { Pastille } from "@/components/ui";
 
 export default async function AssistantConfigPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -15,11 +18,11 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: automatisation }, googleCalendarConnecte, { data: numerosEquipe }, { modele: modeleAkilai }] = await Promise.all([
+  const [{ data: automatisation }, googleCalendarConnecte, { data: numerosEquipe }, { modele: modeleAkilai }, { data: profil }] = await Promise.all([
     supabase
       .from("automatisations")
       .select(
-        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp"
+        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp, questions_frequentes, metier_code, metier_applique_le"
       )
       .eq("id", id)
       .eq("gestionnaire_id", user.id)
@@ -32,9 +35,14 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
       .eq("gestionnaire_id", user.id)
       .order("created_at", { ascending: true }),
     lireModeleInterne(supabase),
+    supabase.from("profils_entreprise").select("secteur_code, langues").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
 
   if (!automatisation) notFound();
+
+  const questions = lireQuestionsFrequentes(automatisation.questions_frequentes);
+  // Métier proposé : celui déjà appliqué, sinon celui du profil de l'entreprise.
+  const metierPropose = estCodeMetier(automatisation.metier_code) ? automatisation.metier_code : estCodeMetier(profil?.secteur_code) ? profil.secteur_code : "autre";
 
   return (
     <div className="space-y-6">
@@ -44,11 +52,39 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
         </Link>
       </div>
 
-      <h1 className="font-display text-2xl font-semibold text-encre">{automatisation.nom}</h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-semibold text-encre">{automatisation.nom}</h1>
+          {estCodeMetier(automatisation.metier_code) && (
+            <p className="mt-1 flex items-center gap-2 text-sm text-texte-secondaire">
+              Modèle de métier : <Pastille ton="neutre">{libelleMetier(automatisation.metier_code)}</Pastille>
+            </p>
+          )}
+        </div>
+        <AppliquerModeleMetier
+          assistantId={automatisation.id}
+          etat={{
+            prompt: automatisation.prompt ?? "",
+            ton: automatisation.ton,
+            questions_frequentes: questions,
+            sujets_sensibles: automatisation.sujets_sensibles ?? [],
+            outil_faq_actif: automatisation.outil_faq_actif,
+            outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
+            outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
+            outil_prise_rdv_actif: automatisation.outil_prise_rdv_actif,
+          }}
+          metierInitial={metierPropose}
+          tonInitial={tonMetierDepuis(automatisation.ton)}
+          langues={(profil?.langues as string[] | null) ?? []}
+          agendaConnecte={googleCalendarConnecte}
+        />
+      </div>
 
       <AssistantConfigForm
+        key={automatisation.metier_applique_le ?? "initial"}
         assistantId={automatisation.id}
         googleCalendarConnecte={googleCalendarConnecte}
+        rendezVousConseille={modeleMetier(metierPropose).rendezVous}
         parametresInitiaux={{
           nom: automatisation.nom,
           langue: automatisation.langue,
@@ -60,6 +96,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
           outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
           outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
           sujets_sensibles: automatisation.sujets_sensibles ?? [],
+          questions_frequentes: questions,
           delai_reprise_ia_minutes: automatisation.delai_reprise_ia_minutes ?? 120,
         }}
       />

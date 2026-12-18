@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { SECTEURS } from "@/lib/entreprise/profil-commun";
+import { MODELES_METIERS } from "@/lib/metiers/modeles-metiers";
+import {
+  champsACompleter,
+  changementsModele,
+  configurationDepuisMetier,
+  fusionnerModele,
+  questionsPourAssistant,
+  TOUTES_LES_PARTIES,
+  validerQuestionsFrequentes,
+  type EtatAssistant,
+} from "@/lib/metiers/metiers";
+import { validerDefinition } from "@/lib/whatsapp/modeles";
+import { construireSystemPrompt, type ParametresAssistant } from "@/lib/assistant/ia";
+import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
+
+// ============================================================================
+// Assistant pré-configuré par métier (refonte, étape 3).
+// ============================================================================
+
+describe("modèles de métier", () => {
+  it("un modèle par secteur du questionnaire, mêmes codes stables", () => {
+    expect(MODELES_METIERS.map((m) => m.code).sort()).toEqual(SECTEURS.map((s) => s.code).sort());
+  });
+
+  it.each(MODELES_METIERS.map((m) => [m.code, m] as const))("%s : contenu complet et dans les limites", (_code, m) => {
+    expect(m.questions.length).toBeGreaterThanOrEqual(5);
+    expect(m.questions.length).toBeLessThanOrEqual(8);
+    expect(m.sujets.length).toBeGreaterThan(0);
+    expect(m.sujets.length).toBeLessThanOrEqual(20);
+    for (const s of m.sujets) expect(s.length).toBeLessThanOrEqual(80);
+    expect(validerQuestionsFrequentes(m.questions)).not.toBeNull();
+    expect(m.consignes).toMatch(/\[nom de l/);
+    expect(m.modelesWhatsapp.length).toBeGreaterThanOrEqual(2);
+    // Vocabulaire neutre.
+    expect(JSON.stringify(m).toLowerCase()).not.toContain("commerçant");
+  });
+
+  it("tous les modèles WhatsApp suggérés respectent les règles de Meta", () => {
+    for (const m of MODELES_METIERS.flatMap((x) => x.modelesWhatsapp)) {
+      expect(() => validerDefinition({ ...m }), m.nom).not.toThrow();
+      if (m.categorie === "marketing") expect(m.boutons.length).toBe(1);
+    }
+  });
+
+  it("santé : urgence → secours (SAMU 1515, 15 ou 112), aucune question médicale traitée", () => {
+    const sante = MODELES_METIERS.find((m) => m.code === "sante")!;
+    expect(sante.consignes).toContain("1515");
+    expect(sante.consignes).toMatch(/le 15 ou le 112/);
+    expect(sante.sujets.some((s) => /médical/i.test(s))).toBe(true);
+  });
+});
+
+describe("configuration d'un assistant depuis un métier", () => {
+  it("rendez-vous activés seulement si le métier s'en sert et que Google Agenda est connecté", () => {
+    expect(configurationDepuisMetier("beaute_bien_etre", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: true }).outil_prise_rdv_actif).toBe(true);
+    expect(configurationDepuisMetier("beaute_bien_etre", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: false }).outil_prise_rdv_actif).toBe(false);
+    expect(configurationDepuisMetier("ecommerce", { ton: "formel", langues: ["fr"], googleAgendaConnecte: true }).outil_prise_rdv_actif).toBe(false);
+  });
+
+  it("ton, langues cochées et transfert immédiat dans les consignes", () => {
+    const c = configurationDepuisMetier("commerce", { ton: "formel", langues: ["fr", "wo", "en", "autre"], googleAgendaConnecte: false });
+    expect(c.ton).toBe("professionnel");
+    expect(c.langue).toBe("Français");
+    expect(c.prompt).toContain("français, wolof ou anglais");
+    expect(c.prompt).toContain("passe-lui la main immédiatement");
+    expect(c.outil_transfert_humain_actif).toBe(true);
+    const anglais = configurationDepuisMetier("commerce", { ton: "chaleureux", langues: ["en"], googleAgendaConnecte: false });
+    expect(anglais.ton).toBe("amical");
+    expect(anglais.langue).toBe("Anglais");
+  });
+
+  it("métier inconnu → modèle générique « Autre »", () => {
+    expect(configurationDepuisMetier("inconnu", { ton: "formel", langues: [], googleAgendaConnecte: false }).metier_code).toBe("autre");
+  });
+
+  it("repère les champs entre crochets, sans doublon", () => {
+    expect(champsACompleter(["Bienvenue chez [nom de l'entreprise], ouvert [horaires].", "Adresse : [adresse] — [horaires]"])).toEqual([
+      "[nom de l'entreprise]",
+      "[horaires]",
+      "[adresse]",
+    ]);
+    expect(champsACompleter(["Tout est rempli."])).toEqual([]);
+  });
+
+  it("l'assistant n'utilise que les questions fréquentes complètes", () => {
+    const q = questionsPourAssistant([
+      { question: "Horaires ?", reponse: "De 9 h à 18 h." },
+      { question: "Adresse ?", reponse: "[adresse]" },
+    ]);
+    expect(q).toEqual([{ question: "Horaires ?", reponse: "De 9 h à 18 h." }]);
+  });
+
+  it("questions invalides refusées", () => {
+    expect(validerQuestionsFrequentes([{ question: "", reponse: "x" }])).toBeNull();
+    expect(validerQuestionsFrequentes("non")).toBeNull();
+    expect(validerQuestionsFrequentes([{ question: " ", reponse: " " }])).toEqual([]);
+  });
+});
+
+describe("appliquer un modèle à un assistant existant", () => {
+  const actuel: EtatAssistant = {
+    prompt: "Mes consignes.",
+    ton: "professionnel",
+    questions_frequentes: [{ question: "Quels sont vos horaires d'ouverture ?", reponse: "9 h - 18 h" }],
+    sujets_sensibles: ["Remboursement", "Sujet à moi"],
+    outil_faq_actif: false,
+    outil_infos_pratiques_actif: true,
+    outil_transfert_humain_actif: true,
+    outil_prise_rdv_actif: true,
+  };
+  const config = configurationDepuisMetier("commerce", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: false });
+
+  it("n'efface rien : ajoute questions et sujets, active seulement des outils", () => {
+    const maj = fusionnerModele(actuel, config, TOUTES_LES_PARTIES);
+    expect(maj.sujets_sensibles?.slice(0, 2)).toEqual(["Remboursement", "Sujet à moi"]);
+    expect(maj.questions_frequentes?.[0]).toEqual(actuel.questions_frequentes[0]);
+    expect(maj.outil_faq_actif).toBe(true);
+    // Le rendez-vous déjà actif n'est jamais désactivé.
+    expect(maj.outil_prise_rdv_actif).toBeUndefined();
+    expect(maj.prompt).toBe(config.prompt);
+    expect(maj.ton).toBe("amical");
+  });
+
+  it("seules les parties acceptées changent", () => {
+    const maj = fusionnerModele(actuel, config, { consignes: false, questions: true, sujets: false, outils: false, ton: false });
+    expect(maj.prompt).toBeUndefined();
+    expect(maj.ton).toBeUndefined();
+    expect(maj.sujets_sensibles).toBeUndefined();
+    expect(maj.questions_frequentes!.length).toBeGreaterThan(1);
+  });
+
+  it("aperçu : sujets déjà présents non dupliqués", () => {
+    const c = changementsModele(actuel, config);
+    expect(c.sujetsAjoutes.some((s) => s.toLowerCase().startsWith("remboursement"))).toBe(false);
+  });
+});
+
+describe("prompt système", () => {
+  const PARAMETRES: ParametresAssistant = {
+    assistant_nom: "Accueil",
+    assistant_prompt: "Bienvenue chez [nom de l'entreprise].",
+    assistant_ton: "professionnel",
+    outil_faq_actif: true,
+    outil_prise_rdv_actif: false,
+    outil_transfert_humain_actif: true,
+    outil_infos_pratiques_actif: true,
+    sujets_sensibles: [],
+    questions_frequentes: [
+      { question: "Livrez-vous ?", reponse: "Oui, à Dakar." },
+      { question: "Adresse ?", reponse: "[adresse]" },
+    ],
+  };
+
+  it("questions validées incluses, crochets jamais recopiés", () => {
+    const prompt = construireSystemPrompt(PARAMETRES, null, false, CAPACITES_WHATSAPP, new Date("2026-12-15T14:05:00Z"), "Africa/Dakar");
+    expect(prompt).toContain("Livrez-vous ?");
+    expect(prompt).toContain("Oui, à Dakar.");
+    expect(prompt).not.toContain("Adresse ?");
+    expect(prompt).toMatch(/entre crochets/);
+  });
+});

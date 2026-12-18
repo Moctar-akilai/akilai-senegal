@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { NouvelAssistantModal } from "./NouvelAssistantModal";
+import { Bouton, BoutonLien } from "@/components/ui";
 
 type Statut = "actif" | "inactif" | "erreur";
 
@@ -32,7 +31,6 @@ export function AssistantsListe({
   assistants: Assistant[];
   limiteAssistants: number;
 }) {
-  const [ouvert, setOuvert] = useState(false);
   const limiteAtteinte = assistants.length >= limiteAssistants;
 
   return (
@@ -43,14 +41,11 @@ export function AssistantsListe({
           {limiteAssistants > 1 ? "s" : ""}
         </p>
         <div className="flex flex-col items-end gap-1">
-          <button
-            type="button"
-            disabled={limiteAtteinte}
-            onClick={() => setOuvert(true)}
-            className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            + Nouvel assistant
-          </button>
+          {limiteAtteinte ? (
+            <Bouton disabled>+ Nouvel assistant</Bouton>
+          ) : (
+            <BoutonLien href="/dashboard/assistants/nouveau">+ Nouvel assistant</BoutonLien>
+          )}
           {limiteAtteinte && (
             <p className="max-w-xs text-right text-xs text-texte-secondaire">
               Limite atteinte — contactez le support pour en débloquer davantage.
@@ -84,8 +79,6 @@ export function AssistantsListe({
           ))}
         </div>
       )}
-
-      <NouvelAssistantModal ouvert={ouvert} onFermer={() => setOuvert(false)} />
     </div>
   );
 }

@@ -67,6 +67,9 @@ export type Database = {
           gestionnaire_id: string
           id: string
           langue: string
+          metier_applique_le: string | null
+          metier_code: string | null
+          metier_version: number | null
           nom: string
           notifier_transfert_whatsapp: boolean
           numero_whatsapp: string | null
@@ -75,6 +78,7 @@ export type Database = {
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           prompt: string
+          questions_frequentes: Json
           statut: string
           sujets_sensibles: string[]
           ton: string
@@ -88,6 +92,9 @@ export type Database = {
           gestionnaire_id: string
           id?: string
           langue?: string
+          metier_applique_le?: string | null
+          metier_code?: string | null
+          metier_version?: number | null
           nom: string
           notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
@@ -96,6 +103,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
+          questions_frequentes?: Json
           statut?: string
           sujets_sensibles?: string[]
           ton?: string
@@ -108,6 +116,9 @@ export type Database = {
           gestionnaire_id?: string
           id?: string
           langue?: string
+          metier_applique_le?: string | null
+          metier_code?: string | null
+          metier_version?: number | null
           nom?: string
           notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
@@ -116,6 +127,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
+          questions_frequentes?: Json
           statut?: string
           sujets_sensibles?: string[]
           ton?: string

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
 import { estDansPlageAutorisee, MESSAGE_HORS_HORAIRES } from "@/lib/automatisations/programmation";
 import {
   historiqueConversation,
@@ -39,12 +40,13 @@ export type AutomatisationAssistant = {
   outil_transfert_humain_actif: boolean;
   outil_infos_pratiques_actif: boolean;
   sujets_sensibles: string[] | null;
+  questions_frequentes?: unknown;
   delai_reprise_ia_minutes: number | null;
   notifier_transfert_whatsapp?: boolean | null;
 };
 
 export const COLONNES_AUTOMATISATION =
-  "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp";
+  "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, questions_frequentes, delai_reprise_ia_minutes, notifier_transfert_whatsapp";
 
 export type ResultatReponse = "pause" | "inactif" | "hors_horaires" | "reponse" | "transfert" | "ignore";
 
@@ -79,6 +81,7 @@ export function parametresDepuisAutomatisation(a: AutomatisationAssistant): Para
     outil_transfert_humain_actif: a.outil_transfert_humain_actif,
     outil_infos_pratiques_actif: a.outil_infos_pratiques_actif,
     sujets_sensibles: a.sujets_sensibles ?? [],
+    questions_frequentes: lireQuestionsFrequentes(a.questions_frequentes),
   };
 }
 
