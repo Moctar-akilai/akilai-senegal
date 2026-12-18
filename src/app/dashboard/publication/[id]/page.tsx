@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { formaterDateHeure, utcVersLocal } from "@/lib/fuseau";
-import { COLONNES_PUBLICATION, COLONNES_VERSION, titrePublication, type Publication, type Version } from "@/lib/publication/publications";
+import { COLONNES_PUBLICATION, COLONNES_VERSION, enCoursReprenable, titrePublication, videoYoutubeEnvoyee, type Publication, type Version } from "@/lib/publication/publications";
 import { RESEAUX } from "@/lib/canaux/publication/types";
 import { exigerModulePage, lireMediatheque } from "../donnees";
 import { lireContexteEditeur, libelleFuseau } from "../editeur-donnees";
@@ -32,6 +32,8 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
     lireContexteEditeur(supabase, user.id),
   ]);
   const versions = ((versionsBrutes ?? []) as unknown as Version[]).sort((a, b) => RESEAUX.indexOf(a.reseau) - RESEAUX.indexOf(b.reseau));
+  // Vidéo déjà chez YouTube : publication verrouillée (à gérer dans YouTube Studio).
+  const videoYoutube = await videoYoutubeEnvoyee(supabase, user.id, versions);
   const derniereStat = new Map<string, Stat>();
   for (const s of (stats ?? []) as Stat[]) if (!derniereStat.has(s.version_id)) derniereStat.set(s.version_id, s);
 
@@ -78,6 +80,8 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
           validee_le: publication.validee_le,
         }}
         versionsInitiales={versionsEditeur}
+        videoYoutube={videoYoutube}
+        reprenable={!videoYoutube && enCoursReprenable(publication, versions)}
         historique={((historique ?? []) as { action: string; commentaire: string | null; created_at: string }[]).map((h) => ({
           action: h.action,
           commentaire: h.commentaire,

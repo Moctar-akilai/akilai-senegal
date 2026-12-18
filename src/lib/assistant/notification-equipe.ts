@@ -1,3 +1,4 @@
+import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPTE_PRINCIPAL } from "@/lib/whatsapp/twilio";
 import { envoyerModeleTwilio, urlRappelStatut } from "@/lib/whatsapp/envoi";
@@ -32,12 +33,8 @@ export class ErreurNotificationEquipe extends Error {
   }
 }
 
-export function urlApplication() {
-  const base =
-    process.env.APP_URL ??
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "https://app.akilai.sn");
-  return base.replace(/\/$/, "");
-}
+// Adresse publique de l'application (APP_URL) : module commun.
+export { urlApplication };
 
 export function normaliserNumeroEquipe(valeur: unknown): string | null {
   return typeof valeur === "string" ? normaliserTelephone(valeur) : null;

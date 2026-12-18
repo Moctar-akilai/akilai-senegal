@@ -11,6 +11,7 @@ import {
 } from "./fournisseurs";
 import { ErreurApi, estErreurAutorisation, type Requete } from "./http";
 import { effacerAvatar } from "@/lib/comptes/avatars-stockage";
+import { urlRetourOAuth } from "@/lib/url-application";
 
 // ============================================================================
 // Comptes de publication LinkedIn, TikTok et YouTube (phase 2b, migration 034).
@@ -98,15 +99,10 @@ export function verifierState(
   }
 }
 
-const ORIGINES_AUTORISEES = ["https://app.akilai.sn", "https://akilai-senegal.vercel.app"];
-
-// URL de retour déclarée chez chaque réseau : https://app.akilai.sn/api/auth/<fournisseur>/callback.
+// URL de retour déclarée chez chaque réseau, toujours sur APP_URL :
+// https://app.akilai.sn/api/auth/<fournisseur>/callback (localhost en développement).
 export function urlRetourPublication(fournisseur: IdFournisseur, origine: string) {
-  const base =
-    ORIGINES_AUTORISEES.includes(origine) || origine.startsWith("http://localhost")
-      ? origine
-      : (process.env.APP_URL ?? "https://app.akilai.sn").replace(/\/$/, "");
-  return `${base}/api/auth/${fournisseur}/callback`;
+  return urlRetourOAuth(`/api/auth/${fournisseur}/callback`, origine);
 }
 
 // --- Comptes proposés en attente de choix -----------------------------------------
@@ -283,10 +279,20 @@ export type DependancesComptes = { requete?: Requete; maintenant?: () => number 
 // Marge avant expiration en deçà de laquelle on renouvelle.
 export const MARGE_RENOUVELLEMENT_MS = 5 * 60 * 1000;
 
+// Jetons effacés quand Google (YouTube) refuse l'autorisation : elle n'existe
+// plus, inutile de garder des jetons chiffrés morts.
+const JETONS_EFFACES = { jeton_chiffre: null, jeton_expire_le: null, refresh_jeton_chiffre: null, refresh_expire_le: null };
+
 export async function marquerCompteAReconnecter(supabase: SupabaseClient, compte: Pick<ComptePublication, "id" | "gestionnaire_id" | "canal" | "nom">, raison: string) {
   const { data } = await supabase
     .from("channel_accounts")
-    .update({ statut: "a_reconnecter", jeton_invalide_le: new Date().toISOString(), derniere_erreur: raison.slice(0, 500), updated_at: new Date().toISOString() })
+    .update({
+      statut: "a_reconnecter",
+      jeton_invalide_le: new Date().toISOString(),
+      derniere_erreur: raison.slice(0, 500),
+      updated_at: new Date().toISOString(),
+      ...(compte.canal === "youtube" ? JETONS_EFFACES : {}),
+    })
     .eq("id", compte.id)
     .eq("gestionnaire_id", compte.gestionnaire_id)
     .eq("statut", "en_ligne")

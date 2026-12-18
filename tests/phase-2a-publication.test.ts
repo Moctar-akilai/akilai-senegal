@@ -24,6 +24,7 @@ import {
   ErreurPublication,
 } from "@/lib/publication/publications";
 import { traiterPublications, DELAIS_NOUVELLES_TENTATIVES_MIN } from "@/lib/publication/planificateur";
+import { MESSAGE_ENVOI_YOUTUBE_EN_COURS, MESSAGE_YOUTUBE_ENVOYEE } from "@/lib/publication/verrou-youtube";
 import { connecteurSimulation, DOMAINE_SIMULATION } from "@/lib/canaux/publication/simulation";
 import { connecteurPublication } from "@/lib/canaux/publication";
 import { liensVisibles, lienActif } from "@/lib/dashboard/navigation";
@@ -484,6 +485,57 @@ describe("Planificateur", () => {
     const bilan = await traiterPublications(supabase, { attenteSimulationMs: 0, maintenant: () => new Date("2026-12-16T10:01:00Z") });
     expect(bilan.publiees).toBe(0);
     expect(base.table("publication_versions").every((x) => x.statut === "annule")).toBe(true);
+  });
+});
+
+describe("Verrou YouTube : vidéo déjà envoyée", () => {
+  // Publication planifiée dont le planificateur a commencé l'envoi anticipé :
+  // une version devient YouTube, la publication passe « en cours ».
+  async function avecEnvoiYoutube(identifiant: string | null) {
+    const ctx = await planifiee();
+    const ver = ctx.base.table("publication_versions")[0];
+    Object.assign(ver, { reseau: "youtube", format: "video" });
+    Object.assign(ctx.base.table("publications").find((p) => p.id === ctx.id)!, { statut: "en_cours" });
+    ctx.base.inserer("envois_media", {
+      version_id: ver.id,
+      gestionnaire_id: ctx.g,
+      media_id: "00000000-0000-4000-8000-0000000000aa",
+      reseau: "youtube",
+      statut: identifiant ? "pret" : "en_cours",
+      taille_octets: 1000,
+      identifiant_externe: identifiant,
+    });
+    return ctx;
+  }
+
+  it("envoi terminé : annulation, changement de date et modification refusés, lien YouTube Studio", async () => {
+    const { supabase, g, id, base } = await avecEnvoiYoutube("vid123");
+    const annul = await annulerPublication(supabase, { id: g }, id, horloge(DEPART)).catch((x) => x);
+    expect(annul.message).toBe(MESSAGE_YOUTUBE_ENVOYEE);
+    expect(annul.statut).toBe(409);
+    expect(annul.details).toEqual({ youtube_studio: "https://studio.youtube.com/video/vid123/edit" });
+    const date = await changerDate(supabase, { id: g }, { id, date: "2026-12-17", heure: "09:30", confirme: true }, horloge(DEPART)).catch((x) => x);
+    expect(date.message).toBe(MESSAGE_YOUTUBE_ENVOYEE);
+    const modif = await enregistrerPublication(supabase, { id: g }, { ...corpsTroisReseaux(), id }, horloge(DEPART)).catch((x) => x);
+    expect(modif.message).toBe(MESSAGE_YOUTUBE_ENVOYEE);
+    // Rien n'a bougé.
+    expect(base.table("publications").find((p) => p.id === id)!.statut).toBe("en_cours");
+    expect(base.table("envois_media")).toHaveLength(1);
+  });
+
+  it("envoi commencé mais vidéo pas encore chez YouTube : annulation libre, envoi oublié", async () => {
+    const { supabase, g, id, base } = await avecEnvoiYoutube(null);
+    await annulerPublication(supabase, { id: g }, id, horloge(DEPART));
+    expect(base.table("publications").find((p) => p.id === id)!.statut).toBe("annule");
+    expect(base.table("publication_versions").every((x) => x.statut === "annule")).toBe(true);
+    expect(base.table("envois_media")).toHaveLength(0);
+  });
+
+  it("envoi en train de se faire (version réservée par le planificateur) : réessayer dans une minute", async () => {
+    const { supabase, g, id, base } = await avecEnvoiYoutube(null);
+    Object.assign(base.table("publication_versions")[0], { statut: "en_cours" });
+    const e = await annulerPublication(supabase, { id: g }, id, horloge(DEPART)).catch((x) => x);
+    expect(e.message).toBe(MESSAGE_ENVOI_YOUTUBE_EN_COURS);
   });
 });
 

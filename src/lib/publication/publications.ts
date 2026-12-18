@@ -10,6 +10,7 @@ import { lireCreateurTiktok, messageErreurCreateurTiktok, type LecteurCreateurTi
 import { mediasPourVerification } from "./medias";
 import { debutTraitement } from "./avance";
 import { abandonnerEnvoisAnticipes } from "@/lib/canaux/publication/reel/anticipes";
+import { lienYoutubeStudio, MESSAGE_ENVOI_YOUTUBE_EN_COURS, MESSAGE_YOUTUBE_ENVOYEE } from "./verrou-youtube";
 
 // ============================================================================
 // Publications (module 2) : enregistrement, vérifications avant planification
@@ -107,6 +108,48 @@ async function abandonnerEnvois(supabase: SupabaseClient, gestionnaireId: string
   }
 }
 
+// --- Verrou YouTube (voir verrou-youtube.ts) ------------------------------------------
+
+// Identifiant de la vidéo déjà chez YouTube pour ces versions (envoi terminé
+// ou version publiée), sinon null.
+export async function videoYoutubeEnvoyee(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  versions: Pick<Version, "id" | "reseau" | "identifiant_externe">[]
+): Promise<string | null> {
+  const youtube = versions.filter((v) => v.reseau === "youtube");
+  if (youtube.length === 0) return null;
+  const publiee = youtube.find((v) => v.identifiant_externe);
+  if (publiee) return publiee.identifiant_externe;
+  const { data } = await supabase
+    .from("envois_media")
+    .select("identifiant_externe")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("reseau", "youtube")
+    .in("version_id", youtube.map((v) => v.id))
+    .not("identifiant_externe", "is", null)
+    .limit(1);
+  return ((data ?? []) as { identifiant_externe: string | null }[])[0]?.identifiant_externe ?? null;
+}
+
+async function exigerVideoYoutubeNonEnvoyee(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  versions: Pick<Version, "id" | "reseau" | "identifiant_externe" | "statut">[]
+) {
+  const videoId = await videoYoutubeEnvoyee(supabase, gestionnaireId, versions);
+  if (videoId) throw new ErreurPublication(MESSAGE_YOUTUBE_ENVOYEE, 409, { youtube_studio: lienYoutubeStudio(videoId) });
+  if (versions.some((v) => v.reseau === "youtube" && v.statut === "en_cours")) throw new ErreurPublication(MESSAGE_ENVOI_YOUTUBE_EN_COURS, 409);
+}
+
+// Publication « en cours » (envoi anticipé commencé) dont aucune version n'est
+// en train d'être traitée, publiée ou en attente de confirmation : rien n'est
+// encore parti, elle peut être modifiée, déplacée ou annulée.
+const STATUTS_VERSION_REPRENABLES: StatutPublication[] = ["brouillon", "a_valider", "planifie", "echec", "annule"];
+export function enCoursReprenable(publication: Pick<Publication, "statut">, versions: Pick<Version, "statut">[]) {
+  return publication.statut === "en_cours" && versions.every((v) => STATUTS_VERSION_REPRENABLES.includes(v.statut));
+}
+
 // Heure du premier passage du planificateur pour chaque version (envoi à
 // l'avance pour YouTube et les vidéos LinkedIn).
 async function premiersPassages(supabase: SupabaseClient, gestionnaireId: string, versions: Pick<Version, "id" | "reseau" | "options" | "medias">[], prevueLe: string, maintenant: number, simulation: boolean) {
@@ -114,7 +157,17 @@ async function premiersPassages(supabase: SupabaseClient, gestionnaireId: string
   const medias = ids.length > 0 ? await mediasPourVerification(supabase, gestionnaireId, ids) : new Map<string, MediaPublication>();
   return versions.map((v) => ({
     id: v.id,
-    debut: debutTraitement({ reseau: v.reseau, options: v.options, contientVideo: v.medias.some((m) => medias.get(m.media_id)?.type === "video") }, prevueLe, maintenant, simulation),
+    debut: debutTraitement(
+      {
+        reseau: v.reseau,
+        options: v.options,
+        contientVideo: v.medias.some((m) => medias.get(m.media_id)?.type === "video"),
+        tailleVideo: Math.max(0, ...v.medias.map((m) => medias.get(m.media_id)).filter((m) => m?.type === "video").map((m) => m?.tailleOctets ?? 0)) || null,
+      },
+      prevueLe,
+      maintenant,
+      simulation
+    ),
   }));
 }
 
@@ -345,7 +398,8 @@ export async function enregistrerPublication(
   if (body.id) {
     const lu = await lirePublication(supabase, gestionnaireId, body.id);
     publication = lu.publication;
-    if (!MODIFIABLES.includes(publication.statut)) {
+    await exigerVideoYoutubeNonEnvoyee(supabase, gestionnaireId, lu.versions);
+    if (!MODIFIABLES.includes(publication.statut) && !enCoursReprenable(publication, lu.versions)) {
       throw new ErreurPublication("Cette publication ne peut plus être modifiée (en cours, publiée ou annulée).", 409);
     }
     // Toute modification après la demande de validation repasse en brouillon.
@@ -607,25 +661,29 @@ export async function changerDate(
   deps: DependancesPublication = {}
 ) {
   await exigerModule(supabase, acteur.id);
-  const { publication } = await lirePublication(supabase, acteur.id, body.id);
-  if (!["brouillon", "a_valider", "planifie", "echec"].includes(publication.statut)) {
+  const { publication, versions } = await lirePublication(supabase, acteur.id, body.id);
+  await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
+  const reprenable = enCoursReprenable(publication, versions);
+  if (!["brouillon", "a_valider", "planifie", "echec"].includes(publication.statut) && !reprenable) {
     throw new ErreurPublication("La date de cette publication ne peut plus être changée.", 409);
   }
+  // Déjà validée : planifiée, ou envoi anticipé commencé sans rien de parti.
+  const dejaValidee = publication.statut === "planifie" || reprenable;
   const prevue = lireDate(body.date, body.heure, publication.fuseau_horaire);
   if (!prevue) throw new ErreurPublication("Choisissez une date.");
   if (new Date(prevue).getTime() < maintenantDe(deps).getTime()) throw new ErreurPublication("Choisissez une date à venir.");
-  if (publication.statut === "planifie" && body.confirme !== true) {
+  if (dejaValidee && body.confirme !== true) {
     throw new ErreurPublication("Cette publication est déjà validée : confirmez le changement de date.", 409, { confirmation: true });
   }
   const maintenant = maintenantDe(deps).toISOString();
   const { error } = await supabase
     .from("publications")
-    .update({ prevue_le: prevue, updated_at: maintenant })
+    .update({ prevue_le: prevue, ...(reprenable ? { statut: "planifie" } : {}), updated_at: maintenant })
     .eq("id", publication.id)
     .eq("gestionnaire_id", acteur.id)
     .eq("statut", publication.statut);
   if (error) throw new ErreurPublication("Mise à jour impossible.", 500);
-  if (publication.statut === "planifie") {
+  if (dejaValidee) {
     const { data: planifiees } = await supabase
       .from("publication_versions")
       .update({ prochain_essai_le: prevue, updated_at: maintenant })
@@ -645,8 +703,10 @@ export async function changerDate(
 
 export async function annulerPublication(supabase: SupabaseClient, acteur: Acteur, id: unknown, deps: DependancesPublication = {}) {
   await exigerModule(supabase, acteur.id);
-  const { publication } = await lirePublication(supabase, acteur.id, id);
-  if (!["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"].includes(publication.statut)) {
+  const { publication, versions } = await lirePublication(supabase, acteur.id, id);
+  // Vidéo déjà chez YouTube : à annuler dans YouTube Studio. Avant l'envoi : libre.
+  await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
+  if (!["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"].includes(publication.statut) && !enCoursReprenable(publication, versions)) {
     throw new ErreurPublication("Cette publication ne peut plus être annulée.", 409);
   }
   const maintenant = maintenantDe(deps).toISOString();

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, cleMaitresse, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { appelGraph, ErreurGraph, identifiantsApp, VERSION_GRAPH, type Requete } from "./graph";
 import { lireAbonnementPage, messageErreurAbonnement, messageErreurGraph } from "./abonnement";
+import { urlRetourOAuth } from "@/lib/url-application";
 
 // ============================================================================
 // Connexion de Pages Facebook et de comptes Instagram pro (app « AkilAI
@@ -43,16 +44,9 @@ export const CHAMPS_PAGE = ["messages", "messaging_postbacks", "message_echoes",
 const DUREE_STATE_MS = 10 * 60 * 1000;
 export const COOKIE_NONCE = "akilai_meta_nonce";
 
-const ORIGINES_AUTORISEES = ["https://app.akilai.sn", "https://akilai-senegal.vercel.app"];
-
-// URL de retour déclarée chez Meta : même origine que la requête si elle est
-// déclarée (production ou vercel.app), sinon APP_URL.
+// URL de retour déclarée chez Meta, toujours sur APP_URL (localhost en développement).
 export function urlRetour(origine: string) {
-  const base =
-    ORIGINES_AUTORISEES.includes(origine) || origine.startsWith("http://localhost")
-      ? origine
-      : (process.env.APP_URL ?? "https://app.akilai.sn").replace(/\/$/, "");
-  return `${base}/api/auth/meta/callback`;
+  return urlRetourOAuth("/api/auth/meta/callback", origine);
 }
 
 // --- state anti-CSRF ----------------------------------------------------------

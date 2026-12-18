@@ -25,7 +25,7 @@ import { morceauxTiktok } from "@/lib/canaux/publication/reel/tiktok";
 import { texteLinkedIn } from "@/lib/canaux/publication/reel/linkedin";
 import { metadonneesYoutube, MORCEAU_YOUTUBE } from "@/lib/canaux/publication/reel/youtube";
 import { consommerQuota, delaiAvantNouveauQuotaMs, jourQuota, MESSAGE_QUOTA_YOUTUBE } from "@/lib/canaux/publication/reel/quotas";
-import { debutTraitement, AVANCE_YOUTUBE_MS } from "@/lib/publication/avance";
+import { avanceYoutubeMs, debutTraitement } from "@/lib/publication/avance";
 import { traiterPublications } from "@/lib/publication/planificateur";
 
 // ============================================================================
@@ -149,6 +149,8 @@ describe("renouvellement des jetons", () => {
       })
     ).rejects.toMatchObject({ code: "a_reconnecter" });
     expect(base.table("channel_accounts")[0].statut).toBe("a_reconnecter");
+    // Autorisation Google refusée : jetons chiffrés effacés.
+    expect(base.table("channel_accounts")[0]).toMatchObject({ jeton_chiffre: null, refresh_jeton_chiffre: null, jeton_expire_le: null, refresh_expire_le: null });
     const notif = base.table("notifications");
     expect(notif).toHaveLength(1);
     expect(notif[0].type).toBe("compte_publication_a_reconnecter");
@@ -365,10 +367,16 @@ describe("textes, adresses et heures de début", () => {
     expect(lireJetonMedia(ailleurs, T0)).toBeNull();
   });
 
-  it("début du traitement : YouTube public 90 min avant, LinkedIn vidéo 30 min, TikTok à l'heure", () => {
+  it("début du traitement : YouTube public au plus tard selon la taille, LinkedIn vidéo 30 min, TikTok à l'heure", () => {
     const prevue = new Date(T0 + 24 * 3600_000).toISOString();
     const t = (v: Parameters<typeof debutTraitement>[0], sim = false) => new Date(debutTraitement(v, prevue, T0, sim)).getTime();
-    expect(t({ reseau: "youtube", options: {}, contientVideo: true })).toBe(Date.parse(prevue) - AVANCE_YOUTUBE_MS);
+    // 10 min de marge + 1 min par tranche de 20 Mio ; taille inconnue = 50 Mio ; plafond 60 min.
+    expect(avanceYoutubeMs(5 * 1024 * 1024)).toBe(11 * 60_000);
+    expect(avanceYoutubeMs(50 * 1024 * 1024)).toBe(13 * 60_000);
+    expect(avanceYoutubeMs(null)).toBe(13 * 60_000);
+    expect(avanceYoutubeMs(5 * 1024 * 1024 * 1024)).toBe(60 * 60_000);
+    expect(t({ reseau: "youtube", options: {}, contientVideo: true, tailleVideo: 30 * 1024 * 1024 })).toBe(Date.parse(prevue) - 12 * 60_000);
+    expect(t({ reseau: "youtube", options: {}, contientVideo: true })).toBe(Date.parse(prevue) - 13 * 60_000);
     expect(t({ reseau: "youtube", options: { confidentialite: "unlisted" }, contientVideo: true })).toBe(Date.parse(prevue));
     expect(t({ reseau: "linkedin", options: {}, contientVideo: true })).toBe(Date.parse(prevue) - 30 * 60_000);
     expect(t({ reseau: "linkedin", options: {}, contientVideo: false })).toBe(Date.parse(prevue));

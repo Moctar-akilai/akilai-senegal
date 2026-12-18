@@ -32,7 +32,7 @@ import { consommerQuota, COUT_YOUTUBE, delaiAvantNouveauQuotaMs, MESSAGE_QUOTA_Y
 // Connecteur YouTube réel (YouTube Data API v3, projet Google Cloud séparé
 // « AkilAI YouTube »).
 //
-// Envoi À L'AVANCE (voir avance.ts) avec publication programmée native :
+// Envoi À L'AVANCE minimale (voir avance.ts) avec publication programmée native :
 // vidéo « publique » prévue dans le futur → envoyée en privé avec publishAt,
 // YouTube la publie lui-même à l'heure. Envoi « resumable » par morceaux de
 // 8 Mio répartis sur plusieurs passages (l'adresse de session reste valable
@@ -245,20 +245,6 @@ async function releverStatistiques(
   if (!s) return null;
   const n = (v: string | undefined) => (v === undefined ? null : Number(v));
   return { portee: null, vues: n(s.viewCount), reactions: n(s.likeCount), commentaires: n(s.commentCount), partages: null };
-}
-
-// Suppression d'une vidéo envoyée à l'avance (publication annulée, date
-// changée, modifiée) : sinon YouTube la publierait quand même à l'heure.
-export async function supprimerVideoYoutube(ctx: ContexteConnecteur, gestionnaireId: string, channelAccountId: string, videoId: string) {
-  const cj = await compteDeLaVersion(ctx, { gestionnaireId, channelAccountId }, "youtube", LIBELLE);
-  if (estResultat(cj)) return false;
-  await consommerQuota(ctx.supabase, "unites", COUT_YOUTUBE.suppression, new Date(ctx.maintenant()));
-  const requete = ctx.requete ?? requeteParDefaut;
-  const reponse = await requete(`https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(videoId)}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${cj.jeton}` },
-  });
-  return reponse.status === 204 || reponse.status === 404;
 }
 
 export const connecteurYoutube: ConnecteurPublication = {

@@ -5,13 +5,14 @@
 // l'intégration Resend que les clients peuvent connecter avec leur PROPRE
 // clé API (src/lib/integrations/fournisseurs.ts) : RESEND_API_KEY ici est
 // la clé du compte Resend d'AkilAI, côté plateforme.
+import { urlApplication } from "@/lib/url-application";
+
 const RESEND_API_URL = "https://api.resend.com/emails";
 
 // TODO: domaine d'envoi à vérifier une fois un domaine personnalisé
 // configuré et validé côté Resend — un sous-domaine vercel.app ne peut pas
 // servir d'adresse d'envoi vérifiée.
 const EMAIL_FROM = "AkilAI <notifications@akilai.example.com>";
-const BASE_URL = "https://akilai-senegal.vercel.app";
 
 function echapperHtml(texte: string): string {
   return texte.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -33,7 +34,7 @@ export async function envoyerEmailReponseTicket(
     throw new Error("RESEND_API_KEY n'est pas configurée.");
   }
 
-  const lien = `${BASE_URL}/dashboard/tickets/${ticketId}`;
+  const lien = `${urlApplication()}/dashboard/tickets/${ticketId}`;
   const titreEchappe = echapperHtml(titreTicket);
 
   const reponse = await fetch(RESEND_API_URL, {

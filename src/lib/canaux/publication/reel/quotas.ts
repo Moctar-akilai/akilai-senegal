@@ -11,7 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // YOUTUBE_QUOTA_UNITES_JOUR.
 // ============================================================================
 
-export const COUT_YOUTUBE = { miniature: 50, lecture: 1, suppression: 50 } as const;
+export const COUT_YOUTUBE = { miniature: 50, lecture: 1 } as const;
 
 function entier(v: string | undefined, defaut: number) {
   const n = Number(v);

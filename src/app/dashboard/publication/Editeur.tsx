@@ -27,6 +27,7 @@ import { DeclarationTiktok, estContenuDeMarque, OptionsTiktok } from "./OptionsT
 import { AvatarCompte } from "../AvatarCompte";
 import { useInfosTiktok, type EtatTiktok } from "./useInfosTiktok";
 import { dureeLisible, Vignette } from "./medias/Mediatheque";
+import { lienYoutubeStudio, MESSAGE_YOUTUBE_ENVOYEE } from "@/lib/publication/verrou-youtube";
 
 // Éditeur de publication : texte commun, puis une version par réseau
 // (format, compte, texte adapté avec compteur, hashtags, médias de la
@@ -123,7 +124,13 @@ export function Editeur({
   nomEntreprise,
   aujourdhui,
   reseaux = RESEAUX,
+  videoYoutube = null,
+  reprenable = false,
 }: {
+  // Vidéo déjà envoyée à YouTube : publication verrouillée (YouTube Studio).
+  videoYoutube?: string | null;
+  // Envoi anticipé commencé mais rien n'est encore parti : modifiable et annulable.
+  reprenable?: boolean;
   // Réseaux proposés (compte d'examen : son seul réseau).
   reseaux?: readonly Reseau[];
   // Pour une nouvelle publication, seules les valeurs de départ (date) servent.
@@ -142,7 +149,7 @@ export function Editeur({
   const router = useRouter();
   const publication = nouvelle ? null : publicationInitiale;
   const statut = publication?.statut ?? "brouillon";
-  const modifiable = MODIFIABLES.includes(statut);
+  const modifiable = !videoYoutube && (MODIFIABLES.includes(statut) || reprenable);
   const [titre, setTitre] = useState(publication?.titre ?? "");
   const [texteCommun, setTexteCommun] = useState(publication?.texte_commun ?? "");
   const [theme, setTheme] = useState(publication?.theme ?? "");
@@ -317,7 +324,15 @@ export function Editeur({
           <strong>Refusée :</strong> {publication.refus_commentaire}
         </p>
       )}
-      {!modifiable && (
+      {videoYoutube && statut !== "publie" && statut !== "annule" && (
+        <div role="status" className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+          <p>{MESSAGE_YOUTUBE_ENVOYEE}</p>
+          <a href={lienYoutubeStudio(videoYoutube)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block font-medium underline">
+            Ouvrir la vidéo dans YouTube Studio
+          </a>
+        </div>
+      )}
+      {!modifiable && !(videoYoutube && statut !== "publie" && statut !== "annule") && (
         <p className="rounded-lg bg-neutre-pastel p-3 text-sm text-neutre-pastel-texte">
           Cette publication ne peut plus être modifiée ({LIBELLE_STATUT[statut].toLowerCase()}).
         </p>
@@ -490,7 +505,7 @@ export function Editeur({
             Réessayer maintenant
           </button>
         )}
-        {publication && ["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"].includes(statut) && (
+        {publication && !videoYoutube && (["brouillon", "a_valider", "planifie", "echec", "attente_confirmation"].includes(statut) || reprenable) && (
           <button type="button" disabled={occupe} onClick={() => confirm("Annuler cette publication ? Rien ne sera publié.") && action("publication.annuler", {}, "Publication annulée.")} className={`${bouton} text-texte-secondaire hover:text-erreur`}>
             Annuler la publication
           </button>

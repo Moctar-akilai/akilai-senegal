@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { createServiceClient } from "@/lib/supabase/service";
 import { chiffrerCleApi, dechiffrerCleApi, cleMaitresse } from "./chiffrement";
 import { signalerGoogleAgendaDeconnecte } from "./statut";
+import { urlRetourOAuth } from "@/lib/url-application";
 
 // Client Google Calendar (OAuth + API REST) — server-only. Aucune fonction
 // de ce module ne doit être importée depuis un composant client : le
@@ -9,10 +10,11 @@ import { signalerGoogleAgendaDeconnecte } from "./statut";
 // jamais atteindre le navigateur.
 
 // Doit correspondre exactement à l'URI de redirection configurée côté
-// Google Cloud Console — Google refuse toute requête dont redirect_uri ne
-// correspond pas au caractère près, donc une valeur dérivée dynamiquement
-// des en-têtes de la requête (host, proto) serait fragile en production.
-const REDIRECT_URI = "https://akilai-senegal.vercel.app/api/integrations/google-calendar/callback";
+// Google Cloud Console (https://app.akilai.sn/api/integrations/google-calendar/callback) :
+// construite à partir d'APP_URL, jamais des en-têtes de la requête.
+export function redirectUriGoogleAgenda(): string {
+  return urlRetourOAuth("/api/integrations/google-calendar/callback");
+}
 // Autorisation minimale : lire, créer, déplacer et supprimer des
 // événements (events.list / get / insert / patch / delete). L'accès complet
 // « auth/calendar » (agendas, partages, réglages) n'est plus demandé.
@@ -44,7 +46,7 @@ function clientSecret(): string {
 export function construireUrlAutorisationGoogle(state: string): string {
   const params = new URLSearchParams({
     client_id: clientId(),
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: redirectUriGoogleAgenda(),
     response_type: "code",
     scope: SCOPE,
     access_type: "offline",
@@ -127,7 +129,7 @@ export async function echangerCodeContreTokens(
       code,
       client_id: clientId(),
       client_secret: clientSecret(),
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: redirectUriGoogleAgenda(),
       grant_type: "authorization_code",
     }),
   });
@@ -141,6 +143,15 @@ export async function echangerCodeContreTokens(
   };
 }
 
+// Renouvellement refusé par Google (400/401 : invalid_grant, autorisation
+// révoquée ou expirée) : définitif. Une erreur réseau ou 5xx ne l'est pas.
+export class ErreurRenouvellementGoogle extends Error {
+  constructor(message: string, public definitif: boolean) {
+    super(message);
+    this.name = "ErreurRenouvellementGoogle";
+  }
+}
+
 async function rafraichirAccessToken(refreshToken: string): Promise<{ accessToken: string; expiryDate: number }> {
   const reponse = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -152,7 +163,9 @@ async function rafraichirAccessToken(refreshToken: string): Promise<{ accessToke
       grant_type: "refresh_token",
     }),
   });
-  if (!reponse.ok) throw new Error(await messageErreurGoogle(reponse));
+  if (!reponse.ok) {
+    throw new ErreurRenouvellementGoogle(await messageErreurGoogle(reponse), reponse.status === 400 || reponse.status === 401);
+  }
   const donnees = await reponse.json();
   return { accessToken: donnees.access_token, expiryDate: Date.now() + donnees.expires_in * 1000 };
 }
@@ -205,22 +218,13 @@ export async function obtenirConnexionGoogleCalendar(
   try {
     rafraichi = await rafraichirAccessToken(dechiffrerCleApi(config.refresh_token_chiffre));
   } catch (erreurRafraichissement) {
-    // Le refresh token a probablement été révoqué côté Google : reflète
-    // l'échec sur la carte Intégrations plutôt que de laisser un statut
-    // "connecté" trompeur.
-    await supabase
-      .from("integrations")
-      .update({
-        statut: "erreur",
-        message_erreur:
-          erreurRafraichissement instanceof Error
-            ? erreurRafraichissement.message
-            : "Échec du rafraîchissement du token Google Calendar.",
-      })
-      .eq("gestionnaire_id", gestionnaireId)
-      .eq("fournisseur", "google_calendar");
-    console.warn("[agenda] Jeton Google Agenda refusé au renouvellement : intégration en erreur", { gestionnaire: gestionnaireId });
-    await signalerGoogleAgendaDeconnecte(supabase, gestionnaireId);
+    if (erreurRafraichissement instanceof ErreurRenouvellementGoogle && erreurRafraichissement.definitif) {
+      await marquerGoogleAgendaRefuse(gestionnaireId, erreurRafraichissement.message);
+    } else {
+      // Erreur passagère (réseau, Google indisponible) : jetons gardés,
+      // nouvel essai au prochain appel.
+      console.warn("[agenda] Renouvellement du jeton Google Agenda impossible pour le moment", { gestionnaire: gestionnaireId });
+    }
     throw erreurRafraichissement;
   }
 
@@ -236,6 +240,24 @@ export async function obtenirConnexionGoogleCalendar(
     .eq("fournisseur", "google_calendar");
 
   return { accessToken: rafraichi.accessToken, calendarId: config.calendar_id || "primary" };
+}
+
+// Google refuse le renouvellement : l'autorisation n'existe plus. Intégration
+// en erreur, jetons chiffrés effacés (config à null, comme à la
+// déconnexion), notification au client pour qu'il reconnecte l'agenda.
+export async function marquerGoogleAgendaRefuse(gestionnaireId: string, message: string) {
+  const supabase = createServiceClient();
+  await supabase
+    .from("integrations")
+    .update({
+      statut: "erreur",
+      config: null,
+      message_erreur: `Google a refusé le renouvellement de l'accès : reconnectez Google Agenda. (${message.slice(0, 200)})`,
+    })
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("fournisseur", "google_calendar");
+  console.warn("[agenda] Jeton Google Agenda refusé au renouvellement : intégration en erreur, jetons effacés", { gestionnaire: gestionnaireId });
+  await signalerGoogleAgendaDeconnecte(supabase, gestionnaireId);
 }
 
 export async function obtenirAccessTokenValide(gestionnaireId: string): Promise<string | null> {
