@@ -11,7 +11,7 @@ export function ReglageValidation({ actif }: { actif: boolean }) {
   const [erreur, setErreur] = useState<string | null>(null);
 
   async function changer(v: boolean) {
-    if (!v && !confirm("Sans validation, une publication planifiée partira sans relecture. Désactiver la validation ?")) return;
+    if (!v && !confirm("Sans validation, une publication programmée partira sans relecture. Désactiver la validation ?")) return;
     setValeur(v);
     setErreur(null);
     const r = await ecrireDashboard("parametres.setValidationPublication", { actif: v });
@@ -29,7 +29,7 @@ export function ReglageValidation({ actif }: { actif: boolean }) {
       <span>
         <span className="font-medium text-encre">Validation de chaque publication avant envoi</span>
         <span className="block text-xs text-texte-secondaire">
-          Recommandé : une publication part seulement après avoir été validée. Désactivée, « Planifier » suffit.
+          Recommandé : une publication part seulement après avoir été validée. Désactivée, « Programmer » suffit.
         </span>
         {erreur && <span className="block text-xs text-erreur">{erreur}</span>}
       </span>

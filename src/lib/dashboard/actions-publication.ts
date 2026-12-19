@@ -9,6 +9,7 @@ import {
   enregistrerPublication,
   ErreurPublication,
   lirePublication,
+  publierMaintenant,
   reessayerPublication,
   refuserPublication,
   supprimerPublication,
@@ -87,6 +88,8 @@ export async function traiterActionPublication(action: string, body: Record<stri
       }
       case "publication.envoyer":
         return ok(await demanderValidation(supabase, acteur, body.id));
+      case "publication.publierMaintenant":
+        return ok(await publierMaintenant(supabase, acteur, body.id));
       case "publication.valider":
         return ok(await validerPublication(supabase, acteur, body.id, body.commentaire));
       case "publication.refuser":

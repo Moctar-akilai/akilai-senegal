@@ -4,7 +4,9 @@ import { lireReglagesPublication, type ReglagesPublication } from "@/lib/publica
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { COLONNES_MEDIA, urlsCompletes, type Media } from "@/lib/publication/medias";
 import { LISTE_FORMATS_IMAGE } from "@/lib/canaux/publication/capacites";
-import type { FormatImage } from "@/lib/canaux/publication/types";
+import type { ChoixMedia, FormatImage, StatutPublication } from "@/lib/canaux/publication/types";
+import { titrePublication } from "@/lib/publication/publications";
+import type { UtilisationMedia } from "@/lib/publication/interface-commun";
 
 // Données communes aux pages du module de publication. Module inactif : la
 // page n'existe pas pour ce compte (404), comme si elle n'était pas là.
@@ -63,4 +65,39 @@ export async function lireMediatheque(supabase: SupabaseClient, gestionnaireId: 
     creeLe: m.created_at,
     urls: urls[m.id] ?? {},
   }));
+}
+
+// Publications qui utilisent chaque média (médias des versions et miniature
+// YouTube), pour la fiche d'un média de la médiathèque.
+
+export async function lireUtilisationsMedias(supabase: SupabaseClient, gestionnaireId: string): Promise<Record<string, UtilisationMedia[]>> {
+  const { data: versions } = await supabase
+    .from("publication_versions")
+    .select("publication_id, medias, options, statut")
+    .eq("gestionnaire_id", gestionnaireId)
+    .order("created_at", { ascending: false })
+    .limit(2000);
+  const lignes = (versions ?? []) as { publication_id: string; medias: ChoixMedia[] | null; options: Record<string, unknown> | null; statut: StatutPublication }[];
+  const ids = [...new Set(lignes.map((v) => v.publication_id))];
+  if (ids.length === 0) return {};
+  const { data: publications } = await supabase
+    .from("publications")
+    .select("id, titre, texte_commun, statut, prevue_le")
+    .eq("gestionnaire_id", gestionnaireId)
+    .in("id", ids);
+  const parId = new Map(
+    ((publications ?? []) as { id: string; titre: string | null; texte_commun: string; statut: StatutPublication; prevue_le: string | null }[]).map((p) => [p.id, p])
+  );
+  const resultat: Record<string, UtilisationMedia[]> = {};
+  for (const v of lignes) {
+    const p = parId.get(v.publication_id);
+    if (!p) continue;
+    const medias = (v.medias ?? []).map((m) => m.media_id);
+    if (typeof v.options?.miniature_id === "string") medias.push(v.options.miniature_id);
+    for (const id of medias) {
+      const liste = (resultat[id] ??= []);
+      if (!liste.some((u) => u.id === p.id)) liste.push({ id: p.id, titre: titrePublication(p), statut: p.statut, prevueLe: p.prevue_le });
+    }
+  }
+  return resultat;
 }

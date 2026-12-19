@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, type ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { Bookmark, Globe2, Heart, MessageCircle, Music2, Play, Repeat2, Send, Share2, ThumbsUp } from "lucide-react";
 import type { FormatPublication, Reseau } from "@/lib/canaux/publication/types";
 
@@ -48,30 +48,53 @@ function Coupe({ texte, lignes, suite }: { texte: string; lignes: number; suite:
   );
 }
 
-function Vertical({ media, nom, texte, reseau, titre }: { media: MediaApercu | undefined; nom: string; texte: string; reseau: Reseau; titre?: string }) {
+// Cadre de téléphone pour les formats verticaux (story, Reel, Short, TikTok).
+function Telephone({ children }: { children: ReactNode }) {
   return (
-    <div className="relative mx-auto aspect-[9/16] w-full max-w-[260px] overflow-hidden rounded-2xl bg-encre text-white shadow">
-      <Media media={media} className="absolute inset-0 h-full w-full" />
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-3 pr-12">
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <Avatar nom={nom} sombre /> {reseau === "youtube" ? `@${nom.toLowerCase().replace(/\s+/g, "")}` : nom}
-        </p>
-        {titre && <p className="mt-1 line-clamp-2 text-sm font-semibold">{titre}</p>}
-        {texte && <p className="mt-1 line-clamp-2 whitespace-pre-line text-xs">{texte}</p>}
-        {reseau === "tiktok" && (
-          <p className="mt-1 flex items-center gap-1 text-[11px]">
-            <Music2 className="h-3 w-3" aria-hidden="true" /> son original
-          </p>
+    <div className="mx-auto w-full max-w-[272px] rounded-[2.25rem] border-[7px] border-nuit bg-nuit p-0 shadow-[var(--shadow-flottant)]">
+      <div className="relative overflow-hidden rounded-[1.75rem]">
+        <span className="absolute left-1/2 top-2 z-10 h-4 w-20 -translate-x-1/2 rounded-full bg-nuit" aria-hidden="true" />
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Vertical({ media, nom, texte, reseau, titre, format }: { media: MediaApercu | undefined; nom: string; texte: string; reseau: Reseau; titre?: string; format: FormatPublication }) {
+  return (
+    <Telephone>
+      <div className="relative aspect-[9/19.5] w-full bg-encre text-white">
+        <Media media={media} className="absolute inset-0 h-full w-full" />
+        {format === "story" ? (
+          <div className="absolute inset-x-0 top-0 p-3 pt-8">
+            <div className="mb-2 h-0.5 rounded bg-white/60" />
+            <p className="flex items-center gap-2 text-xs font-semibold">
+              <Avatar nom={nom} sombre /> {nom}
+            </p>
+          </div>
+        ) : (
+          <div className="absolute inset-x-0 bottom-0 bg-black/45 p-3 pr-12">
+            <p className="flex items-center gap-2 text-sm font-semibold">
+              <Avatar nom={nom} sombre /> {reseau === "youtube" || reseau === "tiktok" ? `@${nom.toLowerCase().replace(/\s+/g, "")}` : nom}
+            </p>
+            {titre && <p className="mt-1 line-clamp-2 text-sm font-semibold">{titre}</p>}
+            {texte && <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs">{texte}</p>}
+            {reseau === "tiktok" && (
+              <p className="mt-1 flex items-center gap-1 text-[11px]">
+                <Music2 className="h-3 w-3" aria-hidden="true" /> son original
+              </p>
+            )}
+          </div>
+        )}
+        {format !== "story" && (
+          <div className="absolute bottom-24 right-2 flex flex-col items-center gap-4">
+            <Heart className="h-6 w-6" aria-hidden="true" />
+            <MessageCircle className="h-6 w-6" aria-hidden="true" />
+            <Share2 className="h-6 w-6" aria-hidden="true" />
+          </div>
         )}
       </div>
-      <div className="absolute bottom-16 right-2 flex flex-col items-center gap-4">
-        <Heart className="h-6 w-6" aria-hidden="true" />
-        <MessageCircle className="h-6 w-6" aria-hidden="true" />
-        <Share2 className="h-6 w-6" aria-hidden="true" />
-      </div>
-      {/* Zone masquée par l'interface : haut et bas. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[13%] border-b border-dashed border-white/30" />
-    </div>
+    </Telephone>
   );
 }
 
@@ -91,7 +114,10 @@ function ApercuReseau({
   nom,
   titre,
   miniature,
+  profil = false,
 }: {
+  // Compte LinkedIn personnel (profil) plutôt qu'une page.
+  profil?: boolean;
   reseau: Reseau;
   format: FormatPublication;
   texte: string;
@@ -103,7 +129,7 @@ function ApercuReseau({
   const premier = medias[0];
 
   if (format === "story" || format === "reel" || format === "short" || reseau === "tiktok") {
-    return <Vertical media={premier} nom={nom} texte={format === "story" ? "" : texte} reseau={reseau} titre={reseau === "youtube" ? titre : undefined} />;
+    return <Vertical media={premier} nom={nom} texte={format === "story" ? "" : texte} reseau={reseau} titre={reseau === "youtube" || reseau === "tiktok" ? titre : undefined} format={format} />;
   }
 
   if (reseau === "instagram") {
@@ -139,7 +165,7 @@ function ApercuReseau({
           <div>
             <p className="font-semibold">{nom}</p>
             <p className="flex items-center gap-1 text-[11px] text-texte-secondaire">
-              {linkedin ? "Abonnés · À l'instant" : "À l'instant"} · <Globe2 className="h-3 w-3" aria-hidden="true" />
+              {linkedin ? (profil ? "Votre titre · À l'instant" : "Abonnés · À l'instant") : "À l'instant"} · <Globe2 className="h-3 w-3" aria-hidden="true" />
             </p>
           </div>
         </div>

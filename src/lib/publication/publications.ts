@@ -11,6 +11,7 @@ import { mediasPourVerification } from "./medias";
 import { debutTraitement } from "./avance";
 import { abandonnerEnvoisAnticipes } from "@/lib/canaux/publication/reel/anticipes";
 import { lienYoutubeStudio, MESSAGE_ENVOI_YOUTUBE_EN_COURS, MESSAGE_YOUTUBE_ENVOYEE } from "./verrou-youtube";
+import { refusDeplacement } from "./interface-commun";
 
 // ============================================================================
 // Publications (module 2) : enregistrement, vérifications avant planification
@@ -664,9 +665,8 @@ export async function changerDate(
   const { publication, versions } = await lirePublication(supabase, acteur.id, body.id);
   await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
   const reprenable = enCoursReprenable(publication, versions);
-  if (!["brouillon", "a_valider", "planifie", "echec"].includes(publication.statut) && !reprenable) {
-    throw new ErreurPublication("La date de cette publication ne peut plus être changée.", 409);
-  }
+  const refus = refusDeplacement({ statut: publication.statut, reprenable });
+  if (refus) throw new ErreurPublication(refus, 409);
   // Déjà validée : planifiée, ou envoi anticipé commencé sans rien de parti.
   const dejaValidee = publication.statut === "planifie" || reprenable;
   const prevue = lireDate(body.date, body.heure, publication.fuseau_horaire);
@@ -755,6 +755,61 @@ export async function reessayerPublication(supabase: SupabaseClient, acteur: Act
   await supabase.from("publications").update({ statut: "planifie", updated_at: maintenant }).eq("id", publication.id).eq("gestionnaire_id", acteur.id);
   await historiser(supabase, publication, "planification", acteur.id, "Nouvelle tentative après un échec.");
   return { statut: "planifie" as const };
+}
+
+// « Publier maintenant » : sans validation obligatoire, un brouillon (ou un
+// échec) est vérifié puis planifié à l'instant ; une publication déjà validée
+// et programmée voit son heure avancée à maintenant (même verrou YouTube que
+// le changement de date). Le planificateur l'envoie à son prochain passage.
+export async function publierMaintenant(supabase: SupabaseClient, acteur: Acteur, id: unknown, deps: DependancesPublication = {}) {
+  const reglages = await exigerModule(supabase, acteur.id);
+  const { publication, versions } = await lirePublication(supabase, acteur.id, id);
+  await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
+  const maintenant = maintenantDe(deps).toISOString();
+  const titre = titrePublication(publication);
+
+  if (publication.statut === "brouillon" || publication.statut === "echec") {
+    if (reglages.validationRequise) throw new ErreurPublication("Cette publication doit d'abord être validée : envoyez-la à valider.", 409);
+    const aPublier = { ...publication, prevue_le: maintenant };
+    exigerVerification(await verifierPublication(supabase, aPublier, versions, reglages, deps));
+    const { error } = await supabase
+      .from("publications")
+      .update({ prevue_le: maintenant, updated_at: maintenant })
+      .eq("id", publication.id)
+      .eq("gestionnaire_id", acteur.id)
+      .eq("statut", publication.statut);
+    if (error) throw new ErreurPublication("Mise à jour impossible.", 500);
+    await planifier(supabase, aPublier, { validation_requise: false, validee_par: acteur.id, validee_le: maintenant, refus_commentaire: null }, deps, ["brouillon", "echec"]);
+    await historiser(supabase, publication, "planification", acteur.id, "Publication immédiate demandée.");
+    await notifier(supabase, publication.gestionnaire_id, "publication_validee", `Publication lancée : ${titre}`, "Elle part maintenant sur les réseaux choisis.", publication.id);
+    return { statut: "planifie" as const };
+  }
+
+  if (publication.statut === "planifie") {
+    const { data, error } = await supabase
+      .from("publications")
+      .update({ prevue_le: maintenant, updated_at: maintenant })
+      .eq("id", publication.id)
+      .eq("gestionnaire_id", acteur.id)
+      .eq("statut", "planifie")
+      .select("id");
+    if (error) throw new ErreurPublication("Mise à jour impossible.", 500);
+    if (!data || data.length === 0) throw new ErreurPublication("La publication a changé entre-temps : rechargez la page.", 409);
+    const { data: planifiees } = await supabase
+      .from("publication_versions")
+      .update({ prochain_essai_le: maintenant, updated_at: maintenant })
+      .eq("publication_id", publication.id)
+      .eq("gestionnaire_id", acteur.id)
+      .eq("statut", "planifie")
+      .select("id");
+    await abandonnerEnvois(supabase, acteur.id, ((planifiees ?? []) as { id: string }[]).map((v) => v.id), deps);
+    const avant = publication.prevue_le ? formaterDateHeure(publication.prevue_le, publication.fuseau_horaire) : "sans date";
+    await historiser(supabase, publication, "changement_date", acteur.id, `${avant} → maintenant (publication immédiate)`);
+    return { statut: "planifie" as const };
+  }
+
+  if (publication.statut === "a_valider") throw new ErreurPublication("Cette publication attend sa validation : validez-la d'abord.", 409);
+  throw new ErreurPublication(refusDeplacement({ statut: publication.statut, reprenable: enCoursReprenable(publication, versions) }) ?? "Cette publication ne peut pas être publiée maintenant.", 409);
 }
 
 // TikTok : l'entreprise a confirmé la publication dans l'application.

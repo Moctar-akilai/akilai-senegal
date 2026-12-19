@@ -51,6 +51,8 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
     statut: v.statut,
     lien_publie: v.lien_publie,
     erreur: v.erreur,
+    code_erreur: v.code_erreur,
+    publie_le: v.publie_le ? formaterDateHeure(v.publie_le, reglages.fuseau) : null,
     tentatives: v.tentatives,
     simulation: v.simulation,
     statistiques: derniereStat.get(v.id) ?? null,
