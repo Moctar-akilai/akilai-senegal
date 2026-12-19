@@ -8,6 +8,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { messageHorsFenetre } from "@/lib/canaux/boite";
 import type { ConversationDetail } from "./types";
 import { EnvoiModele } from "./EnvoiModele";
+import { BoutonReponsesRapides, useReponsesRapidesSaisie } from "./ReponsesRapides";
 
 
 function taille(octets: number) {
@@ -22,6 +23,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const champ = useRef<HTMLTextAreaElement>(null);
   const selecteur = useRef<HTMLInputElement>(null);
+  const rapides = useReponsesRapidesSaisie(texte, setTexte, champ);
 
   // La fenêtre se referme d'elle-même à son échéance, sans recharger.
   // (Le texte en cours de saisie est conservé si un nouveau message arrive.)
@@ -140,7 +142,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
         </div>
       )}
       <form
-        className="flex items-end gap-2"
+        className="relative flex items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           envoyer();
@@ -163,11 +165,18 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
         >
           <Paperclip className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
         </button>
+        <BoutonReponsesRapides desactive={envoi} onChoisir={(r) => rapides.inserer(r, false)} />
+        {rapides.menu}
         <textarea
           ref={champ}
+          {...rapides.proprietesChamp}
           value={texte}
-          onChange={(e) => setTexte(e.target.value)}
+          onChange={(e) => {
+            setTexte(e.target.value);
+            rapides.lireCurseur();
+          }}
           onKeyDown={(e) => {
+            if (rapides.gererTouche(e)) return;
             // Entrée envoie sur ordinateur ; Maj+Entrée va à la ligne.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia("(pointer: fine)").matches) {
               e.preventDefault();
@@ -176,7 +185,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
           }}
           rows={1}
           maxLength={conversation.longueurMax}
-          placeholder="Écrire au client…"
+          placeholder="Écrire au client… (« / » : réponses rapides)"
           aria-label="Votre réponse"
           className="field-sizing-content max-h-36 min-h-10 flex-1 resize-none rounded-lg border border-bordure bg-brume px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
         />

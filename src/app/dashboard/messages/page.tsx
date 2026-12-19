@@ -1,13 +1,15 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { capacitesCanal } from "@/lib/canaux";
-import { lireFiltres, motifRecherche, trierConversations, type ConversationListe } from "@/lib/canaux/boite";
+import { canauxConnectes, lireFiltres, motifRecherche, nonLusParCanal, trierConversations, type ConversationListe } from "@/lib/canaux/boite";
+import { contactDansSegment, validerFiltres, type FicheSegment } from "@/lib/campagnes/segments-commun";
+import type { ReponseRapide } from "@/lib/boite/reponses-rapides-commun";
 import { estDansFenetre24h, FENETRE_SERVICE_CLIENT_MS } from "@/lib/whatsapp/envoi";
 import { DELAI_REPONSE_PRIVEE_MS } from "@/lib/meta-social/commentaires";
 import { ACTION_MESSAGE_MODELE, lireTarifs, tarifPour } from "@/lib/credits/credits";
 import { paysDuNumero } from "@/lib/credits/credits-commun";
 import { BoiteDeReception } from "./BoiteDeReception";
-import type { CommentaireVue, ConversationDetail, MessageVue, ModeleEnvoyable, NoteVue } from "./types";
+import type { CommentaireVue, ConversationDetail, FicheContactVue, MessageVue, ModeleEnvoyable, NoteVue } from "./types";
 
 // ============================================================================
 // Boîte de réception unifiée : toutes les conversations (un contact × un
@@ -16,7 +18,6 @@ import type { CommentaireVue, ConversationDetail, MessageVue, ModeleEnvoyable, N
 // session ; écritures par /api/dashboard/write.
 // ============================================================================
 
-const NB_CONVERSATIONS_MAX = 200;
 const NB_MESSAGES_MAX = 300;
 const DUREE_URL_SIGNEE_S = 60 * 60;
 
@@ -31,18 +32,31 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
   const user = await getGestionnaireActuel();
 
   // --- Liste ------------------------------------------------------------------
-  let requete = supabase
-    .from("conversations")
-    .select(
-      "id, canal, contact_id, publication_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, non_lus, etiquettes, contact:contacts(nom, telephone, nom_utilisateur)"
-    )
-    .eq("gestionnaire_id", user.id)
+  // Filtre de canal du sous-menu (types de PostgREST trop profonds pour un
+  // générique : simple filtre chaîné).
+  type Filtrable = { eq(c: string, v: unknown): Filtrable; is(c: string, v: null): Filtrable; not(c: string, o: string, v: null): Filtrable };
+  const appliquerCanal = <Q,>(requeteBrute: Q): Q => {
+    const q = requeteBrute as unknown as Filtrable;
+    if (filtres.canal === "whatsapp" || filtres.canal === "messenger") return q.eq("canal", filtres.canal) as unknown as Q;
+    if (filtres.canal === "instagram") return q.eq("canal", "instagram").is("publication_id", null) as unknown as Q;
+    if (filtres.canal === "commentaires") return q.not("publication_id", "is", null) as unknown as Q;
+    return requeteBrute;
+  };
+
+  let requete = appliquerCanal(
+    supabase
+      .from("conversations")
+      .select(
+        "id, canal, contact_id, publication_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, dernier_entrant_le, non_lus, etiquettes, contact:contacts(nom, telephone, nom_utilisateur)"
+      )
+      .eq("gestionnaire_id", user.id)
+  )
     .order("dernier_message_le", { ascending: false, nullsFirst: false })
-    .limit(NB_CONVERSATIONS_MAX);
-  if (filtres.canal) requete = requete.eq("canal", filtres.canal);
-  if (filtres.statut) requete = requete.eq("statut", filtres.statut);
-  if (filtres.pause) requete = requete.eq("ia_active", false);
-  if (filtres.nonLus) requete = requete.gt("non_lus", 0);
+    .limit(filtres.nombre + 1);
+  if (filtres.vue === "humain") requete = requete.eq("ia_active", false).neq("statut", "resolu");
+  else if (filtres.vue === "nonlues") requete = requete.gt("non_lus", 0);
+  else if (filtres.vue === "traitees") requete = requete.eq("statut", "resolu");
+  else if (filtres.statut) requete = requete.eq("statut", filtres.statut);
   if (filtres.etiquette) requete = requete.contains("etiquettes", [filtres.etiquette]);
 
   let rechercheSansResultat = false;
@@ -74,21 +88,43 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
     else rechercheSansResultat = true;
   }
 
-  const [{ data: lignes }, { data: toutesEtiquettes }, { data: canaux }] = await Promise.all([
-    rechercheSansResultat ? Promise.resolve({ data: [] }) : requete,
-    supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", user.id).neq("etiquettes", "{}").limit(500),
-    supabase.from("conversations").select("canal").eq("gestionnaire_id", user.id).limit(500),
-  ]);
+  const compteVue = (vue: "humain" | "nonlues") => {
+    let q = appliquerCanal(supabase.from("conversations").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id));
+    q = vue === "humain" ? q.eq("ia_active", false).neq("statut", "resolu") : q.gt("non_lus", 0);
+    return q;
+  };
 
-  const conversations = trierConversations(
-    ((lignes ?? []) as unknown as (ConversationListe & { contact: ConversationListe["contact"] | ConversationListe["contact"][] })[]).map(
-      (c) => ({ ...c, contact: Array.isArray(c.contact) ? c.contact[0] ?? null : c.contact })
-    )
+  const [{ data: lignes }, { data: toutesEtiquettes }, { data: nonLues }, { data: comptes }, { count: nbHumain }, { count: nbNonLues }, { data: reponses }] =
+    await Promise.all([
+      rechercheSansResultat ? Promise.resolve({ data: [] }) : requete,
+      supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", user.id).neq("etiquettes", "{}").limit(500),
+      supabase.from("conversations").select("canal, publication_id, non_lus").eq("gestionnaire_id", user.id).gt("non_lus", 0).limit(2000),
+      supabase
+        .from("channel_accounts")
+        .select("canal")
+        .eq("gestionnaire_id", user.id)
+        .in("canal", ["whatsapp", "facebook", "instagram"])
+        .eq("numero_interne", false)
+        .neq("statut", "deconnecte"),
+      compteVue("humain"),
+      compteVue("nonlues"),
+      supabase.from("reponses_rapides").select("id, raccourci, contenu").eq("gestionnaire_id", user.id).order("raccourci", { ascending: true }).limit(200),
+    ]);
+
+  const brutes = ((lignes ?? []) as unknown as (ConversationListe & { contact: ConversationListe["contact"] | ConversationListe["contact"][] })[]).map(
+    (c) => ({
+      ...c,
+      contact: Array.isArray(c.contact) ? c.contact[0] ?? null : c.contact,
+      fenetre_fermee: c.canal === "whatsapp" && !estDansFenetre24h(c.dernier_entrant_le ?? null),
+    })
   );
+  const encorePlus = brutes.length > filtres.nombre;
+  const conversations = trierConversations(brutes.slice(0, filtres.nombre));
   const etiquettes = [...new Set((toutesEtiquettes ?? []).flatMap((c) => (c.etiquettes as string[]) ?? []))].sort((a, b) =>
     a.localeCompare(b, "fr")
   );
-  const canauxPresents = [...new Set((canaux ?? []).map((c) => c.canal as string))];
+  const canaux = canauxConnectes((comptes ?? []) as { canal: string }[]);
+  const nonLusCanaux = nonLusParCanal((nonLues ?? []) as { canal: string; publication_id: string | null; non_lus: number }[]);
 
   // --- Conversation choisie ---------------------------------------------------
   const detail = idChoisi ? await chargerConversation(supabase, user.id, idChoisi) : null;
@@ -97,9 +133,12 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
     <BoiteDeReception
       gestionnaireId={user.id}
       conversations={conversations}
+      encorePlus={encorePlus}
       filtres={filtres}
       etiquettesConnues={etiquettes}
-      canaux={canauxPresents}
+      canaux={canaux}
+      compteurs={{ canaux: nonLusCanaux, humain: nbHumain ?? 0, nonlues: nbNonLues ?? 0 }}
+      reponsesRapides={(reponses ?? []) as ReponseRapide[]}
       detail={detail}
       idChoisi={idChoisi}
     />
@@ -122,7 +161,12 @@ async function chargerConversation(
   if (!conversation) return null;
 
   const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }, { data: modeles }] = await Promise.all([
-    supabase.from("contacts").select("id, nom, telephone, nom_utilisateur, consentement_marketing").eq("id", conversation.contact_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+    supabase
+      .from("contacts")
+      .select("id, nom, telephone, nom_utilisateur, identifiant_externe, email, canal_origine, consentement_marketing, consentement_le, statut, importe, derniere_interaction")
+      .eq("id", conversation.contact_id)
+      .eq("gestionnaire_id", gestionnaireId)
+      .maybeSingle(),
     conversation.channel_account_id
       ? supabase
           .from("channel_accounts")
@@ -164,6 +208,8 @@ async function chargerConversation(
           .order("nom", { ascending: true })
       : Promise.resolve({ data: [] }),
   ]);
+
+  const fiche = await chargerFiche(supabase, gestionnaireId, conversation.contact_id, contact as FicheBrute | null);
 
   // URL signées (1 h) des médias stockés chez AkilAI : vocaux dans
   // audios-whatsapp, images et documents dans medias-messages.
@@ -218,6 +264,7 @@ async function chargerConversation(
   const pays = paysDuNumero((contact as { telephone?: string | null } | null)?.telephone ?? null);
 
   return {
+    fiche,
     modeles: ((modeles ?? []) as (ModeleEnvoyable & { categorie_meta: ModeleEnvoyable["categorie"] | null })[]).map(
       ({ categorie_meta, ...m }) => {
         const categorie = categorie_meta ?? m.categorie;
@@ -268,5 +315,62 @@ async function chargerConversation(
       })
     ),
     compteNom: (compte as { nom: string | null } | null)?.nom ?? null,
+  };
+}
+
+type FicheBrute = FicheSegment & {
+  id: string;
+  nom_utilisateur: string | null;
+  identifiant_externe: string | null;
+  consentement_le: string | null;
+};
+
+// Panneau du contact : accord WhatsApp et STOP, segments dont il fait partie
+// (mêmes règles que les campagnes), prochains rendez-vous.
+async function chargerFiche(
+  supabase: ReturnType<typeof createServiceClient>,
+  gestionnaireId: string,
+  contactId: string,
+  contact: FicheBrute | null
+): Promise<FicheContactVue> {
+  const maintenant = new Date();
+  const [{ data: exclusion }, { data: segments }, { data: conversations }, { data: rdv }] = await Promise.all([
+    contact?.telephone
+      ? supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", gestionnaireId).eq("telephone", contact.telephone).limit(1).maybeSingle()
+      : Promise.resolve({ data: null }),
+    supabase.from("segments_contacts").select("id, nom, filtres").eq("gestionnaire_id", gestionnaireId).order("nom", { ascending: true }).limit(50),
+    supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(50),
+    supabase
+      .from("rendez_vous")
+      .select("id, titre, debut")
+      .eq("gestionnaire_id", gestionnaireId)
+      .eq("contact_id", contactId)
+      .eq("statut", "prevu")
+      .gte("debut", maintenant.toISOString())
+      .order("debut", { ascending: true })
+      .limit(3),
+  ]);
+  const etiquettes = [...new Set((conversations ?? []).flatMap((c) => (c.etiquettes as string[] | null) ?? []))];
+  const dansSegments = contact
+    ? ((segments ?? []) as { id: string; nom: string; filtres: unknown }[]).filter((s) => {
+        try {
+          return contactDansSegment(contact, validerFiltres(s.filtres), etiquettes, maintenant);
+        } catch {
+          return false;
+        }
+      })
+    : [];
+  return {
+    id: contactId,
+    nom: contact?.nom ?? null,
+    telephone: contact?.telephone ?? null,
+    identifiant: contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : contact?.telephone ? null : (contact?.identifiant_externe ?? null),
+    email: contact?.email ?? null,
+    canalOrigine: contact?.canal_origine ?? null,
+    consentement: (["oui", "non"].includes(contact?.consentement_marketing ?? "") ? contact?.consentement_marketing : "inconnu") as FicheContactVue["consentement"],
+    consentementLe: contact?.consentement_le ?? null,
+    stop: Boolean(exclusion),
+    segments: dansSegments.map((s) => ({ id: s.id, nom: s.nom })),
+    rendezVous: ((rdv ?? []) as { id: string; titre: string | null; debut: string }[]),
   };
 }

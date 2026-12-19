@@ -80,6 +80,7 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
     liens: [
       { href: "/dashboard/parametres", label: "Compte et canaux" },
       { href: "/dashboard/parametres/entreprise", label: "Profil de l'entreprise", horsParcours: true },
+      { href: "/dashboard/parametres/reponses-rapides", label: "Réponses rapides", horsParcours: true },
       { href: "/dashboard/equipe", label: "Équipe" },
       { href: "/dashboard/credits", label: "Crédits" },
       { href: "/dashboard/factures", label: "Facturation" },

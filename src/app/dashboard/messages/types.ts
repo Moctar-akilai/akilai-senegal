@@ -47,7 +47,24 @@ export type ModeleEnvoyable = {
   credits?: number | null;
 };
 
+// Panneau du contact (à droite) : identité, accord WhatsApp, segments et
+// prochains rendez-vous.
+export type FicheContactVue = {
+  id: string;
+  nom: string | null;
+  telephone: string | null;
+  identifiant: string | null;
+  email: string | null;
+  canalOrigine: string | null;
+  consentement: "oui" | "non" | "inconnu";
+  consentementLe: string | null;
+  stop: boolean;
+  segments: { id: string; nom: string }[];
+  rendezVous: { id: string; titre: string | null; debut: string }[];
+};
+
 export type ConversationDetail = {
+  fiche: FicheContactVue;
   // WhatsApp : modèles approuvés du numéro et accord marketing du contact.
   modeles: ModeleEnvoyable[];
   consentementMarketing: "oui" | "non" | "inconnu";

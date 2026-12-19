@@ -26,6 +26,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: "#ffffff",
   viewportFit: "cover",
+  // Le clavier du téléphone réduit la zone visible (100dvh) : les zones de
+  // saisie collées en bas restent au-dessus du clavier.
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,25 +1,57 @@
-import { AlertCircle, Bot, Check, CheckCheck, Clock, FileText, History } from "lucide-react";
-import { heureMessage } from "./format";
-import type { MessageVue } from "./types";
+import { AlertCircle, Bot, Check, CheckCheck, Clock, FileText, History, Lock, Smartphone, UserRound } from "lucide-react";
+import { dateHeure, heureMessage, SOURCES_ECHO } from "./format";
+import type { MessageVue, NoteVue } from "./types";
 
 // Une bulle par message, distinguée par son auteur :
-// - client : à gauche, fond clair ;
-// - assistant (IA) : à droite, fond gris-bleu pâle, avec l'icône du robot ;
-// - humain (équipe, depuis l'app WhatsApp Business ou le dashboard) : à
+// - contact : à gauche, fond blanc bordé ;
+// - assistant IA : à droite, fond bleu pâle, icône du robot ;
+// - équipe (depuis AkilAI : boîte de réception, campagne, rappel) : à
 //   droite, fond Encre ;
-// - système (message automatique) : au centre, discret.
+// - équipe depuis le téléphone (écho de l'app WhatsApp Business,
+//   Messenger, Instagram) : à droite, fond blanc à bordure Encre ;
+// - système : au centre, discret.
+// Les notes internes s'affichent dans le fil, en jaune pâle, centrées :
+// jamais envoyées au contact.
 
 function StatutLivraison({ statut }: { statut: string | null }) {
   if (!statut) return null;
-  if (statut === "lu") return <CheckCheck className="h-3.5 w-3.5 text-bleu-texte" aria-label="Lu" />;
-  if (statut === "livre") return <CheckCheck className="h-3.5 w-3.5" aria-label="Livré" />;
-  if (statut === "envoye") return <Check className="h-3.5 w-3.5" aria-label="Envoyé" />;
-  if (statut === "en_attente" || statut === "en_file") return <Clock className="h-3 w-3" aria-label="En cours d'envoi" />;
+  if (statut === "lu") {
+    return (
+      <span className="inline-flex items-center gap-0.5 text-bleu-texte">
+        <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        Lu
+      </span>
+    );
+  }
+  if (statut === "livre") {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        Distribué
+      </span>
+    );
+  }
+  if (statut === "envoye") {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+        Envoyé
+      </span>
+    );
+  }
+  if (statut === "en_attente" || statut === "en_file") {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        <Clock className="h-3 w-3" aria-hidden="true" />
+        En cours d&apos;envoi
+      </span>
+    );
+  }
   if (statut === "non_livre" || statut === "echec") {
     return (
-      <span className="inline-flex items-center gap-0.5 text-erreur">
+      <span className="inline-flex items-center gap-0.5 font-medium text-erreur">
         <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-        Non livré
+        Échec
       </span>
     );
   }
@@ -69,11 +101,11 @@ function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
 }
 
 const LIBELLES_SOURCE: Record<string, string> = {
-  dashboard: "depuis le dashboard",
-  app_whatsapp_business: "depuis l'app WhatsApp Business",
-  meta_business_suite: "depuis Messenger / Meta Business Suite",
-  app_instagram: "depuis Instagram",
-  facebook: "depuis Facebook",
+  dashboard: "boîte de réception",
+  app_whatsapp_business: "app WhatsApp Business",
+  meta_business_suite: "Messenger / Meta Business Suite",
+  app_instagram: "app Instagram",
+  facebook: "Facebook",
   campagne: "campagne",
   campagne_test: "test de campagne",
   rappel_rendez_vous: "rappel de rendez-vous automatique",
@@ -122,16 +154,23 @@ export function Bulle({ message }: { message: MessageVue }) {
         ? null
         : message.contenu;
 
+  const echo = !entrant && !ia && Boolean(message.source && SOURCES_ECHO.includes(message.source));
   const couleur = entrant
     ? "bg-carte text-encre border border-bordure"
     : ia
-      ? "bg-neutre-pastel text-neutre-pastel-texte"
-      : "bg-encre text-white";
+      ? "bg-bleu-pale text-encre"
+      : echo
+        ? "bg-carte text-encre border border-encre/60"
+        : "bg-encre text-white";
+  const detailSource = message.source && LIBELLES_SOURCE[message.source] ? LIBELLES_SOURCE[message.source] : null;
   const auteur = entrant
     ? null
     : ia
-      ? "Assistant"
-      : `Équipe${message.source && LIBELLES_SOURCE[message.source] ? ` · ${LIBELLES_SOURCE[message.source]}` : ""}`;
+      ? { icone: Bot, texte: "Assistant IA" }
+      : echo
+        ? { icone: Smartphone, texte: `Depuis le téléphone${detailSource ? ` · ${detailSource}` : ""}` }
+        : { icone: UserRound, texte: `Équipe${detailSource ? ` · ${detailSource}` : ""}` };
+  const IconeAuteur = auteur?.icone;
 
   return (
     <div className={`flex flex-col ${entrant ? "items-start" : "items-end"}`}>
@@ -139,14 +178,14 @@ export function Bulle({ message }: { message: MessageVue }) {
         {message.nature && (
           <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-70">{LIBELLES_NATURE[message.nature]}</p>
         )}
-        {auteur && (
-          <p className={`mb-0.5 flex items-center gap-1 text-[11px] font-medium ${ia ? "" : "opacity-85"}`}>
-            {ia && <Bot className="h-3 w-3" aria-hidden="true" />}
-            {auteur}
+        {auteur && IconeAuteur && (
+          <p className={`mb-0.5 flex items-center gap-1 text-[11px] font-medium ${ia ? "text-bleu-texte" : echo ? "text-texte-secondaire" : "opacity-85"}`}>
+            <IconeAuteur className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {auteur.texte}
           </p>
         )}
         <div className="space-y-1.5">
-          <Media message={message} clair={entrant} />
+          <Media message={message} clair={entrant || echo || ia} />
           {texte && <p className="whitespace-pre-wrap break-words">{texte}</p>}
         </div>
       </div>
@@ -160,6 +199,21 @@ export function Bulle({ message }: { message: MessageVue }) {
         {heureMessage(message.date)}
         {!entrant && <StatutLivraison statut={message.statutLivraison} />}
       </span>
+    </div>
+  );
+}
+
+export function BulleNote({ note }: { note: NoteVue }) {
+  return (
+    <div className="flex justify-center">
+      <div className="w-full max-w-[85%] rounded-lg border border-dashed border-attention/60 bg-attention-pastel/60 px-3.5 py-2 text-sm text-encre sm:max-w-[70%]">
+        <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold text-attention-pastel-texte">
+          <Lock className="h-3 w-3" aria-hidden="true" />
+          Note interne · visible par votre équipe seulement
+        </p>
+        <p className="whitespace-pre-wrap break-words">{note.contenu}</p>
+        <p className="mt-1 text-[11px] text-texte-secondaire">{dateHeure(note.created_at)}</p>
+      </div>
     </div>
   );
 }

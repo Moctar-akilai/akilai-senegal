@@ -30,6 +30,7 @@ import {
   validerQuestionsFrequentes,
 } from "@/lib/metiers/metiers";
 import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/actions-entreprise";
+import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashboard/actions-reponses-rapides";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -137,6 +138,8 @@ export async function POST(request: Request) {
   if (estActionPublication(action)) return traiterActionPublication(action, body, gestionnaire.id, supabase);
   // Profil de l'entreprise (questionnaire) et démarrage guidé (migration 038).
   if (estActionEntreprise(action)) return traiterActionEntreprise(action, body, gestionnaire.id, supabase);
+  // Réponses rapides de la boîte de réception (migration 040).
+  if (estActionReponseRapide(action)) return traiterActionReponseRapide(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {

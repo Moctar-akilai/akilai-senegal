@@ -69,6 +69,17 @@
   }
 }
 
+/* Boîte de réception sur téléphone : une conversation ouverte occupe tout
+   l'écran (bouton retour), sans la barre de navigation du bas. */
+@media (max-width: 1023px) {
+  :root:has([data-conversation-ouverte]) {
+    --hauteur-barre-basse: 0px;
+  }
+  :root:has([data-conversation-ouverte]) [data-barre-basse] {
+    display: none;
+  }
+}
+
 @theme inline {
   --color-blanc: var(--color-blanc);
   --color-carte: var(--color-carte);

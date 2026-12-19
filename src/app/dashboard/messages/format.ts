@@ -63,7 +63,7 @@ export function infosCanal(canal: string, commentaires = false) {
 export const LIBELLES_STATUT: Record<string, string> = {
   ouvert: "Ouverte",
   en_attente: "En attente",
-  resolu: "Résolue",
+  resolu: "Traitée",
 };
 
 export const LIBELLES_PAUSE: Record<string, string> = {
@@ -75,3 +75,23 @@ export const LIBELLES_PAUSE: Record<string, string> = {
 export function nomContact(contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null) {
   return contact?.nom || (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null) || contact?.telephone || "Contact inconnu";
 }
+
+// Initiales d'un nom (« Awa Ndiaye » → « AN ») ; rien si pas de lettre.
+export function initiales(nom: string | null) {
+  const mots = (nom ?? "").replace(/^@/, "").trim().split(/\s+/).filter((m) => /\p{L}/u.test(m));
+  return mots
+    .slice(0, 2)
+    .map((m) => m.match(/\p{L}/u)?.[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
+export const LIBELLES_ETAT_ASSISTANT = {
+  active: "IA active",
+  pause: "IA en pause",
+  transferee: "Transférée",
+} as const;
+
+// Messages envoyés depuis le téléphone ou l'app du réseau (écho), et non
+// depuis AkilAI.
+export const SOURCES_ECHO = ["app_whatsapp_business", "meta_business_suite", "app_instagram", "facebook"];

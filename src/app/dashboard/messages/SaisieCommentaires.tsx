@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Globe, Lock, Mail } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { dateHeure } from "./format";
 import type { ConversationDetail } from "./types";
+import { BoutonReponsesRapides, useReponsesRapidesSaisie } from "./ReponsesRapides";
 
 // Réponse à un commentaire Facebook ou Instagram : publique (sous le
 // commentaire) ou privée (Messenger / Direct). Meta n'autorise qu'UNE
@@ -19,6 +20,8 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
   const [envoi, setEnvoi] = useState<"public" | "prive" | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [maintenant] = useState(() => Date.now());
+  const champ = useRef<HTMLTextAreaElement>(null);
+  const rapides = useReponsesRapidesSaisie(texte, setTexte, champ);
 
   if (!conversation.peutRepondre) {
     return (
@@ -80,15 +83,27 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
           </select>
         </label>
       )}
+      <div className="relative flex items-end gap-2">
+      <BoutonReponsesRapides desactive={envoi !== null} onChoisir={(r) => rapides.inserer(r, false)} />
+      {rapides.menu}
       <textarea
+        ref={champ}
+        {...rapides.proprietesChamp}
         value={texte}
-        onChange={(e) => setTexte(e.target.value)}
+        onKeyDown={(e) => {
+          rapides.gererTouche(e);
+        }}
+        onChange={(e) => {
+          setTexte(e.target.value);
+          rapides.lireCurseur();
+        }}
         rows={2}
         maxLength={1000}
-        placeholder="Votre réponse…"
+        placeholder="Votre réponse… (« / » : réponses rapides)"
         aria-label="Votre réponse au commentaire"
-        className="field-sizing-content max-h-36 min-h-16 w-full resize-none rounded-lg border border-bordure bg-brume px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
+        className="field-sizing-content max-h-36 min-h-16 min-w-0 flex-1 resize-none rounded-lg border border-bordure bg-brume px-3 py-2 text-base outline-none focus:border-bleu sm:text-sm"
       />
+      </div>
       <div className="mt-2 flex flex-col gap-2 sm:flex-row">
         <button
           type="button"

@@ -121,8 +121,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </header>
 
         {/* En bas, sur téléphone : place pour la barre de navigation fixe. */}
-        <main className="flex-1 px-4 pb-[calc(var(--hauteur-barre-basse)+1.25rem)] pt-5 lg:px-8 lg:py-8">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        {/* Une page marquée data-pleine-largeur (boîte de réception) occupe
+            tout l'espace, sans marges ni largeur maximale. */}
+        <main className="flex-1 px-4 pb-[calc(var(--hauteur-barre-basse)+1.25rem)] pt-5 lg:px-8 lg:py-8 has-[[data-pleine-largeur]]:p-0 lg:has-[[data-pleine-largeur]]:p-0">
+          <div className="mx-auto max-w-6xl has-[[data-pleine-largeur]]:max-w-none">{children}</div>
         </main>
       </div>
 

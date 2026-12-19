@@ -83,3 +83,38 @@ export function resumeFiltres(f: FiltresSegment): string {
   if (f.avecEmail) parties.push("avec e-mail");
   return parties.length ? parties.join(" · ") : "Tous les contacts";
 }
+
+// Un contact appartient-il à un segment ? Même règles que la requête de
+// segments.ts, évaluées sur une seule fiche (panneau du contact de la boîte
+// de réception). `etiquettes` : étiquettes de ses conversations.
+export type FicheSegment = {
+  telephone: string | null;
+  consentement_marketing: string | null;
+  statut: string | null;
+  canal_origine: string | null;
+  importe: boolean | null;
+  nom: string | null;
+  email: string | null;
+  derniere_interaction: string | null;
+};
+
+export function contactDansSegment(c: FicheSegment, f: FiltresSegment, etiquettes: string[], maintenant: Date = new Date()): boolean {
+  if (f.consentement?.length && !f.consentement.includes((c.consentement_marketing ?? "inconnu") as (typeof CONSENTEMENTS_SEGMENT)[number])) return false;
+  if (f.statuts?.length && !f.statuts.includes(c.statut as (typeof STATUTS_SEGMENT)[number])) return false;
+  if (f.canaux?.length) {
+    const canal = c.canal_origine ?? "whatsapp";
+    if (!f.canaux.includes(canal as (typeof CANAUX_SEGMENT)[number])) return false;
+  }
+  if ((f.importe === true || f.importe === false) && Boolean(c.importe) !== f.importe) return false;
+  if (f.nomContient && !(c.nom ?? "").toLowerCase().includes(f.nomContient.toLowerCase())) return false;
+  if (f.avecEmail && !c.email) return false;
+  if (f.dernierMessage) {
+    const limite = maintenant.getTime() - f.dernierMessage.jours * 24 * 3600 * 1000;
+    const t = c.derniere_interaction ? new Date(c.derniere_interaction).getTime() : null;
+    if (t === null) return false;
+    if (f.dernierMessage.mode === "moins_de" ? t < limite : t >= limite) return false;
+  }
+  if (f.telephones?.length && (!c.telephone || !f.telephones.includes(c.telephone))) return false;
+  if (f.etiquettes?.length && !f.etiquettes.some((e) => etiquettes.includes(e))) return false;
+  return true;
+}

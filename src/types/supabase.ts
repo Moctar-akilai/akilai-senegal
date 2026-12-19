@@ -2727,6 +2727,33 @@ export type Database = {
         }
         Relationships: []
       }
+      reponses_rapides: {
+        Row: {
+          contenu: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          raccourci: string
+          updated_at: string
+        }
+        Insert: {
+          contenu: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          raccourci: string
+          updated_at?: string
+        }
+        Update: {
+          contenu?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          raccourci?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       rendez_vous: {
         Row: {
           contact_id: string | null
