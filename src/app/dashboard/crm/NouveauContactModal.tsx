@@ -2,150 +2,82 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Plus } from "lucide-react";
+import { Bouton, Champ, Modale } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 
-type Statut = "prospect" | "contacte" | "client" | "inactif";
-
+// Ajout d'un contact à la main (accord marketing « inconnu » : il se règle
+// ensuite sur la fiche, avec sa source).
 export function NouveauContactModal() {
   const router = useRouter();
   const [ouvert, setOuvert] = useState(false);
   const [nom, setNom] = useState("");
   const [telephone, setTelephone] = useState("");
   const [email, setEmail] = useState("");
-  const [statut, setStatut] = useState<Statut>("prospect");
-  const [notes, setNotes] = useState("");
   const [erreur, setErreur] = useState<string | null>(null);
   const [chargement, setChargement] = useState(false);
 
-  function reinitialiser() {
+  function fermer() {
+    setOuvert(false);
     setNom("");
     setTelephone("");
     setEmail("");
-    setStatut("prospect");
-    setNotes("");
     setErreur(null);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function enregistrer(e?: React.FormEvent) {
+    e?.preventDefault();
     setChargement(true);
     setErreur(null);
-
-    // Écriture via /api/dashboard/write (service_role côté serveur) : le
-    // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
-    const resultat = await ecrireDashboard("contact.create", {
+    const resultat = await ecrireDashboard<{ id: string }>("contact.create", {
       nom: nom.trim() || null,
       telephone: telephone.trim(),
       email: email.trim() || null,
-      statut,
-      notes: notes.trim() || null,
+      statut: "prospect",
     });
-
-    if (!resultat.ok) {
-      setErreur(resultat.error);
-      setChargement(false);
-      return;
-    }
-
     setChargement(false);
-    setOuvert(false);
-    reinitialiser();
-    router.refresh();
+    if (!resultat.ok) return setErreur(resultat.error);
+    fermer();
+    if (resultat.data?.id) router.push(`/dashboard/crm/${resultat.data.id}`);
+    else router.refresh();
   }
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOuvert(true)}
-        className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol"
+      <Bouton icone={<Plus className="h-4 w-4" />} onClick={() => setOuvert(true)}>
+        Nouveau contact
+      </Bouton>
+      <Modale
+        ouvert={ouvert}
+        onFermer={fermer}
+        titre="Nouveau contact"
+        largeur="sm"
+        actions={
+          <>
+            <Bouton variante="secondaire" onClick={fermer}>
+              Annuler
+            </Bouton>
+            <Bouton onClick={() => enregistrer()} disabled={chargement || !telephone.trim()}>
+              {chargement ? "Enregistrement…" : "Ajouter"}
+            </Bouton>
+          </>
+        }
       >
-        + Nouveau contact
-      </button>
-
-      {ouvert && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4"
-          onClick={() => setOuvert(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-lg border border-bordure bg-carte p-6 shadow-[var(--shadow-flottant)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="mb-4 text-base font-semibold text-encre">Nouveau contact</h3>
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Nom</label>
-                <input
-                  value={nom}
-                  onChange={(e) => setNom(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Téléphone</label>
-                <input
-                  required
-                  placeholder="+221771234567"
-                  value={telephone}
-                  onChange={(e) => setTelephone(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Statut</label>
-                <select
-                  value={statut}
-                  onChange={(e) => setStatut(e.target.value as Statut)}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-                >
-                  <option value="prospect">Prospect</option>
-                  <option value="contacte">Contacté</option>
-                  <option value="client">Client</option>
-                  <option value="inactif">Inactif</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Notes</label>
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={3}
-                  className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
-                />
-              </div>
-
-              {erreur && <p className="text-sm text-erreur">{erreur}</p>}
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setOuvert(false)}
-                  className="flex-1 rounded-lg border border-bordure py-2 text-sm font-medium text-encre hover:bg-bordure/60"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={chargement}
-                  className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
-                >
-                  {chargement ? "Ajout..." : "Ajouter"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+        <form onSubmit={enregistrer} className="space-y-4">
+          <Champ label="Nom" value={nom} onChange={(e) => setNom(e.target.value)} maxLength={120} autoComplete="off" />
+          <Champ
+            label="Téléphone"
+            aide="Format international, par exemple +221 77 123 45 67."
+            value={telephone}
+            onChange={(e) => setTelephone(e.target.value)}
+            inputMode="tel"
+            required
+          />
+          <Champ label="E-mail (facultatif)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
+          <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
+        </form>
+      </Modale>
     </>
   );
 }

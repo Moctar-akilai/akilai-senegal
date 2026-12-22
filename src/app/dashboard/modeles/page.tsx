@@ -6,6 +6,7 @@ import type { Bouton, Categorie, StatutModele, VariableModele } from "@/lib/what
 import { ModelesWhatsApp, type ModeleVue, type NumeroVue } from "./ModelesWhatsApp";
 import { BibliothequeModeles } from "./BibliothequeModeles";
 import { estCodeMetier } from "@/lib/metiers/metiers";
+import { EnTetePage } from "@/components/ui";
 
 // Modèles de messages WhatsApp : un ensemble par numéro connecté (le
 // modèle est approuvé par Meta pour le WABA de ce numéro). Le numéro
@@ -14,7 +15,7 @@ export default async function ModelesPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: numeros }, { data: profil }] = await Promise.all([
+  const [{ data: numeros }, { data: profil }, { data: compte }] = await Promise.all([
     supabase
       .from("channel_accounts")
       .select("id, numero_e164, statut, twilio_sous_compte_sid")
@@ -24,6 +25,7 @@ export default async function ModelesPage() {
       .neq("statut", "deconnecte")
       .order("created_at", { ascending: true }),
     supabase.from("profils_entreprise").select("secteur_code").eq("gestionnaire_id", user.id).maybeSingle(),
+    supabase.from("profils").select("nom").eq("id", user.id).maybeSingle(),
   ]);
   const metierCompte = estCodeMetier(profil?.secteur_code) ? profil.secteur_code : null;
 
@@ -66,13 +68,10 @@ export default async function ModelesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-encre">Modèles de messages</h1>
-        <p className="mt-1 max-w-2xl text-sm text-texte-secondaire">
-          Pour écrire à un client plus de 24 h après son dernier message, WhatsApp exige un modèle approuvé par Meta.
-          Créez vos modèles ici, puis envoyez-les depuis la boîte de réception.
-        </p>
-      </div>
+      <EnTetePage
+        titre="Modèles WhatsApp"
+        description="Pour écrire à un client plus de 24 h après son dernier message, ou pour une campagne, WhatsApp exige un modèle approuvé par Meta. Créez vos modèles ici, à partir de la bibliothèque ou de zéro."
+      />
 
       {numerosVue.length === 0 ? (
         <>
@@ -86,7 +85,7 @@ export default async function ModelesPage() {
           <BibliothequeModeles metierCompte={metierCompte} />
         </>
       ) : (
-        <ModelesWhatsApp numeros={numerosVue} modeles={modelesVue} metierCompte={metierCompte} />
+        <ModelesWhatsApp numeros={numerosVue} modeles={modelesVue} metierCompte={metierCompte} expediteur={compte?.nom || "Votre entreprise"} />
       )}
     </div>
   );

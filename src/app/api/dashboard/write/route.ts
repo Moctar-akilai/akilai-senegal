@@ -14,7 +14,7 @@ import { ErreurCommentaire, repondreEnPrive, repondrePubliquementDepuisDashboard
 import { envoyerModeleDepuisDashboard } from "@/lib/canaux/envoi-modele";
 import { creerEtSoumettreModele, ErreurModele, resoumettreModele, supprimerModele } from "@/lib/whatsapp/modeles";
 import { validerConsentement } from "@/lib/whatsapp/consentement";
-import { analyserCsv, importerContacts, MAX_OCTETS_IMPORT } from "@/lib/crm/import";
+import { analyserCsv, CHAMPS_IMPORT, importerContacts, MAX_OCTETS_IMPORT, normaliserTelephone, type CorrespondanceImport } from "@/lib/crm/import";
 import { envoyerTestEquipe, ErreurNotificationEquipe, normaliserNumeroEquipe } from "@/lib/assistant/notification-equipe";
 import { estActionCampagnes, traiterActionCampagnes } from "@/lib/dashboard/actions-campagnes";
 import { estActionAgenda, traiterActionAgenda } from "@/lib/dashboard/actions-agenda";
@@ -31,6 +31,7 @@ import {
 } from "@/lib/metiers/metiers";
 import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/actions-entreprise";
 import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashboard/actions-reponses-rapides";
+import { estActionContacts, traiterActionContacts } from "@/lib/dashboard/actions-contacts";
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -140,6 +141,8 @@ export async function POST(request: Request) {
   if (estActionEntreprise(action)) return traiterActionEntreprise(action, body, gestionnaire.id, supabase);
   // Réponses rapides de la boîte de réception (migration 040).
   if (estActionReponseRapide(action)) return traiterActionReponseRapide(action, body, gestionnaire.id, supabase);
+  // Contacts : coordonnées, étiquettes, actions groupées, export (migration 041).
+  if (estActionContacts(action)) return traiterActionContacts(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {
@@ -732,7 +735,19 @@ export async function POST(request: Request) {
       }
       const saisie = validerConsentement({ consentement: "oui", source: body.source, preuve: body.preuve });
       if ("erreur" in saisie) return erreur(saisie.erreur ?? "Requête invalide.");
-      const analyse = analyserCsv(body.csv);
+      // Correspondance des colonnes choisie dans l'aperçu (index de colonne
+      // par champ) ; sans elle, détection automatique des en-têtes.
+      let correspondance: CorrespondanceImport | undefined;
+      if (body.correspondance && typeof body.correspondance === "object") {
+        correspondance = {};
+        for (const champ of CHAMPS_IMPORT) {
+          const v = (body.correspondance as Record<string, unknown>)[champ];
+          if (v === null || v === undefined) continue;
+          if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 100) return erreur("Correspondance des colonnes invalide.");
+          correspondance[champ] = v as number;
+        }
+      }
+      const analyse = analyserCsv(body.csv, correspondance);
       if (analyse.lignes.length === 0) return erreur(analyse.erreurs[0] ?? "Aucun contact valide dans le fichier.");
       try {
         const resultat = await importerContacts(supabase, {
@@ -824,17 +839,29 @@ export async function POST(request: Request) {
       if (!estString(body.telephone) || !body.telephone.trim()) {
         return erreur("Le téléphone est requis.");
       }
+      const telephone = normaliserTelephone(body.telephone);
+      if (!telephone) return erreur("Numéro au format international, par exemple +221 77 123 45 67.");
       const statut = STATUTS_CONTACT.includes(body.statut) ? body.statut : "prospect";
-      const { error: err } = await supabase.from("contacts").insert({
-        gestionnaire_id: gestionnaire.id,
-        nom: estString(body.nom) ? body.nom.trim() || null : null,
-        telephone: body.telephone.trim(),
-        email: estString(body.email) ? body.email.trim() || null : null,
-        statut,
-        notes: estString(body.notes) ? body.notes.trim() || null : null,
-      });
-      if (err) return erreur(err.message, 500);
-      return ok(undefined);
+      const { data: doublon } = await supabase.from("contacts").select("id").eq("gestionnaire_id", gestionnaire.id).eq("telephone", telephone).limit(1);
+      if (doublon?.length) return erreur("Un contact a déjà ce numéro.", 409);
+      const { data: cree, error: err } = await supabase
+        .from("contacts")
+        .insert({
+          gestionnaire_id: gestionnaire.id,
+          nom: estString(body.nom) ? body.nom.trim().slice(0, 120) || null : null,
+          telephone,
+          email: estString(body.email) ? body.email.trim().slice(0, 200) || null : null,
+          statut,
+          notes: estString(body.notes) ? body.notes.trim() || null : null,
+        })
+        .select("id")
+        .single();
+      if (err?.code === "23505") return erreur("Un contact a déjà ce numéro.", 409);
+      if (err || !cree) {
+        console.error("[dashboard/write] contact.create", { code: err?.code });
+        return erreur("Enregistrement impossible.", 500);
+      }
+      return ok({ id: cree.id as string });
     }
 
     case "contact.updateStatut": {

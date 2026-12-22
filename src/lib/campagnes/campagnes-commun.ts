@@ -16,6 +16,43 @@ export const LIBELLE_STATUT_CAMPAGNE: Record<StatutCampagne, string> = {
   echec: "Échec",
 };
 
+// Pastille du statut d'une campagne (charte : succes, attention, erreur,
+// neutre, info).
+export const TON_STATUT_CAMPAGNE: Record<StatutCampagne, "succes" | "attention" | "erreur" | "neutre" | "info"> = {
+  brouillon: "neutre",
+  programmee: "info",
+  en_cours: "info",
+  en_pause: "attention",
+  terminee: "succes",
+  annulee: "neutre",
+  echec: "erreur",
+};
+
+// Statut d'un envoi de campagne à un contact (fiche contact).
+export type StatutEnvoiCampagne = "en_attente" | "envoi" | "exclu" | "envoye" | "livre" | "lu" | "echec" | "repondu" | "annule";
+export const LIBELLE_STATUT_ENVOI: Record<StatutEnvoiCampagne, string> = {
+  en_attente: "En attente",
+  envoi: "En cours d'envoi",
+  exclu: "Exclu",
+  envoye: "Envoyé",
+  livre: "Distribué",
+  lu: "Lu",
+  echec: "Échec",
+  repondu: "A répondu",
+  annule: "Annulé",
+};
+export const TON_STATUT_ENVOI: Record<StatutEnvoiCampagne, "succes" | "attention" | "erreur" | "neutre" | "info"> = {
+  en_attente: "neutre",
+  envoi: "info",
+  exclu: "attention",
+  envoye: "info",
+  livre: "succes",
+  lu: "succes",
+  echec: "erreur",
+  repondu: "succes",
+  annule: "neutre",
+};
+
 export const LIBELLE_RAISON_PAUSE: Record<RaisonPause, string> = {
   manuelle: "Mise en pause par votre équipe",
   modele_en_pause: "Arrêt automatique : Meta a mis le modèle en pause ou l'a désactivé",

@@ -25,6 +25,8 @@ import {
   rembourserParMessageSid,
   soldeSuffisant,
   messageSoldeInsuffisant,
+  paysDuNumero,
+  tarifPour,
 } from "@/lib/credits/credits";
 import { localVersUtc, estFuseau, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
@@ -179,8 +181,13 @@ export async function lireCompte(supabase: SupabaseClient, gestionnaireId: strin
 
 async function lireFiltresSegment(supabase: SupabaseClient, gestionnaireId: string, id: string | null) {
   if (!id) return null;
-  const { data } = await supabase.from("segments_contacts").select("id, nom, filtres").eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
-  return (data as { id: string; nom: string; filtres: FiltresSegment } | null) ?? null;
+  const { data } = await supabase.from("segments_contacts").select("id, nom, filtres, type").eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const segment = data as { id: string; nom: string; filtres: FiltresSegment | null; type?: string | null } | null;
+  if (!segment) return null;
+  // Segment statique : ses membres (segments_membres), toujours soumis aux
+  // règles d'accord et de STOP au moment de l'envoi.
+  const filtres: FiltresSegment = segment.type === "statique" ? { membresSegment: segment.id } : (segment.filtres ?? {});
+  return { id: segment.id, nom: segment.nom, filtres };
 }
 
 export async function lireFuseau(supabase: SupabaseClient, gestionnaireId: string): Promise<string> {
@@ -377,6 +384,65 @@ export async function recapitulatif(
     joursEstimes,
     testEnvoye: !!campagne.test_envoye_le,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Estimation pendant la création (étapes Audience et Envoi) : aucune écriture.
+// Le récapitulatif ci-dessus reste l'étape obligatoire avant le test et la
+// confirmation ; les exclusions sont de toute façon revérifiées à l'envoi.
+// ---------------------------------------------------------------------------
+
+export type EstimationCampagne = {
+  retenus: number;
+  exclus: { sans_accord: number; stop: number; sans_telephone: number };
+  tronque: boolean;
+  categorie: string | null;
+  estimation: { credits: number; cout: number; devise: string; sansTarif: number } | null;
+  parPays: { pays: string; destinataires: number; creditsUnitaires: number | null; credits: number; cout: number }[];
+  credits: { mode: "mesure" | "actif"; solde: number; suffisant: boolean } | null;
+  exemple: { nom: string | null; telephone: string | null; email: string | null } | null;
+};
+
+export async function estimerCampagne(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  entree: { segmentId?: unknown; modeleId?: unknown },
+  maintenant: Date = new Date()
+): Promise<EstimationCampagne> {
+  if (typeof entree.segmentId !== "string" || !entree.segmentId) throw new ErreurCampagne("Choisissez un segment.");
+  const segment = await lireFiltresSegment(supabase, gestionnaireId, entree.segmentId);
+  if (!segment) throw new ErreurCampagne("Segment introuvable.", 404);
+  const modele = typeof entree.modeleId === "string" && entree.modeleId ? await lireModele(supabase, gestionnaireId, entree.modeleId) : null;
+  const resultat = await evaluerSegment(supabase, gestionnaireId, segment.filtres ?? {}, maintenant);
+  const premier = resultat.retenus[0] ?? null;
+  const base = {
+    retenus: resultat.retenus.length,
+    exclus: compterMotifs(resultat.exclus),
+    tronque: resultat.tronque,
+    exemple: premier ? { nom: premier.nom, telephone: premier.telephone, email: premier.email } : null,
+  };
+  if (!modele || modele.origine === "interne") return { ...base, categorie: null, estimation: null, parPays: [], credits: null };
+
+  const categorie = categorieEffective(modele);
+  const tarifs = await lireTarifs(supabase, ACTION_MESSAGE_MODELE);
+  const telephones = resultat.retenus.map((c) => c.telephone);
+  const estimation = estimerModeles(tarifs, categorie, telephones);
+  const groupes = new Map<string, number>();
+  for (const t of telephones) groupes.set(paysDuNumero(t), (groupes.get(paysDuNumero(t)) ?? 0) + 1);
+  const parPays = [...groupes.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([pays, destinataires]) => {
+      const tarif = tarifPour(tarifs, categorie, pays);
+      return {
+        pays,
+        destinataires,
+        creditsUnitaires: tarif ? Number(tarif.credits) : null,
+        credits: tarif ? Math.round(Number(tarif.credits) * destinataires * 1000) / 1000 : 0,
+        cout: tarif ? Math.round((tarif.cout_fournisseur_estime ?? 0) * destinataires * 100000) / 100000 : 0,
+      };
+    });
+  const credits = await soldeSuffisant(supabase, gestionnaireId, estimation.credits);
+  return { ...base, categorie, estimation, parPays, credits };
 }
 
 // ---------------------------------------------------------------------------

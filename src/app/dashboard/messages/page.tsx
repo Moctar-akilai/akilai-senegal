@@ -2,7 +2,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { capacitesCanal } from "@/lib/canaux";
 import { canauxConnectes, lireFiltres, motifRecherche, nonLusParCanal, trierConversations, type ConversationListe } from "@/lib/canaux/boite";
-import { contactDansSegment, validerFiltres, type FicheSegment } from "@/lib/campagnes/segments-commun";
+import { segmentsDuContact } from "@/lib/campagnes/segments";
+import type { FicheSegment } from "@/lib/campagnes/segments-commun";
 import type { ReponseRapide } from "@/lib/boite/reponses-rapides-commun";
 import { estDansFenetre24h, FENETRE_SERVICE_CLIENT_MS } from "@/lib/whatsapp/envoi";
 import { DELAI_REPONSE_PRIVEE_MS } from "@/lib/meta-social/commentaires";
@@ -163,7 +164,7 @@ async function chargerConversation(
   const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }, { data: modeles }] = await Promise.all([
     supabase
       .from("contacts")
-      .select("id, nom, telephone, nom_utilisateur, identifiant_externe, email, canal_origine, consentement_marketing, consentement_le, statut, importe, derniere_interaction")
+      .select("id, nom, telephone, nom_utilisateur, identifiant_externe, email, canal_origine, consentement_marketing, consentement_le, statut, importe, derniere_interaction, etiquettes")
       .eq("id", conversation.contact_id)
       .eq("gestionnaire_id", gestionnaireId)
       .maybeSingle(),
@@ -323,6 +324,7 @@ type FicheBrute = FicheSegment & {
   nom_utilisateur: string | null;
   identifiant_externe: string | null;
   consentement_le: string | null;
+  etiquettes?: string[] | null;
 };
 
 // Panneau du contact : accord WhatsApp et STOP, segments dont il fait partie
@@ -334,12 +336,11 @@ async function chargerFiche(
   contact: FicheBrute | null
 ): Promise<FicheContactVue> {
   const maintenant = new Date();
-  const [{ data: exclusion }, { data: segments }, { data: conversations }, { data: rdv }] = await Promise.all([
+  const [{ data: exclusion }, dansSegments, { data: rdv }] = await Promise.all([
     contact?.telephone
       ? supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", gestionnaireId).eq("telephone", contact.telephone).limit(1).maybeSingle()
       : Promise.resolve({ data: null }),
-    supabase.from("segments_contacts").select("id, nom, filtres").eq("gestionnaire_id", gestionnaireId).order("nom", { ascending: true }).limit(50),
-    supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(50),
+    contact ? segmentsDuContact(supabase, gestionnaireId, contactId, contact, maintenant) : Promise.resolve([]),
     supabase
       .from("rendez_vous")
       .select("id, titre, debut")
@@ -350,16 +351,6 @@ async function chargerFiche(
       .order("debut", { ascending: true })
       .limit(3),
   ]);
-  const etiquettes = [...new Set((conversations ?? []).flatMap((c) => (c.etiquettes as string[] | null) ?? []))];
-  const dansSegments = contact
-    ? ((segments ?? []) as { id: string; nom: string; filtres: unknown }[]).filter((s) => {
-        try {
-          return contactDansSegment(contact, validerFiltres(s.filtres), etiquettes, maintenant);
-        } catch {
-          return false;
-        }
-      })
-    : [];
   return {
     id: contactId,
     nom: contact?.nom ?? null,

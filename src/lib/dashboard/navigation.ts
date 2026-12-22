@@ -54,8 +54,10 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
     label: "Campagnes",
     icone: "Megaphone",
     liens: [
-      { href: "/dashboard/campagnes", label: "Envois" },
+      { href: "/dashboard/campagnes", label: "Vue d'ensemble" },
+      { href: "/dashboard/campagnes?vue=programmees", label: "Programmées" },
       { href: "/dashboard/modeles", label: "Modèles WhatsApp" },
+      { href: "/dashboard/campagnes?vue=rappels", label: "Rappels de RDV" },
     ],
   },
   {

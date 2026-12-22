@@ -3,6 +3,32 @@
 export const CANAUX_SEGMENT = ["whatsapp", "messenger", "facebook", "instagram"] as const;
 export const STATUTS_SEGMENT = ["prospect", "contacte", "client", "inactif"] as const;
 export const CONSENTEMENTS_SEGMENT = ["oui", "non", "inconnu"] as const;
+export const RENDEZ_VOUS_SEGMENT = ["a_venir", "passe", "aucun"] as const;
+export type TypeSegment = "dynamique" | "statique";
+
+export const LIBELLE_TYPE_SEGMENT: Record<TypeSegment, string> = {
+  dynamique: "Dynamique",
+  statique: "Statique",
+};
+
+export const LIBELLE_RENDEZ_VOUS_SEGMENT: Record<(typeof RENDEZ_VOUS_SEGMENT)[number], string> = {
+  a_venir: "Rendez-vous à venir",
+  passe: "Rendez-vous passé",
+  aucun: "Aucun rendez-vous",
+};
+
+export const LIBELLE_CANAL_SEGMENT: Record<(typeof CANAUX_SEGMENT)[number], string> = {
+  whatsapp: "WhatsApp",
+  messenger: "Messenger",
+  facebook: "Commentaires Facebook",
+  instagram: "Instagram",
+};
+
+export const LIBELLE_CONSENTEMENT_SEGMENT: Record<(typeof CONSENTEMENTS_SEGMENT)[number], string> = {
+  oui: "Accepté",
+  non: "Refusé",
+  inconnu: "Inconnu",
+};
 export const MAX_TELEPHONES_LISTE = 2000;
 export const MAX_CONTACTS_SEGMENT = 10_000;
 
@@ -26,6 +52,11 @@ export type FiltresSegment = {
   avecEmail?: boolean;
   // Liste importée (CSV) : numéros E.164.
   telephones?: string[];
+  // Rendez-vous du contact (table rendez_vous) : à venir, passé, aucun.
+  rendezVous?: (typeof RENDEZ_VOUS_SEGMENT)[number];
+  // Segment statique : contacts de segments_membres. Posé par le serveur
+  // seulement (jamais accepté du navigateur, voir validerFiltres).
+  membresSegment?: string;
 };
 
 function sousEnsemble<T extends string>(v: unknown, autorises: readonly T[]): T[] | undefined {
@@ -64,6 +95,9 @@ export function validerFiltres(entree: unknown): FiltresSegment {
     if (tels.length > MAX_TELEPHONES_LISTE) throw new Error(`Liste : ${MAX_TELEPHONES_LISTE} numéros au plus.`);
     if (tels.length) f.telephones = tels;
   }
+  if (typeof e.rendezVous === "string" && (RENDEZ_VOUS_SEGMENT as readonly string[]).includes(e.rendezVous)) {
+    f.rendezVous = e.rendezVous as (typeof RENDEZ_VOUS_SEGMENT)[number];
+  }
   for (const k of Object.keys(f) as (keyof FiltresSegment)[]) if (f[k] === undefined) delete f[k];
   return f;
 }
@@ -73,9 +107,10 @@ export function resumeFiltres(f: FiltresSegment): string {
   const parties: string[] = [];
   if (f.telephones?.length) parties.push(`liste de ${f.telephones.length} numéro${f.telephones.length > 1 ? "s" : ""}`);
   if (f.etiquettes?.length) parties.push(`étiquettes : ${f.etiquettes.join(", ")}`);
-  if (f.consentement?.length) parties.push(`accord : ${f.consentement.join(", ")}`);
+  if (f.consentement?.length) parties.push(`accord : ${f.consentement.map((c) => LIBELLE_CONSENTEMENT_SEGMENT[c].toLowerCase()).join(", ")}`);
   if (f.dernierMessage) parties.push(`dernier message il y a ${f.dernierMessage.mode === "moins_de" ? "moins" : "plus"} de ${f.dernierMessage.jours} j`);
-  if (f.canaux?.length) parties.push(`canal : ${f.canaux.join(", ")}`);
+  if (f.canaux?.length) parties.push(`canal : ${f.canaux.map((c) => LIBELLE_CANAL_SEGMENT[c]).join(", ")}`);
+  if (f.rendezVous) parties.push(LIBELLE_RENDEZ_VOUS_SEGMENT[f.rendezVous].toLowerCase());
   if (f.statuts?.length) parties.push(`statut : ${f.statuts.join(", ")}`);
   if (f.importe === true) parties.push("contacts importés");
   if (f.importe === false) parties.push("contacts non importés");
@@ -86,7 +121,9 @@ export function resumeFiltres(f: FiltresSegment): string {
 
 // Un contact appartient-il à un segment ? Même règles que la requête de
 // segments.ts, évaluées sur une seule fiche (panneau du contact de la boîte
-// de réception). `etiquettes` : étiquettes de ses conversations.
+// de réception). `etiquettes` : étiquettes de la fiche et de ses
+// conversations ; `rendezVous` : rendez-vous connus du contact ; `membreDe` :
+// segments statiques dont il fait partie.
 export type FicheSegment = {
   telephone: string | null;
   consentement_marketing: string | null;
@@ -98,7 +135,22 @@ export type FicheSegment = {
   derniere_interaction: string | null;
 };
 
-export function contactDansSegment(c: FicheSegment, f: FiltresSegment, etiquettes: string[], maintenant: Date = new Date()): boolean {
+export type InfosSegment = { rendezVous?: { aVenir: boolean; passe: boolean }; membreDe?: string[] };
+
+export function contactDansSegment(
+  c: FicheSegment,
+  f: FiltresSegment,
+  etiquettes: string[],
+  maintenant: Date = new Date(),
+  infos: InfosSegment = {}
+): boolean {
+  if (f.membresSegment && !(infos.membreDe ?? []).includes(f.membresSegment)) return false;
+  if (f.rendezVous) {
+    const r = infos.rendezVous ?? { aVenir: false, passe: false };
+    if (f.rendezVous === "a_venir" && !r.aVenir) return false;
+    if (f.rendezVous === "passe" && !r.passe) return false;
+    if (f.rendezVous === "aucun" && (r.aVenir || r.passe)) return false;
+  }
   if (f.consentement?.length && !f.consentement.includes((c.consentement_marketing ?? "inconnu") as (typeof CONSENTEMENTS_SEGMENT)[number])) return false;
   if (f.statuts?.length && !f.statuts.includes(c.statut as (typeof STATUTS_SEGMENT)[number])) return false;
   if (f.canaux?.length) {

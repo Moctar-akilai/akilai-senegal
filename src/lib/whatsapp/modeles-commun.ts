@@ -39,7 +39,7 @@ export const LIBELLE_CATEGORIE: Record<Categorie, string> = {
 export const LIBELLE_STATUT: Record<StatutModele, string> = {
   brouillon: "Brouillon",
   soumis: "Envoyé à Meta",
-  en_attente: "En cours d'examen",
+  en_attente: "En attente (examen Meta)",
   approuve: "Approuvé",
   refuse: "Refusé",
   en_pause: "En pause",

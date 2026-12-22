@@ -78,7 +78,7 @@ export type Database = {
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           prompt: string
-          questions_frequentes: Json
+          questions_frequentes: NonNullable<Json>
           statut: string
           sujets_sensibles: string[]
           ton: string
@@ -103,7 +103,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
-          questions_frequentes?: Json
+          questions_frequentes?: NonNullable<Json>
           statut?: string
           sujets_sensibles?: string[]
           ton?: string
@@ -127,7 +127,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
-          questions_frequentes?: Json
+          questions_frequentes?: NonNullable<Json>
           statut?: string
           sujets_sensibles?: string[]
           ton?: string
@@ -693,6 +693,7 @@ export type Database = {
           consentement_source: string | null
           derniere_interaction: string
           email: string | null
+          etiquettes: string[]
           gestionnaire_id: string
           id: string
           identifiant_externe: string | null
@@ -714,6 +715,7 @@ export type Database = {
           consentement_source?: string | null
           derniere_interaction?: string
           email?: string | null
+          etiquettes?: string[]
           gestionnaire_id: string
           id?: string
           identifiant_externe?: string | null
@@ -734,6 +736,7 @@ export type Database = {
           consentement_source?: string | null
           derniere_interaction?: string
           email?: string | null
+          etiquettes?: string[]
           gestionnaire_id?: string
           id?: string
           identifiant_externe?: string | null
@@ -1477,6 +1480,55 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "factures_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      historique_consentement: {
+        Row: {
+          ancien: string | null
+          contact_id: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          nouveau: string
+          preuve: string | null
+          source: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          ancien?: string | null
+          contact_id: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          nouveau: string
+          preuve?: string | null
+          source?: string | null
+        }
+        Update: {
+          ancien?: string | null
+          contact_id?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          nouveau?: string
+          preuve?: string | null
+          source?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "historique_consentement_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "historique_consentement_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -2317,6 +2369,7 @@ export type Database = {
           taille: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           demarrage_masque_le?: string | null
@@ -2529,8 +2582,8 @@ export type Database = {
           simulation: boolean
           simulation_echec: boolean
           stats_relevees_le: string | null
-          suivi_reseau: Json | null
           statut: string
+          suivi_reseau: Json | null
           tentatives: number
           texte: string
           updated_at: string
@@ -2558,8 +2611,8 @@ export type Database = {
           simulation?: boolean
           simulation_echec?: boolean
           stats_relevees_le?: string | null
-          suivi_reseau?: Json | null
           statut?: string
+          suivi_reseau?: Json | null
           tentatives?: number
           texte?: string
           updated_at?: string
@@ -2586,8 +2639,8 @@ export type Database = {
           simulation?: boolean
           simulation_echec?: boolean
           stats_relevees_le?: string | null
-          suivi_reseau?: Json | null
           statut?: string
+          suivi_reseau?: Json | null
           tentatives?: number
           texte?: string
           updated_at?: string
@@ -2727,33 +2780,6 @@ export type Database = {
         }
         Relationships: []
       }
-      reponses_rapides: {
-        Row: {
-          contenu: string
-          created_at: string
-          gestionnaire_id: string
-          id: string
-          raccourci: string
-          updated_at: string
-        }
-        Insert: {
-          contenu: string
-          created_at?: string
-          gestionnaire_id: string
-          id?: string
-          raccourci: string
-          updated_at?: string
-        }
-        Update: {
-          contenu?: string
-          created_at?: string
-          gestionnaire_id?: string
-          id?: string
-          raccourci?: string
-          updated_at?: string
-        }
-        Relationships: []
-      }
       rendez_vous: {
         Row: {
           contact_id: string | null
@@ -2818,36 +2844,78 @@ export type Database = {
           },
         ]
       }
+      reponses_rapides: {
+        Row: {
+          contenu: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          raccourci: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          contenu: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          raccourci: string
+          updated_at?: string
+        }
+        Update: {
+          contenu?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          raccourci?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reponses_rapides_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       segments_contacts: {
         Row: {
           calcule_le: string | null
           created_at: string
+          description: string | null
           filtres: NonNullable<Json>
           gestionnaire_id: string
           id: string
           nb_contacts: number | null
           nom: string
+          type: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
           calcule_le?: string | null
           created_at?: string
+          description?: string | null
           filtres?: NonNullable<Json>
           gestionnaire_id: string
           id?: string
           nb_contacts?: number | null
           nom: string
+          type?: string
           updated_at?: string
         }
         Update: {
           calcule_le?: string | null
           created_at?: string
+          description?: string | null
           filtres?: NonNullable<Json>
           gestionnaire_id?: string
           id?: string
           nb_contacts?: number | null
           nom?: string
+          type?: string
           updated_at?: string
         }
         Relationships: [
@@ -2856,6 +2924,50 @@ export type Database = {
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      segments_membres: {
+        Row: {
+          ajoute_le: string
+          contact_id: string
+          gestionnaire_id: string
+          segment_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ajoute_le?: string
+          contact_id: string
+          gestionnaire_id: string
+          segment_id: string
+        }
+        Update: {
+          ajoute_le?: string
+          contact_id?: string
+          gestionnaire_id?: string
+          segment_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "segments_membres_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "segments_membres_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "segments_membres_segment_id_fkey"
+            columns: ["segment_id"]
+            isOneToOne: false
+            referencedRelation: "segments_contacts"
             referencedColumns: ["id"]
           },
         ]

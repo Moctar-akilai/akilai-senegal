@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MAX_CONTACTS_SEGMENT, type FiltresSegment, type MotifExclusion } from "./segments-commun";
+import { contactDansSegment, MAX_CONTACTS_SEGMENT, validerFiltres, type FicheSegment, type FiltresSegment, type MotifExclusion } from "./segments-commun";
 
 export * from "./segments-commun";
 
@@ -58,8 +58,23 @@ export async function lireExclusions(supabase: SupabaseClient, gestionnaireId: s
   return tels;
 }
 
+// Contacts portant une des étiquettes, sur leur fiche (migration 041) ou sur
+// une de leurs conversations (étiquettes de la boîte de réception).
 async function contactsAvecEtiquettes(supabase: SupabaseClient, gestionnaireId: string, etiquettes: string[]) {
   const ids = new Set<string>();
+  for (let debut = 0; ; debut += PAGE) {
+    const { data, error } = await supabase
+      .from("contacts")
+      .select("id")
+      .eq("gestionnaire_id", gestionnaireId)
+      .overlaps("etiquettes", etiquettes)
+      .order("id", { ascending: true })
+      .range(debut, debut + PAGE - 1);
+    if (error) throw new Error(`Lecture des étiquettes impossible (${error.code ?? "?"})`);
+    const lignes = (data ?? []) as { id: string }[];
+    lignes.forEach((l) => ids.add(l.id));
+    if (lignes.length < PAGE) break;
+  }
   for (let debut = 0; ; debut += PAGE) {
     const { data, error } = await supabase
       .from("conversations")
@@ -74,6 +89,81 @@ async function contactsAvecEtiquettes(supabase: SupabaseClient, gestionnaireId: 
     if (lignes.length < PAGE) break;
   }
   return ids;
+}
+
+// Contacts ayant au moins un rendez-vous (prévu ou passé, hors annulés),
+// séparés entre à venir et passés.
+export async function contactsAvecRendezVous(supabase: SupabaseClient, gestionnaireId: string, maintenant: Date) {
+  const aVenir = new Set<string>();
+  const passes = new Set<string>();
+  for (let debut = 0; ; debut += PAGE) {
+    const { data, error } = await supabase
+      .from("rendez_vous")
+      .select("contact_id, debut, statut")
+      .eq("gestionnaire_id", gestionnaireId)
+      .not("contact_id", "is", null)
+      .neq("statut", "annule")
+      .order("id", { ascending: true })
+      .range(debut, debut + PAGE - 1);
+    if (error) throw new Error(`Lecture des rendez-vous impossible (${error.code ?? "?"})`);
+    const lignes = (data ?? []) as { contact_id: string; debut: string; statut: string }[];
+    for (const l of lignes) (new Date(l.debut).getTime() >= maintenant.getTime() ? aVenir : passes).add(l.contact_id);
+    if (lignes.length < PAGE) break;
+  }
+  return { aVenir, passes };
+}
+
+// Membres d'un segment statique.
+export async function membresSegment(supabase: SupabaseClient, gestionnaireId: string, segmentId: string) {
+  const ids: string[] = [];
+  for (let debut = 0; ; debut += PAGE) {
+    const { data, error } = await supabase
+      .from("segments_membres")
+      .select("contact_id")
+      .eq("gestionnaire_id", gestionnaireId)
+      .eq("segment_id", segmentId)
+      .order("contact_id", { ascending: true })
+      .range(debut, debut + PAGE - 1);
+    if (error) throw new Error(`Lecture du segment impossible (${error.code ?? "?"})`);
+    const lignes = (data ?? []) as { contact_id: string }[];
+    ids.push(...lignes.map((l) => l.contact_id));
+    if (lignes.length < PAGE) break;
+  }
+  return ids;
+}
+
+// Segments dont un contact fait partie (panneau de la boîte de réception et
+// fiche contact) : mêmes règles que les campagnes, segments statiques
+// compris. Étiquettes = celles de la fiche et de ses conversations.
+export async function segmentsDuContact(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  contactId: string,
+  contact: FicheSegment & { etiquettes?: string[] | null },
+  maintenant: Date = new Date()
+): Promise<{ id: string; nom: string; type: string }[]> {
+  const [{ data: segments }, { data: conversations }, { data: membres }, { data: rdv }] = await Promise.all([
+    supabase.from("segments_contacts").select("id, nom, type, filtres").eq("gestionnaire_id", gestionnaireId).order("nom", { ascending: true }).limit(100),
+    supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(50),
+    supabase.from("segments_membres").select("segment_id").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(200),
+    supabase.from("rendez_vous").select("debut").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).neq("statut", "annule").limit(200),
+  ]);
+  const etiquettes = [...new Set([...(contact.etiquettes ?? []), ...((conversations ?? []) as { etiquettes: string[] | null }[]).flatMap((c) => c.etiquettes ?? [])])];
+  const debuts = ((rdv ?? []) as { debut: string }[]).map((r) => new Date(r.debut).getTime());
+  const infos = {
+    membreDe: ((membres ?? []) as { segment_id: string }[]).map((m) => m.segment_id),
+    rendezVous: { aVenir: debuts.some((t) => t >= maintenant.getTime()), passe: debuts.some((t) => t < maintenant.getTime()) },
+  };
+  return ((segments ?? []) as { id: string; nom: string; type: string | null; filtres: unknown }[])
+    .filter((s) => {
+      try {
+        const filtres: FiltresSegment = s.type === "statique" ? { membresSegment: s.id } : validerFiltres(s.filtres);
+        return contactDansSegment(contact, filtres, etiquettes, maintenant, infos);
+      } catch {
+        return false;
+      }
+    })
+    .map((s) => ({ id: s.id, nom: s.nom, type: s.type ?? "dynamique" }));
 }
 
 function requeteContacts(supabase: SupabaseClient, gestionnaireId: string, f: FiltresSegment, maintenant: Date) {
@@ -106,7 +196,14 @@ export async function evaluerSegment(
   const contacts: ContactSegment[] = [];
   let tronque = false;
 
-  if (filtres.telephones?.length) {
+  if (filtres.membresSegment) {
+    const ids = await membresSegment(supabase, gestionnaireId, filtres.membresSegment);
+    for (let i = 0; i < ids.length; i += TRANCHE_IN) {
+      const { data, error } = await requeteContacts(supabase, gestionnaireId, filtres, maintenant).in("id", ids.slice(i, i + TRANCHE_IN));
+      if (error) throw new Error(`Lecture des contacts impossible (${error.code ?? "?"})`);
+      contacts.push(...((data ?? []) as ContactSegment[]));
+    }
+  } else if (filtres.telephones?.length) {
     for (let i = 0; i < filtres.telephones.length; i += TRANCHE_IN) {
       const tranche = filtres.telephones.slice(i, i + TRANCHE_IN);
       const { data, error } = await requeteContacts(supabase, gestionnaireId, filtres, maintenant).in("telephone", tranche);
@@ -133,6 +230,12 @@ export async function evaluerSegment(
   if (filtres.etiquettes?.length) {
     const ids = await contactsAvecEtiquettes(supabase, gestionnaireId, filtres.etiquettes);
     selection = selection.filter((c) => ids.has(c.id));
+  }
+  if (filtres.rendezVous) {
+    const { aVenir, passes } = await contactsAvecRendezVous(supabase, gestionnaireId, maintenant);
+    selection = selection.filter((c) =>
+      filtres.rendezVous === "a_venir" ? aVenir.has(c.id) : filtres.rendezVous === "passe" ? passes.has(c.id) : !aVenir.has(c.id) && !passes.has(c.id)
+    );
   }
   if (selection.length > MAX_CONTACTS_SEGMENT) {
     selection = selection.slice(0, MAX_CONTACTS_SEGMENT);

@@ -6,6 +6,7 @@ import {
   enregistrerBrouillon,
   envoyerTest,
   ErreurCampagne,
+  estimerCampagne,
   mettreEnPause,
   recapitulatif,
   reprendreCampagne,
@@ -15,6 +16,8 @@ import { compterMotifs, evaluerSegment, validerFiltres, MAX_TELEPHONES_LISTE, ty
 import { normaliserTelephone } from "@/lib/crm/import";
 import { enregistrerConfigRappel, ErreurRappel } from "@/lib/automatiques/rappels";
 import { estFuseau } from "@/lib/fuseau";
+import { decrireAudience, ErreurAudienceIa } from "@/lib/campagnes/audience-ia";
+import { etiquettesDuCompte } from "@/lib/crm/contacts";
 
 // ============================================================================
 // Actions du dashboard pour les campagnes, les segments, les rappels de
@@ -122,9 +125,36 @@ export async function traiterActionCampagnes(
         return ok({ ...(await apercuSegment(supabase, gestionnaireId, f.filtres)), invalides: f.invalides });
       }
 
+      // Audience décrite en langage naturel : conditions proposées par l'IA,
+      // jamais enregistrées ici (le client valide ensuite avec
+      // segment.enregistrer).
+      case "segment.decrire": {
+        const proposition = await decrireAudience(supabase, gestionnaireId, {
+          description: body.description,
+          etiquettes: await etiquettesDuCompte(supabase, gestionnaireId),
+        });
+        return ok({ ...proposition, apercu: await apercuSegment(supabase, gestionnaireId, proposition.filtres) });
+      }
+
       case "segment.enregistrer": {
         const nom = typeof body.nom === "string" ? body.nom.trim() : "";
         if (!nom || nom.length > 80) return erreur("Donnez un nom au segment (80 caractères au plus).");
+        const description = typeof body.description === "string" ? body.description.trim().slice(0, 500) || null : null;
+        // Segment statique : seuls le nom et la description changent ; ses
+        // contacts sont ajoutés depuis la liste des contacts.
+        if (typeof body.id === "string" && body.id) {
+          const { data: existant } = await supabase.from("segments_contacts").select("type").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+          if (!existant) return erreur("Segment introuvable.", 404);
+          if (existant.type === "statique") {
+            const { error } = await supabase
+              .from("segments_contacts")
+              .update({ nom, description, updated_at: new Date().toISOString() })
+              .eq("id", body.id)
+              .eq("gestionnaire_id", gestionnaireId);
+            if (error) return erreur("Enregistrement impossible.", 500);
+            return ok({ id: body.id, apercu: await apercuSegment(supabase, gestionnaireId, { membresSegment: body.id }) });
+          }
+        }
         let f;
         try {
           f = filtresDepuis(body);
@@ -140,7 +170,7 @@ export async function traiterActionCampagnes(
         }
         const apercu = await apercuSegment(supabase, gestionnaireId, f.filtres);
         const maintenant = new Date().toISOString();
-        const ligne = { nom, filtres: f.filtres, nb_contacts: apercu.retenus, calcule_le: maintenant, updated_at: maintenant };
+        const ligne = { nom, description, type: "dynamique", filtres: f.filtres, nb_contacts: apercu.retenus, calcule_le: maintenant, updated_at: maintenant };
         if (typeof body.id === "string" && body.id) {
           const { data, error } = await supabase.from("segments_contacts").update(ligne).eq("id", body.id).eq("gestionnaire_id", gestionnaireId).select("id");
           if (error) return erreur("Enregistrement impossible.", 500);
@@ -173,6 +203,8 @@ export async function traiterActionCampagnes(
       // --- Campagnes ----------------------------------------------------------------
       case "campagne.enregistrer":
         return ok({ id: await enregistrerBrouillon(supabase, gestionnaireId, body) });
+      case "campagne.estimer":
+        return ok(await estimerCampagne(supabase, gestionnaireId, { segmentId: body.segmentId, modeleId: body.modeleId }));
       case "campagne.recapitulatif":
         return ok(await recapitulatif(supabase, gestionnaireId, body.id));
       case "campagne.tester":
@@ -202,7 +234,7 @@ export async function traiterActionCampagnes(
         return erreur("Action inconnue.");
     }
   } catch (e) {
-    if (e instanceof ErreurCampagne || e instanceof ErreurRappel) return erreur(e.message, e.statut);
+    if (e instanceof ErreurCampagne || e instanceof ErreurRappel || e instanceof ErreurAudienceIa) return erreur(e.message, e.statut);
     console.error("[dashboard/write] campagnes", { action, erreur: (e as Error)?.name });
     return erreur("Une erreur est survenue. Réessayez dans un instant.", 500);
   }

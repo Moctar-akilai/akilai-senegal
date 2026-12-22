@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ExternalLink, Plus, Reply, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Eye, Plus, Reply, Trash2 } from "lucide-react";
+import { Bouton as BoutonUi, Modale, Pastille, type TonPastille } from "@/components/ui";
+import { TelephoneWhatsApp } from "./TelephoneWhatsApp";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { BibliothequeModeles } from "./BibliothequeModeles";
 import {
@@ -62,16 +64,6 @@ const VIDE: Brouillon = {
   origine: "client",
 };
 
-const CLASSE_STATUT: Record<StatutModele, string> = {
-  brouillon: "bg-neutre-pastel text-neutre-pastel-texte",
-  soumis: "bg-neutre-pastel text-neutre-pastel-texte",
-  en_attente: "bg-attention-pastel text-attention-pastel-texte",
-  approuve: "bg-succes-pastel text-succes-pastel-texte",
-  refuse: "bg-erreur-pastel text-erreur-pastel-texte",
-  en_pause: "bg-attention-pastel text-attention-pastel-texte",
-  desactive: "bg-erreur-pastel text-erreur-pastel-texte",
-  erreur: "bg-erreur-pastel text-erreur-pastel-texte",
-};
 
 const champ = "w-full rounded-lg border border-bordure bg-white px-3 py-2 text-sm outline-none focus:border-bleu";
 
@@ -379,73 +371,185 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
   );
 }
 
-function CarteModele({ modele }: { modele: ModeleVue }) {
+const TON_STATUT: Record<StatutModele, TonPastille> = {
+  brouillon: "neutre",
+  soumis: "attention",
+  en_attente: "attention",
+  approuve: "succes",
+  refuse: "erreur",
+  en_pause: "attention",
+  desactive: "erreur",
+  erreur: "erreur",
+};
+
+function dateCourte(iso: string | null) {
+  return iso ? new Date(iso).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+}
+
+function ActionsModele({ modele, onApercu, onDupliquer, onSupprimer, peutDupliquer }: { modele: ModeleVue; onApercu: () => void; onDupliquer: () => void; onSupprimer: () => void; peutDupliquer: boolean }) {
   const router = useRouter();
-  const [action, setAction] = useState<string | null>(null);
+  const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const exemples = Object.fromEntries(modele.variables.map((v) => [v.nom, v.exemple]));
-
-  async function agir(nom: "modele.supprimer" | "modele.resoumettre") {
-    if (nom === "modele.supprimer" && !window.confirm(`Supprimer le modèle « ${modele.nom} » ?`)) return;
-    setAction(nom);
-    setMessage(null);
-    const resultat = await ecrireDashboard(nom, { id: modele.id });
-    setAction(null);
-    if (!resultat.ok) setMessage(resultat.error);
-    router.refresh();
-  }
-
-  const recategorise = modele.categorieMeta && modele.categorieMeta !== modele.categorie;
-
   return (
-    <li className="rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate font-medium text-encre">{modele.nom}</p>
-          <p className="text-xs text-texte-secondaire">
-            {modele.langue === "fr" ? "Français" : "Anglais"} · {LIBELLE_CATEGORIE[modele.categorieMeta ?? modele.categorie]}
-            {recategorise && ` (demandé : ${LIBELLE_CATEGORIE[modele.categorie]})`}
-          </p>
-        </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${CLASSE_STATUT[modele.statut]}`}>
-          {LIBELLE_STATUT[modele.statut]}
-        </span>
-      </div>
-      <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm text-encre">{remplirCorps(modele.corps, exemples)}</p>
-      {recategorise && modele.categorieMeta === "marketing" && (
-        <p className="mt-2 text-xs text-attention-pastel-texte">Classé Marketing par Meta : envoi possible seulement aux contacts qui ont donné leur accord.</p>
-      )}
-      {modele.motifRefus && <p className="mt-2 text-xs text-erreur">{modele.motifRefus}</p>}
-      {modele.erreur && <p className="mt-2 text-xs text-erreur">{modele.erreur}</p>}
-      {(modele.statut === "soumis" || modele.statut === "en_attente") && (
-        <p className="mt-2 text-xs text-texte-secondaire">Examen par Meta en cours : vous serez prévenu dès la décision.</p>
-      )}
-      {message && <p className="mt-2 text-xs text-erreur">{message}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {modele.statut === "erreur" && (
-          <button
-            type="button"
-            disabled={!!action}
-            onClick={() => agir("modele.resoumettre")}
-            className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60 disabled:opacity-60"
-          >
-            {action === "modele.resoumettre" ? "Envoi…" : "Réessayer"}
-          </button>
+    <div>
+      <div className="flex flex-wrap justify-end gap-1">
+        <BoutonUi variante="discret" taille="petit" icone={<Eye className="h-3.5 w-3.5" />} onClick={onApercu}>
+          Aperçu
+        </BoutonUi>
+        {peutDupliquer && (
+          <BoutonUi variante="discret" taille="petit" icone={<Copy className="h-3.5 w-3.5" />} onClick={onDupliquer}>
+            Dupliquer
+          </BoutonUi>
         )}
-        <button
-          type="button"
-          disabled={!!action}
-          onClick={() => agir("modele.supprimer")}
-          className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-erreur hover:bg-erreur-pastel/50 disabled:opacity-60"
-        >
-          {action === "modele.supprimer" ? "Suppression…" : "Supprimer"}
-        </button>
+        {modele.statut === "erreur" && (
+          <BoutonUi
+            variante="discret"
+            taille="petit"
+            disabled={envoi}
+            onClick={async () => {
+              setEnvoi(true);
+              const r = await ecrireDashboard("modele.resoumettre", { id: modele.id });
+              setEnvoi(false);
+              if (!r.ok) setMessage(r.error);
+              router.refresh();
+            }}
+          >
+            Réessayer
+          </BoutonUi>
+        )}
+        <BoutonUi variante="discret" taille="petit" aria-label={`Supprimer ${modele.nom}`} onClick={onSupprimer}>
+          <Trash2 className="h-4 w-4 text-erreur" aria-hidden="true" />
+        </BoutonUi>
       </div>
-    </li>
+      {message && <p className="mt-1 text-right text-xs text-erreur">{message}</p>}
+    </div>
   );
 }
 
-export function ModelesWhatsApp({ numeros, modeles, metierCompte }: { numeros: NumeroVue[]; modeles: ModeleVue[]; metierCompte: string | null }) {
+function StatutModeleVue({ modele }: { modele: ModeleVue }) {
+  const recategorise = modele.categorieMeta && modele.categorieMeta !== modele.categorie;
+  return (
+    <div className="space-y-1">
+      <Pastille ton={TON_STATUT[modele.statut]} point>
+        {LIBELLE_STATUT[modele.statut]}
+      </Pastille>
+      {modele.motifRefus && <p className="max-w-xs text-xs text-erreur">{modele.motifRefus.replace(/^Motif( donné par Meta)? : /, "Motif de Meta : ")}</p>}
+      {modele.erreur && <p className="max-w-xs text-xs text-erreur">{modele.erreur}</p>}
+      {recategorise && modele.categorieMeta === "marketing" && <p className="max-w-xs text-xs text-attention-pastel-texte">Classé Marketing par Meta : seulement aux contacts ayant donné leur accord.</p>}
+    </div>
+  );
+}
+
+function ListeModeles({ modeles, expediteur, peutCreer, onDupliquer }: { modeles: ModeleVue[]; expediteur: string; peutCreer: boolean; onDupliquer: (m: ModeleVue) => void }) {
+  const router = useRouter();
+  const [apercu, setApercu] = useState<ModeleVue | null>(null);
+  const [suppression, setSuppression] = useState<ModeleVue | null>(null);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const exemples = (m: ModeleVue) => Object.fromEntries(m.variables.map((v) => [v.nom, v.exemple]));
+
+  return (
+    <>
+      <div className="hidden overflow-x-auto rounded-lg border border-bordure bg-carte md:block">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="bg-brume/60">
+            <tr className="border-b border-bordure text-xs font-medium text-texte-secondaire">
+              <th scope="col" className="px-4 py-2.5">Modèle</th>
+              <th scope="col" className="px-3 py-2.5">Catégorie</th>
+              <th scope="col" className="px-3 py-2.5">Statut</th>
+              <th scope="col" className="px-3 py-2.5">Mis à jour</th>
+              <th scope="col" className="px-4 py-2.5">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {modeles.map((m) => (
+              <tr key={m.id} className="border-b border-bordure align-top last:border-0 hover:bg-brume/50">
+                <td className="max-w-sm px-4 py-3">
+                  <p className="truncate font-medium text-encre">{m.nom}</p>
+                  <p className="line-clamp-2 text-xs text-texte-secondaire">{remplirCorps(m.corps, exemples(m))}</p>
+                  <p className="text-xs text-texte-secondaire">{m.langue === "fr" ? "Français" : "Anglais"}</p>
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 text-texte-secondaire">{LIBELLE_CATEGORIE[m.categorieMeta ?? m.categorie]}</td>
+                <td className="px-3 py-3">
+                  <StatutModeleVue modele={m} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 text-texte-secondaire">{dateCourte(m.date)}</td>
+                <td className="px-4 py-3">
+                  <ActionsModele modele={m} peutDupliquer={peutCreer} onApercu={() => setApercu(m)} onDupliquer={() => onDupliquer(m)} onSupprimer={() => setSuppression(m)} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className="space-y-2 md:hidden">
+        {modeles.map((m) => (
+          <li key={m.id} className="rounded-lg border border-bordure bg-carte p-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 truncate font-medium text-encre">{m.nom}</p>
+              <span className="shrink-0 text-xs text-texte-secondaire">{LIBELLE_CATEGORIE[m.categorieMeta ?? m.categorie]}</span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-xs text-texte-secondaire">{remplirCorps(m.corps, exemples(m))}</p>
+            <div className="mt-2">
+              <StatutModeleVue modele={m} />
+            </div>
+            <div className="mt-2">
+              <ActionsModele modele={m} peutDupliquer={peutCreer} onApercu={() => setApercu(m)} onDupliquer={() => onDupliquer(m)} onSupprimer={() => setSuppression(m)} />
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <Modale ouvert={!!apercu} titre={apercu?.nom ?? ""} description={apercu ? `${LIBELLE_CATEGORIE[apercu.categorieMeta ?? apercu.categorie]} · ${LIBELLE_STATUT[apercu.statut]}` : undefined} onFermer={() => setApercu(null)} largeur="sm">
+        {apercu && <TelephoneWhatsApp expediteur={expediteur} entete={apercu.entete} corps={remplirCorps(apercu.corps, exemples(apercu))} pied={apercu.pied} boutons={apercu.boutons} />}
+      </Modale>
+
+      <Modale
+        ouvert={!!suppression}
+        titre="Supprimer ce modèle ?"
+        description={suppression ? `« ${suppression.nom} » sera retiré chez Twilio et dans AkilAI. Les messages déjà envoyés restent dans l'historique.` : undefined}
+        largeur="sm"
+        onFermer={() => {
+          setSuppression(null);
+          setErreur(null);
+        }}
+        actions={
+          <>
+            <BoutonUi
+              variante="secondaire"
+              onClick={() => {
+                setSuppression(null);
+                setErreur(null);
+              }}
+            >
+              Annuler
+            </BoutonUi>
+            <BoutonUi
+              variante="danger"
+              disabled={envoi}
+              onClick={async () => {
+                setEnvoi(true);
+                const r = await ecrireDashboard("modele.supprimer", { id: suppression!.id });
+                setEnvoi(false);
+                if (!r.ok) return setErreur(r.error);
+                setSuppression(null);
+                router.refresh();
+              }}
+            >
+              {envoi ? "Suppression…" : "Supprimer"}
+            </BoutonUi>
+          </>
+        }
+      >
+        {erreur && <p className="text-sm text-erreur">{erreur}</p>}
+      </Modale>
+    </>
+  );
+}
+
+export function ModelesWhatsApp({ numeros, modeles, metierCompte, expediteur }: { numeros: NumeroVue[]; modeles: ModeleVue[]; metierCompte: string | null; expediteur: string }) {
   const [numeroId, setNumeroId] = useState(numeros[0].id);
   const [formulaire, setFormulaire] = useState<Brouillon | null>(null);
   const numero = numeros.find((n) => n.id === numeroId) ?? numeros[0];
@@ -494,15 +598,29 @@ export function ModelesWhatsApp({ numeros, modeles, metierCompte }: { numeros: N
       )}
 
       <section className="space-y-3">
-        <h2 className="text-sm font-medium text-encre">Vos modèles</h2>
+        <h2 className="font-display text-lg font-semibold text-encre">Mes modèles</h2>
         {liste.length === 0 ? (
           <p className="text-sm text-texte-secondaire">Aucun modèle pour ce numéro.</p>
         ) : (
-          <ul className="grid gap-3 md:grid-cols-2">
-            {liste.map((m) => (
-              <CarteModele key={m.id} modele={m} />
-            ))}
-          </ul>
+          <ListeModeles
+            modeles={liste}
+            expediteur={expediteur}
+            peutCreer={numero.pret}
+            onDupliquer={(m) => {
+              setFormulaire({
+                nom: nomTechnique(`${m.nom}_copie`),
+                langue: m.langue,
+                categorie: (m.categorieMeta ?? m.categorie) === "marketing" ? "marketing" : "utilitaire",
+                corps: m.corps,
+                exemples: Object.fromEntries(m.variables.map((v) => [v.nom, v.exemple])),
+                entete: m.entete ?? "",
+                pied: m.pied ?? "",
+                boutons: m.boutons.map((x) => ({ ...x })),
+                origine: "client",
+              });
+              requestAnimationFrame(() => document.getElementById("formulaire-modele")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+            }}
+          />
         )}
       </section>
 

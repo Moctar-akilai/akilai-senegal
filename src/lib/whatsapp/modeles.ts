@@ -550,6 +550,24 @@ export async function supprimerModele(
 ) {
   const modele = await lireModeleDuGestionnaire(supabase, demande.gestionnaireId, demande.modeleId);
   if (modele.origine === "interne") throw new ErreurModele("Modèle introuvable.", 404);
+  // Refus si une campagne en préparation ou en cours, ou un rappel de
+  // rendez-vous actif, s'en sert encore.
+  const [{ count: campagnes }, { count: rappels }] = await Promise.all([
+    supabase
+      .from("campagnes")
+      .select("id", { count: "exact", head: true })
+      .eq("gestionnaire_id", demande.gestionnaireId)
+      .eq("modele_id", modele.id)
+      .in("statut", ["brouillon", "programmee", "en_cours", "en_pause"]),
+    supabase
+      .from("messages_automatiques")
+      .select("id", { count: "exact", head: true })
+      .eq("gestionnaire_id", demande.gestionnaireId)
+      .eq("modele_id", modele.id)
+      .eq("actif", true),
+  ]);
+  if ((campagnes ?? 0) > 0) throw new ErreurModele("Ce modèle est utilisé par une campagne en préparation ou en cours : il ne peut pas être supprimé.", 409);
+  if ((rappels ?? 0) > 0) throw new ErreurModele("Ce modèle est utilisé par les rappels de rendez-vous : choisissez-en un autre ou désactivez les rappels avant de le supprimer.", 409);
   if (modele.twilio_content_sid) {
     const { data: compteNumero } = await supabase
       .from("channel_accounts")
