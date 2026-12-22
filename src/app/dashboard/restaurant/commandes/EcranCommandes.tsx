@@ -40,6 +40,7 @@ import {
   type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
 import { useCommandesDirect } from "./useCommandesDirect";
+import { LIBELLES_STATUT_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
 
 type EtabVue = {
   id: string;
@@ -184,6 +185,7 @@ export function EcranCommandes({
                             id: c.id,
                           }),
     onRembourse: () => action("restaurant.commande.remboursee", { id: c.id }),
+    onRenvoyerCaisse: () => action("restaurant.commande.renvoyerCaisse", { id: c.id }),
   });
 
   useEffect(() => {
@@ -553,6 +555,7 @@ function CarteCommande({
   onCourse,
   onLivreurs,
   onRembourse,
+  onRenvoyerCaisse,
 }: {
   c: Commande;
   fuseau: string;
@@ -566,6 +569,7 @@ function CarteCommande({
   onCourse: () => void;
   onLivreurs: () => void;
   onRembourse: () => void;
+  onRenvoyerCaisse: () => void;
 }) {
   const [copie, setCopie] = useState(false);
   const Icone = ICONES_MODE[c.mode];
@@ -816,6 +820,8 @@ function CarteCommande({
         </p>
       )}
 
+      <BlocCaisse c={c} occupe={occupe} onRenvoyer={onRenvoyerCaisse} />
+
       <div className="mt-3 flex flex-wrap gap-2">
         {nouvelle && (
           <>
@@ -858,5 +864,46 @@ function CarteCommande({
         )}
       </div>
     </article>
+  );
+}
+
+// État de la commande côté caisse (HubRise) : envoyée, en cours d'envoi, ou à
+// traiter ici quand la caisse ne l'a pas reçue ou l'a rejetée.
+function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; onRenvoyer: () => void }) {
+  if (!c.hubrise_statut) return null;
+  if (c.hubrise_statut === "envoyee") {
+    return (
+      <div className="mt-2 space-y-1 text-xs">
+        <p className="flex items-center gap-1 text-texte-secondaire">
+          <Store className="h-3 w-3 shrink-0" aria-hidden="true" />
+          {LIBELLES_STATUT_CAISSE[c.hubrise_statut_caisse ?? "new"] ?? "Envoyée à la caisse"}
+        </p>
+        {c.hubrise_relais_erreur && (
+          <p className="text-attention-pastel-texte">Gérée dans la caisse : le dernier changement fait ici n&apos;a pas pu y être reporté ({c.hubrise_relais_erreur}).</p>
+        )}
+      </div>
+    );
+  }
+  if (c.hubrise_statut === "a_envoyer" || c.hubrise_statut === "erreur") {
+    return (
+      <p className="mt-2 flex items-start gap-1 text-xs text-texte-secondaire">
+        <Store className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+        {c.hubrise_statut === "erreur" ? `Envoi à la caisse : nouvel essai en cours (${c.hubrise_tentatives} essai${c.hubrise_tentatives > 1 ? "s" : ""}).` : "Envoi à la caisse en cours…"}
+      </p>
+    );
+  }
+  const rejetee = c.hubrise_statut === "rejetee";
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-attention bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
+      <p>
+        {rejetee ? "Refusée par la caisse (erreur technique)" : "Non transmise à la caisse"}
+        {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}. Traitez-la depuis cet écran.
+      </p>
+      {!rejetee && ["nouvelle", "acceptee", "en_preparation"].includes(c.statut) && (
+        <Bouton taille="petit" variante="secondaire" disabled={occupe} onClick={onRenvoyer}>
+          Renvoyer à la caisse
+        </Bouton>
+      )}
+    </div>
   );
 }

@@ -60,6 +60,30 @@ function openai() {
 
 const maintenantIso = () => new Date().toISOString();
 
+// --- Menu géré par la caisse (HubRise, migration 047) ----------------------------
+
+export const MESSAGE_GERE_CAISSE = "Géré par votre caisse : modifiez-le dans votre caisse, AkilAI se met à jour automatiquement.";
+
+export async function sourceMenu(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string): Promise<"akilai" | "hubrise"> {
+  const { data } = await supabase.from("restaurant_etablissements").select("menu_source").eq("id", etablissementId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  return (data as { menu_source?: string } | null)?.menu_source === "hubrise" ? "hubrise" : "akilai";
+}
+
+async function exigerMenuAkilai(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string) {
+  if ((await sourceMenu(supabase, gestionnaireId, etablissementId)) === "hubrise") throw new ErreurMenu(MESSAGE_GERE_CAISSE, 409);
+}
+
+// Colonnes d'un plat correspondant aux champs gérés par la caisse.
+const COLONNES_GEREES: Record<string, string[]> = {
+  nom: ["nom"],
+  prix: ["prix"],
+  categorie: ["categorie_id"],
+  options: ["groupes_options"],
+  tva: ["taux_tva"],
+  description: ["description"],
+  allergenes: ["allergenes"],
+};
+
 // --- Lecture --------------------------------------------------------------------
 
 function lireEtablissement(l: Record<string, unknown>): Etablissement {
@@ -75,7 +99,7 @@ function lireEtablissement(l: Record<string, unknown>): Etablissement {
   };
 }
 
-const COLONNES_PRODUIT = "id, categorie_id, nom, description, photo_chemin, prix, taux_tva, position, mentions, allergenes, service, jours, statut, groupes_options, suggestions";
+const COLONNES_PRODUIT = "id, categorie_id, nom, description, photo_chemin, prix, taux_tva, position, mentions, allergenes, service, jours, statut, groupes_options, suggestions, geres_par_caisse";
 const COLONNES_FORMULE = "id, nom, description, photo_chemin, prix, taux_tva, etapes, service, jours, statut, position";
 
 function lireProduit(l: Record<string, unknown>): Produit {
@@ -98,8 +122,10 @@ function lireFormule(l: Record<string, unknown>): Formule {
 }
 
 function lireGroupe(l: Record<string, unknown>): GroupeOptions {
+  const { hubrise_cle, ...reste } = l;
   return {
-    ...(l as unknown as GroupeOptions),
+    ...(reste as unknown as GroupeOptions),
+    caisse: !!hubrise_cle,
     options: ((l.options as GroupeOptions["options"]) ?? []).map((o) => ({ ...o, prix: Number(o.prix) || 0, rupture: o.rupture === true })),
   };
 }
@@ -128,11 +154,19 @@ export async function exigerEtablissement(supabase: SupabaseClient, gestionnaire
 }
 
 export async function lireMenu(supabase: SupabaseClient, gestionnaireId: string, etablissement: Etablissement): Promise<DonneesMenu> {
-  const [{ data: categories }, { data: produits }, { data: groupes }, { data: formules }] = await Promise.all([
+  const [{ data: categories }, { data: produits }, { data: groupes }, { data: formules }, source] = await Promise.all([
     supabase.from("restaurant_categories").select("id, nom, description, position").eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", etablissement.id).order("position").limit(LIMITES_MENU.categories),
     supabase.from("restaurant_produits").select(COLONNES_PRODUIT).eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", etablissement.id).order("position").limit(LIMITES_MENU.produits),
-    supabase.from("restaurant_groupes_options").select("id, nom, choix, obligatoire, minimum, maximum, options, position").eq("gestionnaire_id", gestionnaireId).order("position").order("created_at").limit(LIMITES_MENU.groupes),
+    supabase
+      .from("restaurant_groupes_options")
+      .select("id, nom, choix, obligatoire, minimum, maximum, options, position, hubrise_cle")
+      .eq("gestionnaire_id", gestionnaireId)
+      .or(`etablissement_id.is.null,etablissement_id.eq.${etablissement.id}`)
+      .order("position")
+      .order("created_at")
+      .limit(LIMITES_MENU.groupes * 2),
     supabase.from("restaurant_formules").select(COLONNES_FORMULE).eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", etablissement.id).order("position").limit(LIMITES_MENU.formules),
+    sourceMenu(supabase, gestionnaireId, etablissement.id),
   ]);
   return {
     etablissement,
@@ -140,6 +174,7 @@ export async function lireMenu(supabase: SupabaseClient, gestionnaireId: string,
     produits: ((produits ?? []) as Record<string, unknown>[]).map(lireProduit),
     groupes: ((groupes ?? []) as Record<string, unknown>[]).map(lireGroupe),
     formules: ((formules ?? []) as Record<string, unknown>[]).map(lireFormule),
+    source,
   };
 }
 
@@ -231,6 +266,7 @@ async function exigerCategorie(supabase: SupabaseClient, gestionnaireId: string,
 
 export async function enregistrerCategorie(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const nom = typeof body.nom === "string" ? body.nom.replace(/\s+/g, " ").trim().slice(0, 60) : "";
   if (!nom) throw new ErreurMenu("Donnez un nom à la catégorie.");
   const description = typeof body.description === "string" && body.description.trim() ? body.description.trim().slice(0, 300) : null;
@@ -252,6 +288,7 @@ export async function enregistrerCategorie(supabase: SupabaseClient, gestionnair
 
 export async function supprimerCategorie(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const id = await exigerCategorie(supabase, gestionnaireId, e.id, body.id);
   const { count } = await supabase.from("restaurant_produits").select("id", { count: "exact", head: true }).eq("categorie_id", id);
   if ((count ?? 0) > 0) throw new ErreurMenu("Cette catégorie contient encore des plats : déplacez-les ou supprimez-les d'abord.", 409);
@@ -271,11 +308,13 @@ async function ordonner(supabase: SupabaseClient, table: string, gestionnaireId:
 
 export async function ordonnerCategories(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   await ordonner(supabase, "restaurant_categories", gestionnaireId, { etablissement_id: e.id }, body.ids);
 }
 
 export async function ordonnerProduits(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const categorie = await exigerCategorie(supabase, gestionnaireId, e.id, body.categorieId);
   await ordonner(supabase, "restaurant_produits", gestionnaireId, { categorie_id: categorie }, body.ids);
 }
@@ -286,6 +325,7 @@ export async function ordonnerGroupes(supabase: SupabaseClient, gestionnaireId: 
 
 export async function ordonnerFormules(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   await ordonner(supabase, "restaurant_formules", gestionnaireId, { etablissement_id: e.id }, body.ids);
 }
 
@@ -302,11 +342,37 @@ async function idsDuCompte(supabase: SupabaseClient, table: string, gestionnaire
 
 export async function enregistrerProduit(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
-  const v = validerProduit(body.produit, e.devise);
-  if (typeof v === "string") throw new ErreurMenu(v);
-  await exigerCategorie(supabase, gestionnaireId, e.id, v.categorie_id);
   const id = body.id === undefined ? null : body.id;
-  v.groupes_options = await idsDuCompte(supabase, "restaurant_groupes_options", gestionnaireId, v.groupes_options);
+  // Menu géré par la caisse : pas de création ; les champs fournis par la
+  // caisse gardent leur valeur (photos, mentions, service, suggestions,
+  // statut et ce que la caisse ne fournit pas restent modifiables).
+  let verrouille: Record<string, unknown> | null = null;
+  if ((await sourceMenu(supabase, gestionnaireId, e.id)) === "hubrise") {
+    if (id === null || !estUuid(id)) throw new ErreurMenu(MESSAGE_GERE_CAISSE, 409);
+    const { data } = await supabase
+      .from("restaurant_produits")
+      .select("nom, prix, categorie_id, groupes_options, taux_tva, description, allergenes, geres_par_caisse")
+      .eq("id", id)
+      .eq("gestionnaire_id", gestionnaireId)
+      .eq("etablissement_id", e.id)
+      .maybeSingle();
+    if (!data) throw new ErreurMenu("Plat introuvable.", 404);
+    verrouille = data as Record<string, unknown>;
+  }
+  const brut = verrouille && body.produit && typeof body.produit === "object" ? { ...(body.produit as Record<string, unknown>) } : body.produit;
+  if (verrouille && brut && typeof brut === "object") {
+    const b = brut as Record<string, unknown>;
+    for (const champ of (verrouille.geres_par_caisse as string[]) ?? []) for (const col of COLONNES_GEREES[champ] ?? []) b[col] = verrouille[col];
+  }
+  const v = validerProduit(brut, e.devise);
+  if (typeof v === "string") throw new ErreurMenu(v);
+  if (verrouille) {
+    for (const champ of (verrouille.geres_par_caisse as string[]) ?? []) for (const col of COLONNES_GEREES[champ] ?? []) (v as Record<string, unknown>)[col] = verrouille[col];
+  }
+  await exigerCategorie(supabase, gestionnaireId, e.id, v.categorie_id);
+  if (!verrouille || !((verrouille.geres_par_caisse as string[]) ?? []).includes("options")) {
+    v.groupes_options = await idsDuCompte(supabase, "restaurant_groupes_options", gestionnaireId, v.groupes_options);
+  }
   v.suggestions = await idsDuCompte(supabase, "restaurant_produits", gestionnaireId, v.suggestions.filter((s) => s !== id), { etablissement_id: e.id });
   if (id !== null) {
     if (!estUuid(id)) throw new ErreurMenu("Plat invalide.");
@@ -343,7 +409,8 @@ export async function changerStatut(supabase: SupabaseClient, gestionnaireId: st
     if (!estUuid(body.groupeId) || typeof body.optionId !== "string") throw new ErreurMenu("Option invalide.");
     const { data } = await supabase.from("restaurant_groupes_options").select("options").eq("id", body.groupeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
     if (!data) throw new ErreurMenu("Groupe introuvable.", 404);
-    const options = ((data as { options: GroupeOptions["options"] }).options ?? []).map((o) => (o.id === body.optionId ? { ...o, rupture: body.rupture === true } : o));
+    // rupture_manuelle : gardée par la synchronisation de la caisse (HubRise).
+    const options = ((data as { options: GroupeOptions["options"] }).options ?? []).map((o) => (o.id === body.optionId ? { ...o, rupture: body.rupture === true, rupture_manuelle: body.rupture === true } : o));
     await supabase.from("restaurant_groupes_options").update({ options, updated_at: maintenantIso() }).eq("id", body.groupeId).eq("gestionnaire_id", gestionnaireId);
     return;
   }
@@ -363,6 +430,7 @@ export async function supprimerProduit(supabase: SupabaseClient, gestionnaireId:
   const { data } = await supabase.from("restaurant_produits").select("id, etablissement_id, photo_chemin").eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
   if (!data) throw new ErreurMenu("Plat introuvable.", 404);
   const p = data as { id: string; etablissement_id: string; photo_chemin: string | null };
+  await exigerMenuAkilai(supabase, gestionnaireId, p.etablissement_id);
   // Retiré des suggestions des autres plats et des étapes des formules.
   const [{ data: avecSuggestion }, { data: formules }] = await Promise.all([
     supabase.from("restaurant_produits").select("id, suggestions").eq("etablissement_id", p.etablissement_id).contains("suggestions", [p.id]),
@@ -384,6 +452,7 @@ export async function supprimerProduit(supabase: SupabaseClient, gestionnaireId:
 
 export async function enregistrerGroupe(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const etablissements = await lireEtablissements(supabase, gestionnaireId);
+  if (body.id !== undefined) await exigerGroupeAkilai(supabase, gestionnaireId, body.id);
   const devise: Devise = (etablissements.find((e) => e.id === body.etablissementId) ?? etablissements[0])?.devise ?? "XOF";
   const v = validerGroupe(body.groupe, devise);
   if (typeof v === "string") throw new ErreurMenu(v);
@@ -394,15 +463,22 @@ export async function enregistrerGroupe(supabase: SupabaseClient, gestionnaireId
     if (!data?.length) throw new ErreurMenu("Groupe introuvable.", 404);
     return { id: body.id };
   }
-  const { count } = await supabase.from("restaurant_groupes_options").select("id", { count: "exact", head: true }).eq("gestionnaire_id", gestionnaireId);
+  const { count } = await supabase.from("restaurant_groupes_options").select("id", { count: "exact", head: true }).eq("gestionnaire_id", gestionnaireId).is("hubrise_cle", null);
   if ((count ?? 0) >= LIMITES_MENU.groupes) throw new ErreurMenu(`${LIMITES_MENU.groupes} groupes d'options au plus.`);
   const { data, error } = await supabase.from("restaurant_groupes_options").insert({ ...v, gestionnaire_id: gestionnaireId, position: count ?? 0 }).select("id").single();
   if (error || !data) throw new ErreurMenu("Création impossible.", 500);
   return { id: (data as { id: string }).id };
 }
 
+async function exigerGroupeAkilai(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  if (!estUuid(id)) return;
+  const { data } = await supabase.from("restaurant_groupes_options").select("hubrise_cle").eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  if ((data as { hubrise_cle: string | null } | null)?.hubrise_cle) throw new ErreurMenu(MESSAGE_GERE_CAISSE, 409);
+}
+
 export async function supprimerGroupe(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
   if (!estUuid(id)) throw new ErreurMenu("Groupe invalide.");
+  await exigerGroupeAkilai(supabase, gestionnaireId, id);
   const { data: produits } = await supabase.from("restaurant_produits").select("id, groupes_options").eq("gestionnaire_id", gestionnaireId).contains("groupes_options", [id]);
   for (const p of (produits ?? []) as { id: string; groupes_options: string[] }[]) {
     await supabase.from("restaurant_produits").update({ groupes_options: p.groupes_options.filter((g) => g !== id) }).eq("id", p.id);
@@ -414,6 +490,7 @@ export async function supprimerGroupe(supabase: SupabaseClient, gestionnaireId: 
 
 export async function enregistrerFormule(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const v = validerFormule(body.formule, e.devise);
   if (typeof v === "string") throw new ErreurMenu(v);
   const tous = [...new Set(v.etapes.flatMap((x) => x.produits.map((c) => c.produit_id)))];
@@ -548,6 +625,7 @@ async function placesRestantes(supabase: SupabaseClient, etablissementId: string
 // Ajout des plats d'un fichier CSV (les plats existants ne sont pas touchés).
 export async function importerCsv(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   if (typeof body.texte !== "string" || body.texte.length > 1_000_000) throw new ErreurMenu("Fichier CSV invalide (1 Mo au plus).");
   const { lignes, erreurs } = analyserCsvMenu(body.texte, e.devise);
   if (!lignes.length) throw new ErreurMenu(erreurs[0] ?? "Aucun plat lisible dans le fichier.");
@@ -583,6 +661,7 @@ type FichierImport = { chemin: string; type_mime: string; nom: string | null };
 
 export async function preparerImport(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissementId);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const fichiers = Array.isArray(body.fichiers) ? body.fichiers : [];
   if (!fichiers.length || fichiers.length > LIMITES_MENU.fichiersImport) throw new ErreurMenu(`De 1 à ${LIMITES_MENU.fichiersImport} fichiers.`);
   const pdfs = fichiers.filter((f) => (f as Record<string, unknown>)?.typeMime === "application/pdf").length;
@@ -715,6 +794,7 @@ export async function validerImport(supabase: SupabaseClient, gestionnaireId: st
   const imp = await lireImport(supabase, gestionnaireId, body.id);
   if (imp.statut !== "pret") throw new ErreurMenu("Cet import n'est pas prêt à être validé.", 409);
   const e = await exigerEtablissement(supabase, gestionnaireId, imp.etablissement_id);
+  await exigerMenuAkilai(supabase, gestionnaireId, e.id);
   const brouillon: BrouillonMenu = normaliserBrouillon(body.brouillon ?? imp.brouillon, e.devise);
   const sansPrix = produitsSansPrix(brouillon);
   if (sansPrix.length) throw new ErreurMenu(`Indiquez le prix de : ${sansPrix.slice(0, 5).join(", ")}${sansPrix.length > 5 ? "…" : ""} (ou décochez ces plats).`);
@@ -789,5 +869,8 @@ export async function menuDisponible(supabase: SupabaseClient, gestionnaireId: s
     lireHorairesEntreprise(supabase, gestionnaireId),
     lireFuseau(supabase, gestionnaireId),
   ]);
+  // Menu géré par la caisse : les formules d'AkilAI ne sont pas proposées
+  // (les formules de la caisse ne sont pas encore importées).
+  if ((await sourceMenu(supabase, gestionnaireId, e.id)) === "hubrise") donnees.formules = [];
   return construireMenuDisponible(donnees, etatCommande(e, horaires, fermetures, instant, fuseau));
 }

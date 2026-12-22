@@ -14,5 +14,7 @@ export default async function PlatPage({ params, searchParams }: { params: Promi
   const produit = id === "nouveau" ? null : menu.produits.find((p) => p.id === id);
   if (id !== "nouveau" && !produit) notFound();
   if (menu.categories.length === 0) notFound();
+  // Menu importé de la caisse : les plats se créent dans la caisse.
+  if (!produit && menu.source === "hubrise") notFound();
   return <FichePlat menu={menu} produit={produit ?? null} categorieInitiale={categorie} />;
 }

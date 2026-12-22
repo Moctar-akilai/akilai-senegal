@@ -46,6 +46,9 @@ import {
   supprimerTable,
 } from "@/lib/restaurant/commandes";
 import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
+import { changerEnvoiCommandes, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
+import { synchroniserMaintenant } from "@/lib/restaurant/hubrise/synchro";
+import { renvoyerCommandeCaisse } from "@/lib/restaurant/hubrise/commandes-caisse";
 
 // ============================================================================
 // Module Restaurant, étape R1-a (migration 044) : actions du menu. Refusées
@@ -73,7 +76,7 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
   try {
     return await traiter(action, body, gestionnaireId, supabase);
   } catch (e) {
-    if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement) return erreur(e.message, e.status);
+    if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurConnexionHubrise) return erreur(e.message, e.status);
     console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
     return erreur("Action impossible pour le moment.", 500);
   }
@@ -112,6 +115,27 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
     case "restaurant.paiement.deconnecter":
       await deconnecterComptePaiement(supabase, g, body);
       return ok(undefined);
+    // AkilAI Connect : caisse via HubRise (migration 047).
+    case "restaurant.hubrise.deconnecter":
+      await deconnecterHubrise(supabase, g, body.etablissementId);
+      return ok(undefined);
+    case "restaurant.hubrise.source": {
+      const source = await changerSourceMenu(supabase, g, body.etablissementId, body.source);
+      // Première synchronisation en arrière-plan (catalogue parfois long).
+      if (source === "hubrise") after(() => synchroniserMaintenant(supabase, g, body.etablissementId).then(() => undefined));
+      return ok({ source });
+    }
+    case "restaurant.hubrise.envoyerCommandes":
+      await changerEnvoiCommandes(supabase, g, body.etablissementId, body.actif);
+      return ok(undefined);
+    case "restaurant.hubrise.synchroniser": {
+      const r = await synchroniserMaintenant(supabase, g, body.etablissementId);
+      return r.ok ? ok(r) : erreur(r.erreur, 409);
+    }
+    case "restaurant.commande.renvoyerCaisse": {
+      const r = await renvoyerCommandeCaisse(supabase, g, body.id);
+      return r.ok ? ok({ resultat: r.resultat }) : erreur(r.erreur, 409);
+    }
     case "restaurant.commande.courseCommandee":
       await marquerCourseCommandee(supabase, g, body.id);
       return ok(undefined);

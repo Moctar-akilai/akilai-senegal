@@ -35,6 +35,16 @@ export function ListeFormules({ menu }: { menu: MenuClient }) {
     }
   }
 
+  if (menu.source === "hubrise") {
+    return (
+      <PageVide
+        icone={<Layers className="h-6 w-6" aria-hidden="true" />}
+        titre="Formules non proposées"
+        aide="Le menu vient de votre caisse : les formules (deals) de la caisse ne sont pas encore importées, et les formules créées dans AkilAI ne sont pas proposées à vos clients tant que le menu est géré par la caisse."
+      />
+    );
+  }
+
   if (menu.produits.length === 0) {
     return <PageVide icone={<Layers className="h-6 w-6" aria-hidden="true" />} titre="Ajoutez d'abord vos plats" aide="Une formule regroupe des plats existants : « 1 plat + 1 boisson », « entrée + plat + dessert »…" />;
   }

@@ -71,7 +71,7 @@ import {
 
 export const MAX_TENTATIVES = 3;
 
-export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta | ResultatSocial;
+export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta | ResultatSocial | "caisse";
 
 type Params = Record<string, string>;
 
@@ -224,6 +224,13 @@ export async function traiterEvenementReserve(
       }),
       ...(deps.social ?? {}),
     });
+  }
+
+  // Callbacks HubRise (caisse du module Restaurant).
+  if (evenement.fournisseur === "hubrise") {
+    const { traiterEvenementHubrise } = await import("@/lib/restaurant/hubrise/traitement");
+    await traiterEvenementHubrise(deps.supabase, { id: evenement.id, charge_utile: (evenement.charge_utile ?? null) as unknown as Record<string, unknown> | null });
+    return "caisse";
   }
 
   const params = evenement.charge_utile ?? {};

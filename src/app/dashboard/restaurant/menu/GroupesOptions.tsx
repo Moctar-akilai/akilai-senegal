@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Lock, Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, CLASSES_CHAMP, Modale, PageVide, Pastille } from "@/components/ui";
 import { formaterPrix, type GroupeOptions as Groupe } from "@/lib/restaurant/menu-commun";
@@ -94,9 +94,11 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
         <p className="max-w-2xl text-sm text-texte-secondaire">
           Un groupe se crée une fois et s&apos;ajoute à autant de plats que vous voulez, dans tous vos établissements. Une option en rupture n&apos;est plus proposée à vos clients.
         </p>
-        <Bouton icone={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={() => ouvrir()}>
-          Nouveau groupe
-        </Bouton>
+        {menu.source !== "hubrise" && (
+          <Bouton icone={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={() => ouvrir()}>
+            Nouveau groupe
+          </Bouton>
+        )}
       </div>
       {erreur && !saisie && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       {groupes.length === 0 ? (
@@ -119,6 +121,12 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
                       {resumeGroupe(g)} · {n ? `${n} plat${n > 1 ? "s" : ""}` : "aucun plat"}
                     </p>
                   </div>
+                  {g.caisse ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-texte-secondaire">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      Géré par votre caisse
+                    </span>
+                  ) : (<>
                   <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Monter ${g.nom}`} disabled={i === 0} onClick={() => deplacer(i, -1)}>
                     <ArrowUp className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
@@ -131,6 +139,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
                   <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${g.nom}`} onClick={() => setSuppression(g)}>
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
+                  </>)}
                 </div>
                 <ul className="divide-y divide-bordure">
                   {g.options.map((o) => (

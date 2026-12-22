@@ -13,6 +13,10 @@ import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPa
 import { TablesQr } from "./TablesQr";
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
 import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
+import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
+import { sourceMenu } from "@/lib/restaurant/menu";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { ConnexionsCaisse } from "./ConnexionsCaisse";
 
 const VUES = [
   { id: "etablissements", label: "Établissements" },
@@ -20,12 +24,13 @@ const VUES = [
   { id: "livraison", label: "Livraison" },
   { id: "paiement", label: "Paiement" },
   { id: "tables", label: "Tables et QR codes" },
+  { id: "connexions", label: "Connexions" },
 ] as const;
 
 // Restaurant → Réglages : établissements et horaires (R1-a), puis, par
 // établissement (?e=), prise de commande, livraison, paiement et tables (R1-b).
-export default async function ReglagesRestaurantPage({ searchParams }: { searchParams: Promise<{ vue?: string; e?: string }> }) {
-  const { vue: vueBrute, e } = await searchParams;
+export default async function ReglagesRestaurantPage({ searchParams }: { searchParams: Promise<{ vue?: string; e?: string; hubrise?: string; raison?: string }> }) {
+  const { vue: vueBrute, e, hubrise, raison } = await searchParams;
   const vue = VUES.find((v) => v.id === vueBrute)?.id ?? "etablissements";
   const user = await getGestionnaireActuel();
   const supabase = createServiceClient();
@@ -66,6 +71,14 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
           />
         </>
       );
+    } else if (vue === "connexions") {
+      const [connexions, source, fuseau] = await Promise.all([connexionsHubrise(supabase, user.id), sourceMenu(supabase, user.id, etab.id), lireFuseau(supabase, user.id)]);
+      contenu = (
+        <>
+          {choix}
+          <ConnexionsCaisse etablissement={{ id: etab.id, nom: etab.nom }} source={source} connexion={connexions[etab.id] ?? null} fuseau={fuseau} retour={{ etat: hubrise ?? null, raison: raison ?? null }} />
+        </>
+      );
     } else if (vue === "paiement") {
       const comptes = await comptesPaiement(supabase, user.id);
       const urlsNotification = Object.fromEntries(FOURNISSEURS_PAIEMENT.map((f) => [f, urlNotificationPaiement(f, etab.id)])) as Record<Fournisseur, string>;
@@ -89,7 +102,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
 
   return (
     <div className="mx-auto max-w-5xl">
-      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement et les QR codes des tables." />
+      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement, les QR codes des tables et la connexion à votre caisse." />
       <div className="mb-6">
         <Onglets onglets={VUES.map((v) => ({ id: v.id, label: v.label, href: lien(v.id) }))} actif={vue} label="Réglages du restaurant" />
       </div>

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, Camera, ChevronLeft, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, ChevronLeft, Lock, Trash2, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, Modale } from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
@@ -24,6 +24,17 @@ import {
 import type { MenuClient } from "../../../donnees";
 import { envoyerPhoto, Vignette } from "../../commun";
 import { resumeGroupe } from "../../GroupesOptions";
+import { MENTION_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
+
+// Mention affichée près d'un champ fourni par la caisse (HubRise).
+export function GereParCaisse({ className = "" }: { className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs font-normal text-texte-secondaire ${className}`}>
+      <Lock className="h-3 w-3" aria-hidden="true" />
+      {MENTION_CAISSE}
+    </span>
+  );
+}
 
 type Saisie = {
   nom: string;
@@ -89,6 +100,10 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
   const [ajoutSuggestion, setAjoutSuggestion] = useState("");
   const entreePhoto = useRef<HTMLInputElement>(null);
   const retour = `/dashboard/restaurant/menu?e=${e.id}`;
+  // Menu importé de la caisse : champs fournis par la caisse verrouillés.
+  const caisse = menu.source === "hubrise";
+  const geres = new Set(caisse ? (produit?.geres_par_caisse ?? []) : []);
+  const verrou = (champ: string) => geres.has(champ);
   const maj = (p: Partial<Saisie>) => {
     setMessage(null);
     setS((x) => ({ ...x, ...p }));
@@ -191,16 +206,16 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
             <EnTeteCarte titre="Le plat" />
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-medium text-encre sm:col-span-2">
-                Nom
-                <input value={s.nom} maxLength={80} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Poulet yassa" className={`${CHAMP} mt-1.5`} />
+                <span className="flex flex-wrap items-center justify-between gap-2">Nom {verrou("nom") && <GereParCaisse />}</span>
+                <input value={s.nom} maxLength={80} disabled={verrou("nom")} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Poulet yassa" className={`${CHAMP} mt-1.5 disabled:bg-brume disabled:text-texte-secondaire`} />
               </label>
               <label className="block text-sm font-medium text-encre sm:col-span-2">
-                Description
-                <textarea value={s.description} maxLength={500} rows={3} onChange={(ev) => maj({ description: ev.target.value })} placeholder="Ce que vos clients doivent savoir : ingrédients, quantité, accompagnement…" className={`${CLASSES_CHAMP} mt-1.5 py-2`} />
+                <span className="flex flex-wrap items-center justify-between gap-2">Description {verrou("description") && <GereParCaisse />}</span>
+                <textarea value={s.description} maxLength={500} rows={3} disabled={verrou("description")} onChange={(ev) => maj({ description: ev.target.value })} placeholder="Ce que vos clients doivent savoir : ingrédients, quantité, accompagnement…" className={`${CLASSES_CHAMP} mt-1.5 py-2 disabled:bg-brume disabled:text-texte-secondaire`} />
               </label>
               <label className="block text-sm font-medium text-encre">
-                Catégorie
-                <select value={s.categorie_id} onChange={(ev) => maj({ categorie_id: ev.target.value })} className={`${CHAMP} mt-1.5`}>
+                <span className="flex flex-wrap items-center justify-between gap-2">Catégorie {verrou("categorie") && <GereParCaisse />}</span>
+                <select value={s.categorie_id} disabled={verrou("categorie")} onChange={(ev) => maj({ categorie_id: ev.target.value })} className={`${CHAMP} mt-1.5 disabled:bg-brume disabled:text-texte-secondaire`}>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.nom}
@@ -211,12 +226,12 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
               <div className="grid grid-cols-2 gap-3">
                 <label className="block text-sm font-medium text-encre">
                   Prix TTC
-                  <input value={s.prix} inputMode="decimal" onChange={(ev) => maj({ prix: ev.target.value })} placeholder={e.devise === "XOF" ? "3 500" : "12,50"} aria-invalid={s.prix !== "" && prixLu === null} className={`${CHAMP} mt-1.5 text-right tabular-nums`} />
-                  <span className="mt-1 block text-xs font-normal text-texte-secondaire">En {e.devise === "XOF" ? "francs CFA" : "euros"}</span>
+                  <input value={s.prix} inputMode="decimal" disabled={verrou("prix")} onChange={(ev) => maj({ prix: ev.target.value })} placeholder={e.devise === "XOF" ? "3 500" : "12,50"} aria-invalid={s.prix !== "" && prixLu === null} className={`${CHAMP} mt-1.5 text-right tabular-nums disabled:bg-brume disabled:text-texte-secondaire`} />
+                  {verrou("prix") ? <GereParCaisse className="mt-1" /> : <span className="mt-1 block text-xs font-normal text-texte-secondaire">En {e.devise === "XOF" ? "francs CFA" : "euros"}</span>}
                 </label>
                 <label className="block text-sm font-medium text-encre">
                   TVA
-                  <select value={s.taux_tva} onChange={(ev) => maj({ taux_tva: ev.target.value })} className={`${CHAMP} mt-1.5`}>
+                  <select value={s.taux_tva} disabled={verrou("tva")} onChange={(ev) => maj({ taux_tva: ev.target.value })} className={`${CHAMP} mt-1.5 disabled:bg-brume disabled:text-texte-secondaire`}>
                     <option value="">—</option>
                     {TAUX_TVA.map((t) => (
                       <option key={t} value={String(t)}>
@@ -268,7 +283,11 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
           </Carte>
 
           <Carte>
-            <EnTeteCarte titre="Options" description="Groupes d'options proposés avec ce plat, dans cet ordre. Ils se créent dans l'onglet Options du menu." />
+            <EnTeteCarte
+              titre="Options"
+              description={verrou("options") ? "Options et suppléments de ce plat, tels que définis dans votre caisse." : "Groupes d'options proposés avec ce plat, dans cet ordre. Ils se créent dans l'onglet Options du menu."}
+              action={verrou("options") ? <GereParCaisse /> : undefined}
+            />
             <div className="mt-4 space-y-2">
               {s.groupes_options.map((id, i) => {
                 const g = menu.groupes.find((x) => x.id === id);
@@ -281,6 +300,7 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
                         {resumeGroupe(g)} · {g.options.map((o) => o.nom).join(", ")}
                       </span>
                     </span>
+                    {!verrou("options") && (<>
                     <button type="button" className="rounded p-1.5 text-texte-secondaire hover:bg-brume disabled:opacity-30" aria-label={`Monter ${g.nom}`} disabled={i === 0} onClick={() => deplacerGroupe(i, -1)}>
                       <ArrowUp className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -290,10 +310,13 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
                     <button type="button" className="rounded p-1.5 text-texte-secondaire hover:bg-brume" aria-label={`Retirer ${g.nom}`} onClick={() => maj({ groupes_options: s.groupes_options.filter((x) => x !== id) })}>
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
+                    </>)}
                   </div>
                 );
               })}
-              {menu.groupes.filter((g) => !s.groupes_options.includes(g.id)).length > 0 ? (
+              {verrou("options") ? (
+                s.groupes_options.length === 0 && <p className="text-sm text-texte-secondaire">Aucune option pour ce plat dans la caisse.</p>
+              ) : menu.groupes.filter((g) => !s.groupes_options.includes(g.id)).length > 0 ? (
                 <select
                   value=""
                   aria-label="Ajouter un groupe d'options"
@@ -326,11 +349,11 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
                 ))}
               </div>
               <fieldset>
-                <legend className="mb-2 text-sm font-medium text-encre">Allergènes présents</legend>
+                <legend className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 text-sm font-medium text-encre">Allergènes présents {verrou("allergenes") && <GereParCaisse />}</legend>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
                   {ALLERGENES.map((a) => (
                     <label key={a.code} className="flex min-h-10 items-center gap-2 text-sm text-encre">
-                      <input type="checkbox" checked={s.allergenes.includes(a.code)} onChange={() => maj({ allergenes: basculer(s.allergenes, a.code) })} className="h-4 w-4 accent-encre" />
+                      <input type="checkbox" checked={s.allergenes.includes(a.code)} disabled={verrou("allergenes")} onChange={() => maj({ allergenes: basculer(s.allergenes, a.code) })} className="h-4 w-4 accent-encre" />
                       {a.libelle}
                     </label>
                   ))}
@@ -426,7 +449,7 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
         <div className="flex flex-wrap items-center justify-end gap-2">
           {erreur && <p role="alert" className="mr-auto text-sm font-medium text-erreur">{erreur}</p>}
           {message && !erreur && <p role="status" className="mr-auto text-sm text-succes-pastel-texte">{message}</p>}
-          {produit && (
+          {produit && !caisse && (
             <Bouton variante="danger" icone={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => setSuppression(true)}>
               <span className="hidden sm:inline">Supprimer</span>
             </Bouton>

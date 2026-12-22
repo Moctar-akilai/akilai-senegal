@@ -3348,6 +3348,7 @@ export type Database = {
           description: string | null
           etablissement_id: string
           gestionnaire_id: string
+          hubrise_cle: string | null
           id: string
           nom: string
           position: number
@@ -3359,6 +3360,7 @@ export type Database = {
           description?: string | null
           etablissement_id: string
           gestionnaire_id: string
+          hubrise_cle?: string | null
           id?: string
           nom: string
           position?: number
@@ -3369,6 +3371,7 @@ export type Database = {
           description?: string | null
           etablissement_id?: string
           gestionnaire_id?: string
+          hubrise_cle?: string | null
           id?: string
           nom?: string
           position?: number
@@ -3409,6 +3412,15 @@ export type Database = {
           etablissement_id: string
           frais_livraison: number
           gestionnaire_id: string
+          hubrise_alerte_le: string | null
+          hubrise_envoyee_le: string | null
+          hubrise_erreur: string | null
+          hubrise_order_id: string | null
+          hubrise_prochain_essai_le: string | null
+          hubrise_relais_erreur: string | null
+          hubrise_statut: string | null
+          hubrise_statut_caisse: string | null
+          hubrise_tentatives: number
           id: string
           intervention_humaine: boolean | null
           livreurs_prevenus_le: string | null
@@ -3461,6 +3473,15 @@ export type Database = {
           etablissement_id: string
           frais_livraison?: number
           gestionnaire_id: string
+          hubrise_alerte_le?: string | null
+          hubrise_envoyee_le?: string | null
+          hubrise_erreur?: string | null
+          hubrise_order_id?: string | null
+          hubrise_prochain_essai_le?: string | null
+          hubrise_relais_erreur?: string | null
+          hubrise_statut?: string | null
+          hubrise_statut_caisse?: string | null
+          hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
           livreurs_prevenus_le?: string | null
@@ -3512,6 +3533,15 @@ export type Database = {
           etablissement_id?: string
           frais_livraison?: number
           gestionnaire_id?: string
+          hubrise_alerte_le?: string | null
+          hubrise_envoyee_le?: string | null
+          hubrise_erreur?: string | null
+          hubrise_order_id?: string | null
+          hubrise_prochain_essai_le?: string | null
+          hubrise_relais_erreur?: string | null
+          hubrise_statut?: string | null
+          hubrise_statut_caisse?: string | null
+          hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
           livreurs_prevenus_le?: string | null
@@ -3700,6 +3730,7 @@ export type Database = {
           id: string
           intervalle_retrait_minutes: number
           livraison: NonNullable<Json>
+          menu_source: string
           modes: string[]
           nom: string
           paiement: NonNullable<Json>
@@ -3726,6 +3757,7 @@ export type Database = {
           id?: string
           intervalle_retrait_minutes?: number
           livraison?: NonNullable<Json>
+          menu_source?: string
           modes?: string[]
           nom: string
           paiement?: NonNullable<Json>
@@ -3751,6 +3783,7 @@ export type Database = {
           id?: string
           intervalle_retrait_minutes?: number
           livraison?: NonNullable<Json>
+          menu_source?: string
           modes?: string[]
           nom?: string
           paiement?: NonNullable<Json>
@@ -3858,7 +3891,9 @@ export type Database = {
         Row: {
           choix: string
           created_at: string
+          etablissement_id: string | null
           gestionnaire_id: string
+          hubrise_cle: string | null
           id: string
           maximum: number
           minimum: number
@@ -3872,7 +3907,9 @@ export type Database = {
         Insert: {
           choix?: string
           created_at?: string
+          etablissement_id?: string | null
           gestionnaire_id: string
+          hubrise_cle?: string | null
           id?: string
           maximum?: number
           minimum?: number
@@ -3885,7 +3922,9 @@ export type Database = {
         Update: {
           choix?: string
           created_at?: string
+          etablissement_id?: string | null
           gestionnaire_id?: string
+          hubrise_cle?: string | null
           id?: string
           maximum?: number
           minimum?: number
@@ -3897,7 +3936,129 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "restaurant_groupes_options_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "restaurant_groupes_options_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_hubrise: {
+        Row: {
+          account_id: string
+          account_name: string | null
+          callback_actif: boolean
+          catalog_id: string | null
+          catalog_name: string | null
+          catalogue_empreinte: string | null
+          charge_livraison_nom: string | null
+          charge_livraison_ref: string | null
+          created_at: string
+          customer_list_id: string | null
+          customer_list_name: string | null
+          derniere_erreur: string | null
+          derniere_synchro_le: string | null
+          devise: string | null
+          echec_le: string | null
+          envoyer_commandes: boolean
+          etablissement_id: string
+          fuseau: string | null
+          gestionnaire_id: string
+          id: string
+          inventaire_empreinte: string | null
+          jeton_chiffre: string
+          location_id: string
+          location_name: string | null
+          prochaine_synchro_le: string | null
+          statut: string
+          synchro_erreur: string | null
+          synchro_resume: NonNullable<Json>
+          synchro_statut: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          account_name?: string | null
+          callback_actif?: boolean
+          catalog_id?: string | null
+          catalog_name?: string | null
+          catalogue_empreinte?: string | null
+          charge_livraison_nom?: string | null
+          charge_livraison_ref?: string | null
+          created_at?: string
+          customer_list_id?: string | null
+          customer_list_name?: string | null
+          derniere_erreur?: string | null
+          derniere_synchro_le?: string | null
+          devise?: string | null
+          echec_le?: string | null
+          envoyer_commandes?: boolean
+          etablissement_id: string
+          fuseau?: string | null
+          gestionnaire_id: string
+          id?: string
+          inventaire_empreinte?: string | null
+          jeton_chiffre: string
+          location_id: string
+          location_name?: string | null
+          prochaine_synchro_le?: string | null
+          statut?: string
+          synchro_erreur?: string | null
+          synchro_resume?: NonNullable<Json>
+          synchro_statut?: string | null
+          updated_at?: string
+        }
+        Update: {
+          account_id?: string
+          account_name?: string | null
+          callback_actif?: boolean
+          catalog_id?: string | null
+          catalog_name?: string | null
+          catalogue_empreinte?: string | null
+          charge_livraison_nom?: string | null
+          charge_livraison_ref?: string | null
+          created_at?: string
+          customer_list_id?: string | null
+          customer_list_name?: string | null
+          derniere_erreur?: string | null
+          derniere_synchro_le?: string | null
+          devise?: string | null
+          echec_le?: string | null
+          envoyer_commandes?: boolean
+          etablissement_id?: string
+          fuseau?: string | null
+          gestionnaire_id?: string
+          id?: string
+          inventaire_empreinte?: string | null
+          jeton_chiffre?: string
+          location_id?: string
+          location_name?: string | null
+          prochaine_synchro_le?: string | null
+          statut?: string
+          synchro_erreur?: string | null
+          synchro_resume?: NonNullable<Json>
+          synchro_statut?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_hubrise_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_hubrise_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -4180,8 +4341,14 @@ export type Database = {
           created_at: string
           description: string | null
           etablissement_id: string
+          geres_par_caisse: string[]
           gestionnaire_id: string
           groupes_options: string[]
+          hubrise_cle: string | null
+          hubrise_produit_nom: string | null
+          hubrise_produit_ref: string | null
+          hubrise_sku_nom: string | null
+          hubrise_sku_ref: string | null
           id: string
           jours: number[]
           mentions: string[]
@@ -4189,6 +4356,7 @@ export type Database = {
           photo_chemin: string | null
           position: number
           prix: number
+          rupture_par_caisse: boolean
           service: string
           statut: string
           suggestions: string[]
@@ -4202,8 +4370,14 @@ export type Database = {
           created_at?: string
           description?: string | null
           etablissement_id: string
+          geres_par_caisse?: string[]
           gestionnaire_id: string
           groupes_options?: string[]
+          hubrise_cle?: string | null
+          hubrise_produit_nom?: string | null
+          hubrise_produit_ref?: string | null
+          hubrise_sku_nom?: string | null
+          hubrise_sku_ref?: string | null
           id?: string
           jours?: number[]
           mentions?: string[]
@@ -4211,6 +4385,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix: number
+          rupture_par_caisse?: boolean
           service?: string
           statut?: string
           suggestions?: string[]
@@ -4223,8 +4398,14 @@ export type Database = {
           created_at?: string
           description?: string | null
           etablissement_id?: string
+          geres_par_caisse?: string[]
           gestionnaire_id?: string
           groupes_options?: string[]
+          hubrise_cle?: string | null
+          hubrise_produit_nom?: string | null
+          hubrise_produit_ref?: string | null
+          hubrise_sku_nom?: string | null
+          hubrise_sku_ref?: string | null
           id?: string
           jours?: number[]
           mentions?: string[]
@@ -4232,6 +4413,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix?: number
+          rupture_par_caisse?: boolean
           service?: string
           statut?: string
           suggestions?: string[]

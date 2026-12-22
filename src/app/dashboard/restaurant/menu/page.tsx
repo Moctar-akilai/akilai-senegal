@@ -30,7 +30,7 @@ export default async function MenuPage({ searchParams }: { searchParams: Promise
         titre="Menu"
         description="Vos plats, leurs options et vos formules. L'assistant s'appuiera sur ce menu pour prendre les commandes de vos clients."
         actions={
-          <>
+          menu.source === "hubrise" ? undefined : <>
             <BoutonLien href={`/dashboard/restaurant/menu/import?e=${courant.id}`} variante="secondaire" icone={<FileUp className="h-4 w-4" aria-hidden="true" />}>
               Importer un menu
             </BoutonLien>

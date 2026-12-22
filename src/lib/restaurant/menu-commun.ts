@@ -30,6 +30,8 @@ export type GroupeOptions = {
   maximum: number;
   options: OptionMenu[];
   position: number;
+  // Liste d'options importée de la caisse (HubRise).
+  caisse?: boolean;
 };
 export type Categorie = { id: string; nom: string; description: string | null; position: number };
 export type Produit = {
@@ -48,6 +50,8 @@ export type Produit = {
   statut: StatutVente;
   groupes_options: string[];
   suggestions: string[];
+  // Champs fournis par la caisse (HubRise) : non modifiables dans AkilAI.
+  geres_par_caisse?: string[];
 };
 export type ChoixEtape = { produit_id: string; supplement: number };
 export type EtapeFormule = { id: string; nom: string; quantite: number; produits: ChoixEtape[] };
@@ -430,6 +434,8 @@ export type DonneesMenu = {
   produits: Produit[];
   groupes: GroupeOptions[];
   formules: Formule[];
+  // « hubrise » : menu importé de la caisse (champs gérés verrouillés).
+  source?: "akilai" | "hubrise";
 };
 
 export type MenuCompact = {

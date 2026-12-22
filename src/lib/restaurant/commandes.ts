@@ -18,6 +18,8 @@ import { annulerLien, ErreurFournisseur, type DependancesFournisseurs } from "./
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
+import { preparerEnvoiCaisse, relayerStatutCaisse, traiterEnvoisCaisse, traiterMiseAJourCaisse, type DependancesCaisse } from "./hubrise/commandes-caisse";
+import { synchronisationsDues } from "./hubrise/synchro";
 import {
   cleCreneau,
   COLONNES_COMMANDE,
@@ -503,7 +505,13 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
 
 // Arrivée d'une commande sur l'écran Commandes : notification du tableau de
 // bord + WhatsApp de l'équipe.
-export async function annoncerCommande(supabase: SupabaseClient, gestionnaireId: string, commande: Commande, e: Pick<Etablissement, "id" | "nom">, deps: { notifierEquipe?: typeof notifierEquipeCommande } = {}) {
+export async function annoncerCommande(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  commande: Commande,
+  e: Pick<Etablissement, "id" | "nom">,
+  deps: { notifierEquipe?: typeof notifierEquipeCommande; caisse?: DependancesCaisse } = {}
+) {
   const lien = `${urlApplication()}/dashboard/restaurant/commandes?e=${e.id}`;
   const { error: erreurNotif } = await supabase.from("notifications").insert({
     gestionnaire_id: gestionnaireId,
@@ -521,11 +529,25 @@ export async function annoncerCommande(supabase: SupabaseClient, gestionnaireId:
     total: formaterPrix(commande.total, commande.devise),
     lien,
   });
+  // Caisse via HubRise : envoi de la commande (sans effet si l'établissement
+  // n'est pas connecté). Une erreur ne bloque jamais la commande.
+  try {
+    await preparerEnvoiCaisse(supabase, gestionnaireId, commande.id, e.id, deps.caisse);
+  } catch (erreur) {
+    console.error("[restaurant] Envoi à la caisse", { commande: commande.id, erreur: (erreur as Error)?.name });
+  }
 }
 
 // --- Actions de l'écran Commandes -------------------------------------------------
 
-export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { envoyerCourse?: typeof envoyerModeleTwilio };
+export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { envoyerCourse?: typeof envoyerModeleTwilio; caisse?: DependancesCaisse };
+
+// Action faite sur l'écran Commandes : renvoyée à la caisse quand la commande
+// y a été transmise (jamais bloquant).
+async function relayer(supabase: SupabaseClient, c: Commande, deps: DependancesSuivi) {
+  if (!c.hubrise_order_id) return;
+  await relayerStatutCaisse(supabase, c, deps.caisse).catch(() => undefined);
+}
 
 async function majCommande(supabase: SupabaseClient, gestionnaireId: string, id: string, depuis: StatutCommande[], maj: Record<string, unknown>) {
   const { data, error } = await supabase
@@ -553,6 +575,7 @@ export async function accepterCommande(supabase: SupabaseClient, gestionnaireId:
     pret_estime_le: new Date(maintenant.getTime() + minutes * 60_000).toISOString(),
   });
   await envoyerSuiviClient(supabase, maj, "acceptee", deps);
+  await relayer(supabase, maj, deps);
   return maj;
 }
 
@@ -573,6 +596,7 @@ export async function refuserCommande(supabase: SupabaseClient, gestionnaireId: 
   if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
   else await abandonnerLienEnAttente(supabase, gestionnaireId, c.id);
   await envoyerSuiviClient(supabase, maj, "refusee", deps);
+  await relayer(supabase, maj, deps);
   return maj;
 }
 
@@ -590,7 +614,86 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
     if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, gestionnaireId, maj, e, deps).catch(() => undefined);
   }
   if (statut === "en_livraison") await envoyerSuiviClient(supabase, maj, "en_livraison", deps);
+  await relayer(supabase, maj, deps);
   return maj;
+}
+
+// --- Statuts venant de la caisse (HubRise) ----------------------------------------
+
+// Applique un statut reçu de la caisse : mêmes dates et mêmes messages au
+// client que les actions de l'écran Commandes, sans renvoyer le changement à
+// la caisse. Une étape sautée (« Prête » reçue alors que la commande est
+// nouvelle) remplit les dates intermédiaires et prévient le client de
+// l'acceptation.
+export async function appliquerStatutCaisse(
+  supabase: SupabaseClient,
+  c: Commande & { gestionnaire_id: string },
+  cible: StatutCommande,
+  details: { confirmedTime: Date | null; motif: string | null },
+  deps: DependancesSuivi = {}
+) {
+  const g = c.gestionnaire_id;
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const iso = maintenant.toISOString();
+  if (cible === "refusee") {
+    const maj = await majCommande(supabase, g, c.id, [c.statut], {
+      statut: "refusee",
+      refusee_le: iso,
+      motif_refus: details.motif ?? "la commande a été annulée par le restaurant",
+      refus_automatique: false,
+      ...(c.paiement_statut === "payee" && c.paiement_mode === "en_ligne" ? { paiement_statut: "a_rembourser" } : {}),
+    });
+    if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
+    else await abandonnerLienEnAttente(supabase, g, c.id);
+    await envoyerSuiviClient(supabase, maj, "refusee", deps);
+    return maj;
+  }
+  const maj: Record<string, unknown> = { statut: cible };
+  const acceptation = c.statut === "nouvelle";
+  if (acceptation) {
+    const e = await lireEtablissementCommande(supabase, g, c.etablissement_id);
+    const pret = details.confirmedTime && details.confirmedTime.getTime() > maintenant.getTime() ? details.confirmedTime : new Date(maintenant.getTime() + e.reglages.preparation_minutes * 60_000);
+    maj.acceptee_le = iso;
+    maj.pret_estime_le = pret.toISOString();
+    maj.temps_estime_minutes = Math.max(0, Math.min(600, Math.round((pret.getTime() - maintenant.getTime()) / 60_000)));
+  } else if (cible === "acceptee" && details.confirmedTime) {
+    maj.pret_estime_le = details.confirmedTime.toISOString();
+  }
+  const ordre: StatutCommande[] = ["acceptee", "en_preparation", "prete", "en_livraison", "terminee"];
+  const dates: Partial<Record<StatutCommande, string>> = { en_preparation: "en_preparation_le", prete: "prete_le", en_livraison: "en_livraison_le", terminee: "terminee_le" };
+  const depart = ordre.indexOf(c.statut as StatutCommande);
+  for (let i = depart + 1; i <= ordre.indexOf(cible); i++) {
+    const col = dates[ordre[i]];
+    if (col && !(ordre[i] === "en_livraison" && c.mode !== "livraison")) maj[col] = iso;
+  }
+  const apres = await majCommande(supabase, g, c.id, [c.statut], maj);
+  const franchit = (s: StatutCommande) => depart < ordre.indexOf(s) && ordre.indexOf(cible) >= ordre.indexOf(s);
+  if (cible === "terminee") {
+    // Commande déjà terminée : seul un message d'acceptation manquant est utile.
+    if (acceptation) await envoyerSuiviClient(supabase, apres, "acceptee", deps);
+    return apres;
+  }
+  if (acceptation) await envoyerSuiviClient(supabase, apres, "acceptee", deps);
+  if (franchit("prete")) {
+    if (apres.mode !== "livraison" && cible === "prete") await envoyerSuiviClient(supabase, apres, "prete", deps);
+    if (apres.mode === "livraison" && !apres.livreurs_prevenus_le) {
+      const e = await lireEtablissementCommande(supabase, g, apres.etablissement_id);
+      if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, g, apres, e, deps).catch(() => undefined);
+    }
+  }
+  if (cible === "en_livraison" && apres.mode === "livraison") await envoyerSuiviClient(supabase, apres, "en_livraison", deps);
+  return apres;
+}
+
+export async function traiterEvenementCaisse(supabase: SupabaseClient, evenement: Record<string, unknown>, deps: DependancesSuivi = {}) {
+  return traiterMiseAJourCaisse(
+    supabase,
+    evenement,
+    async (c, cible, details) => {
+      await appliquerStatutCaisse(supabase, c, cible, details, deps);
+    },
+    deps.caisse
+  );
 }
 
 export async function marquerPayee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
@@ -818,18 +921,34 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   // 1. Commandes non acceptées dans le délai : refus automatique.
   const { data: nouvelles } = await supabase
     .from("restaurant_commandes")
-    .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le")
+    .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le, hubrise_statut, hubrise_alerte_le")
     .eq("statut", "nouvelle")
     .lt("created_at", new Date(maintenant.getTime() - 2 * 60_000).toISOString())
     .order("created_at")
     .limit(50);
   const delais = new Map<string, number>();
-  for (const c of (nouvelles ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string; recue_le: string | null }[]) {
+  for (const c of (nouvelles ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string; recue_le: string | null; hubrise_statut: string | null; hubrise_alerte_le: string | null }[]) {
     if (!delais.has(c.etablissement_id)) {
       const { data } = await supabase.from("restaurant_etablissements").select("delai_acceptation_minutes").eq("id", c.etablissement_id).maybeSingle();
       delais.set(c.etablissement_id, (data as { delai_acceptation_minutes: number } | null)?.delai_acceptation_minutes ?? 10);
     }
     if (maintenant.getTime() - new Date(c.recue_le ?? c.created_at).getTime() < (delais.get(c.etablissement_id) ?? 10) * 60_000) continue;
+    if (c.hubrise_statut) {
+      // Commande transmise (ou en cours de transmission) à la caisse : la
+      // caisse décide, jamais de refus automatique ; une alerte unique.
+      if (c.hubrise_alerte_le) continue;
+      const { data: alerte } = await supabase.from("restaurant_commandes").update({ hubrise_alerte_le: maintenant.toISOString() }).eq("id", c.id).is("hubrise_alerte_le", null).select("id");
+      if (alerte?.length) {
+        await supabase.from("notifications").insert({
+          gestionnaire_id: c.gestionnaire_id,
+          type: "commande_caisse_attente",
+          titre: `Commande ${numeroCourt(c.numero)} toujours en attente`,
+          message: "Elle n'a pas encore été acceptée dans votre caisse. Vérifiez votre caisse ou traitez-la depuis l'écran Commandes.",
+          lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
+        });
+      }
+      continue;
+    }
     try {
       await refuserCommande(supabase, c.gestionnaire_id, { id: c.id, motif: MOTIF_REFUS_AUTO }, deps, true);
       bilan.refusees++;
@@ -877,7 +996,16 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
       if (!(erreur instanceof ErreurHorsFenetre)) console.error("[restaurant] Rappel de panier impossible", { panier: p.id, erreur: (erreur as Error)?.name });
     }
   }
-  return bilan;
+
+  // 3. Caisse via HubRise : nouveaux essais d'envoi, menus à synchroniser.
+  const caisse = { envois: 0, synchros: 0 };
+  try {
+    caisse.envois = await traiterEnvoisCaisse(supabase, deps.caisse);
+    caisse.synchros = await synchronisationsDues(supabase, deps.caisse);
+  } catch (erreur) {
+    console.error("[restaurant] Tâches HubRise", { erreur: (erreur as Error)?.name });
+  }
+  return { ...bilan, caisse };
 }
 
 // Adresse de l'établissement (pour la course et le rayon de livraison).

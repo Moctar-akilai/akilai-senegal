@@ -1,0 +1,270 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { chercherCommandeParRef, creerCommandeHubrise, ErreurHubrise, lireCommandeHubrise, modifierStatutHubrise, type DependancesHubrise } from "./api";
+import { connexionAvecJeton, marquerHubriseFonctionnel, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
+import {
+  changementPossible,
+  corpsCommandeHubrise,
+  DELAIS_ESSAIS_MS,
+  isoAvecDecalage,
+  LIBELLES_STATUT_CAISSE,
+  MAX_ESSAIS_ENVOI,
+  STATUT_VERS_CAISSE,
+  statutDepuisCaisse,
+  type CorrespondanceProduit,
+} from "./hubrise-commun";
+import { COLONNES_COMMANDE, numeroCourt, type Commande, type StatutCommande } from "../commandes-commun";
+import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+
+// ============================================================================
+// Commandes vers la caisse (HubRise) et statuts de la caisse vers AkilAI.
+// - Envoi : dès qu'une commande est annoncée au restaurant (validée, et payée
+//   si le paiement en ligne est obligatoire). Nouvel essai après 1, 2 puis
+//   5 minutes (en vérifiant d'abord par private_ref qu'un essai précédent
+//   n'est pas déjà arrivé), puis alerte au restaurant : la commande reste sur
+//   l'écran Commandes, jamais perdue.
+// - Statuts : callback « own_order.update » → statut AkilAI et messages au
+//   client déjà en place (sans renvoyer le changement à la caisse).
+// - Relais : une action faite sur l'écran Commandes est renvoyée à HubRise ;
+//   en cas d'échec, la carte indique que la commande est gérée dans la caisse.
+// ============================================================================
+
+const COLONNES_ENVOI = `${COLONNES_COMMANDE}, gestionnaire_id`;
+type CommandeEnvoi = Commande & { gestionnaire_id: string };
+
+export type DependancesCaisse = DependancesHubrise & { maintenant?: () => Date };
+
+function lire(l: Record<string, unknown>): CommandeEnvoi {
+  return {
+    ...(l as unknown as CommandeEnvoi),
+    sous_total: Number(l.sous_total),
+    frais_livraison: Number(l.frais_livraison),
+    total: Number(l.total),
+    articles: (l.articles as Commande["articles"]) ?? [],
+    suivi_client: (l.suivi_client as Commande["suivi_client"]) ?? {},
+    hubrise_tentatives: Number(l.hubrise_tentatives) || 0,
+  };
+}
+
+// Références HubRise des plats et options d'une commande (menu synchronisé).
+export async function correspondancesCommande(supabase: SupabaseClient, g: string, c: Pick<Commande, "articles">): Promise<Record<string, CorrespondanceProduit>> {
+  const ids = [...new Set(c.articles.filter((a) => a.type === "produit").map((a) => a.ref_id))];
+  if (!ids.length) return {};
+  const { data: produits } = await supabase
+    .from("restaurant_produits")
+    .select("id, nom, hubrise_produit_nom, hubrise_sku_nom, hubrise_sku_ref, groupes_options")
+    .eq("gestionnaire_id", g)
+    .in("id", ids);
+  const liste = (produits ?? []) as { id: string; nom: string; hubrise_produit_nom: string | null; hubrise_sku_nom: string | null; hubrise_sku_ref: string | null; groupes_options: string[] }[];
+  const idsGroupes = [...new Set(liste.flatMap((p) => p.groupes_options ?? []))];
+  const { data: groupes } = idsGroupes.length
+    ? await supabase.from("restaurant_groupes_options").select("id, nom, options").eq("gestionnaire_id", g).in("id", idsGroupes)
+    : { data: [] };
+  const parId = new Map(((groupes ?? []) as { id: string; nom: string; options: { nom: string; ref?: string | null }[] }[]).map((x) => [x.id, x]));
+  const sortie: Record<string, CorrespondanceProduit> = {};
+  for (const p of liste) {
+    const options: CorrespondanceProduit["options"] = {};
+    for (const gid of p.groupes_options ?? []) {
+      const gr = parId.get(gid);
+      if (!gr) continue;
+      options[gr.nom] = Object.fromEntries((gr.options ?? []).map((o) => [o.nom, o.ref ?? null]));
+    }
+    sortie[p.id] = { produit_nom: p.hubrise_produit_nom ?? p.nom, sku_nom: p.hubrise_produit_nom ? p.hubrise_sku_nom : null, sku_ref: p.hubrise_sku_ref, options };
+  }
+  return sortie;
+}
+
+// Appelé quand une commande est annoncée au restaurant : la marque « à
+// envoyer » si l'établissement est connecté, puis tente l'envoi tout de suite.
+export async function preparerEnvoiCaisse(supabase: SupabaseClient, g: string, commandeId: string, etablissementId: string, deps: DependancesCaisse = {}) {
+  const { data: cx } = await supabase.from("restaurant_hubrise").select("id, envoyer_commandes").eq("etablissement_id", etablissementId).eq("gestionnaire_id", g).maybeSingle();
+  if (!cx || !(cx as { envoyer_commandes: boolean }).envoyer_commandes) return;
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .update({ hubrise_statut: "a_envoyer", hubrise_tentatives: 0, hubrise_prochain_essai_le: new Date().toISOString() })
+    .eq("id", commandeId)
+    .eq("gestionnaire_id", g)
+    .is("hubrise_statut", null)
+    .select("id");
+  if (data?.length) await envoyerCommandeCaisse(supabase, commandeId, deps);
+}
+
+export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId: string, deps: DependancesCaisse = {}): Promise<"envoyee" | "erreur" | "echec" | "ignoree"> {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const { data } = await supabase.from("restaurant_commandes").select(COLONNES_ENVOI).eq("id", commandeId).in("hubrise_statut", ["a_envoyer", "erreur"]).maybeSingle();
+  if (!data) return "ignoree";
+  const c = lire(data as Record<string, unknown>);
+  // Réservation de l'essai (deux passages en même temps n'envoient pas deux fois).
+  const tentative = c.hubrise_tentatives + 1;
+  const { data: reserve } = await supabase
+    .from("restaurant_commandes")
+    .update({ hubrise_tentatives: tentative, hubrise_prochain_essai_le: new Date(maintenant.getTime() + 90_000).toISOString() })
+    .eq("id", c.id)
+    .eq("hubrise_tentatives", c.hubrise_tentatives)
+    .select("id");
+  if (!reserve?.length) return "ignoree";
+
+  const cx = await connexionAvecJeton(supabase, { etablissementId: c.etablissement_id, gestionnaireId: c.gestionnaire_id });
+  if (!cx) return finEchec(supabase, c, "HubRise n'est plus connecté.", maintenant);
+  try {
+    let resultat = tentative > 1 ? await chercherCommandeParRef(cx.jeton, c.id, deps) : null;
+    if (!resultat) {
+      const corps = corpsCommandeHubrise({
+        commande: c,
+        correspondances: await correspondancesCommande(supabase, c.gestionnaire_id, c),
+        fuseau: cx.fuseau ?? FUSEAU_PAR_DEFAUT,
+        maintenant,
+        chargeLivraison: cx.charge_livraison_ref || cx.charge_livraison_nom ? { ref: cx.charge_livraison_ref, nom: cx.charge_livraison_nom ?? "Livraison" } : null,
+      });
+      resultat = await creerCommandeHubrise(cx.jeton, corps, deps);
+    }
+    await supabase
+      .from("restaurant_commandes")
+      .update({
+        hubrise_statut: "envoyee",
+        hubrise_order_id: resultat.id,
+        hubrise_statut_caisse: resultat.status ?? "new",
+        hubrise_envoyee_le: maintenant.toISOString(),
+        hubrise_erreur: null,
+        hubrise_prochain_essai_le: null,
+        updated_at: maintenant.toISOString(),
+      })
+      .eq("id", c.id);
+    await marquerHubriseFonctionnel(supabase, cx.id);
+    console.info("[hubrise] Commande envoyée", { commande: c.id, tentative });
+    return "envoyee";
+  } catch (erreur) {
+    const message = erreur instanceof ErreurHubrise ? erreur.message : "Envoi à la caisse impossible.";
+    if (erreur instanceof ErreurHubrise && erreur.status === 401) await signalerEchecHubrise(supabase, cx, erreur);
+    console.error("[hubrise] Envoi de commande", { commande: c.id, tentative, status: erreur instanceof ErreurHubrise ? erreur.status : undefined });
+    // 422 : la caisse refuse le contenu, un nouvel essai ne changera rien.
+    const definitif = erreur instanceof ErreurHubrise && erreur.status === 422;
+    if (definitif || tentative >= MAX_ESSAIS_ENVOI) return finEchec(supabase, c, message, maintenant);
+    await supabase
+      .from("restaurant_commandes")
+      .update({ hubrise_statut: "erreur", hubrise_erreur: message.slice(0, 300), hubrise_prochain_essai_le: new Date(maintenant.getTime() + DELAIS_ESSAIS_MS[tentative - 1]).toISOString() })
+      .eq("id", c.id);
+    return "erreur";
+  }
+}
+
+async function finEchec(supabase: SupabaseClient, c: CommandeEnvoi, message: string, maintenant: Date): Promise<"echec"> {
+  await supabase
+    .from("restaurant_commandes")
+    .update({ hubrise_statut: "echec", hubrise_erreur: message.slice(0, 300), hubrise_prochain_essai_le: null, hubrise_alerte_le: maintenant.toISOString(), updated_at: maintenant.toISOString() })
+    .eq("id", c.id);
+  await supabase.from("notifications").insert({
+    gestionnaire_id: c.gestionnaire_id,
+    type: "caisse_erreur",
+    titre: `Commande ${numeroCourt(c.numero)} non transmise à la caisse`,
+    message: "Elle n'a pas pu être envoyée à votre caisse : traitez-la depuis l'écran Commandes d'AkilAI.",
+    lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
+  });
+  return "echec";
+}
+
+// Bouton « Renvoyer à la caisse » de l'écran Commandes (commande jamais
+// arrivée). Le premier essai relancé commence par chercher la commande chez
+// HubRise (private_ref) pour ne jamais la créer deux fois. Une commande
+// rejetée par la caisse se traite sur l'écran Commandes.
+export async function renvoyerCommandeCaisse(supabase: SupabaseClient, g: string, id: unknown, deps: DependancesCaisse = {}) {
+  if (typeof id !== "string") return { ok: false as const, erreur: "Commande invalide." };
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .update({ hubrise_statut: "a_envoyer", hubrise_tentatives: 1, hubrise_erreur: null, hubrise_alerte_le: null, hubrise_prochain_essai_le: new Date().toISOString() })
+    .eq("id", id)
+    .eq("gestionnaire_id", g)
+    .in("hubrise_statut", ["echec", "erreur"])
+    .in("statut", ["nouvelle", "acceptee", "en_preparation"])
+    .select("id");
+  if (!data?.length) return { ok: false as const, erreur: "Cette commande ne peut pas être renvoyée à la caisse." };
+  const r = await envoyerCommandeCaisse(supabase, id, deps);
+  return { ok: true as const, resultat: r };
+}
+
+export async function traiterEnvoisCaisse(supabase: SupabaseClient, deps: DependancesCaisse = {}, limite = 10) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .select("id")
+    .in("hubrise_statut", ["a_envoyer", "erreur"])
+    .lte("hubrise_prochain_essai_le", maintenant.toISOString())
+    .order("hubrise_prochain_essai_le")
+    .limit(limite);
+  let n = 0;
+  for (const l of (data ?? []) as { id: string }[]) {
+    await envoyerCommandeCaisse(supabase, l.id, deps);
+    n++;
+  }
+  return n;
+}
+
+// --- Relais d'une action de l'écran Commandes vers la caisse -------------------
+
+export async function relayerStatutCaisse(supabase: SupabaseClient, c: Pick<Commande, "id" | "etablissement_id" | "hubrise_order_id" | "statut" | "pret_estime_le">, deps: DependancesCaisse = {}) {
+  if (!c.hubrise_order_id) return;
+  const statut = STATUT_VERS_CAISSE[c.statut];
+  if (!statut) return;
+  const cx = await connexionAvecJeton(supabase, { etablissementId: c.etablissement_id });
+  if (!cx) return;
+  try {
+    const confirmed = c.statut === "acceptee" && c.pret_estime_le ? isoAvecDecalage(new Date(c.pret_estime_le), cx.fuseau ?? FUSEAU_PAR_DEFAUT) : null;
+    await modifierStatutHubrise(cx.jeton, c.hubrise_order_id, statut, confirmed, deps);
+    await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statut, hubrise_relais_erreur: null }).eq("id", c.id);
+  } catch (erreur) {
+    if (erreur instanceof ErreurHubrise && erreur.status === 401) await signalerEchecHubrise(supabase, cx, erreur);
+    const message = erreur instanceof ErreurHubrise ? erreur.message : "HubRise est injoignable pour le moment.";
+    await supabase.from("restaurant_commandes").update({ hubrise_relais_erreur: message.slice(0, 300) }).eq("id", c.id);
+    console.error("[hubrise] Relais de statut", { commande: c.id, status: erreur instanceof ErreurHubrise ? erreur.status : undefined });
+  }
+}
+
+// --- Statuts venant de la caisse (callback own_order.update) --------------------
+
+export type AppliquerStatut = (c: CommandeEnvoi, cible: StatutCommande, details: { confirmedTime: Date | null; motif: string | null }) => Promise<void>;
+
+export async function traiterMiseAJourCaisse(
+  supabase: SupabaseClient,
+  evenement: { order_id?: unknown; location_id?: unknown; new_state?: unknown },
+  appliquer: AppliquerStatut,
+  deps: DependancesCaisse = {}
+) {
+  if (typeof evenement.order_id !== "string" || typeof evenement.location_id !== "string") return "ignore";
+  const { data } = await supabase.from("restaurant_commandes").select(COLONNES_ENVOI).eq("hubrise_order_id", evenement.order_id).maybeSingle();
+  if (!data) return "inconnue";
+  const c = lire(data as Record<string, unknown>);
+  const cx: ConnexionAvecJeton | null = await connexionAvecJeton(supabase, { locationId: evenement.location_id, gestionnaireId: c.gestionnaire_id });
+  if (!cx || cx.etablissement_id !== c.etablissement_id) return "ignore";
+  let etat = (evenement.new_state ?? null) as { status?: string; confirmed_time?: string | null } | null;
+  if (!etat?.status) {
+    // Sans état joint : relu chez HubRise.
+    try {
+      etat = await lireCommandeHubrise(cx.jeton, evenement.order_id, deps);
+    } catch (erreur) {
+      if (erreur instanceof ErreurHubrise && erreur.status === 401) await signalerEchecHubrise(supabase, cx, erreur);
+      throw erreur;
+    }
+  }
+  const statutCaisse = etat?.status ?? null;
+  if (!statutCaisse) return "ignore";
+  await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statutCaisse }).eq("id", c.id);
+  const cible = statutDepuisCaisse(statutCaisse);
+  if (cible === "rejetee") {
+    // Rejet technique par la caisse : la commande reste à traiter dans AkilAI.
+    const { data: maj } = await supabase.from("restaurant_commandes").update({ hubrise_statut: "rejetee", hubrise_alerte_le: new Date().toISOString() }).eq("id", c.id).neq("hubrise_statut", "rejetee").select("id");
+    if (maj?.length) {
+      await supabase.from("notifications").insert({
+        gestionnaire_id: c.gestionnaire_id,
+        type: "caisse_erreur",
+        titre: `Commande ${numeroCourt(c.numero)} refusée par la caisse`,
+        message: `La caisse n'a pas pu prendre la commande (${LIBELLES_STATUT_CAISSE.rejected}). Traitez-la depuis l'écran Commandes d'AkilAI.`,
+        lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
+      });
+    }
+    return "rejetee";
+  }
+  if (!cible || !changementPossible(c.statut, cible)) return "inchange";
+  const confirmedTime = etat?.confirmed_time ? new Date(etat.confirmed_time) : null;
+  await appliquer(c, cible, { confirmedTime: confirmedTime && !Number.isNaN(confirmedTime.getTime()) ? confirmedTime : null, motif: cible === "refusee" ? "la commande a été annulée par le restaurant" : null });
+  await marquerHubriseFonctionnel(supabase, cx.id);
+  return cible;
+}

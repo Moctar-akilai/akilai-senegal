@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, Camera, Download, FileSpreadsheet, GripVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Download, FileSpreadsheet, GripVertical, Lock, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, Champ, Modale, PageVide, Pastille } from "@/components/ui";
 import { formaterPrix, libelleMention, STATUTS_VENTE, type Categorie, type Produit, type StatutVente } from "@/lib/restaurant/menu-commun";
@@ -144,7 +144,21 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
     telecharger(r.data.csv, `menu-${e.nom.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`);
   }
 
-  const glisserPermis = !filtres && !reorganiser;
+  // Menu importé de la caisse (HubRise) : catégories, plats et ordre gérés
+  // par la caisse ; photos, ruptures et fiches restent accessibles.
+  const caisse = menu.source === "hubrise";
+  const glisserPermis = !filtres && !reorganiser && !caisse;
+
+  if (categories.length === 0 && caisse) {
+    return (
+      <PageVide
+        icone={<Lock className="h-6 w-6" aria-hidden="true" />}
+        titre="Le menu arrive de votre caisse"
+        aide="La première synchronisation avec HubRise est en cours ou n'a pas abouti. Suivez son état dans Réglages → Connexions."
+        action={<BoutonLien href={`/dashboard/restaurant/reglages?vue=connexions&e=${e.id}`}>Voir la connexion</BoutonLien>}
+      />
+    );
+  }
 
   if (categories.length === 0) {
     return (
@@ -220,6 +234,17 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
 
   return (
     <div className="space-y-4">
+      {caisse && (
+        <p className="flex items-start gap-2 rounded-lg border border-bordure bg-carte p-3 text-sm text-encre">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-texte-secondaire" aria-hidden="true" />
+          <span>
+            Menu géré par votre caisse (HubRise) : noms, prix, catégories et options se modifient dans la caisse et se mettent à jour ici automatiquement. Vous gardez la main sur les photos, les ruptures, les mentions et les suggestions.{" "}
+            <Link href={`/dashboard/restaurant/reglages?vue=connexions&e=${e.id}`} className="font-medium text-bleu-texte underline-offset-2 hover:underline">
+              Synchronisation
+            </Link>
+          </span>
+        </p>
+      )}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative lg:w-80">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gris" aria-hidden="true" />
@@ -233,21 +258,27 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
           />
         </div>
         <div className="flex flex-wrap gap-2">
-          <Bouton variante="secondaire" taille="petit" icone={<Plus className="h-3.5 w-3.5" aria-hidden="true" />} onClick={() => setEditionCategorie({ nom: "", description: "" })}>
-            Catégorie
-          </Bouton>
+          {!caisse && (
+            <Bouton variante="secondaire" taille="petit" icone={<Plus className="h-3.5 w-3.5" aria-hidden="true" />} onClick={() => setEditionCategorie({ nom: "", description: "" })}>
+              Catégorie
+            </Bouton>
+          )}
           <Bouton variante="secondaire" taille="petit" icone={<Camera className="h-3.5 w-3.5" aria-hidden="true" />} onClick={() => setPhotos(true)}>
             Photos des plats
           </Bouton>
-          <Bouton variante="secondaire" taille="petit" icone={<FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />} onClick={() => setCsv(true)}>
-            Importer un CSV
-          </Bouton>
+          {!caisse && (
+            <Bouton variante="secondaire" taille="petit" icone={<FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />} onClick={() => setCsv(true)}>
+              Importer un CSV
+            </Bouton>
+          )}
           <Bouton variante="secondaire" taille="petit" icone={<Download className="h-3.5 w-3.5" aria-hidden="true" />} onClick={exporter}>
             Exporter
           </Bouton>
-          <Bouton variante={reorganiser ? "principal" : "secondaire"} taille="petit" aria-pressed={reorganiser} onClick={() => setReorganiser(!reorganiser)} disabled={filtres}>
-            {reorganiser ? "Terminer" : "Réorganiser"}
-          </Bouton>
+          {!caisse && (
+            <Bouton variante={reorganiser ? "principal" : "secondaire"} taille="petit" aria-pressed={reorganiser} onClick={() => setReorganiser(!reorganiser)} disabled={filtres}>
+              {reorganiser ? "Terminer" : "Réorganiser"}
+            </Bouton>
+          )}
         </div>
       </div>
 
@@ -315,6 +346,7 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
                 <h2 id={`cat-${c.id}`} className="min-w-0 flex-1 truncate font-display text-base font-semibold text-encre">
                   {c.nom} <span className="ml-1 text-sm font-normal text-texte-secondaire">{total}</span>
                 </h2>
+                {!caisse && (<>
                 <BoutonLien href={`/dashboard/restaurant/menu/plat/nouveau?e=${e.id}&categorie=${c.id}`} variante="discret" taille="petit" icone={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>
                   <span className="hidden sm:inline">Ajouter un plat</span>
                   <span className="sm:hidden">Plat</span>
@@ -325,6 +357,7 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
                 <Bouton variante="discret" taille="petit" aria-label={`Supprimer ${c.nom}`} onClick={() => setSuppression(c)} className="!px-2">
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Bouton>
+                </>)}
               </header>
               {plats.length === 0 ? (
                 <p className="px-4 py-5 text-sm text-texte-secondaire">Aucun plat dans cette catégorie.</p>
@@ -373,7 +406,10 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
                             </span>
                           </span>
                           <span className="shrink-0 text-right">
-                            <span className="block text-sm font-semibold text-encre tabular-nums">{formaterPrix(p.prix, e.devise)}</span>
+                            <span className="flex items-center justify-end gap-1 text-sm font-semibold text-encre tabular-nums">
+                              {caisse && (p.geres_par_caisse ?? []).includes("prix") && <Lock className="h-3 w-3 text-texte-secondaire" aria-label="Prix géré par votre caisse" />}
+                              {formaterPrix(p.prix, e.devise)}
+                            </span>
                             {p.statut !== "en_vente" && statut && (
                               <Pastille ton={statut.ton} className="mt-1">
                                 {statut.libelle}
