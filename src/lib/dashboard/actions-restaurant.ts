@@ -1,0 +1,137 @@
+import { after, NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { modulesActifs } from "@/lib/publication/modules";
+import {
+  abandonnerImport,
+  analyserImport,
+  attribuerPhoto,
+  changerStatut,
+  enregistrerBrouillon,
+  enregistrerCategorie,
+  enregistrerEtablissement,
+  enregistrerFormule,
+  enregistrerGroupe,
+  enregistrerProduit,
+  ErreurMenu,
+  exporterCsv,
+  importerCsv,
+  lancerImport,
+  ordonnerCategories,
+  ordonnerFormules,
+  ordonnerGroupes,
+  ordonnerProduits,
+  preparerImport,
+  preparerPhotos,
+  retirerPhoto,
+  supprimerCategorie,
+  supprimerEtablissement,
+  supprimerFormule,
+  supprimerGroupe,
+  supprimerProduit,
+  validerImport,
+} from "@/lib/restaurant/menu";
+
+// ============================================================================
+// Module Restaurant, étape R1-a (migration 044) : actions du menu. Refusées
+// si le module « restaurant » n'est pas actif pour le compte (backoffice) et
+// pour les comptes d'examen (liste blanche de parcours-examen.ts).
+// ============================================================================
+
+type Reponse<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
+
+function erreur(message: string, status = 400) {
+  return NextResponse.json<Reponse>({ ok: false, error: message }, { status });
+}
+function ok<T>(data: T) {
+  return NextResponse.json<Reponse<T>>({ ok: true, data });
+}
+
+export function estActionRestaurant(action: string) {
+  return action.startsWith("restaurant.");
+}
+
+export async function traiterActionRestaurant(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient) {
+  if (!(await modulesActifs(supabase, gestionnaireId)).includes("restaurant")) {
+    return erreur("Le module Restaurant n'est pas activé sur votre compte.", 403);
+  }
+  try {
+    return await traiter(action, body, gestionnaireId, supabase);
+  } catch (e) {
+    if (e instanceof ErreurMenu) return erreur(e.message, e.status);
+    console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
+    return erreur("Action impossible pour le moment.", 500);
+  }
+}
+
+async function traiter(action: string, body: Record<string, unknown>, g: string, supabase: SupabaseClient) {
+  switch (action) {
+    case "restaurant.etablissement.enregistrer":
+      return ok(await enregistrerEtablissement(supabase, g, body));
+    case "restaurant.etablissement.supprimer":
+      await supprimerEtablissement(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.categorie.enregistrer":
+      return ok(await enregistrerCategorie(supabase, g, body));
+    case "restaurant.categorie.supprimer":
+      await supprimerCategorie(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.categorie.ordonner":
+      await ordonnerCategories(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.produit.enregistrer":
+      return ok(await enregistrerProduit(supabase, g, body));
+    case "restaurant.produit.supprimer":
+      await supprimerProduit(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.produit.ordonner":
+      await ordonnerProduits(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.statut":
+      await changerStatut(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.groupe.enregistrer":
+      return ok(await enregistrerGroupe(supabase, g, body));
+    case "restaurant.groupe.supprimer":
+      await supprimerGroupe(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.groupe.ordonner":
+      await ordonnerGroupes(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.formule.enregistrer":
+      return ok(await enregistrerFormule(supabase, g, body));
+    case "restaurant.formule.supprimer":
+      await supprimerFormule(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.formule.ordonner":
+      await ordonnerFormules(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.photos.preparer":
+      return ok(await preparerPhotos(supabase, g, body));
+    case "restaurant.photo.attribuer":
+      return ok(await attribuerPhoto(supabase, g, body));
+    case "restaurant.photo.retirer":
+      await retirerPhoto(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.csv.exporter":
+      return ok(await exporterCsv(supabase, g, body.etablissementId));
+    case "restaurant.csv.importer":
+      return ok(await importerCsv(supabase, g, body));
+    case "restaurant.import.preparer":
+      return ok(await preparerImport(supabase, g, body));
+    case "restaurant.import.lancer": {
+      const id = await lancerImport(supabase, g, body.id);
+      after(() => analyserImport(supabase, g, id));
+      return ok({ id });
+    }
+    case "restaurant.import.enregistrer":
+      await enregistrerBrouillon(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.import.valider":
+      return ok(await validerImport(supabase, g, body));
+    case "restaurant.import.abandonner":
+      await abandonnerImport(supabase, g, body.id);
+      return ok(undefined);
+    default:
+      return erreur("Action inconnue.");
+  }
+}

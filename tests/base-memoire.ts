@@ -57,6 +57,8 @@ function filtreOperateur(col: string, op: string, val: unknown): Filtre {
       return (l) => l[col] !== null && l[col] !== undefined && comparer(l[col], val) < 0;
     case "lte":
       return (l) => l[col] !== null && l[col] !== undefined && comparer(l[col], val) <= 0;
+    case "contains":
+      return (l) => Array.isArray(l[col]) && (val as unknown[]).every((x) => (l[col] as unknown[]).includes(x));
     case "overlaps":
       return (l) => Array.isArray(l[col]) && (val as unknown[]).some((x) => (l[col] as unknown[]).includes(x));
     case "ilike": {
@@ -104,6 +106,7 @@ function filtreOu(expr: string): Filtre {
 export class BaseMemoire {
   tables: Record<string, Ligne[]> = {};
   appelsRpc: { nom: string; args: Record<string, unknown> }[] = [];
+  fichiers = new Map<string, Buffer>();
   private horloge = 0;
 
   constructor(
@@ -210,7 +213,7 @@ export class BaseMemoire {
           return b;
         };
       }
-      for (const op of ["eq", "neq", "is", "in", "gt", "gte", "lt", "lte", "overlaps", "ilike"]) {
+      for (const op of ["eq", "neq", "is", "in", "gt", "gte", "lt", "lte", "overlaps", "contains", "ilike"]) {
         b[op] = (col: string, val: unknown) => {
           filtres.push(filtreOperateur(col, op, val));
           return b;
@@ -249,7 +252,25 @@ export class BaseMemoire {
       void tri;
       return b;
     };
+    // Stockage minimal (fichiers en mémoire, clé « bucket/chemin »).
+    const stockage = (bucket: string) => ({
+      download: async (chemin: string) => {
+        const f = base.fichiers.get(`${bucket}/${chemin}`);
+        return f ? { data: new Blob([new Uint8Array(f)]), error: null } : { data: null, error: { message: "introuvable" } };
+      },
+      upload: async (chemin: string, contenu: Buffer | Uint8Array) => {
+        base.fichiers.set(`${bucket}/${chemin}`, Buffer.from(contenu));
+        return { data: { path: chemin }, error: null };
+      },
+      remove: async (chemins: string[]) => {
+        for (const c of chemins) base.fichiers.delete(`${bucket}/${c}`);
+        return { data: null, error: null };
+      },
+      createSignedUploadUrl: async (chemin: string) => ({ data: { path: chemin, token: "jeton" }, error: null }),
+      createSignedUrls: async (chemins: string[]) => ({ data: chemins.map((c) => ({ path: c, signedUrl: `https://signe.invalid/${c}` })), error: null }),
+    });
     const client = {
+      storage: { from: stockage },
       from: (nom: string) => constructeur(nom),
       rpc: (nom: string, args: Record<string, unknown>) => {
         base.appelsRpc.push({ nom, args });

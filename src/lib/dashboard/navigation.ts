@@ -82,6 +82,18 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/automatisations", label: "Automatisations" },
     ],
   },
+  // Module Restaurant (migration 044) : menu ; commandes en R1-b.
+  {
+    id: "restaurant",
+    label: "Restaurant",
+    icone: "UtensilsCrossed",
+    module: "restaurant",
+    liens: [
+      { href: "/dashboard/restaurant/menu", label: "Menu" },
+      { href: "/dashboard/restaurant/commandes", label: "Commandes" },
+      { href: "/dashboard/restaurant/reglages", label: "Réglages" },
+    ],
+  },
   { id: "agenda", label: "Agenda", icone: "Calendar", liens: [{ href: "/dashboard/agenda", label: "Agenda" }] },
   { id: "statistiques", label: "Statistiques", icone: "ChartColumn", liens: [{ href: "/dashboard/statistiques", label: "Statistiques" }] },
   // Rubrique gardée au premier niveau : l'examen Google suit le chemin

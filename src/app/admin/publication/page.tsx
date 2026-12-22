@@ -7,11 +7,14 @@ import { ModulesAdmin, type CompteModules } from "./ModulesAdmin";
 // comptes admin et de test).
 export default async function AdminPublicationPage() {
   const supabase = createServiceClient();
-  const [{ data: profils }, { data: parametres }, { data: compteurs }] = await Promise.all([
+  const [{ data: profils }, { data: parametres }, { data: compteurs }, { data: entreprises }] = await Promise.all([
     supabase.from("profils").select("id, nom, est_admin, compte_test").order("est_admin", { ascending: false }).order("nom").limit(2000),
     supabase.from("parametres_compte").select("gestionnaire_id, modules_actifs, publication_simulation, validation_publication").limit(2000),
     supabase.from("publications").select("gestionnaire_id").gte("created_at", ilYaJours(30)).limit(10_000),
+    // Module Restaurant proposé aux comptes du secteur « Restauration et traiteur ».
+    supabase.from("profils_entreprise").select("gestionnaire_id, secteur_code").eq("secteur_code", "restauration").limit(2000),
   ]);
+  const restauration = new Set(((entreprises ?? []) as { gestionnaire_id: string }[]).map((e) => e.gestionnaire_id));
   const parCompte = new Map(
     ((parametres ?? []) as { gestionnaire_id: string; modules_actifs: string[] | null; publication_simulation: boolean; validation_publication: boolean }[]).map((p) => [p.gestionnaire_id, p])
   );
@@ -30,6 +33,7 @@ export default async function AdminPublicationPage() {
       simulation: r?.publication_simulation ?? false,
       validation: r?.validation_publication ?? true,
       publications30j: nb.get(p.id) ?? 0,
+      modulesProposes: restauration.has(p.id) ? ["restaurant"] : [],
     };
   });
 
@@ -38,7 +42,8 @@ export default async function AdminPublicationPage() {
       <div>
         <h1 className="font-display text-2xl font-semibold text-encre">Modules et publication</h1>
         <p className="mt-1 max-w-3xl text-sm text-texte-secondaire">
-          Activez les modules à la carte pour chaque compte. Un module inactif n&apos;apparaît pas dans son dashboard. La simulation des réseaux sociaux
+          Activez les modules à la carte pour chaque compte. Un module inactif n&apos;apparaît pas dans son dashboard. Le module Restaurant est
+          proposé (« proposé ») aux comptes dont le secteur est « Restauration et traiteur ». La simulation des réseaux sociaux
           (publication fictive, aucun appel aux plateformes) n&apos;est possible que sur les comptes admin et les comptes marqués « de test ».
         </p>
       </div>

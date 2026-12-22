@@ -15,6 +15,8 @@ export type CompteModules = {
   simulation: boolean;
   validation: boolean;
   publications30j: number;
+  // Modules suggérés d'après le secteur de l'entreprise (Restaurant → restauration).
+  modulesProposes: string[];
 };
 
 export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
@@ -77,6 +79,9 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
                         className="accent-encre"
                       />
                       {LIBELLE_MODULE[m]}
+                      {!actif && c.modulesProposes.includes(m) && (
+                        <span className="rounded bg-bleu-pale px-1.5 py-0.5 text-[11px] text-bleu-texte">proposé</span>
+                      )}
                     </label>
                   );
                 })}

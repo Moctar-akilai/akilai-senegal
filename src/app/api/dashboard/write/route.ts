@@ -33,6 +33,7 @@ import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/ac
 import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashboard/actions-reponses-rapides";
 import { estActionContacts, traiterActionContacts } from "@/lib/dashboard/actions-contacts";
 import { estActionModule, traiterActionModule } from "@/lib/dashboard/actions-module";
+import { estActionRestaurant, traiterActionRestaurant } from "@/lib/dashboard/actions-restaurant";
 
 // Indexation de la base de connaissances lancée après la réponse (after()).
 export const maxDuration = 60;
@@ -159,6 +160,8 @@ export async function POST(request: Request) {
   if (estActionContacts(action)) return traiterActionContacts(action, body, gestionnaire.id, supabase);
   // Module général : connaissances, demandes, horaires, adresses (migration 043).
   if (estActionModule(action)) return traiterActionModule(action, body, gestionnaire.id, supabase);
+  // Module Restaurant : menu, options, formules, imports (migration 044).
+  if (estActionRestaurant(action)) return traiterActionRestaurant(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {

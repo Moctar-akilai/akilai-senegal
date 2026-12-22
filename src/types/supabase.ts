@@ -3342,6 +3342,381 @@ export type Database = {
           },
         ]
       }
+      restaurant_categories: {
+        Row: {
+          created_at: string
+          description: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          nom: string
+          position: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          description?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          nom: string
+          position?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          description?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          nom?: string
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_categories_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_categories_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_etablissements: {
+        Row: {
+          adresse_id: string | null
+          created_at: string
+          debut_service_soir: string
+          devise: string
+          gestionnaire_id: string
+          horaires_commande: NonNullable<Json>
+          horaires_mode: string
+          id: string
+          nom: string
+          position: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          adresse_id?: string | null
+          created_at?: string
+          debut_service_soir?: string
+          devise?: string
+          gestionnaire_id: string
+          horaires_commande?: NonNullable<Json>
+          horaires_mode?: string
+          id?: string
+          nom: string
+          position?: number
+          updated_at?: string
+        }
+        Update: {
+          adresse_id?: string | null
+          created_at?: string
+          debut_service_soir?: string
+          devise?: string
+          gestionnaire_id?: string
+          horaires_commande?: NonNullable<Json>
+          horaires_mode?: string
+          id?: string
+          nom?: string
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_etablissements_adresse_id_fkey"
+            columns: ["adresse_id"]
+            isOneToOne: false
+            referencedRelation: "adresses_entreprise"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_etablissements_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_formules: {
+        Row: {
+          created_at: string
+          description: string | null
+          etablissement_id: string
+          etapes: NonNullable<Json>
+          gestionnaire_id: string
+          id: string
+          jours: number[]
+          nom: string
+          photo_chemin: string | null
+          position: number
+          prix: number
+          service: string
+          statut: string
+          taux_tva: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          description?: string | null
+          etablissement_id: string
+          etapes?: NonNullable<Json>
+          gestionnaire_id: string
+          id?: string
+          jours?: number[]
+          nom: string
+          photo_chemin?: string | null
+          position?: number
+          prix: number
+          service?: string
+          statut?: string
+          taux_tva?: number | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          description?: string | null
+          etablissement_id?: string
+          etapes?: NonNullable<Json>
+          gestionnaire_id?: string
+          id?: string
+          jours?: number[]
+          nom?: string
+          photo_chemin?: string | null
+          position?: number
+          prix?: number
+          service?: string
+          statut?: string
+          taux_tva?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_formules_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_formules_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_groupes_options: {
+        Row: {
+          choix: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          maximum: number
+          minimum: number
+          nom: string
+          obligatoire: boolean
+          options: NonNullable<Json>
+          position: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          choix?: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          maximum?: number
+          minimum?: number
+          nom: string
+          obligatoire?: boolean
+          options?: NonNullable<Json>
+          position?: number
+          updated_at?: string
+        }
+        Update: {
+          choix?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          maximum?: number
+          minimum?: number
+          nom?: string
+          obligatoire?: boolean
+          options?: NonNullable<Json>
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_groupes_options_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_imports: {
+        Row: {
+          brouillon: Json | null
+          created_at: string
+          erreur: string | null
+          etablissement_id: string
+          fichiers: NonNullable<Json>
+          gestionnaire_id: string
+          id: string
+          nb_pages: number | null
+          statut: string
+          updated_at: string
+          valide_le: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          brouillon?: Json | null
+          created_at?: string
+          erreur?: string | null
+          etablissement_id: string
+          fichiers?: NonNullable<Json>
+          gestionnaire_id: string
+          id?: string
+          nb_pages?: number | null
+          statut?: string
+          updated_at?: string
+          valide_le?: string | null
+        }
+        Update: {
+          brouillon?: Json | null
+          created_at?: string
+          erreur?: string | null
+          etablissement_id?: string
+          fichiers?: NonNullable<Json>
+          gestionnaire_id?: string
+          id?: string
+          nb_pages?: number | null
+          statut?: string
+          updated_at?: string
+          valide_le?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_imports_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_imports_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_produits: {
+        Row: {
+          allergenes: string[]
+          categorie_id: string
+          created_at: string
+          description: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          groupes_options: string[]
+          id: string
+          jours: number[]
+          mentions: string[]
+          nom: string
+          photo_chemin: string | null
+          position: number
+          prix: number
+          service: string
+          statut: string
+          suggestions: string[]
+          taux_tva: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          allergenes?: string[]
+          categorie_id: string
+          created_at?: string
+          description?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          groupes_options?: string[]
+          id?: string
+          jours?: number[]
+          mentions?: string[]
+          nom: string
+          photo_chemin?: string | null
+          position?: number
+          prix: number
+          service?: string
+          statut?: string
+          suggestions?: string[]
+          taux_tva?: number | null
+          updated_at?: string
+        }
+        Update: {
+          allergenes?: string[]
+          categorie_id?: string
+          created_at?: string
+          description?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          groupes_options?: string[]
+          id?: string
+          jours?: number[]
+          mentions?: string[]
+          nom?: string
+          photo_chemin?: string | null
+          position?: number
+          prix?: number
+          service?: string
+          statut?: string
+          suggestions?: string[]
+          taux_tva?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_produits_categorie_id_fkey"
+            columns: ["categorie_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_produits_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_produits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       segments_contacts: {
         Row: {
           calcule_le: string | null
