@@ -5,6 +5,8 @@ import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
 import { preparerPhotoPourEnvoi } from "@/lib/connaissances/connaissances";
 import type { Adresse } from "@/lib/localisation/adresses-commun";
 import { chargerContexteModule, type ContexteModule } from "./outils-module";
+import { chargerContexteRestaurant, type ContexteRestaurant } from "./outils-restaurant";
+import { texteAvecChoix, type Interactif } from "@/lib/restaurant/interactifs";
 import {
   historiqueConversation,
   mettreIaEnPause,
@@ -82,6 +84,10 @@ export type DemandeReponse = {
   envoyerMedia?: (media: MediaPourEnvoi, legende: string, metadonnees?: Record<string, unknown>) => Promise<unknown>;
   // Carte de localisation native (WhatsApp, si latitude et longitude).
   envoyerLocalisation?: (adresse: Adresse) => Promise<unknown>;
+  // Message interactif WhatsApp (liste ou boutons, module Restaurant).
+  // Absent : le choix est ajouté au texte (Messenger, Instagram).
+  envoyerInteractif?: (corps: string, interactif: Interactif, metadonnees?: Record<string, unknown>) => Promise<unknown>;
+  chargerRestaurant?: typeof chargerContexteRestaurant;
   // Injectables (tests).
   chargerModule?: typeof chargerContexteModule;
   preparerPhoto?: typeof preparerPhotoPourEnvoi;
@@ -189,11 +195,29 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       console.error("[assistant] Contexte du module illisible : réponse sans ces outils", { erreur: (erreur as Error)?.name });
     }
   }
+  // Module Restaurant : prise de commande si le module est actif et qu'un
+  // établissement prend les commandes par l'assistant.
+  let contexteRestaurant: ContexteRestaurant | undefined;
+  if (!demande.commentairePublic) {
+    try {
+      const { data: contact } = await supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle();
+      contexteRestaurant =
+        (await (demande.chargerRestaurant ?? chargerContexteRestaurant)(supabase, {
+          gestionnaireId: automatisation.gestionnaire_id,
+          conversation,
+          contact: { nom: (contact as { nom: string | null } | null)?.nom ?? demande.contactNom, telephone: (contact as { telephone: string | null } | null)?.telephone ?? null },
+          historique: historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null, created_at: m.created_at })),
+          maintenant,
+        })) ?? undefined;
+    } catch (erreur) {
+      console.error("[assistant] Contexte Restaurant illisible : réponse sans prise de commande", { erreur: (erreur as Error)?.name });
+    }
+  }
   const generer = demande.genererReponse ?? genererReponseAssistant;
   const reponse: ReponseAssistant = await generer(
     parametresDepuisAutomatisation(automatisation),
     demande.contactNom,
-    historique.map((m) => ({ direction: m.direction, contenu: m.contenu })),
+    historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null })),
     {
       gestionnaireId: automatisation.gestionnaire_id,
       contactId: conversation.contact_id,
@@ -205,9 +229,14 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       echecsOutils: echecsOutilsDepuisHistorique(historique),
       module: contexteModule,
       supabase,
+      restaurant: contexteRestaurant,
     }
   );
-  const metadonnees = reponse.outils && reponse.outils.length > 0 ? { outils: reponse.outils } : undefined;
+  const resto = reponse.restaurant;
+  const metadonnees =
+    reponse.outils?.length || resto?.commande
+      ? { ...(reponse.outils?.length ? { outils: reponse.outils } : {}), ...(resto?.commande ? { restaurant: { commande: resto.commande.numero } } : {}) }
+      : undefined;
 
   if (demande.commentairePublic && !reponse.transfert && reponse.texte.trim() === REPONSE_IGNORER) {
     console.info("[assistant] Commentaire laissé à l'équipe", { conversation: conversation.id });
@@ -215,7 +244,19 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   }
 
   if (!reponse.transfert) {
-    await demande.envoyer(reponse.texte, "ia", metadonnees);
+    const interactif = resto?.interactif ?? null;
+    if (interactif && demande.envoyerInteractif) {
+      try {
+        await demande.envoyerInteractif(reponse.texte, interactif, { ...(metadonnees ?? {}), interactif: { type: interactif.type } });
+      } catch (erreur) {
+        // Liste ou boutons refusés (Content API) : le texte part seul, avec
+        // les choix écrits.
+        console.error("[assistant] Message interactif non envoyé : repli en texte", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+        await demande.envoyer(texteAvecChoix(reponse.texte, interactif), "ia", metadonnees);
+      }
+    } else {
+      await demande.envoyer(interactif ? texteAvecChoix(reponse.texte, interactif) : reponse.texte, "ia", metadonnees);
+    }
     await envoyerPieces(demande, reponse);
     return "reponse";
   }

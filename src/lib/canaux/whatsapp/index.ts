@@ -89,13 +89,28 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
   const nbMedias = Number(params.NumMedia ?? "0");
   const type: TypeMessage = nbMedias > 0 ? typeDepuisContentType(params.MediaContentType0) : "texte";
   const publicite = publiciteOrigine(params);
+  // Réponse à une liste ou à des boutons (messages interactifs du module
+  // Restaurant) : identifiant du choix gardé pour l'assistant.
+  const idChoix = (params.ListId || params.ButtonPayload || "").slice(0, 200);
+  const titreChoix = (params.ListTitle || params.ButtonText || corps).slice(0, 100);
+  // Position partagée par le client (zones de livraison par rayon).
+  const lat = Number(params.Latitude);
+  const lng = Number(params.Longitude);
+  const localisation =
+    params.Latitude && params.Longitude && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+      ? { latitude: lat, longitude: lng, ...(params.Address ? { adresse: params.Address.slice(0, 200) } : {}), ...(params.Label ? { libelle: params.Label.slice(0, 100) } : {}) }
+      : null;
 
   return {
     canal: "whatsapp",
     direction: "entrant",
     auteur: "client",
     type,
-    contenu: corps || (type === "texte" || type === "audio" ? null : `(${LIBELLES_TYPE[type]})`),
+    contenu:
+      corps ||
+      (localisation ? `(position partagée${localisation.adresse ? ` : ${localisation.adresse}` : ""})` : null) ||
+      (idChoix ? titreChoix : null) ||
+      (type === "texte" || type === "audio" ? null : `(${LIBELLES_TYPE[type]})`),
     mediaUrl: nbMedias > 0 ? params.MediaUrl0 ?? null : null,
     mediaType: nbMedias > 0 ? params.MediaContentType0 ?? null : null,
     identifiantFournisseur: params.MessageSid ?? params.SmsSid ?? null,
@@ -104,6 +119,8 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
       fournisseur: "twilio",
       ...(params.ProfileName ? { nom_profil: params.ProfileName } : {}),
       ...(publicite ? { publicite } : {}),
+      ...(idChoix ? { interactif_choix: `${titreChoix} (${idChoix})` } : {}),
+      ...(localisation ? { localisation_client: localisation } : {}),
     },
     cible: { identifiantContact, identifiantCompte },
   };

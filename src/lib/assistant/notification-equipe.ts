@@ -2,7 +2,7 @@ import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPTE_PRINCIPAL } from "@/lib/whatsapp/twilio";
 import { envoyerModeleTwilio, urlRappelStatut } from "@/lib/whatsapp/envoi";
-import { lireModeleInterne, MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER, nettoyerValeurVariable, variablesTwilio, type DefinitionModele } from "@/lib/whatsapp/modeles";
+import { lireModeleInterne, MODELE_NOTIFICATION_EQUIPE, MODELE_NOUVELLE_COMMANDE, MODELE_PUBLICATION_A_CONFIRMER, nettoyerValeurVariable, variablesTwilio, type DefinitionModele } from "@/lib/whatsapp/modeles";
 import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { normaliserTelephone } from "@/lib/crm/import";
 
@@ -183,27 +183,38 @@ export async function envoyerTestEquipe(
 // numéros de l'équipe déjà configurés pour la notification de transfert
 // (assistants dont la notification WhatsApp est activée), une fois par
 // numéro. Ne lève jamais : la notification du dashboard est déjà créée.
+// Numéros de l'équipe déjà configurés pour la notification de transfert
+// (assistants dont la notification WhatsApp est activée), sans doublon.
+async function numerosEquipeDuCompte(supabase: SupabaseClient, gestionnaireId: string): Promise<NumeroEquipe[] | null> {
+  const { data: assistants } = await supabase
+    .from("automatisations")
+    .select("id")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("notifier_transfert_whatsapp", true);
+  const ids = ((assistants ?? []) as { id: string }[]).map((a) => a.id);
+  if (ids.length === 0) return null;
+  const { data } = await supabase
+    .from("numeros_equipe_notification")
+    .select("id, telephone")
+    .eq("gestionnaire_id", gestionnaireId)
+    .in("automatisation_id", ids)
+    .eq("actif", true);
+  const vus = new Set<string>();
+  return ((data ?? []) as NumeroEquipe[]).filter((n) => !vus.has(n.telephone) && vus.add(n.telephone));
+}
+
+// Publication TikTok à confirmer (module de publication) : prévient les
+// numéros de l'équipe déjà configurés pour la notification de transfert
+// (assistants dont la notification WhatsApp est activée), une fois par
+// numéro. Ne lève jamais : la notification du dashboard est déjà créée.
 export async function notifierEquipePublication(
   supabase: SupabaseClient,
   demande: { gestionnaireId: string; titre: string; reseau: string; lien: string },
   deps: DependancesNotificationEquipe = {}
 ) {
   try {
-    const { data: assistants } = await supabase
-      .from("automatisations")
-      .select("id")
-      .eq("gestionnaire_id", demande.gestionnaireId)
-      .eq("notifier_transfert_whatsapp", true);
-    const ids = ((assistants ?? []) as { id: string }[]).map((a) => a.id);
-    if (ids.length === 0) return { envoyes: 0, raison: "desactive" as const };
-    const { data } = await supabase
-      .from("numeros_equipe_notification")
-      .select("id, telephone")
-      .eq("gestionnaire_id", demande.gestionnaireId)
-      .in("automatisation_id", ids)
-      .eq("actif", true);
-    const vus = new Set<string>();
-    const numeros = ((data ?? []) as NumeroEquipe[]).filter((n) => !vus.has(n.telephone) && vus.add(n.telephone));
+    const numeros = await numerosEquipeDuCompte(supabase, demande.gestionnaireId);
+    if (!numeros) return { envoyes: 0, raison: "desactive" as const };
     if (numeros.length === 0) return { envoyes: 0, raison: "aucun_numero" as const };
     return await envoyerAuxNumeros(
       supabase,
@@ -216,6 +227,32 @@ export async function notifierEquipePublication(
     );
   } catch (erreur) {
     console.error("[notification-equipe] Notification de publication impossible", { erreur: (erreur as Error)?.name });
+    return { envoyes: 0, raison: "erreur" as const };
+  }
+}
+
+// Nouvelle commande (module Restaurant) : mêmes numéros que la notification
+// de transfert. Ne lève jamais : la notification du dashboard est déjà créée.
+export async function notifierEquipeCommande(
+  supabase: SupabaseClient,
+  demande: { gestionnaireId: string; numero: string; restaurant: string; articles: string; total: string; lien: string },
+  deps: DependancesNotificationEquipe = {}
+) {
+  try {
+    const numeros = await numerosEquipeDuCompte(supabase, demande.gestionnaireId);
+    if (!numeros) return { envoyes: 0, raison: "desactive" as const };
+    if (numeros.length === 0) return { envoyes: 0, raison: "aucun_numero" as const };
+    return await envoyerAuxNumeros(
+      supabase,
+      demande.gestionnaireId,
+      numeros,
+      { numero: demande.numero, restaurant: demande.restaurant, articles: demande.articles, total: demande.total, lien: demande.lien },
+      "dernier_envoi_le",
+      deps,
+      MODELE_NOUVELLE_COMMANDE
+    );
+  } catch (erreur) {
+    console.error("[notification-equipe] Notification de commande impossible", { erreur: (erreur as Error)?.name });
     return { envoyes: 0, raison: "erreur" as const };
   }
 }

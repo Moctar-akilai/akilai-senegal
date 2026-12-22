@@ -3391,45 +3391,270 @@ export type Database = {
           },
         ]
       }
+      restaurant_commandes: {
+        Row: {
+          acceptee_le: string | null
+          adresse: Json | null
+          articles: NonNullable<Json>
+          canal: string
+          contact_id: string | null
+          conversation_id: string | null
+          course_commandee_le: string | null
+          created_at: string
+          creneau: string | null
+          devise: string
+          en_livraison_le: string | null
+          en_preparation_le: string | null
+          etablissement_id: string
+          frais_livraison: number
+          gestionnaire_id: string
+          id: string
+          livreurs_prevenus_le: string | null
+          mode: string
+          motif_refus: string | null
+          nom_client: string | null
+          numero: number
+          paiement_mode: string
+          paiement_statut: string
+          payee_le: string | null
+          pret_estime_le: string | null
+          prete_le: string | null
+          refus_automatique: boolean
+          refusee_le: string | null
+          remarque: string | null
+          sous_total: number
+          statut: string
+          suivi_client: NonNullable<Json>
+          table_nom: string | null
+          telephone_client: string | null
+          temps_estime_minutes: number | null
+          terminee_le: string | null
+          total: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          acceptee_le?: string | null
+          adresse?: Json | null
+          articles: NonNullable<Json>
+          canal: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          course_commandee_le?: string | null
+          created_at?: string
+          creneau?: string | null
+          devise: string
+          en_livraison_le?: string | null
+          en_preparation_le?: string | null
+          etablissement_id: string
+          frais_livraison?: number
+          gestionnaire_id: string
+          id?: string
+          livreurs_prevenus_le?: string | null
+          mode: string
+          motif_refus?: string | null
+          nom_client?: string | null
+          numero: number
+          paiement_mode: string
+          paiement_statut?: string
+          payee_le?: string | null
+          pret_estime_le?: string | null
+          prete_le?: string | null
+          refus_automatique?: boolean
+          refusee_le?: string | null
+          remarque?: string | null
+          sous_total: number
+          statut?: string
+          suivi_client?: NonNullable<Json>
+          table_nom?: string | null
+          telephone_client?: string | null
+          temps_estime_minutes?: number | null
+          terminee_le?: string | null
+          total: number
+          updated_at?: string
+        }
+        Update: {
+          acceptee_le?: string | null
+          adresse?: Json | null
+          articles?: NonNullable<Json>
+          canal?: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          course_commandee_le?: string | null
+          created_at?: string
+          creneau?: string | null
+          devise?: string
+          en_livraison_le?: string | null
+          en_preparation_le?: string | null
+          etablissement_id?: string
+          frais_livraison?: number
+          gestionnaire_id?: string
+          id?: string
+          livreurs_prevenus_le?: string | null
+          mode?: string
+          motif_refus?: string | null
+          nom_client?: string | null
+          numero?: number
+          paiement_mode?: string
+          paiement_statut?: string
+          payee_le?: string | null
+          pret_estime_le?: string | null
+          prete_le?: string | null
+          refus_automatique?: boolean
+          refusee_le?: string | null
+          remarque?: string | null
+          sous_total?: number
+          statut?: string
+          suivi_client?: NonNullable<Json>
+          table_nom?: string | null
+          telephone_client?: string | null
+          temps_estime_minutes?: number | null
+          terminee_le?: string | null
+          total?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_commandes_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_commandes_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_commandes_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_commandes_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_contenus_interactifs: {
+        Row: {
+          compte_cle: string
+          content_sid: string
+          created_at: string
+          empreinte: string
+          gestionnaire_id: string
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          compte_cle: string
+          content_sid: string
+          created_at?: string
+          empreinte: string
+          gestionnaire_id: string
+          id?: string
+        }
+        Update: {
+          compte_cle?: string
+          content_sid?: string
+          created_at?: string
+          empreinte?: string
+          gestionnaire_id?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_contenus_interactifs_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_etablissements: {
         Row: {
           adresse_id: string | null
+          cadence_max_par_creneau: number | null
+          channel_account_id: string | null
+          commandes_actives: boolean
           created_at: string
           debut_service_soir: string
+          delai_acceptation_minutes: number
+          dernier_numero_commande: number
           devise: string
           gestionnaire_id: string
           horaires_commande: NonNullable<Json>
           horaires_mode: string
           id: string
+          intervalle_retrait_minutes: number
+          livraison: NonNullable<Json>
+          modes: string[]
           nom: string
+          paiement: NonNullable<Json>
+          paiement_connecte: string | null
+          pause_jusqu_au: string | null
           position: number
+          preparation_minutes: number
           updated_at: string
         }
         ComputedFields: never
         Insert: {
           adresse_id?: string | null
+          cadence_max_par_creneau?: number | null
+          channel_account_id?: string | null
+          commandes_actives?: boolean
           created_at?: string
           debut_service_soir?: string
+          delai_acceptation_minutes?: number
+          dernier_numero_commande?: number
           devise?: string
           gestionnaire_id: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
           id?: string
+          intervalle_retrait_minutes?: number
+          livraison?: NonNullable<Json>
+          modes?: string[]
           nom: string
+          paiement?: NonNullable<Json>
+          paiement_connecte?: string | null
+          pause_jusqu_au?: string | null
           position?: number
+          preparation_minutes?: number
           updated_at?: string
         }
         Update: {
           adresse_id?: string | null
+          cadence_max_par_creneau?: number | null
+          channel_account_id?: string | null
+          commandes_actives?: boolean
           created_at?: string
           debut_service_soir?: string
+          delai_acceptation_minutes?: number
+          dernier_numero_commande?: number
           devise?: string
           gestionnaire_id?: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
           id?: string
+          intervalle_retrait_minutes?: number
+          livraison?: NonNullable<Json>
+          modes?: string[]
           nom?: string
+          paiement?: NonNullable<Json>
+          paiement_connecte?: string | null
+          pause_jusqu_au?: string | null
           position?: number
+          preparation_minutes?: number
           updated_at?: string
         }
         Relationships: [
@@ -3438,6 +3663,13 @@ export type Database = {
             columns: ["adresse_id"]
             isOneToOne: false
             referencedRelation: "adresses_entreprise"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_etablissements_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
             referencedColumns: ["id"]
           },
           {
@@ -3628,6 +3860,108 @@ export type Database = {
           },
         ]
       }
+      restaurant_paniers: {
+        Row: {
+          adresse: Json | null
+          articles: NonNullable<Json>
+          contact_id: string | null
+          conversation_id: string
+          created_at: string
+          creneau: string | null
+          derniere_activite_le: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          mode: string | null
+          nom_client: string | null
+          paiement: string | null
+          rappel_envoye_le: string | null
+          recap_empreinte: string | null
+          recap_le: string | null
+          remarque: string | null
+          statut: string
+          table_nom: string | null
+          updated_at: string
+          vente_additionnelle: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          adresse?: Json | null
+          articles?: NonNullable<Json>
+          contact_id?: string | null
+          conversation_id: string
+          created_at?: string
+          creneau?: string | null
+          derniere_activite_le?: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          mode?: string | null
+          nom_client?: string | null
+          paiement?: string | null
+          rappel_envoye_le?: string | null
+          recap_empreinte?: string | null
+          recap_le?: string | null
+          remarque?: string | null
+          statut?: string
+          table_nom?: string | null
+          updated_at?: string
+          vente_additionnelle?: string | null
+        }
+        Update: {
+          adresse?: Json | null
+          articles?: NonNullable<Json>
+          contact_id?: string | null
+          conversation_id?: string
+          created_at?: string
+          creneau?: string | null
+          derniere_activite_le?: string
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          mode?: string | null
+          nom_client?: string | null
+          paiement?: string | null
+          rappel_envoye_le?: string | null
+          recap_empreinte?: string | null
+          recap_le?: string | null
+          remarque?: string | null
+          statut?: string
+          table_nom?: string | null
+          updated_at?: string
+          vente_additionnelle?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_paniers_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paniers_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paniers_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paniers_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_produits: {
         Row: {
           allergenes: string[]
@@ -3710,6 +4044,49 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_produits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_tables: {
+        Row: {
+          created_at: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          nom: string
+          position: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          nom: string
+          position?: number
+        }
+        Update: {
+          created_at?: string
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          nom?: string
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_tables_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_tables_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -4129,6 +4506,14 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      restaurant_a_traiter: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      restaurant_numero_commande: {
+        Args: { p_etablissement: string }
+        Returns: number
       }
       statistiques_campagne: { Args: { p_campagne: string }; Returns: Json }
       statistiques_tableau: {

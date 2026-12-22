@@ -1,0 +1,706 @@
+import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { normaliserTelephone } from "@/lib/crm/import";
+import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
+
+// ============================================================================
+// Module Restaurant, étape R1-b : commande conversationnelle et réception des
+// commandes (migration 045). Logique sans dépendance serveur, partagée par
+// l'écran (navigateur), le serveur et les outils de l'assistant : réglages
+// (modes, retrait, cadence, livraison, paiement), panier, prix, zones de
+// livraison, créneaux, vente additionnelle, récapitulatif, statuts.
+//
+// AkilAI prend et transmet les commandes : ce n'est pas une caisse. Le
+// paiement est noté et confirmé à la main (« Payée »).
+// ============================================================================
+
+export type ModeCommande = "sur_place" | "a_emporter" | "livraison";
+export type ModePaiement = "sur_place" | "livraison" | "lien";
+export type StatutCommande = "nouvelle" | "acceptee" | "en_preparation" | "prete" | "en_livraison" | "terminee" | "refusee";
+export type TypeZone = "rayon" | "quartiers" | "codes_postaux";
+
+export type ZoneLivraison = { id: string; nom: string; type: TypeZone; rayon_km: number | null; valeurs: string[]; frais: number };
+export type Livreur = { id: string; nom: string; telephone: string; accord_le: string | null };
+export type ReglagesLivraison = {
+  zones: ZoneLivraison[];
+  minimum: number;
+  seuil_gratuit: number | null;
+  delai_minutes: number;
+  expedition: "livreurs" | "prestataire";
+  livreurs: Livreur[];
+  prestataire: string | null;
+};
+export type ReglagesPaiement = { sur_place: boolean; a_la_livraison: boolean; lien_actif: boolean; lien_texte: string | null };
+
+export type ReglagesCommande = {
+  commandes_actives: boolean;
+  modes: ModeCommande[];
+  preparation_minutes: number;
+  intervalle_retrait_minutes: 15 | 30 | 60;
+  delai_acceptation_minutes: number;
+  cadence_max_par_creneau: number | null;
+  pause_jusqu_au: string | null;
+  livraison: ReglagesLivraison;
+  paiement: ReglagesPaiement;
+  paiement_connecte: null;
+  channel_account_id: string | null;
+};
+
+export const COLONNES_REGLAGES =
+  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, channel_account_id";
+
+export const MODES: { code: ModeCommande; libelle: string }[] = [
+  { code: "sur_place", libelle: "Sur place" },
+  { code: "a_emporter", libelle: "À emporter" },
+  { code: "livraison", libelle: "Livraison" },
+];
+export const libelleMode = (m: string) => MODES.find((x) => x.code === m)?.libelle ?? m;
+
+export const PAIEMENTS: { code: ModePaiement; libelle: string }[] = [
+  { code: "sur_place", libelle: "Sur place" },
+  { code: "livraison", libelle: "À la livraison" },
+  { code: "lien", libelle: "Lien ou numéro de paiement" },
+];
+export const libellePaiement = (p: string) => PAIEMENTS.find((x) => x.code === p)?.libelle ?? p;
+
+export const STATUTS_COMMANDE: { code: StatutCommande; libelle: string; ton: "bleu" | "attention" | "succes" | "neutre" | "erreur" }[] = [
+  { code: "nouvelle", libelle: "Nouvelle", ton: "attention" },
+  { code: "acceptee", libelle: "Acceptée", ton: "bleu" },
+  { code: "en_preparation", libelle: "En préparation", ton: "bleu" },
+  { code: "prete", libelle: "Prête", ton: "succes" },
+  { code: "en_livraison", libelle: "En livraison", ton: "succes" },
+  { code: "terminee", libelle: "Terminée", ton: "neutre" },
+  { code: "refusee", libelle: "Refusée", ton: "erreur" },
+];
+export const libelleStatutCommande = (s: string) => STATUTS_COMMANDE.find((x) => x.code === s)?.libelle ?? s;
+
+// Colonnes de l'écran Commandes (cuisine).
+export const COLONNES_CUISINE: { id: string; titre: string; statuts: StatutCommande[] }[] = [
+  { id: "nouvelles", titre: "Nouvelles", statuts: ["nouvelle"] },
+  { id: "preparation", titre: "En préparation", statuts: ["acceptee", "en_preparation"] },
+  { id: "pretes", titre: "Prêtes / En livraison", statuts: ["prete", "en_livraison"] },
+  { id: "terminees", titre: "Terminées", statuts: ["terminee"] },
+];
+
+// Transitions permises depuis l'écran (le refus et l'acceptation ont leurs
+// propres actions).
+export const TRANSITIONS: Record<StatutCommande, StatutCommande[]> = {
+  nouvelle: [],
+  acceptee: ["en_preparation", "prete", "terminee"],
+  en_preparation: ["prete", "terminee"],
+  prete: ["en_livraison", "terminee"],
+  en_livraison: ["terminee"],
+  terminee: [],
+  refusee: [],
+};
+
+export const DUREES_PAUSE: { minutes: number | null; libelle: string }[] = [
+  { minutes: 15, libelle: "15 minutes" },
+  { minutes: 30, libelle: "30 minutes" },
+  { minutes: 60, libelle: "1 heure" },
+  { minutes: 120, libelle: "2 heures" },
+  { minutes: null, libelle: "Jusqu'à la reprise manuelle" },
+];
+// « Jusqu'à la reprise manuelle » : une date lointaine (le bouton Reprendre la lève).
+export const PAUSE_MANUELLE_JOURS = 30;
+
+export const MOTIFS_REFUS = ["Trop de commandes en ce moment", "Un plat n'est plus disponible", "Adresse hors de notre zone de livraison", "Le restaurant va fermer"];
+
+export const LIMITES_COMMANDE = {
+  tables: 200,
+  zones: 20,
+  valeursParZone: 100,
+  livreurs: 20,
+  articles: 30,
+  quantite: 20,
+  remarque: 200,
+};
+
+export const SEUIL_RAPPEL_PANIER_MS = 60 * 60_000;
+export const EXPIRATION_PANIER_MS = 2 * 3600_000;
+export const PAS_CRENEAU_MINUTES = 15;
+
+export const REGLAGES_DEFAUT: ReglagesCommande = {
+  commandes_actives: false,
+  modes: [],
+  preparation_minutes: 20,
+  intervalle_retrait_minutes: 15,
+  delai_acceptation_minutes: 10,
+  cadence_max_par_creneau: null,
+  pause_jusqu_au: null,
+  livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null },
+  paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null },
+  paiement_connecte: null,
+  channel_account_id: null,
+};
+
+// --- Lecture et validation des réglages ----------------------------------------
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const estUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+function texte(v: unknown, max: number): string {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+function entier(v: unknown, min: number, max: number): number | null {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+export const idCourt = () => Math.random().toString(36).slice(2, 10);
+
+export function lireReglagesLivraison(v: unknown): ReglagesLivraison {
+  const o = objet(v);
+  const d = REGLAGES_DEFAUT.livraison;
+  return {
+    zones: Array.isArray(o.zones) ? (o.zones as ZoneLivraison[]) : [],
+    minimum: typeof o.minimum === "number" ? o.minimum : 0,
+    seuil_gratuit: typeof o.seuil_gratuit === "number" ? o.seuil_gratuit : null,
+    delai_minutes: typeof o.delai_minutes === "number" ? o.delai_minutes : d.delai_minutes,
+    expedition: o.expedition === "prestataire" ? "prestataire" : "livreurs",
+    livreurs: Array.isArray(o.livreurs) ? (o.livreurs as Livreur[]) : [],
+    prestataire: typeof o.prestataire === "string" && o.prestataire ? o.prestataire : null,
+  };
+}
+
+export function lireReglagesPaiement(v: unknown): ReglagesPaiement {
+  const o = objet(v);
+  const d = REGLAGES_DEFAUT.paiement;
+  return {
+    sur_place: typeof o.sur_place === "boolean" ? o.sur_place : d.sur_place,
+    a_la_livraison: typeof o.a_la_livraison === "boolean" ? o.a_la_livraison : d.a_la_livraison,
+    lien_actif: o.lien_actif === true,
+    lien_texte: typeof o.lien_texte === "string" && o.lien_texte ? o.lien_texte : null,
+  };
+}
+
+// Ligne de restaurant_etablissements → réglages typés.
+export function lireReglages(ligne: Record<string, unknown>): ReglagesCommande {
+  const modes = Array.isArray(ligne.modes) ? (ligne.modes as string[]).filter((m): m is ModeCommande => MODES.some((x) => x.code === m)) : [];
+  const intervalle = ligne.intervalle_retrait_minutes;
+  return {
+    commandes_actives: ligne.commandes_actives === true,
+    modes,
+    preparation_minutes: typeof ligne.preparation_minutes === "number" ? ligne.preparation_minutes : REGLAGES_DEFAUT.preparation_minutes,
+    intervalle_retrait_minutes: intervalle === 30 || intervalle === 60 ? intervalle : 15,
+    delai_acceptation_minutes: typeof ligne.delai_acceptation_minutes === "number" ? ligne.delai_acceptation_minutes : REGLAGES_DEFAUT.delai_acceptation_minutes,
+    cadence_max_par_creneau: typeof ligne.cadence_max_par_creneau === "number" ? ligne.cadence_max_par_creneau : null,
+    pause_jusqu_au: typeof ligne.pause_jusqu_au === "string" ? ligne.pause_jusqu_au : null,
+    livraison: lireReglagesLivraison(ligne.livraison),
+    paiement: lireReglagesPaiement(ligne.paiement),
+    paiement_connecte: null,
+    channel_account_id: typeof ligne.channel_account_id === "string" ? ligne.channel_account_id : null,
+  };
+}
+
+export type SaisieReglagesCommande = Omit<ReglagesCommande, "pause_jusqu_au" | "livraison" | "paiement" | "paiement_connecte">;
+
+export function validerReglagesCommande(v: unknown): SaisieReglagesCommande | string {
+  const o = objet(v);
+  const modes = Array.isArray(o.modes) ? [...new Set(o.modes)].filter((m): m is ModeCommande => MODES.some((x) => x.code === m)) : [];
+  const preparation = entier(o.preparation_minutes, 0, 240);
+  if (preparation === null) return "Temps de préparation invalide (0 à 240 minutes).";
+  const intervalle = Number(o.intervalle_retrait_minutes);
+  if (![15, 30, 60].includes(intervalle)) return "Intervalle des créneaux de retrait invalide.";
+  const delai = entier(o.delai_acceptation_minutes, 2, 60);
+  if (delai === null) return "Délai d'acceptation invalide (2 à 60 minutes).";
+  const cadence = o.cadence_max_par_creneau === null || o.cadence_max_par_creneau === "" || o.cadence_max_par_creneau === undefined ? null : entier(o.cadence_max_par_creneau, 1, 200);
+  if (cadence === null && o.cadence_max_par_creneau !== null && o.cadence_max_par_creneau !== "" && o.cadence_max_par_creneau !== undefined) {
+    return "Nombre maximum de commandes par créneau invalide (1 à 200).";
+  }
+  const actives = o.commandes_actives === true;
+  if (actives && modes.length === 0) return "Choisissez au moins un mode de commande pour que l'assistant prenne les commandes.";
+  const compte = o.channel_account_id === null || o.channel_account_id === "" || o.channel_account_id === undefined ? null : o.channel_account_id;
+  if (compte !== null && !estUuid(compte)) return "Numéro WhatsApp invalide.";
+  return {
+    commandes_actives: actives,
+    modes,
+    preparation_minutes: preparation,
+    intervalle_retrait_minutes: intervalle as 15 | 30 | 60,
+    delai_acceptation_minutes: delai,
+    cadence_max_par_creneau: cadence,
+    channel_account_id: compte,
+  };
+}
+
+export function validerLivraison(v: unknown, devise: Devise): ReglagesLivraison | string {
+  const o = objet(v);
+  if (!Array.isArray(o.zones ?? [])) return "Zones invalides.";
+  const zonesBrutes = (o.zones as unknown[] | undefined) ?? [];
+  if (zonesBrutes.length > LIMITES_COMMANDE.zones) return `${LIMITES_COMMANDE.zones} zones au plus.`;
+  const zones: ZoneLivraison[] = [];
+  for (const brute of zonesBrutes) {
+    const z = objet(brute);
+    const nom = texte(z.nom, 60);
+    if (!nom) return "Donnez un nom à chaque zone.";
+    const type = z.type === "rayon" || z.type === "quartiers" || z.type === "codes_postaux" ? z.type : null;
+    if (!type) return `Type de zone invalide (${nom}).`;
+    const frais = lirePrix(z.frais ?? 0, devise);
+    if (frais === null) return `Frais de livraison invalides (${nom}).`;
+    let rayon: number | null = null;
+    let valeurs: string[] = [];
+    if (type === "rayon") {
+      const r = typeof z.rayon_km === "string" ? Number(z.rayon_km.replace(",", ".")) : Number(z.rayon_km);
+      if (!Number.isFinite(r) || r <= 0 || r > 100) return `Rayon invalide (${nom}) : entre 0,1 et 100 km.`;
+      rayon = Math.round(r * 10) / 10;
+    } else {
+      const liste = Array.isArray(z.valeurs) ? z.valeurs : typeof z.valeurs === "string" ? z.valeurs.split(/[,;\n]/) : [];
+      valeurs = [...new Set(liste.map((x) => texte(x, 60)).filter(Boolean))].slice(0, LIMITES_COMMANDE.valeursParZone);
+      if (type === "codes_postaux" && valeurs.some((c) => !/^[0-9A-Za-z -]{2,10}$/.test(c))) return `Code postal invalide (${nom}).`;
+      if (valeurs.length === 0) return `Indiquez au moins un ${type === "quartiers" ? "quartier" : "code postal"} pour la zone ${nom}.`;
+    }
+    zones.push({ id: typeof z.id === "string" && /^[a-z0-9]{4,12}$/.test(z.id) ? z.id : idCourt(), nom, type, rayon_km: rayon, valeurs, frais });
+  }
+  const minimum = lirePrix(o.minimum === "" || o.minimum === undefined || o.minimum === null ? 0 : o.minimum, devise);
+  if (minimum === null) return "Minimum de commande invalide.";
+  const seuil = o.seuil_gratuit === "" || o.seuil_gratuit === undefined || o.seuil_gratuit === null ? null : lirePrix(o.seuil_gratuit, devise);
+  if (seuil === null && !(o.seuil_gratuit === "" || o.seuil_gratuit === undefined || o.seuil_gratuit === null)) return "Seuil de livraison offerte invalide.";
+  const delai = entier(o.delai_minutes ?? 30, 0, 240);
+  if (delai === null) return "Délai de livraison invalide (0 à 240 minutes).";
+  const expedition = o.expedition === "prestataire" ? "prestataire" : "livreurs";
+  const livreursBruts = Array.isArray(o.livreurs) ? o.livreurs : [];
+  if (livreursBruts.length > LIMITES_COMMANDE.livreurs) return `${LIMITES_COMMANDE.livreurs} livreurs au plus.`;
+  const livreurs: Livreur[] = [];
+  for (const brut of livreursBruts) {
+    const l = objet(brut);
+    const nom = texte(l.nom, 60);
+    const telephone = typeof l.telephone === "string" ? normaliserTelephone(l.telephone) : null;
+    if (!nom) return "Donnez un nom à chaque livreur.";
+    if (!telephone) return `Numéro WhatsApp invalide pour ${nom} (format international, ex. +221 77 000 00 00).`;
+    if (livreurs.some((x) => x.telephone === telephone)) return `Le numéro de ${nom} est déjà dans la liste.`;
+    const accord = l.accord === true || (typeof l.accord_le === "string" && l.accord_le) ? (typeof l.accord_le === "string" && l.accord_le ? l.accord_le : new Date().toISOString()) : null;
+    livreurs.push({ id: typeof l.id === "string" && /^[a-z0-9]{4,12}$/.test(l.id) ? l.id : idCourt(), nom, telephone, accord_le: accord });
+  }
+  return { zones, minimum, seuil_gratuit: seuil, delai_minutes: delai, expedition, livreurs, prestataire: texte(o.prestataire, 60) || null };
+}
+
+export function validerPaiement(v: unknown): ReglagesPaiement | string {
+  const o = objet(v);
+  const lienTexte = texte(o.lien_texte, 200) || null;
+  const p: ReglagesPaiement = { sur_place: o.sur_place === true, a_la_livraison: o.a_la_livraison === true, lien_actif: o.lien_actif === true, lien_texte: lienTexte };
+  if (p.lien_actif && !p.lien_texte) return "Indiquez le lien ou le numéro de paiement (par exemple « Wave au 77 000 00 00 »).";
+  if (!p.sur_place && !p.a_la_livraison && !p.lien_actif) return "Choisissez au moins un moyen de paiement.";
+  return p;
+}
+
+export function validerNomTable(v: unknown): string | null {
+  const t = texte(v, 30);
+  return t || null;
+}
+
+// Paiements possibles pour un mode.
+export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiement): ModePaiement[] {
+  const liste: ModePaiement[] = [];
+  if (p.sur_place && mode !== "livraison") liste.push("sur_place");
+  if (p.a_la_livraison && mode === "livraison") liste.push("livraison");
+  if (p.lien_actif && p.lien_texte) liste.push("lien");
+  return liste;
+}
+
+// --- Panier --------------------------------------------------------------------
+
+export type OptionChoisie = { groupe: string; nom: string; prix: number };
+export type ChoixFormule = { etape: string; produit_id: string; nom: string; supplement: number };
+export type ArticlePanier = {
+  id: string;
+  type: "produit" | "formule";
+  ref_id: string;
+  nom: string;
+  quantite: number;
+  prix_unitaire: number;
+  options: OptionChoisie[];
+  choix: ChoixFormule[];
+  remarque: string | null;
+};
+export type AdresseLivraison = {
+  texte: string | null;
+  quartier: string | null;
+  code_postal: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  zone: string | null;
+};
+export type Panier = {
+  id?: string;
+  etablissement_id: string;
+  articles: ArticlePanier[];
+  mode: ModeCommande | null;
+  table_nom: string | null;
+  creneau: string | null;
+  adresse: AdresseLivraison | null;
+  paiement: ModePaiement | null;
+  nom_client: string | null;
+  remarque: string | null;
+  vente_additionnelle: string | null;
+  recap_empreinte: string | null;
+  recap_le: string | null;
+};
+
+export function panierVide(etablissementId: string): Panier {
+  return { etablissement_id: etablissementId, articles: [], mode: null, table_nom: null, creneau: null, adresse: null, paiement: null, nom_client: null, remarque: null, vente_additionnelle: null, recap_empreinte: null, recap_le: null };
+}
+
+export const sousTotal = (articles: ArticlePanier[]) => arrondir(articles.reduce((s, a) => s + a.prix_unitaire * a.quantite, 0));
+const arrondir = (n: number) => Math.round(n * 100) / 100;
+
+// Comparaison sans accents ni casse.
+export function normaliser(t: string) {
+  return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Empreinte du contenu du panier (récapitulatif validé = même empreinte).
+export function empreintePanier(p: Panier): string {
+  const base = JSON.stringify([p.articles.map((a) => [a.ref_id, a.quantite, a.options.map((o) => o.nom), a.choix.map((c) => c.produit_id), a.remarque]), p.mode, p.table_nom, p.creneau, p.adresse?.texte, p.adresse?.zone, p.paiement, p.remarque]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < base.length; i++) {
+    h ^= base.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+// --- Zones de livraison --------------------------------------------------------
+
+export function distanceKm(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+  const r = (d: number) => (d * Math.PI) / 180;
+  const dLat = r(b.latitude - a.latitude);
+  const dLon = r(b.longitude - a.longitude);
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.latitude)) * Math.cos(r(b.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+export type ResultatZone = { zone: ZoneLivraison } | { erreur: "position_requise" | "hors_zone" | "aucune_zone" };
+
+// Première zone qui couvre l'adresse. Zone « rayon » : il faut la position
+// partagée par le client (WhatsApp) et celle de l'établissement.
+export function zonePour(
+  adresse: AdresseLivraison,
+  zones: ZoneLivraison[],
+  origine: { latitude: number; longitude: number } | null
+): ResultatZone {
+  if (zones.length === 0) return { erreur: "aucune_zone" };
+  const texteAdresse = normaliser([adresse.texte, adresse.quartier].filter(Boolean).join(" "));
+  const codeSaisi = adresse.code_postal?.replace(/\s/g, "") ?? texteAdresse.match(/\b\d{5}\b/)?.[0] ?? null;
+  let positionManquante = false;
+  for (const zone of zones) {
+    if (zone.type === "quartiers") {
+      const quartier = adresse.quartier ? normaliser(adresse.quartier) : null;
+      if (zone.valeurs.some((v) => { const n = normaliser(v); return n && (quartier === n || ` ${texteAdresse} `.includes(` ${n} `)); })) return { zone };
+    } else if (zone.type === "codes_postaux") {
+      if (codeSaisi && zone.valeurs.some((v) => v.replace(/\s/g, "").toLowerCase() === codeSaisi.toLowerCase())) return { zone };
+    } else if (zone.rayon_km) {
+      if (adresse.latitude == null || adresse.longitude == null || !origine) {
+        positionManquante = true;
+        continue;
+      }
+      if (distanceKm(origine, { latitude: adresse.latitude, longitude: adresse.longitude }) <= zone.rayon_km) return { zone };
+    }
+  }
+  return { erreur: positionManquante ? "position_requise" : "hors_zone" };
+}
+
+export function fraisLivraison(zone: ZoneLivraison | null, sousTotalPanier: number, livraison: ReglagesLivraison) {
+  if (!zone) return 0;
+  if (livraison.seuil_gratuit != null && sousTotalPanier >= livraison.seuil_gratuit) return 0;
+  return zone.frais;
+}
+
+// --- Créneaux ------------------------------------------------------------------
+
+export function debutCreneau(instant: Date, pasMinutes = PAS_CRENEAU_MINUTES) {
+  const pas = pasMinutes * 60_000;
+  return new Date(Math.floor(instant.getTime() / pas) * pas);
+}
+export function arrondiSuperieur(instant: Date, pasMinutes: number) {
+  const pas = pasMinutes * 60_000;
+  return new Date(Math.ceil(instant.getTime() / pas) * pas);
+}
+export const cleCreneau = (instant: Date) => debutCreneau(instant).toISOString();
+
+// Premier instant (pas de 15 min) où l'on peut servir une commande : à partir
+// de `debut`, commandes ouvertes (ouvertA) et créneau non plein (pleinA).
+export function prochainCreneau(debut: Date, ouvertA: (d: Date) => boolean, pleinA: (d: Date) => boolean, pasMinutes = PAS_CRENEAU_MINUTES, maxJours = 7): Date | null {
+  let d = arrondiSuperieur(debut, pasMinutes);
+  const fin = debut.getTime() + maxJours * 86_400_000;
+  while (d.getTime() <= fin) {
+    if (ouvertA(d) && !pleinA(d)) return d;
+    d = new Date(d.getTime() + pasMinutes * 60_000);
+  }
+  return null;
+}
+
+// Délai minimal avant de pouvoir servir : préparation (+ trajet en livraison).
+export function delaiMinimalMinutes(mode: ModeCommande | null, reglages: Pick<ReglagesCommande, "preparation_minutes" | "livraison">) {
+  if (mode === "livraison") return reglages.preparation_minutes + reglages.livraison.delai_minutes;
+  if (mode === "a_emporter") return reglages.preparation_minutes;
+  return 0;
+}
+
+// « 12:45 » aujourd'hui, « demain 12:45 », « lun. 12:45 ».
+export function libelleCreneau(instant: Date | string, maintenant: Date, fuseau: string = FUSEAU_PAR_DEFAUT) {
+  const l = utcVersLocal(instant, fuseau);
+  const auj = utcVersLocal(maintenant, fuseau).date;
+  const demain = utcVersLocal(new Date(maintenant.getTime() + 86_400_000), fuseau).date;
+  if (l.date === auj) return l.heure;
+  if (l.date === demain) return `demain ${l.heure}`;
+  const jour = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${l.date}T12:00:00Z`));
+  return `${jour} ${l.heure}`;
+}
+
+// --- Messages d'une table (QR code) -----------------------------------------
+
+export function messageTable(table: string, etablissement: string) {
+  return `Bonjour, je suis à la table ${table} (${etablissement})`;
+}
+
+// Lien WhatsApp du QR code d'une table (message pré-rempli).
+export function lienWhatsAppTable(numeroE164: string, table: string, etablissement: string) {
+  return `https://wa.me/${numeroE164.replace(/\D/g, "")}?text=${encodeURIComponent(messageTable(table, etablissement))}`;
+}
+
+// Le message vient-il d'un QR code de table ? Renvoie le nom de la table
+// connue qui correspond (« table 12 », « Table Terrasse 3 »).
+export function tableDepuisMessage(texteMessage: string | null | undefined, tables: string[]): string | null {
+  if (!texteMessage) return null;
+  const t = normaliser(texteMessage);
+  const m = t.match(/\btable\s+(?:n\s*o?\s+)?(.+)$/);
+  if (!m) return null;
+  const suite = ` ${m[1]} `;
+  // Le nom le plus long d'abord (« Terrasse 12 » avant « 1 »).
+  const triees = [...tables].sort((a, b) => b.length - a.length);
+  return triees.find((nom) => { const n = normaliser(nom); return n && suite.startsWith(` ${n} `); }) ?? null;
+}
+
+// --- Vente additionnelle --------------------------------------------------------
+
+export type PropositionVente =
+  | { type: "suggestion"; ref: string; nom: string; prix: number; texte: string }
+  | { type: "formule"; ref: string; nom: string; economie: number; texte: string; lignes: number[] }
+  | { type: "livraison_offerte"; manque: number; texte: string }
+  | { type: "boisson_dessert"; ref: string; nom: string; prix: number; texte: string }
+  | { type: "aucune"; texte: string };
+
+type ProduitMenu = MenuCompact["categories"][number]["produits"][number];
+
+// Une seule proposition par commande, dans cet ordre : suggestion d'un plat
+// du panier, passage en formule moins chère, seuil de livraison offerte,
+// boisson ou dessert.
+export function propositionVente(
+  menu: MenuCompact,
+  panier: Panier,
+  livraison: ReglagesLivraison
+): PropositionVente {
+  const prix = (v: number) => formaterPrix(v, menu.devise);
+  const produits = new Map<string, ProduitMenu>();
+  const parId = new Map<string, ProduitMenu>();
+  const categorieDe = new Map<string, string>();
+  for (const c of menu.categories)
+    for (const p of c.produits) {
+      produits.set(p.ref, p);
+      parId.set(p.id, p);
+      categorieDe.set(p.id, c.nom);
+    }
+  const dansPanier = new Set(panier.articles.flatMap((a) => (a.type === "produit" ? [a.ref_id] : a.choix.map((c) => c.produit_id))));
+
+  // 1. Suggestions des plats du panier.
+  for (const a of panier.articles) {
+    if (a.type !== "produit") continue;
+    const p = parId.get(a.ref_id);
+    for (const ref of p?.suggestions ?? []) {
+      const s = produits.get(ref);
+      if (s && !dansPanier.has(s.id)) return { type: "suggestion", ref: s.ref, nom: s.nom, prix: s.prix, texte: `Proposer ${s.nom} (${s.ref}, ${prix(s.prix)}) qui accompagne bien ${a.nom}.` };
+    }
+  }
+
+  // 2. Formule moins chère que les plats choisis séparément.
+  const lignesProduits = panier.articles.map((a, i) => ({ a, i })).filter((x) => x.a.type === "produit");
+  for (const f of menu.formules) {
+    const utilises = new Set<number>();
+    let supplements = 0;
+    let complete = true;
+    for (const etape of f.etapes) {
+      let pris = 0;
+      for (const { a, i } of lignesProduits) {
+        if (pris >= etape.quantite) break;
+        if (utilises.has(i)) continue;
+        const ref = parId.get(a.ref_id)?.ref;
+        const c = etape.choix.find((x) => x.ref === ref);
+        if (!c) continue;
+        utilises.add(i);
+        supplements += c.supplement;
+        pris++;
+      }
+      if (pris < etape.quantite) {
+        complete = false;
+        break;
+      }
+    }
+    if (!complete || utilises.size === 0) continue;
+    const separe = [...utilises].reduce((s, i) => s + (panier.articles[i].prix_unitaire - panier.articles[i].options.reduce((o, x) => o + x.prix, 0)), 0);
+    const enFormule = f.prix + supplements;
+    if (enFormule < separe) {
+      const lignes = [...utilises].map((i) => i + 1);
+      return { type: "formule", ref: f.ref, nom: f.nom, economie: arrondir(separe - enFormule), lignes, texte: `Proposer de passer les lignes ${lignes.join(", ")} en formule ${f.nom} (${f.ref}) : le client économise ${prix(separe - enFormule)}.` };
+    }
+  }
+
+  // 3. Livraison offerte à partir d'un montant.
+  const st = sousTotal(panier.articles);
+  if (panier.mode === "livraison" && livraison.seuil_gratuit != null && st < livraison.seuil_gratuit) {
+    const manque = arrondir(livraison.seuil_gratuit - st);
+    return { type: "livraison_offerte", manque, texte: `Dire au client qu'il ne manque que ${prix(manque)} pour que la livraison soit offerte.` };
+  }
+
+  // 4. Boisson ou dessert si le panier n'en a pas.
+  const estBoissonDessert = (nom: string) => /boisson|drink|jus|soda|dessert|sucre|patisserie|glace/.test(normaliser(nom));
+  const aDeja = [...dansPanier].some((id) => estBoissonDessert(categorieDe.get(id) ?? ""));
+  if (!aDeja) {
+    for (const c of menu.categories) {
+      if (!estBoissonDessert(c.nom)) continue;
+      const p = c.produits.find((x) => !dansPanier.has(x.id));
+      if (p) return { type: "boisson_dessert", ref: p.ref, nom: p.nom, prix: p.prix, texte: `Proposer une boisson ou un dessert, par exemple ${p.nom} (${p.ref}, ${prix(p.prix)}).` };
+    }
+  }
+  return { type: "aucune", texte: "Aucune proposition : passer au récapitulatif." };
+}
+
+// --- Récapitulatif -------------------------------------------------------------
+
+export type Langue = "fr" | "en";
+const MOTS: Record<Langue, Record<string, string>> = {
+  fr: { titre: "Récapitulatif de votre commande", sousTotal: "Sous-total", frais: "Livraison", offerte: "offerte", total: "Total", mode: "Mode", table: "Table", retrait: "Retrait", livraison: "Livraison", adresse: "Adresse", paiement: "Paiement", asap: "dès que possible", remarque: "Remarque", nom: "Nom", question: "Confirmez-vous cette commande ?" },
+  en: { titre: "Your order summary", sousTotal: "Subtotal", frais: "Delivery", offerte: "free", total: "Total", mode: "Mode", table: "Table", retrait: "Pick-up", livraison: "Delivery", adresse: "Address", paiement: "Payment", asap: "as soon as possible", remarque: "Note", nom: "Name", question: "Do you confirm this order?" },
+};
+const MODES_EN: Record<ModeCommande, string> = { sur_place: "Dine in", a_emporter: "Takeaway", livraison: "Delivery" };
+const PAIEMENTS_EN: Record<ModePaiement, string> = { sur_place: "On site", livraison: "Cash on delivery", lien: "Payment link or number" };
+
+export function ligneArticle(a: ArticlePanier, devise: Devise) {
+  const details = [
+    ...a.options.map((o) => (o.prix ? `${o.nom} (+${formaterPrix(o.prix, devise)})` : o.nom)),
+    ...a.choix.map((c) => (c.supplement ? `${c.nom} (+${formaterPrix(c.supplement, devise)})` : c.nom)),
+  ];
+  return `${a.quantite} × ${a.nom}${details.length ? ` — ${details.join(", ")}` : ""} : ${formaterPrix(a.prix_unitaire * a.quantite, devise)}${a.remarque ? `\n   Remarque : ${a.remarque}` : ""}`;
+}
+
+export function texteRecapitulatif(
+  p: Panier,
+  entree: { devise: Devise; frais: number; zoneOfferte: boolean; creneau: Date | null; paiementTexte: string | null; maintenant: Date; fuseau: string; langue?: Langue }
+) {
+  const l = entree.langue ?? "fr";
+  const m = MOTS[l];
+  const prix = (v: number) => formaterPrix(v, entree.devise);
+  const st = sousTotal(p.articles);
+  const lignes = [`*${m.titre}*`, ...p.articles.map((a) => ligneArticle(a, entree.devise)), ""];
+  lignes.push(`${m.sousTotal} : ${prix(st)}`);
+  if (p.mode === "livraison") lignes.push(`${m.frais} : ${entree.frais > 0 ? prix(entree.frais) : m.offerte}`);
+  lignes.push(`*${m.total} : ${prix(st + (p.mode === "livraison" ? entree.frais : 0))}*`, "");
+  if (p.mode) lignes.push(`${m.mode} : ${l === "en" ? MODES_EN[p.mode] : libelleMode(p.mode)}`);
+  if (p.mode === "sur_place" && p.table_nom) lignes.push(`${m.table} : ${p.table_nom}`);
+  if (p.mode === "a_emporter" || p.mode === "livraison") {
+    const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : m.asap;
+    lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
+  }
+  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${p.adresse.texte}${p.adresse.quartier && !normaliser(p.adresse.texte).includes(normaliser(p.adresse.quartier)) ? `, ${p.adresse.quartier}` : ""}`);
+  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}`);
+  if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
+  if (p.remarque) lignes.push(`${m.remarque} : ${p.remarque}`);
+  lignes.push("", m.question);
+  return lignes.join("\n");
+}
+
+// --- Commandes -----------------------------------------------------------------
+
+export type Commande = {
+  id: string;
+  etablissement_id: string;
+  numero: number;
+  conversation_id: string | null;
+  contact_id: string | null;
+  canal: string;
+  statut: StatutCommande;
+  mode: ModeCommande;
+  table_nom: string | null;
+  creneau: string | null;
+  adresse: (AdresseLivraison & { lien_maps?: string | null }) | null;
+  articles: ArticlePanier[];
+  remarque: string | null;
+  nom_client: string | null;
+  telephone_client: string | null;
+  devise: Devise;
+  sous_total: number;
+  frais_livraison: number;
+  total: number;
+  paiement_mode: ModePaiement;
+  paiement_statut: "a_payer" | "payee";
+  temps_estime_minutes: number | null;
+  pret_estime_le: string | null;
+  motif_refus: string | null;
+  refus_automatique: boolean;
+  acceptee_le: string | null;
+  prete_le: string | null;
+  en_livraison_le: string | null;
+  terminee_le: string | null;
+  refusee_le: string | null;
+  payee_le: string | null;
+  course_commandee_le: string | null;
+  livreurs_prevenus_le: string | null;
+  suivi_client: Record<string, { le: string; moyen: "session" | "modele" | "aucun"; erreur?: string | null }>;
+  created_at: string;
+};
+
+export const COLONNES_COMMANDE =
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, created_at";
+
+export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
+
+export function lienMaps(adresse: Pick<AdresseLivraison, "texte" | "quartier" | "latitude" | "longitude"> | null) {
+  if (!adresse) return null;
+  if (adresse.latitude != null && adresse.longitude != null) return `https://www.google.com/maps/search/?api=1&query=${adresse.latitude},${adresse.longitude}`;
+  const q = [adresse.texte, adresse.quartier].filter(Boolean).join(", ");
+  return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
+}
+
+export function montantAEncaisser(c: Pick<Commande, "paiement_mode" | "paiement_statut" | "total">) {
+  return c.paiement_mode === "livraison" && c.paiement_statut !== "payee" ? c.total : 0;
+}
+
+// Texte complet de la course (prestataire externe, à copier).
+export function texteCourse(c: Commande, etablissement: { nom: string; adresse: string | null }) {
+  const lignes = [
+    `Course — commande ${numeroCourt(c.numero)} (${etablissement.nom})`,
+    `Retrait : ${etablissement.adresse ?? etablissement.nom}`,
+    `Livraison : ${[c.adresse?.texte, c.adresse?.quartier].filter(Boolean).join(", ") || "—"}`,
+  ];
+  const lien = c.adresse?.lien_maps ?? lienMaps(c.adresse);
+  if (lien) lignes.push(`Itinéraire : ${lien}`);
+  lignes.push(`Client : ${[c.nom_client, c.telephone_client].filter(Boolean).join(", ") || "non renseigné"}`);
+  const encaisser = montantAEncaisser(c);
+  lignes.push(encaisser > 0 ? `À encaisser : ${formaterPrix(encaisser, c.devise)}` : "Déjà payée : rien à encaisser");
+  return lignes.join("\n");
+}
+
+// Messages de suivi au client (dans la fenêtre de 24 h).
+export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus">, etablissement: string, maintenant: Date, fuseau: string) {
+  const n = numeroCourt(c.numero);
+  if (type === "acceptee") {
+    const vers = c.pret_estime_le ? libelleCreneau(c.pret_estime_le, maintenant, fuseau) : null;
+    const delai = c.temps_estime_minutes != null ? ` (environ ${c.temps_estime_minutes} min)` : "";
+    const verbe = c.mode === "livraison" ? "livrée" : c.mode === "a_emporter" ? "prête" : "servie";
+    return `${etablissement} a accepté votre commande ${n}. Elle sera ${verbe}${vers ? ` vers ${vers}` : " bientôt"}${delai}. Merci !`;
+  }
+  if (type === "prete") return c.mode === "sur_place" ? `Votre commande ${n} est prête, elle arrive à votre table.` : `Votre commande ${n} est prête : vous pouvez venir la récupérer chez ${etablissement}.`;
+  if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.`;
+  return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}. Vous pouvez nous écrire pour commander autre chose.`;
+}
+
+// Noms des modèles utilitaires (bibliothèque, métier Restauration) utilisés
+// hors de la fenêtre de 24 h, par type de suivi.
+export const MODELES_SUIVI: Record<"acceptee" | "prete" | "en_livraison" | "refusee", string[]> = {
+  acceptee: ["commande_acceptee"],
+  prete: ["commande_prete", "commande_prete_restaurant"],
+  en_livraison: ["commande_en_livraison"],
+  refusee: ["commande_refusee"],
+};
+
+// Résumé court des articles (notification de l'équipe).
+export function resumeArticles(articles: ArticlePanier[], max = 80) {
+  return couper(articles.map((a) => `${a.quantite} ${a.nom}`).join(", "), max);
+}

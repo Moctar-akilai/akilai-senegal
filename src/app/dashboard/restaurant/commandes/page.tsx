@@ -1,22 +1,75 @@
-import { ShoppingBag } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
-import { BoutonLien, EnTetePage, PageVide } from "@/components/ui";
-import { exigerModuleRestaurant } from "../donnees";
+import { EnTetePage, Onglets } from "@/components/ui";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { utcVersLocal } from "@/lib/fuseau";
+import { adresseEtablissement, lireEtablissementCommande, listerCommandes } from "@/lib/restaurant/commandes";
+import { chargerEtablissement } from "../donnees";
+import { EcranCommandes } from "./EcranCommandes";
+import { HistoriqueCommandes } from "./HistoriqueCommandes";
 
-// Restaurant → Commandes : vide tant que la prise de commande par
-// l'assistant (étape R1-b) n'est pas ouverte.
-export default async function CommandesPage() {
+// Restaurant → Commandes : écran de cuisine (tablette) en colonnes par statut,
+// avec alerte sonore, et historique avec recherche et filtres (?vue=historique).
+export default async function CommandesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
   const user = await getGestionnaireActuel();
-  await exigerModuleRestaurant(createServiceClient(), user.id);
+  const supabase = createServiceClient();
+  const { etablissements, courant } = await chargerEtablissement(supabase, user.id, sp.e);
+  const [etab, fuseau] = await Promise.all([lireEtablissementCommande(supabase, user.id, courant.id), lireFuseau(supabase, user.id)]);
+  const vue = sp.vue === "historique" ? "historique" : "cuisine";
+  const suffixe = etablissements.length > 1 ? `&e=${etab.id}` : "";
+  const maintenant = new Date();
+
+  const onglets = (
+    <div className="mb-4">
+      <Onglets
+        onglets={[
+          { id: "cuisine", label: "En cours", href: `/dashboard/restaurant/commandes?vue=cuisine${suffixe}` },
+          { id: "historique", label: "Historique", href: `/dashboard/restaurant/commandes?vue=historique${suffixe}` },
+        ]}
+        actif={vue}
+        label="Commandes"
+      />
+    </div>
+  );
+
+  if (vue === "historique") {
+    const filtres = { recherche: sp.q, statut: sp.statut, mode: sp.mode, jour: sp.jour };
+    const commandes = await listerCommandes(supabase, user.id, etab.id, "historique", filtres);
+    return (
+      <div className="mx-auto max-w-6xl">
+        <EnTetePage titre="Commandes" description="Toutes les commandes prises par votre assistant." />
+        {onglets}
+        <HistoriqueCommandes commandes={commandes} filtres={filtres} fuseau={fuseau} etablissementId={etablissements.length > 1 ? etab.id : null} />
+      </div>
+    );
+  }
+
+  const aujourdHui = utcVersLocal(maintenant, fuseau).date;
+  const commandes = (await listerCommandes(supabase, user.id, etab.id, "cuisine", {}, maintenant)).filter((c) => {
+    if (c.statut === "terminee") return utcVersLocal(c.terminee_le ?? c.created_at, fuseau).date === aujourdHui;
+    if (c.statut === "refusee") return false;
+    return true;
+  });
+  const adresse = await adresseEtablissement(supabase, user.id, etab);
   return (
-    <div className="mx-auto max-w-5xl">
-      <EnTetePage titre="Commandes" description="Les commandes prises par votre assistant sur WhatsApp arriveront ici, prêtes à être préparées." />
-      <PageVide
-        icone={<ShoppingBag className="h-6 w-6" aria-hidden="true" />}
-        titre="La prise de commande arrive bientôt"
-        aide="Préparez dès maintenant votre menu, vos options et vos formules : l'assistant s'en servira pour prendre les commandes de vos clients et vous les transmettre. AkilAI ne remplace pas votre caisse : aucun encaissement ni stock n'est géré ici."
-        action={<BoutonLien href="/dashboard/restaurant/menu">Compléter le menu</BoutonLien>}
+    <div className="mx-auto max-w-[1600px]" data-ecran-commandes>
+      {onglets}
+      <EcranCommandes
+        gestionnaireId={user.id}
+        commandes={commandes}
+        fuseau={fuseau}
+        etablissements={etablissements.map((e) => ({ id: e.id, nom: e.nom }))}
+        etablissement={{
+          id: etab.id,
+          nom: etab.nom,
+          adresse: adresse ? `${adresse.nom}, ${adresse.adresse}` : null,
+          expedition: etab.reglages.livraison.expedition,
+          prestataire: etab.reglages.livraison.prestataire,
+          livreurs: etab.reglages.livraison.livreurs.filter((l) => l.accord_le).length,
+          preparation: etab.reglages.preparation_minutes,
+          actives: etab.reglages.commandes_actives,
+        }}
       />
     </div>
   );

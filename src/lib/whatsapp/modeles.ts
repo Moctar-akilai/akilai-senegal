@@ -803,7 +803,48 @@ export const MODELE_PUBLICATION_A_CONFIRMER: DefinitionModele = {
   boutons: [],
 };
 
-export const MODELES_INTERNES = [MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER];
+// Module Restaurant (migration 045) : nouvelle commande, pour les numéros de
+// l'équipe déjà configurés pour la notification de transfert.
+export const MODELE_NOUVELLE_COMMANDE: DefinitionModele = {
+  nom: "akilai_nouvelle_commande",
+  langue: "fr",
+  categorie: "utilitaire",
+  corps:
+    "Nouvelle commande {{numero}} chez {{restaurant}}, articles : {{articles}}. Total : {{total}}. Ouvrir l'écran des commandes : {{lien}} (message automatique AkilAI).",
+  variables: [
+    { nom: "numero", exemple: "#042" },
+    { nom: "restaurant", exemple: "Chez Awa" },
+    { nom: "articles", exemple: "2 Thiéboudienne, 1 Bissap" },
+    { nom: "total", exemple: "7 500 F CFA" },
+    { nom: "lien", exemple: "https://app.akilai.sn/dashboard/restaurant/commandes" },
+  ],
+  entete: null,
+  pied: null,
+  boutons: [],
+};
+
+// Module Restaurant : course envoyée aux livreurs du restaurant (accord de
+// chaque livreur enregistré dans les réglages de livraison).
+export const MODELE_COURSE_LIVRAISON: DefinitionModele = {
+  nom: "akilai_course_livraison",
+  langue: "fr",
+  categorie: "utilitaire",
+  corps:
+    "Nouvelle course pour {{restaurant}}, commande {{numero}}. Adresse : {{adresse}}. Itinéraire : {{lien}}. Téléphone du client : {{telephone}}. À encaisser : {{montant}}. Merci (message automatique AkilAI).",
+  variables: [
+    { nom: "restaurant", exemple: "Chez Awa" },
+    { nom: "numero", exemple: "#042" },
+    { nom: "adresse", exemple: "Rue 10, Médina, Dakar" },
+    { nom: "lien", exemple: "https://www.google.com/maps/search/?api=1&query=14.68,-17.45" },
+    { nom: "telephone", exemple: "+221770000000" },
+    { nom: "montant", exemple: "7 500 F CFA" },
+  ],
+  entete: null,
+  pied: null,
+  boutons: [],
+};
+
+export const MODELES_INTERNES = [MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER, MODELE_NOUVELLE_COMMANDE, MODELE_COURSE_LIVRAISON];
 
 const INTERVALLE_ESSAI_INTERNE_MS = 30 * 60 * 1000;
 

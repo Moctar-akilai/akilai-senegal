@@ -1,27 +1,95 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
-import { EnTetePage } from "@/components/ui";
+import { EnTetePage, Onglets } from "@/components/ui";
 import { lireAdresses } from "@/lib/assistant/outils-module";
 import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
 import { resumeHoraires } from "@/lib/horaires/horaires-commun";
+import { lireEtablissementCommande, listerTables, numerosWhatsApp } from "@/lib/restaurant/commandes";
+import { lienWhatsAppTable } from "@/lib/restaurant/commandes-commun";
+import { numeroPourQr, svgQr } from "@/lib/restaurant/qr";
 import { chargerEtablissement } from "../donnees";
 import { ReglagesRestaurant } from "./ReglagesRestaurant";
+import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPaiementVue } from "./ReglagesCommandes";
+import { TablesQr } from "./TablesQr";
 
-// Restaurant → Réglages : établissements (adresse, devise) et horaires de
-// commande par service.
-export default async function ReglagesRestaurantPage() {
+const VUES = [
+  { id: "etablissements", label: "Établissements" },
+  { id: "commandes", label: "Commandes" },
+  { id: "livraison", label: "Livraison" },
+  { id: "paiement", label: "Paiement" },
+  { id: "tables", label: "Tables et QR codes" },
+] as const;
+
+// Restaurant → Réglages : établissements et horaires (R1-a), puis, par
+// établissement (?e=), prise de commande, livraison, paiement et tables (R1-b).
+export default async function ReglagesRestaurantPage({ searchParams }: { searchParams: Promise<{ vue?: string; e?: string }> }) {
+  const { vue: vueBrute, e } = await searchParams;
+  const vue = VUES.find((v) => v.id === vueBrute)?.id ?? "etablissements";
   const user = await getGestionnaireActuel();
   const supabase = createServiceClient();
-  const { etablissements } = await chargerEtablissement(supabase, user.id, undefined);
-  const [adresses, { horaires }] = await Promise.all([lireAdresses(supabase, user.id), lireHorairesEntreprise(supabase, user.id)]);
-  return (
-    <div className="mx-auto max-w-5xl">
-      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, leur devise et les heures auxquelles l'assistant prendra les commandes." />
+  const { etablissements, courant } = await chargerEtablissement(supabase, user.id, e);
+  const lien = (id: string) => `/dashboard/restaurant/reglages?vue=${id}${courant && etablissements.length > 1 ? `&e=${courant.id}` : ""}`;
+
+  let contenu: React.ReactNode;
+  if (vue === "etablissements") {
+    const [adresses, { horaires }] = await Promise.all([lireAdresses(supabase, user.id), lireHorairesEntreprise(supabase, user.id)]);
+    contenu = (
       <ReglagesRestaurant
         etablissements={etablissements}
         adresses={adresses.map((a) => ({ id: a.id, nom: a.nom, adresse: a.adresse }))}
         horairesOuverture={horaires?.actif ? resumeHoraires(horaires) : null}
       />
+    );
+  } else {
+    const etab = await lireEtablissementCommande(supabase, user.id, courant.id);
+    const choix = etablissements.length > 1 ? <ChoixEtablissement etablissements={etablissements.map((x) => ({ id: x.id, nom: x.nom }))} courant={courant.id} vue={vue} /> : null;
+    if (vue === "commandes") {
+      const numeros = await numerosWhatsApp(supabase, user.id);
+      contenu = (
+        <>
+          {choix}
+          <ReglagesCommandes etablissement={{ id: etab.id, nom: etab.nom }} reglages={etab.reglages} numeros={numeros.map((n) => ({ id: n.id, numero: n.numero_e164!, nom: n.nom }))} />
+        </>
+      );
+    } else if (vue === "livraison") {
+      const adresses = await lireAdresses(supabase, user.id);
+      const adresse = adresses.find((a) => a.id === etab.adresse_id);
+      contenu = (
+        <>
+          {choix}
+          <ReglagesLivraisonVue
+            etablissement={{ id: etab.id, nom: etab.nom, devise: etab.devise }}
+            livraison={etab.reglages.livraison}
+            coordonnees={adresse?.latitude != null && adresse.longitude != null}
+          />
+        </>
+      );
+    } else if (vue === "paiement") {
+      contenu = (
+        <>
+          {choix}
+          <ReglagesPaiementVue etablissement={{ id: etab.id }} paiement={etab.reglages.paiement} />
+        </>
+      );
+    } else {
+      const [tables, numero] = await Promise.all([listerTables(supabase, user.id, etab.id), numeroPourQr(supabase, user.id, etab.reglages.channel_account_id)]);
+      const qr = numero ? await Promise.all(tables.map(async (t) => ({ ...t, svg: await svgQr(lienWhatsAppTable(numero, t.nom, etab.nom)), lien: lienWhatsAppTable(numero, t.nom, etab.nom) }))) : tables.map((t) => ({ ...t, svg: null, lien: null }));
+      contenu = (
+        <>
+          {choix}
+          <TablesQr etablissement={{ id: etab.id, nom: etab.nom }} tables={qr} numero={numero} surPlace={etab.reglages.modes.includes("sur_place")} />
+        </>
+      );
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement et les QR codes des tables." />
+      <div className="mb-6">
+        <Onglets onglets={VUES.map((v) => ({ id: v.id, label: v.label, href: lien(v.id) }))} actif={vue} label="Réglages du restaurant" />
+      </div>
+      {contenu}
     </div>
   );
 }

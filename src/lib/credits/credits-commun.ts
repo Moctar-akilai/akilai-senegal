@@ -2,7 +2,7 @@
 // dans les composants client).
 
 export type ModeCredits = "mesure" | "actif";
-export type ModuleCredits = "whatsapp_modele" | "campagne" | "rappel_rendez_vous" | "manuel" | "autre" | "ia";
+export type ModuleCredits = "whatsapp_modele" | "campagne" | "rappel_rendez_vous" | "manuel" | "autre" | "ia" | "restaurant";
 
 export const LIBELLE_MODULE: Record<ModuleCredits, string> = {
   whatsapp_modele: "Modèle WhatsApp (boîte de réception)",
@@ -11,6 +11,7 @@ export const LIBELLE_MODULE: Record<ModuleCredits, string> = {
   manuel: "Ajustement manuel",
   autre: "Autre",
   ia: "Assistance IA (audience décrite)",
+  restaurant: "Suivi des commandes (restaurant)",
 };
 
 export const LIBELLE_MOUVEMENT: Record<"credit" | "debit" | "remboursement", string> = {

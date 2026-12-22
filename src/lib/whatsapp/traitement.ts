@@ -1,4 +1,5 @@
 import { envoyerCarteLocalisation } from "@/lib/localisation/localisation";
+import { envoyerInteractifWhatsApp } from "@/lib/restaurant/interactifs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
@@ -552,6 +553,12 @@ async function traiterMessageEntrant(
       ),
     envoyerLocalisation: (adresse) =>
       envoyerCarteLocalisation(supabase, { conversationId, from: params.To ?? "", to: params.From ?? "", adresse }, { envoyer: deps.envoyer }),
+    envoyerInteractif: (corps, interactif, metadonnees) =>
+      envoyerInteractifWhatsApp(
+        supabase,
+        { gestionnaireId, conversationId, from: params.To ?? "", to: params.From ?? "", corps, interactif, metadonnees },
+        { envoyer: deps.envoyer }
+      ),
   });
 }
 

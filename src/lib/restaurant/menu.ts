@@ -115,7 +115,7 @@ export async function lireEtablissements(supabase: SupabaseClient, gestionnaireI
   return ((data ?? []) as Record<string, unknown>[]).map(lireEtablissement);
 }
 
-async function exigerEtablissement(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<Etablissement> {
+export async function exigerEtablissement(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<Etablissement> {
   if (!estUuid(id)) throw new ErreurMenu("Établissement invalide.");
   const { data } = await supabase
     .from("restaurant_etablissements")

@@ -1,0 +1,727 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
+import type { Fermeture, Horaires } from "@/lib/horaires/horaires-commun";
+import { lireAdresses } from "@/lib/assistant/outils-module";
+import type { Adresse } from "@/lib/localisation/adresses-commun";
+import { lireConversation, type Conversation } from "@/lib/canaux/conversations";
+import { envoyerModeleTwilio, envoyerModeleWhatsApp, envoyerTexteLibreWhatsApp, estDansFenetre24h, urlRappelStatut, type DependancesEnvoi, type DependancesEnvoiModele } from "@/lib/whatsapp/envoi";
+import { envoyerMessageSocial } from "@/lib/meta-social/envoi";
+import { COLONNES_MODELE, compteTwilioDuNumero, lireModeleInterne, MODELE_COURSE_LIVRAISON, nettoyerValeurVariable, type Modele } from "@/lib/whatsapp/modeles";
+import { categorieEffective, remplirCorps, variablesDuCorps, variablesTwilio } from "@/lib/whatsapp/modeles-commun";
+import { COMPTE_PRINCIPAL } from "@/lib/whatsapp/twilio";
+import { enregistrerCout } from "@/lib/whatsapp/couts";
+import { ACTION_MESSAGE_MODELE, debiterCredits, estimerModeles, lierCoutAuDebit, lireTarifs, rembourserCredits } from "@/lib/credits/credits";
+import { notifierEquipeCommande, urlApplication } from "@/lib/assistant/notification-equipe";
+import { exigerEtablissement } from "./menu";
+import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
+import {
+  cleCreneau,
+  COLONNES_COMMANDE,
+  COLONNES_REGLAGES,
+  delaiMinimalMinutes,
+  EXPIRATION_PANIER_MS,
+  LIMITES_COMMANDE,
+  lienMaps,
+  lireReglages,
+  messageSuivi,
+  MODELES_SUIVI,
+  montantAEncaisser,
+  numeroCourt,
+  PAUSE_MANUELLE_JOURS,
+  prochainCreneau,
+  resumeArticles,
+  SEUIL_RAPPEL_PANIER_MS,
+  sousTotal,
+  TRANSITIONS,
+  validerLivraison,
+  validerNomTable,
+  validerPaiement,
+  validerReglagesCommande,
+  type ArticlePanier,
+  type Commande,
+  type ModeCommande,
+  type ReglagesCommande,
+  type StatutCommande,
+} from "./commandes-commun";
+
+// ============================================================================
+// Module Restaurant, étape R1-b (migration 045), côté serveur : réglages de
+// commande, tables, pause, créneaux, commandes (création par l'assistant,
+// actions de l'écran Commandes), suivi du client, course des livreurs, tâches
+// automatiques (refus des commandes non acceptées, rappel et expiration des
+// paniers). Toujours filtré par compte (gestionnaire_id).
+// ============================================================================
+
+export class ErreurCommande extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+    this.name = "ErreurCommande";
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const estUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+
+export type EtablissementCommande = Etablissement & { reglages: ReglagesCommande };
+
+// --- Établissements et réglages ---------------------------------------------------
+
+export async function lireEtablissementCommande(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<EtablissementCommande> {
+  const e = await exigerEtablissement(supabase, gestionnaireId, id);
+  const { data } = await supabase.from("restaurant_etablissements").select(COLONNES_REGLAGES).eq("id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  return { ...e, reglages: lireReglages((data ?? {}) as Record<string, unknown>) };
+}
+
+export async function etablissementsCommande(supabase: SupabaseClient, gestionnaireId: string): Promise<EtablissementCommande[]> {
+  const { data } = await supabase
+    .from("restaurant_etablissements")
+    .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, position, ${COLONNES_REGLAGES}`)
+    .eq("gestionnaire_id", gestionnaireId)
+    .order("position")
+    .order("created_at")
+    .limit(10);
+  return ((data ?? []) as Record<string, unknown>[]).map((l) => ({
+    id: l.id as string,
+    nom: l.nom as string,
+    adresse_id: (l.adresse_id as string | null) ?? null,
+    devise: l.devise === "EUR" ? "EUR" : "XOF",
+    horaires_mode: l.horaires_mode === "specifiques" ? "specifiques" : "ouverture",
+    horaires_commande: (l.horaires_commande as Etablissement["horaires_commande"]) ?? {},
+    debut_service_soir: (l.debut_service_soir as string) ?? "16:00",
+    position: Number(l.position) || 0,
+    reglages: lireReglages(l),
+  }));
+}
+
+// Numéros WhatsApp du compte utilisables pour les QR codes.
+export async function numerosWhatsApp(supabase: SupabaseClient, gestionnaireId: string) {
+  const { data } = await supabase
+    .from("channel_accounts")
+    .select("id, numero_e164, statut, nom")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("canal", "whatsapp")
+    .eq("numero_interne", false)
+    .neq("statut", "deconnecte");
+  return ((data ?? []) as { id: string; numero_e164: string | null; statut: string; nom: string | null }[]).filter((n) => !!n.numero_e164);
+}
+
+export async function enregistrerReglagesCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
+  const e = await lireEtablissementCommande(supabase, gestionnaireId, body.etablissement_id);
+  const section = body.section;
+  let maj: Record<string, unknown>;
+  if (section === "commande") {
+    const r = validerReglagesCommande(body.valeurs);
+    if (typeof r === "string") throw new ErreurCommande(r);
+    if (r.channel_account_id && !(await numerosWhatsApp(supabase, gestionnaireId)).some((n) => n.id === r.channel_account_id)) {
+      throw new ErreurCommande("Ce numéro WhatsApp n'est pas connecté à votre compte.");
+    }
+    if (r.commandes_actives && r.modes.includes("livraison") && e.reglages.livraison.zones.length === 0) {
+      throw new ErreurCommande("Ajoutez au moins une zone de livraison (onglet Livraison) avant d'activer la livraison.");
+    }
+    maj = { ...r };
+  } else if (section === "livraison") {
+    const r = validerLivraison(body.valeurs, e.devise);
+    if (typeof r === "string") throw new ErreurCommande(r);
+    maj = { livraison: r };
+  } else if (section === "paiement") {
+    const r = validerPaiement(body.valeurs);
+    if (typeof r === "string") throw new ErreurCommande(r);
+    maj = { paiement: r };
+  } else throw new ErreurCommande("Section de réglages inconnue.");
+  const { error } = await supabase
+    .from("restaurant_etablissements")
+    .update({ ...maj, updated_at: new Date().toISOString() })
+    .eq("id", e.id)
+    .eq("gestionnaire_id", gestionnaireId);
+  if (error) throw new ErreurCommande("Enregistrement impossible.", 500);
+}
+
+// Pause des commandes : minutes, null = jusqu'à la reprise manuelle,
+// « reprendre » = fin de la pause.
+export async function changerPause(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, maintenant = new Date()) {
+  const e = await lireEtablissementCommande(supabase, gestionnaireId, body.etablissement_id);
+  let jusqua: string | null;
+  if (body.minutes === "reprendre") jusqua = null;
+  else if (body.minutes === null) jusqua = new Date(maintenant.getTime() + PAUSE_MANUELLE_JOURS * 86_400_000).toISOString();
+  else {
+    const m = Number(body.minutes);
+    if (!Number.isInteger(m) || m < 5 || m > 24 * 60) throw new ErreurCommande("Durée de pause invalide.");
+    jusqua = new Date(maintenant.getTime() + m * 60_000).toISOString();
+  }
+  const { error } = await supabase.from("restaurant_etablissements").update({ pause_jusqu_au: jusqua }).eq("id", e.id).eq("gestionnaire_id", gestionnaireId);
+  if (error) throw new ErreurCommande("Pause impossible.", 500);
+  return { pause_jusqu_au: jusqua };
+}
+
+// --- Tables -----------------------------------------------------------------------
+
+export type Table = { id: string; nom: string; position: number };
+
+export async function listerTables(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string): Promise<Table[]> {
+  const { data } = await supabase
+    .from("restaurant_tables")
+    .select("id, nom, position")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("etablissement_id", etablissementId)
+    .order("position")
+    .order("created_at")
+    .limit(LIMITES_COMMANDE.tables);
+  return (data ?? []) as Table[];
+}
+
+export async function ajouterTables(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
+  const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissement_id);
+  const noms = Array.isArray(body.noms) ? body.noms.map(validerNomTable).filter((n): n is string => !!n) : [];
+  if (noms.length === 0) throw new ErreurCommande("Indiquez au moins un nom ou numéro de table.");
+  const existantes = await listerTables(supabase, gestionnaireId, e.id);
+  const deja = new Set(existantes.map((t) => t.nom.toLowerCase()));
+  const nouvelles = [...new Set(noms)].filter((n) => !deja.has(n.toLowerCase()));
+  if (existantes.length + nouvelles.length > LIMITES_COMMANDE.tables) throw new ErreurCommande(`${LIMITES_COMMANDE.tables} tables au plus par établissement.`);
+  if (nouvelles.length === 0) return { ajoutees: 0 };
+  const debut = existantes.reduce((m, t) => Math.max(m, t.position), 0) + 1;
+  const { error } = await supabase
+    .from("restaurant_tables")
+    .insert(nouvelles.map((nom, i) => ({ gestionnaire_id: gestionnaireId, etablissement_id: e.id, nom, position: debut + i })));
+  if (error) throw new ErreurCommande(error.code === "23505" ? "Une table porte déjà ce nom." : "Ajout impossible.", error.code === "23505" ? 409 : 500);
+  return { ajoutees: nouvelles.length };
+}
+
+export async function renommerTable(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
+  const nom = validerNomTable(body.nom);
+  if (!estUuid(body.id) || !nom) throw new ErreurCommande("Nom de table invalide.");
+  const { error } = await supabase.from("restaurant_tables").update({ nom }).eq("id", body.id).eq("gestionnaire_id", gestionnaireId);
+  if (error) throw new ErreurCommande(error.code === "23505" ? "Une table porte déjà ce nom." : "Modification impossible.", error.code === "23505" ? 409 : 500);
+}
+
+export async function supprimerTable(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  if (!estUuid(id)) throw new ErreurCommande("Table invalide.");
+  await supabase.from("restaurant_tables").delete().eq("id", id).eq("gestionnaire_id", gestionnaireId);
+}
+
+// --- Créneaux ----------------------------------------------------------------------
+
+export type ContexteCreneaux = { fuseau: string; horaires: Horaires | null; fermetures: Fermeture[]; comptes: Map<string, number> };
+
+export async function chargerContexteCreneaux(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, maintenant: Date): Promise<ContexteCreneaux> {
+  const [fuseau, { horaires, fermetures }, { data }] = await Promise.all([
+    lireFuseau(supabase, gestionnaireId),
+    lireHorairesEntreprise(supabase, gestionnaireId),
+    supabase
+      .from("restaurant_commandes")
+      .select("creneau, created_at")
+      .eq("gestionnaire_id", gestionnaireId)
+      .eq("etablissement_id", etablissementId)
+      .neq("statut", "refusee")
+      .gte("created_at", new Date(maintenant.getTime() - 86_400_000).toISOString())
+      .limit(2000),
+  ]);
+  const comptes = new Map<string, number>();
+  for (const c of (data ?? []) as { creneau: string | null; created_at: string }[]) {
+    const cle = cleCreneau(new Date(c.creneau ?? c.created_at));
+    comptes.set(cle, (comptes.get(cle) ?? 0) + 1);
+  }
+  return { fuseau, horaires, fermetures, comptes };
+}
+
+export type EvaluationCreneaux = {
+  // Peut-on commander maintenant (horaires, pause) ?
+  ouvert: boolean;
+  raison: string | null;
+  pauseJusqua: Date | null;
+  // Premier créneau où la commande peut être servie (mode donné), ou null.
+  premier: Date | null;
+};
+
+export function evaluerCreneaux(e: EtablissementCommande, ctx: ContexteCreneaux, maintenant: Date, mode: ModeCommande | null): EvaluationCreneaux {
+  const r = e.reglages;
+  const ouvertA = (d: Date) => etatCommande(e, ctx.horaires, ctx.fermetures, d, ctx.fuseau).ouvert;
+  const pleinA = (d: Date) => r.cadence_max_par_creneau != null && (ctx.comptes.get(cleCreneau(d)) ?? 0) >= r.cadence_max_par_creneau;
+  const pause = r.pause_jusqu_au && new Date(r.pause_jusqu_au) > maintenant ? new Date(r.pause_jusqu_au) : null;
+  const etat = etatCommande(e, ctx.horaires, ctx.fermetures, maintenant, ctx.fuseau);
+  const base = new Date(Math.max(maintenant.getTime(), pause?.getTime() ?? 0) + delaiMinimalMinutes(mode, r) * 60_000);
+  const pas = mode === "a_emporter" ? r.intervalle_retrait_minutes : 15;
+  const premier = prochainCreneau(base, ouvertA, pleinA, pas);
+  const raison = pause ? "Les commandes sont en pause" : !etat.ouvert ? etat.raison ?? "Fermé" : null;
+  return { ouvert: !pause && etat.ouvert, raison, pauseJusqua: pause, premier };
+}
+
+// Le créneau demandé (instant) est-il possible ? Sinon, le message d'erreur.
+export function verifierCreneau(e: EtablissementCommande, ctx: ContexteCreneaux, maintenant: Date, mode: ModeCommande, instant: Date): string | null {
+  const r = e.reglages;
+  const eval_ = evaluerCreneaux(e, ctx, maintenant, mode);
+  if (!eval_.premier) return "Aucun créneau disponible dans les 7 prochains jours.";
+  if (instant.getTime() < eval_.premier.getTime() - 60_000) return "trop_tot";
+  if (!etatCommande(e, ctx.horaires, ctx.fermetures, instant, ctx.fuseau).ouvert) return "ferme";
+  if (r.cadence_max_par_creneau != null && (ctx.comptes.get(cleCreneau(instant)) ?? 0) >= r.cadence_max_par_creneau) return "plein";
+  return null;
+}
+
+// --- Envoi d'un message dans une conversation (sans pause de l'IA) --------------
+
+export class ErreurHorsFenetre extends Error {
+  constructor() {
+    super("Fenêtre de 24 h fermée");
+    this.name = "ErreurHorsFenetre";
+  }
+}
+
+export async function envoyerTexteConversation(
+  supabase: SupabaseClient,
+  conversation: Pick<Conversation, "id" | "gestionnaire_id" | "canal" | "channel_account_id" | "contact_id" | "dernier_entrant_le">,
+  texte: string,
+  metadonnees: Record<string, unknown>,
+  deps: DependancesEnvoi = {}
+) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  if (!estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) throw new ErreurHorsFenetre();
+  const { data: contact } = await supabase.from("contacts").select("telephone, identifiant_externe").eq("id", conversation.contact_id).eq("gestionnaire_id", conversation.gestionnaire_id).maybeSingle();
+  const c = contact as { telephone: string | null; identifiant_externe: string | null } | null;
+  if (conversation.canal === "whatsapp") {
+    const { data: compte } = conversation.channel_account_id
+      ? await supabase.from("channel_accounts").select("numero_e164").eq("id", conversation.channel_account_id).maybeSingle()
+      : { data: null };
+    const numero = (compte as { numero_e164: string | null } | null)?.numero_e164;
+    if (!numero || !c?.telephone) throw new Error("Numéro de la conversation introuvable");
+    return envoyerTexteLibreWhatsApp(
+      { supabase, conversationId: conversation.id, from: `whatsapp:${numero}`, to: `whatsapp:${c.telephone}`, corps: texte, auteur: "systeme", metadonnees },
+      deps
+    );
+  }
+  if (conversation.canal === "messenger" || conversation.canal === "instagram") {
+    if (!c?.identifiant_externe) throw new Error("Destinataire introuvable");
+    return envoyerMessageSocial({ supabase, conversationId: conversation.id, destinataire: c.identifiant_externe, corps: texte, auteur: "systeme", metadonnees }, { maintenant: deps.maintenant });
+  }
+  throw new Error("Canal non pris en charge");
+}
+
+// --- Commandes : lecture --------------------------------------------------------------
+
+export function lireCommande(l: Record<string, unknown>): Commande {
+  return {
+    ...(l as unknown as Commande),
+    sous_total: Number(l.sous_total),
+    frais_livraison: Number(l.frais_livraison),
+    total: Number(l.total),
+    articles: (l.articles as ArticlePanier[]) ?? [],
+    suivi_client: (l.suivi_client as Commande["suivi_client"]) ?? {},
+  };
+}
+
+async function exigerCommande(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<Commande> {
+  if (!estUuid(id)) throw new ErreurCommande("Commande invalide.");
+  const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  if (!data) throw new ErreurCommande("Commande introuvable.", 404);
+  return lireCommande(data as Record<string, unknown>);
+}
+
+export type FiltresCommandes = { recherche?: string; statut?: string; mode?: string; jour?: string; limite?: number };
+
+// Commandes du jour pour l'écran de cuisine (non terminées + terminées et
+// refusées d'aujourd'hui), ou historique filtré.
+export async function listerCommandes(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, vue: "cuisine" | "historique", filtres: FiltresCommandes = {}, maintenant = new Date()) {
+  let q = supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", etablissementId);
+  if (vue === "cuisine") {
+    q = q.gte("created_at", new Date(maintenant.getTime() - 36 * 3600_000).toISOString()).order("created_at", { ascending: true }).limit(300);
+  } else {
+    if (filtres.statut && /^[a-z_]{3,20}$/.test(filtres.statut)) q = q.eq("statut", filtres.statut);
+    if (filtres.mode && /^[a-z_]{3,20}$/.test(filtres.mode)) q = q.eq("mode", filtres.mode);
+    if (filtres.jour && /^\d{4}-\d{2}-\d{2}$/.test(filtres.jour)) {
+      const debut = new Date(`${filtres.jour}T00:00:00Z`);
+      q = q.gte("created_at", new Date(debut.getTime() - 14 * 3600_000).toISOString()).lt("created_at", new Date(debut.getTime() + 38 * 3600_000).toISOString());
+    }
+    const r = (filtres.recherche ?? "").trim().replace(/[%,()*]/g, "").slice(0, 40);
+    if (r) {
+      const n = Number(r.replace(/^#/, ""));
+      q = Number.isInteger(n) && n > 0 && n < 1000 ? q.eq("numero", n) : q.or(`nom_client.ilike.%${r}%,telephone_client.ilike.%${r}%`);
+    }
+    q = q.order("created_at", { ascending: false }).limit(Math.min(filtres.limite ?? 100, 500));
+  }
+  const { data } = await q;
+  return ((data ?? []) as Record<string, unknown>[]).map(lireCommande);
+}
+
+// --- Création (assistant) -------------------------------------------------------------
+
+export type EntreeCreation = {
+  gestionnaireId: string;
+  etablissement: EtablissementCommande;
+  conversation: Pick<Conversation, "id" | "canal" | "contact_id">;
+  contact: { nom: string | null; telephone: string | null };
+  articles: ArticlePanier[];
+  mode: ModeCommande;
+  table_nom: string | null;
+  creneau: Date | null;
+  adresse: Commande["adresse"];
+  paiement: Commande["paiement_mode"];
+  nom_client: string | null;
+  remarque: string | null;
+  frais: number;
+};
+
+export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation, deps: { notifierEquipe?: typeof notifierEquipeCommande } = {}): Promise<Commande> {
+  const { data: numero, error: erreurNumero } = await supabase.rpc("restaurant_numero_commande", { p_etablissement: e.etablissement.id });
+  if (erreurNumero || typeof numero !== "number") throw new ErreurCommande("Numérotation de la commande impossible.", 500);
+  const st = sousTotal(e.articles);
+  const frais = e.mode === "livraison" ? e.frais : 0;
+  const { data, error } = await supabase
+    .from("restaurant_commandes")
+    .insert({
+      gestionnaire_id: e.gestionnaireId,
+      etablissement_id: e.etablissement.id,
+      numero,
+      conversation_id: e.conversation.id,
+      contact_id: e.conversation.contact_id,
+      canal: e.conversation.canal,
+      mode: e.mode,
+      table_nom: e.mode === "sur_place" ? e.table_nom : null,
+      creneau: e.creneau?.toISOString() ?? null,
+      adresse: e.mode === "livraison" && e.adresse ? { ...e.adresse, lien_maps: lienMaps(e.adresse) } : null,
+      articles: e.articles,
+      remarque: e.remarque,
+      nom_client: e.nom_client ?? e.contact.nom,
+      telephone_client: e.conversation.canal === "whatsapp" ? e.contact.telephone : null,
+      devise: e.etablissement.devise,
+      sous_total: st,
+      frais_livraison: frais,
+      total: st + frais,
+      paiement_mode: e.paiement,
+    })
+    .select(COLONNES_COMMANDE)
+    .single();
+  if (error || !data) throw new ErreurCommande("Enregistrement de la commande impossible.", 500);
+  const commande = lireCommande(data as Record<string, unknown>);
+
+  // Écran Commandes : notification du tableau de bord + WhatsApp de l'équipe.
+  const lien = `${urlApplication()}/dashboard/restaurant/commandes?e=${e.etablissement.id}`;
+  const { error: erreurNotif } = await supabase.from("notifications").insert({
+    gestionnaire_id: e.gestionnaireId,
+    type: "nouvelle_commande",
+    titre: `Nouvelle commande ${numeroCourt(commande.numero)}`,
+    message: `${e.etablissement.nom} : ${resumeArticles(commande.articles, 200)} — ${formaterPrix(commande.total, commande.devise)}.`,
+    lien: `/dashboard/restaurant/commandes?e=${e.etablissement.id}`,
+  });
+  if (erreurNotif) console.error("[restaurant] Notification de commande non créée", { commande: commande.id, code: erreurNotif.code });
+  await (deps.notifierEquipe ?? notifierEquipeCommande)(supabase, {
+    gestionnaireId: e.gestionnaireId,
+    numero: numeroCourt(commande.numero),
+    restaurant: e.etablissement.nom,
+    articles: resumeArticles(commande.articles),
+    total: formaterPrix(commande.total, commande.devise),
+    lien,
+  });
+  console.info("[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode });
+  return commande;
+}
+
+// --- Actions de l'écran Commandes -------------------------------------------------
+
+export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { envoyerCourse?: typeof envoyerModeleTwilio };
+
+async function majCommande(supabase: SupabaseClient, gestionnaireId: string, id: string, depuis: StatutCommande[], maj: Record<string, unknown>) {
+  const { data, error } = await supabase
+    .from("restaurant_commandes")
+    .update({ ...maj, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("gestionnaire_id", gestionnaireId)
+    .in("statut", depuis)
+    .select(COLONNES_COMMANDE)
+    .maybeSingle();
+  if (error) throw new ErreurCommande("Mise à jour impossible.", 500);
+  if (!data) throw new ErreurCommande("Cette commande a déjà changé de statut : l'écran va se mettre à jour.", 409);
+  return lireCommande(data as Record<string, unknown>);
+}
+
+export async function accepterCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesSuivi = {}) {
+  const c = await exigerCommande(supabase, gestionnaireId, body.id);
+  const minutes = Number(body.minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 600) throw new ErreurCommande("Temps estimé invalide (0 à 600 minutes).");
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const maj = await majCommande(supabase, gestionnaireId, c.id, ["nouvelle"], {
+    statut: "acceptee",
+    acceptee_le: maintenant.toISOString(),
+    temps_estime_minutes: minutes,
+    pret_estime_le: new Date(maintenant.getTime() + minutes * 60_000).toISOString(),
+  });
+  await envoyerSuiviClient(supabase, maj, "acceptee", deps);
+  return maj;
+}
+
+export async function refuserCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesSuivi = {}, automatique = false) {
+  const c = await exigerCommande(supabase, gestionnaireId, body.id);
+  const motif = typeof body.motif === "string" ? body.motif.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  if (!motif) throw new ErreurCommande("Indiquez le motif du refus : il est transmis au client.");
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const maj = await majCommande(supabase, gestionnaireId, c.id, automatique ? ["nouvelle"] : ["nouvelle", "acceptee", "en_preparation"], {
+    statut: "refusee",
+    refusee_le: maintenant.toISOString(),
+    motif_refus: motif,
+    refus_automatique: automatique,
+  });
+  await envoyerSuiviClient(supabase, maj, "refusee", deps);
+  return maj;
+}
+
+export async function changerStatutCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesSuivi = {}) {
+  const c = await exigerCommande(supabase, gestionnaireId, body.id);
+  const statut = body.statut as StatutCommande;
+  if (!TRANSITIONS[c.statut]?.includes(statut)) throw new ErreurCommande("Changement de statut impossible depuis cet état.", 409);
+  if (statut === "en_livraison" && c.mode !== "livraison") throw new ErreurCommande("Seules les commandes en livraison passent « En livraison ».");
+  const maintenant = (deps.maintenant?.() ?? new Date()).toISOString();
+  const dates: Record<string, string> = { en_preparation: "en_preparation_le", prete: "prete_le", en_livraison: "en_livraison_le", terminee: "terminee_le" };
+  const maj = await majCommande(supabase, gestionnaireId, c.id, [c.statut], { statut, [dates[statut]]: maintenant });
+  if (statut === "prete" && maj.mode !== "livraison") await envoyerSuiviClient(supabase, maj, "prete", deps);
+  if (statut === "prete" && maj.mode === "livraison" && !maj.livreurs_prevenus_le) {
+    const e = await lireEtablissementCommande(supabase, gestionnaireId, maj.etablissement_id);
+    if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, gestionnaireId, maj, e, deps).catch(() => undefined);
+  }
+  if (statut === "en_livraison") await envoyerSuiviClient(supabase, maj, "en_livraison", deps);
+  return maj;
+}
+
+export async function marquerPayee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  const c = await exigerCommande(supabase, gestionnaireId, id);
+  if (c.statut === "refusee") throw new ErreurCommande("Cette commande a été refusée.", 409);
+  const { error } = await supabase
+    .from("restaurant_commandes")
+    .update({ paiement_statut: "payee", payee_le: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq("id", c.id)
+    .eq("gestionnaire_id", gestionnaireId);
+  if (error) throw new ErreurCommande("Mise à jour impossible.", 500);
+}
+
+export async function marquerCourseCommandee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  const c = await exigerCommande(supabase, gestionnaireId, id);
+  if (c.mode !== "livraison") throw new ErreurCommande("Cette commande n'est pas en livraison.");
+  await supabase.from("restaurant_commandes").update({ course_commandee_le: new Date().toISOString() }).eq("id", c.id).eq("gestionnaire_id", gestionnaireId);
+}
+
+// Course envoyée aux livreurs (accord enregistré) depuis le numéro d'AkilAI,
+// modèle utilitaire « akilai_course_livraison » (envoyé seulement s'il est
+// approuvé par Meta). Renvoie le nombre de livreurs prévenus.
+export async function envoyerCourseLivreurs(supabase: SupabaseClient, gestionnaireId: string, c: Commande, e: EtablissementCommande, deps: DependancesSuivi = {}) {
+  const livreurs = e.reglages.livraison.livreurs.filter((l) => l.accord_le);
+  if (livreurs.length === 0) throw new ErreurCommande("Aucun livreur n'a donné son accord dans les réglages de livraison.", 409);
+  const { compte, modele } = await lireModeleInterne(supabase, MODELE_COURSE_LIVRAISON);
+  if (!compte?.numero_e164 || !modele || modele.statut !== "approuve" || !modele.twilio_content_sid) {
+    throw new ErreurCommande("Le message des courses d'AkilAI attend encore l'approbation de Meta : copiez les informations de la course pour l'instant.", 409);
+  }
+  const valeurs = {
+    restaurant: nettoyerValeurVariable(e.nom, 60) || "—",
+    numero: numeroCourt(c.numero),
+    adresse: nettoyerValeurVariable([c.adresse?.texte, c.adresse?.quartier].filter(Boolean).join(", "), 150) || "—",
+    lien: c.adresse?.lien_maps ?? lienMaps(c.adresse) ?? "—",
+    telephone: c.telephone_client ?? "—",
+    montant: montantAEncaisser(c) > 0 ? formaterPrix(montantAEncaisser(c), c.devise) : "rien, déjà payée",
+  };
+  const variables = variablesTwilio(modele.corps, valeurs);
+  const envoyer = deps.envoyerCourse ?? envoyerModeleTwilio;
+  let envoyes = 0;
+  for (const l of livreurs) {
+    try {
+      const r = await envoyer(COMPTE_PRINCIPAL, { from: compte.numero_e164, to: l.telephone, contentSid: modele.twilio_content_sid, variables, statusCallback: urlRappelStatut() });
+      envoyes++;
+      await enregistrerCout(supabase, { gestionnaireId, modeleId: modele.id, nature: "notification_equipe", categorie: "utilitaire", messageSid: r.sid, compte: COMPTE_PRINCIPAL, telephone: l.telephone });
+    } catch (erreur) {
+      const code = erreur && typeof erreur === "object" && "code" in erreur ? String((erreur as { code: unknown }).code) : "inconnue";
+      console.error("[restaurant] Course non envoyée à un livreur", { commande: c.id, livreur: l.id, code });
+    }
+  }
+  if (envoyes > 0) await supabase.from("restaurant_commandes").update({ livreurs_prevenus_le: new Date().toISOString() }).eq("id", c.id).eq("gestionnaire_id", gestionnaireId);
+  else throw new ErreurCommande("La course n'a pu être envoyée à aucun livreur. Vérifiez leurs numéros.", 502);
+  return envoyes;
+}
+
+export async function renvoyerCourse(supabase: SupabaseClient, gestionnaireId: string, id: unknown, deps: DependancesSuivi = {}) {
+  const c = await exigerCommande(supabase, gestionnaireId, id);
+  if (c.mode !== "livraison" || c.statut === "refusee") throw new ErreurCommande("Cette commande n'a pas de course à envoyer.");
+  const e = await lireEtablissementCommande(supabase, gestionnaireId, c.etablissement_id);
+  return envoyerCourseLivreurs(supabase, gestionnaireId, c, e, deps);
+}
+
+// --- Suivi du client ------------------------------------------------------------------
+
+type TypeSuivi = "acceptee" | "prete" | "en_livraison" | "refusee";
+
+// Valeurs des variables d'un modèle de suivi ; null si une variable est inconnue.
+export function valeursSuivi(corps: string, c: Commande, etablissement: string, contactNom: string | null, maintenant: Date, fuseau: string): Record<string, string> | null {
+  const heure = c.pret_estime_le ? new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(c.pret_estime_le)) : "";
+  const connues: Record<string, string> = {
+    prenom: (contactNom ?? "").trim().split(/\s+/)[0] || "client",
+    nom: contactNom?.trim() || "client",
+    numero: numeroCourt(c.numero),
+    reference: numeroCourt(c.numero),
+    commande: numeroCourt(c.numero),
+    restaurant: etablissement,
+    etablissement,
+    delai: c.temps_estime_minutes != null ? `${c.temps_estime_minutes} min` : "",
+    heure,
+    motif: c.motif_refus ?? "",
+    total: formaterPrix(c.total, c.devise),
+  };
+  const valeurs: Record<string, string> = {};
+  for (const v of variablesDuCorps(corps)) {
+    const val = connues[v];
+    if (!val) return null;
+    valeurs[v] = nettoyerValeurVariable(val, 120);
+  }
+  void maintenant;
+  return valeurs;
+}
+
+// Message au client : dans la fenêtre de 24 h en texte libre ; sinon, sur
+// WhatsApp, avec le modèle utilitaire approuvé correspondant (bibliothèque :
+// commande_acceptee, commande_prete, commande_en_livraison, commande_refusee).
+// Ne lève jamais : le résultat est gardé dans suivi_client.
+export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, type: TypeSuivi, deps: DependancesSuivi = {}) {
+  const enregistrer = async (moyen: "session" | "modele" | "aucun", erreur: string | null) => {
+    const suivi = { ...c.suivi_client, [type]: { le: new Date().toISOString(), moyen, erreur } };
+    c.suivi_client = suivi;
+    await supabase.from("restaurant_commandes").update({ suivi_client: suivi }).eq("id", c.id);
+  };
+  try {
+    if (!c.conversation_id) return await enregistrer("aucun", "Conversation introuvable");
+    const conversation = await lireConversation(supabase, c.conversation_id);
+    const maintenant = deps.maintenant?.() ?? new Date();
+    const [{ data: etab }, fuseau, { data: contact }] = await Promise.all([
+      supabase.from("restaurant_etablissements").select("nom").eq("id", c.etablissement_id).maybeSingle(),
+      lireFuseau(supabase, conversation.gestionnaire_id),
+      supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle(),
+    ]);
+    const nomEtab = (etab as { nom: string } | null)?.nom ?? "Le restaurant";
+    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau);
+    const metadonnees = { restaurant: { commande_id: c.id, suivi: type } };
+    if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
+      await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps);
+      return await enregistrer("session", null);
+    }
+    if (conversation.canal !== "whatsapp") return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
+    const tel = (contact as { nom: string | null; telephone: string | null } | null)?.telephone;
+    if (!tel || !conversation.channel_account_id) return await enregistrer("aucun", "Numéro introuvable");
+    const { data: exclusion } = await supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", conversation.gestionnaire_id).eq("telephone", tel).maybeSingle();
+    if (exclusion) return await enregistrer("aucun", "Contact désinscrit (STOP)");
+    const { data: modeles } = await supabase
+      .from("modeles_whatsapp")
+      .select(COLONNES_MODELE)
+      .eq("gestionnaire_id", conversation.gestionnaire_id)
+      .eq("channel_account_id", conversation.channel_account_id)
+      .in("nom", MODELES_SUIVI[type])
+      .eq("statut", "approuve");
+    const modele = ((modeles ?? []) as Modele[]).find((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
+    if (!modele) return await enregistrer("aucun", `Fenêtre de 24 h fermée et aucun modèle « ${MODELES_SUIVI[type][0]} » approuvé`);
+    const valeurs = valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau);
+    if (!valeurs) return await enregistrer("aucun", "Une variable du modèle n'a pas de valeur");
+    const { data: compte } = await supabase.from("channel_accounts").select("id, numero_e164, twilio_sous_compte_sid, statut, canal, numero_interne, gestionnaire_id").eq("id", conversation.channel_account_id).maybeSingle();
+    if (!compte || !(compte as { numero_e164: string | null }).numero_e164) return await enregistrer("aucun", "Numéro WhatsApp hors ligne");
+    const estimation = estimerModeles(await lireTarifs(supabase, ACTION_MESSAGE_MODELE), "utilitaire", [tel]);
+    const reference = `${c.id}:${type}`;
+    const debit = await debiterCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, montant: estimation.credits, motif: `Suivi de commande ${numeroCourt(c.numero)}`, module: "restaurant", action: ACTION_MESSAGE_MODELE, referenceType: "commande_restaurant", referenceId: reference });
+    if (!debit.autorise) return await enregistrer("aucun", "Solde de crédits insuffisant");
+    const compteTwilio = compteTwilioDuNumero(compte as Parameters<typeof compteTwilioDuNumero>[0]);
+    try {
+      const r = await envoyerModeleWhatsApp(
+        {
+          supabase,
+          compte: compteTwilio,
+          conversationId: conversation.id,
+          from: `whatsapp:${(compte as { numero_e164: string }).numero_e164}`,
+          to: `whatsapp:${tel}`,
+          contentSid: modele.twilio_content_sid!,
+          variables: variablesTwilio(modele.corps, valeurs),
+          contenu: remplirCorps(modele.corps, valeurs),
+          auteur: "systeme",
+          metadonnees: { ...metadonnees, modele: { id: modele.id, nom: modele.nom, categorie: "utilitaire" } },
+        },
+        deps
+      );
+      const coutId = await enregistrerCout(supabase, { gestionnaireId: conversation.gestionnaire_id, messageId: r.messageId, modeleId: modele.id, nature: "modele", categorie: "utilitaire", messageSid: r.messageSid, compte: compteTwilio, telephone: tel, estimation: { montant: estimation.cout || null, devise: estimation.devise } });
+      await lierCoutAuDebit(supabase, debit.mouvementId, coutId);
+      return await enregistrer("modele", null);
+    } catch (erreur) {
+      await rembourserCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, referenceType: "commande_restaurant", referenceId: reference, motif: "Suivi de commande non envoyé : crédits rendus" }).catch(() => undefined);
+      throw erreur;
+    }
+  } catch (erreur) {
+    console.error("[restaurant] Suivi client non envoyé", { commande: c.id, type, erreur: (erreur as Error)?.name });
+    await enregistrer("aucun", "Envoi impossible").catch(() => undefined);
+  }
+}
+
+// --- Tâches automatiques (pg_cron « akilai-restaurant ») -------------------------
+
+export const MOTIF_REFUS_AUTO = "le restaurant n'a pas pu confirmer votre commande à temps";
+
+export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const bilan = { refusees: 0, rappels: 0, expires: 0 };
+
+  // 1. Commandes non acceptées dans le délai : refus automatique.
+  const { data: nouvelles } = await supabase
+    .from("restaurant_commandes")
+    .select("id, gestionnaire_id, etablissement_id, numero, created_at")
+    .eq("statut", "nouvelle")
+    .lt("created_at", new Date(maintenant.getTime() - 2 * 60_000).toISOString())
+    .order("created_at")
+    .limit(50);
+  const delais = new Map<string, number>();
+  for (const c of (nouvelles ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string }[]) {
+    if (!delais.has(c.etablissement_id)) {
+      const { data } = await supabase.from("restaurant_etablissements").select("delai_acceptation_minutes").eq("id", c.etablissement_id).maybeSingle();
+      delais.set(c.etablissement_id, (data as { delai_acceptation_minutes: number } | null)?.delai_acceptation_minutes ?? 10);
+    }
+    if (maintenant.getTime() - new Date(c.created_at).getTime() < (delais.get(c.etablissement_id) ?? 10) * 60_000) continue;
+    try {
+      await refuserCommande(supabase, c.gestionnaire_id, { id: c.id, motif: MOTIF_REFUS_AUTO }, deps, true);
+      bilan.refusees++;
+      await supabase.from("notifications").insert({
+        gestionnaire_id: c.gestionnaire_id,
+        type: "commande_refusee_auto",
+        titre: `Commande ${numeroCourt(c.numero)} refusée automatiquement`,
+        message: "Elle n'a pas été acceptée dans le délai réglé : le client a été prévenu.",
+        lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}&vue=historique`,
+      });
+    } catch (erreur) {
+      if (!(erreur instanceof ErreurCommande && erreur.status === 409)) console.error("[restaurant] Refus automatique impossible", { commande: c.id, erreur: (erreur as Error)?.name });
+    }
+  }
+
+  // 2. Paniers : rappel unique après 1 h d'inactivité, expiration après 2 h.
+  const { data: paniers } = await supabase
+    .from("restaurant_paniers")
+    .select("id, conversation_id, articles, derniere_activite_le, rappel_envoye_le")
+    .eq("statut", "actif")
+    .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
+    .limit(100);
+  for (const p of (paniers ?? []) as { id: string; conversation_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
+    const inactif = maintenant.getTime() - new Date(p.derniere_activite_le).getTime();
+    if (inactif >= EXPIRATION_PANIER_MS) {
+      await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("id", p.id).eq("statut", "actif");
+      bilan.expires++;
+      continue;
+    }
+    if (p.rappel_envoye_le || !Array.isArray(p.articles) || p.articles.length === 0) continue;
+    await supabase.from("restaurant_paniers").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id);
+    try {
+      const conversation = await lireConversation(supabase, p.conversation_id);
+      if (!conversation.ia_active) continue;
+      const resume = p.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ");
+      await envoyerTexteConversation(
+        supabase,
+        conversation,
+        `Votre panier vous attend : ${resume}. Il est gardé encore 1 heure : répondez à ce message pour terminer votre commande.`,
+        { restaurant: { rappel_panier: p.id } },
+        deps
+      );
+      bilan.rappels++;
+    } catch (erreur) {
+      if (!(erreur instanceof ErreurHorsFenetre)) console.error("[restaurant] Rappel de panier impossible", { panier: p.id, erreur: (erreur as Error)?.name });
+    }
+  }
+  return bilan;
+}
+
+// Adresse de l'établissement (pour la course et le rayon de livraison).
+export async function adresseEtablissement(supabase: SupabaseClient, gestionnaireId: string, e: Pick<Etablissement, "adresse_id">): Promise<Adresse | null> {
+  if (!e.adresse_id) return null;
+  return (await lireAdresses(supabase, gestionnaireId)).find((a) => a.id === e.adresse_id) ?? null;
+}

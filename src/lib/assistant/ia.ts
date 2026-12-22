@@ -17,6 +17,17 @@ import {
   type ContexteModule,
   type PiecesReponse,
 } from "./outils-module";
+import {
+  annonceCommande,
+  consignesRestaurant,
+  contenuAvecChoix,
+  definitionsOutilsRestaurant,
+  executerOutilRestaurant,
+  NOMS_OUTILS_RESTAURANT,
+  piecesRestaurantVides,
+  type ContexteRestaurant,
+  type PiecesRestaurant,
+} from "./outils-restaurant";
 
 // ============================================================================
 // Assistant IA, indépendant du canal : il reçoit l'historique d'une
@@ -63,6 +74,8 @@ export type ParametresAssistant = {
 export type MessageHistorique = {
   direction: "entrant" | "sortant";
   contenu: string | null;
+  // Choix fait par un bouton ou une liste WhatsApp (metadonnees.interactif_choix).
+  metadonnees?: Record<string, unknown> | null;
 };
 
 // Phrase fixe envoyée au client quand l'assistant passe la main.
@@ -91,7 +104,15 @@ export type ReponseAssistant = {
   // Photos et localisation à envoyer après le texte, demande enregistrée,
   // passages de la base de connaissances utilisés.
   pieces?: PiecesReponse;
+  // Module Restaurant : message interactif (liste, boutons) à joindre au
+  // texte, récapitulatif, commande enregistrée.
+  restaurant?: PiecesRestaurant;
 };
+
+// Phrase envoyée quand une commande allait être annoncée sans avoir été
+// enregistrée par valider_commande.
+export const MESSAGE_COMMANDE_NON_ENREGISTREE =
+  "Votre commande n'est pas encore enregistrée : je vous envoie le récapitulatif à confirmer avant de la transmettre au restaurant.";
 
 // Phrase envoyée quand un rendez-vous n'a pas pu être enregistré (ou que
 // l'assistant allait l'annoncer sans succès de l'outil) : l'équipe confirme.
@@ -189,6 +210,9 @@ export type ContexteAssistant = {
   // formulaire, horaires) et client Supabase pour exécuter ses outils.
   module?: ContexteModule;
   supabase?: SupabaseClient;
+  // Module Restaurant (R1-b) : présent seulement si le module est actif et
+  // qu'un établissement prend les commandes par l'assistant.
+  restaurant?: ContexteRestaurant;
 };
 
 // Message de l'historique tel que lu en base, pour compter les échecs
@@ -202,7 +226,7 @@ export type MessageAvecTraces = {
 // Met à jour les compteurs d'échecs consécutifs avec une trace : un succès
 // remet le compteur de l'outil à zéro, un créneau occupé ne compte pas.
 function compterTrace(compteurs: Record<string, number>, t: TraceOutil) {
-  if (NOMS_OUTILS_MODULE.has(t.outil)) return;
+  if (NOMS_OUTILS_MODULE.has(t.outil) || NOMS_OUTILS_RESTAURANT.has(t.outil)) return;
   if (t.succes) compteurs[t.outil] = 0;
   else if (!t.indisponible) compteurs[t.outil] = (compteurs[t.outil] ?? 0) + 1;
 }
@@ -233,6 +257,7 @@ export type DependancesAssistant = {
   creerCompletion?: (requete: Parameters<OpenAI["chat"]["completions"]["create"]>[0]) => Promise<OpenAI.Chat.Completions.ChatCompletion>;
   executerOutil?: typeof executerOutilRendezVous;
   executerOutilModule?: typeof executerOutilModule;
+  executerOutilRestaurant?: typeof executerOutilRestaurant;
 };
 
 // Réponse convenue quand l'assistant ne doit rien publier (commentaire
@@ -261,7 +286,8 @@ export function construireSystemPrompt(
   capacites: CapacitesCanal,
   maintenant: Date = new Date(),
   fuseau: string = FUSEAU_PAR_DEFAUT,
-  module?: ContexteModule
+  module?: ContexteModule,
+  restaurant?: ContexteRestaurant
 ) {
   const outils: string[] = [];
   const questions = parametres.outil_faq_actif ? questionsPourAssistant(parametres.questions_frequentes ?? []) : [];
@@ -297,6 +323,7 @@ export function construireSystemPrompt(
     );
   }
   if (module) outils.push(...consignesModule(module, parametres.outil_transfert_humain_actif));
+  if (restaurant) outils.push(...consignesRestaurant(restaurant, maintenant, parametres.outil_transfert_humain_actif));
 
   return [
     `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
@@ -344,7 +371,7 @@ export async function genererReponseAssistant(
     .filter((m) => m.contenu && m.contenu.trim().length > 0)
     .map((m) => ({
       role: m.direction === "entrant" ? ("user" as const) : ("assistant" as const),
-      content: m.contenu!,
+      content: (m.direction === "entrant" ? contenuAvecChoix(m.contenu, m.metadonnees) : m.contenu) ?? "",
     }));
 
   const messages: ChatCompletionMessageParam[] = [
@@ -358,7 +385,8 @@ export async function genererReponseAssistant(
           contexte.capacites,
           maintenant,
           fuseau,
-          contexte.commentairePublic ? undefined : contexte.module
+          contexte.commentairePublic ? undefined : contexte.module,
+          contexte.commentairePublic ? undefined : contexte.restaurant
         ) +
         (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : ""),
     },
@@ -369,13 +397,19 @@ export async function genererReponseAssistant(
     ...(parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte && !contexte.commentairePublic ? OUTILS_RENDEZ_VOUS : []),
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
     ...(contexte.module && !contexte.commentairePublic ? definitionsOutilsModule(contexte.module) : []),
+    ...(contexte.restaurant && !contexte.commentairePublic ? definitionsOutilsRestaurant(contexte.restaurant) : []),
   ];
+  const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
+  const piecesResto = piecesRestaurantVides();
+  const executerResto = deps.executerOutilRestaurant ?? executerOutilRestaurant;
   const pieces = piecesVides();
   const executerModule = deps.executerOutilModule ?? executerOutilModule;
   const outilsDisponibles = outils.length > 0 ? outils : undefined;
   const avecPieces = (r: ReponseAssistant): ReponseAssistant =>
     pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
-  const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecPieces(traces.length > 0 ? { ...r, outils: traces } : r);
+  const avecResto = (r: ReponseAssistant): ReponseAssistant =>
+    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande) ? { ...r, restaurant: piecesResto } : r;
+  const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecResto(avecPieces(traces.length > 0 ? { ...r, outils: traces } : r));
   const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
   // Rendez-vous non enregistré : l'équipe confirme (transfert).
   const transfertRendezVous = (motif: string): ReponseAssistant =>
@@ -384,7 +418,8 @@ export async function genererReponseAssistant(
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
   // texte finale (ou MAX_TOURS_OUTILS atteint, garde-fou contre une boucle).
-  for (let tour = 0; tour < MAX_TOURS_OUTILS; tour++) {
+  const maxTours = restaurant ? MAX_TOURS_OUTILS + 2 : MAX_TOURS_OUTILS;
+  for (let tour = 0; tour < maxTours; tour++) {
     let completion;
     try {
       completion = await creerCompletion({
@@ -424,8 +459,11 @@ export async function genererReponseAssistant(
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
         const estModule = NOMS_OUTILS_MODULE.has(appel.function.name);
+        const estResto = NOMS_OUTILS_RESTAURANT.has(appel.function.name);
         const resultat =
-          estModule && contexte.module && contexte.supabase
+          estResto && restaurant && contexte.supabase
+            ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant })
+            : estModule && contexte.module && contexte.supabase
             ? await executerModule(appel.function.name, appel.function.arguments, {
                 supabase: contexte.supabase,
                 gestionnaireId: contexte.gestionnaireId,
@@ -481,6 +519,14 @@ export async function genererReponseAssistant(
     // la référence), choisi par l'entreprise.
     if (pieces.demande) {
       return repondre(messageConfirmation(contexte.module?.formulaire ?? null, pieces.demande.reference));
+    }
+    // Récapitulatif de commande : texte écrit par le serveur, envoyé tel quel.
+    if (restaurant && piecesResto.recap) return avecTraces({ texte: piecesResto.recap });
+    // Garde-fou : une commande annoncée comme enregistrée exige le succès de
+    // valider_commande dans CE tour.
+    if (restaurant && !piecesResto.validee && annonceCommande(contenu)) {
+      console.warn("[assistant] Commande annoncée sans succès de valider_commande : réponse remplacée", { contact: contexte.contactId });
+      return avecTraces({ texte: MESSAGE_COMMANDE_NON_ENREGISTREE });
     }
     // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
     // le succès d'un outil d'agenda dans CE tour. Sinon, l'équipe confirme.

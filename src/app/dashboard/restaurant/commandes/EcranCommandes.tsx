@@ -1,0 +1,785 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Bell,
+  BellOff,
+  Bike,
+  Check,
+  Copy,
+  MapPin,
+  MessageCircle,
+  ShoppingBag,
+  Store,
+  Utensils,
+} from "lucide-react";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import {
+  Bouton,
+  Champ,
+  ListeDeroulante,
+  Modale,
+  PageVide,
+  Pastille,
+} from "@/components/ui";
+import { formaterPrix } from "@/lib/restaurant/menu-commun";
+import {
+  COLONNES_CUISINE,
+  libellePaiement,
+  libelleStatutCommande,
+  MOTIFS_REFUS,
+  numeroCourt,
+  texteCourse,
+  TRANSITIONS,
+  type Commande,
+  type StatutCommande,
+} from "@/lib/restaurant/commandes-commun";
+import { useCommandesDirect } from "./useCommandesDirect";
+
+type EtabVue = {
+  id: string;
+  nom: string;
+  adresse: string | null;
+  expedition: "livreurs" | "prestataire";
+  prestataire: string | null;
+  livreurs: number;
+  preparation: number;
+  actives: boolean;
+};
+
+const ICONES_MODE = {
+  sur_place: Utensils,
+  a_emporter: ShoppingBag,
+  livraison: Bike,
+} as const;
+const LIBELLES_MODE = {
+  sur_place: "Sur place",
+  a_emporter: "À emporter",
+  livraison: "Livraison",
+} as const;
+
+function heure(iso: string, fuseau: string) {
+  return new Intl.DateTimeFormat("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: fuseau,
+  }).format(new Date(iso));
+}
+function depuis(iso: string, maintenant: number) {
+  const m = Math.max(
+    0,
+    Math.round((maintenant - new Date(iso).getTime()) / 60_000),
+  );
+  return m < 1
+    ? "à l'instant"
+    : m < 60
+      ? `il y a ${m} min`
+      : `il y a ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+}
+
+// Bip court à deux tons (Web Audio : aucun fichier à charger).
+function bip(ctx: AudioContext) {
+  const t = ctx.currentTime;
+  [880, 660].forEach((f, i) => {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = f;
+    o.type = "sine";
+    g.gain.setValueAtTime(0.0001, t + i * 0.22);
+    g.gain.exponentialRampToValueAtTime(0.35, t + i * 0.22 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.22 + 0.2);
+    o.connect(g).connect(ctx.destination);
+    o.start(t + i * 0.22);
+    o.stop(t + i * 0.22 + 0.21);
+  });
+}
+
+export function EcranCommandes({
+  gestionnaireId,
+  commandes,
+  fuseau,
+  etablissement,
+  etablissements,
+}: {
+  gestionnaireId: string;
+  commandes: Commande[];
+  fuseau: string;
+  etablissement: EtabVue;
+  etablissements: { id: string; nom: string }[];
+}) {
+  const router = useRouter();
+  const mode = useCommandesDirect(gestionnaireId);
+  const [maintenant, setMaintenant] = useState(() => Date.now());
+  const [colonne, setColonne] = useState("nouvelles");
+  const [son, setSon] = useState(false);
+  const audio = useRef<AudioContext | null>(null);
+  const [acceptation, setAcceptation] = useState<{
+    commande: Commande;
+    minutes: string;
+  } | null>(null);
+  const [refus, setRefus] = useState<{
+    commande: Commande;
+    motif: string;
+    autre: string;
+  } | null>(null);
+  const [occupe, setOccupe] = useState<string | null>(null);
+  const [erreur, setErreur] = useState<string | null>(null);
+
+  const nouvelles = commandes.filter((c) => c.statut === "nouvelle");
+  const parColonne = useMemo(
+    () =>
+      Object.fromEntries(
+        COLONNES_CUISINE.map((col) => [
+          col.id,
+          commandes
+            .filter((c) => col.statuts.includes(c.statut))
+            .sort((a, b) =>
+              col.id === "terminees"
+                ? b.created_at.localeCompare(a.created_at)
+                : a.created_at.localeCompare(b.created_at),
+            ),
+        ]),
+      ),
+    [commandes],
+  );
+
+  useEffect(() => {
+    const t = setInterval(() => setMaintenant(Date.now()), 20_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Le navigateur exige un geste (bouton « Activer le son ») avant de jouer
+  // un son : à refaire à chaque ouverture de l'écran.
+  function basculerSon() {
+    const actif = !son;
+    setSon(actif);
+    if (actif) {
+      audio.current ??= new AudioContext();
+      audio.current.resume();
+      bip(audio.current);
+    }
+  }
+
+  // Alerte répétée toutes les 5 s tant qu'une commande n'est pas acceptée.
+  useEffect(() => {
+    const titre = document.title.replace(/^\(\d+\) /, "");
+    document.title =
+      nouvelles.length > 0 ? `(${nouvelles.length}) ${titre}` : titre;
+    if (nouvelles.length === 0 || !son) return;
+    const jouer = () => {
+      try {
+        audio.current ??= new AudioContext();
+        if (audio.current.state === "suspended") audio.current.resume();
+        bip(audio.current);
+      } catch {
+        // son indisponible : l'alerte visuelle reste
+      }
+    };
+    jouer();
+    const t = setInterval(jouer, 5_000);
+    return () => clearInterval(t);
+  }, [nouvelles.length, son]);
+
+  async function action(nom: string, payload: Record<string, unknown>) {
+    setOccupe(String(payload.id));
+    setErreur(null);
+    const r = await ecrireDashboard(nom, payload);
+    setOccupe(null);
+    if (!r.ok) {
+      setErreur(r.error);
+      router.refresh();
+      return false;
+    }
+    router.refresh();
+    return true;
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h1 className="font-display text-2xl font-semibold text-encre">
+            Commandes
+          </h1>
+          {etablissements.length > 1 && (
+            <ListeDeroulante
+              label="Établissement"
+              className="[&_label]:sr-only"
+              value={etablissement.id}
+              onChange={(e) =>
+                router.push(
+                  `/dashboard/restaurant/commandes?e=${e.target.value}`,
+                )
+              }
+            >
+              {etablissements.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.nom}
+                </option>
+              ))}
+            </ListeDeroulante>
+          )}
+          <span className="flex items-center gap-1.5 text-xs text-texte-secondaire">
+            <span
+              className={`h-2 w-2 rounded-full ${mode === "direct" ? "bg-succes" : "bg-gris"}`}
+              aria-hidden="true"
+            />
+            {mode === "direct" ? "En direct" : "Actualisation toutes les 15 s"}
+          </span>
+        </div>
+        <Bouton
+          variante={son ? "secondaire" : "principal"}
+          icone={
+            son ? (
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <BellOff className="h-4 w-4" aria-hidden="true" />
+            )
+          }
+          onClick={basculerSon}
+        >
+          {son ? "Son activé" : "Activer le son"}
+        </Bouton>
+      </div>
+
+      {nouvelles.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-lg border-2 border-attention bg-attention-pastel px-4 py-3 text-sm font-medium text-attention-pastel-texte motion-safe:animate-pulse"
+        >
+          <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {nouvelles.length === 1
+            ? "1 nouvelle commande à accepter"
+            : `${nouvelles.length} nouvelles commandes à accepter`}
+        </div>
+      )}
+      {erreur && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte"
+        >
+          {erreur}
+        </p>
+      )}
+
+      {commandes.length === 0 ? (
+        <PageVide
+          icone={<ShoppingBag className="h-6 w-6" aria-hidden="true" />}
+          titre="Aucune commande en cours"
+          aide={
+            etablissement.actives
+              ? "Les commandes prises par votre assistant sur WhatsApp, Messenger et Instagram arrivent ici en direct. Activez le son pour être prévenu."
+              : "La prise de commande par l'assistant n'est pas encore activée pour cet établissement."
+          }
+          action={
+            !etablissement.actives ? (
+              <Link
+                className="text-sm font-medium text-bleu-texte hover:underline"
+                href="/dashboard/restaurant/reglages?vue=commandes"
+              >
+                Activer la prise de commande
+              </Link>
+            ) : undefined
+          }
+        />
+      ) : (
+        <>
+          {/* Téléphone : une colonne à la fois. */}
+          <div
+            className="mb-3 flex gap-1 overflow-x-auto md:hidden"
+            role="tablist"
+            aria-label="Colonnes"
+          >
+            {COLONNES_CUISINE.map((col) => (
+              <button
+                key={col.id}
+                role="tab"
+                aria-selected={colonne === col.id}
+                onClick={() => setColonne(col.id)}
+                className={`min-h-11 shrink-0 rounded-lg px-3 text-sm font-medium ${colonne === col.id ? "bg-encre text-white" : "bg-carte text-texte-secondaire border border-bordure"}`}
+              >
+                {col.titre} ({parColonne[col.id].length})
+              </button>
+            ))}
+          </div>
+          <div className="@container">
+            <div className="grid gap-4 md:grid-cols-2 @4xl:grid-cols-4 [&>*]:min-w-0">
+              {COLONNES_CUISINE.map((col) => (
+                <section
+                  key={col.id}
+                  aria-label={col.titre}
+                  className={`${colonne === col.id ? "block" : "hidden"} md:block`}
+                >
+                  <h2 className="mb-2 hidden items-center gap-2 text-sm font-semibold text-encre md:flex">
+                    {col.titre}
+                    <span className="rounded-full bg-carte px-2 text-xs font-medium text-texte-secondaire border border-bordure">
+                      {parColonne[col.id].length}
+                    </span>
+                  </h2>
+                  <div className="space-y-3">
+                    {parColonne[col.id].map((c) => (
+                      <CarteCommande
+                        key={c.id}
+                        c={c}
+                        fuseau={fuseau}
+                        maintenant={maintenant}
+                        etablissement={etablissement}
+                        occupe={occupe === c.id}
+                        onAccepter={() =>
+                          setAcceptation({
+                            commande: c,
+                            minutes: String(
+                              c.mode === "livraison"
+                                ? etablissement.preparation + 15
+                                : etablissement.preparation,
+                            ),
+                          })
+                        }
+                        onRefuser={() =>
+                          setRefus({
+                            commande: c,
+                            motif: MOTIFS_REFUS[0],
+                            autre: "",
+                          })
+                        }
+                        onStatut={(statut) =>
+                          action("restaurant.commande.statut", {
+                            id: c.id,
+                            statut,
+                          })
+                        }
+                        onPayee={() =>
+                          action("restaurant.commande.payee", { id: c.id })
+                        }
+                        onCourse={() =>
+                          action("restaurant.commande.courseCommandee", {
+                            id: c.id,
+                          })
+                        }
+                        onLivreurs={() =>
+                          action("restaurant.commande.envoyerLivreurs", {
+                            id: c.id,
+                          })
+                        }
+                      />
+                    ))}
+                    {parColonne[col.id].length === 0 && (
+                      <p className="rounded-lg border border-dashed border-bordure p-4 text-center text-xs text-texte-secondaire">
+                        Rien pour l&apos;instant
+                      </p>
+                    )}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      <Modale
+        ouvert={!!acceptation}
+        titre={
+          acceptation
+            ? `Accepter la commande ${numeroCourt(acceptation.commande.numero)}`
+            : ""
+        }
+        description="Le client reçoit un message avec le temps estimé."
+        onFermer={() => setAcceptation(null)}
+        largeur="sm"
+        actions={
+          <>
+            <Bouton variante="secondaire" onClick={() => setAcceptation(null)}>
+              Annuler
+            </Bouton>
+            <Bouton
+              disabled={!!occupe}
+              onClick={async () => {
+                if (
+                  acceptation &&
+                  (await action("restaurant.commande.accepter", {
+                    id: acceptation.commande.id,
+                    minutes: Number(acceptation.minutes),
+                  }))
+                )
+                  setAcceptation(null);
+              }}
+            >
+              Accepter
+            </Bouton>
+          </>
+        }
+      >
+        {acceptation && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {[10, 15, 20, 30, 45, 60].map((m) => (
+                <Bouton
+                  key={m}
+                  taille="petit"
+                  variante={
+                    acceptation.minutes === String(m)
+                      ? "principal"
+                      : "secondaire"
+                  }
+                  onClick={() =>
+                    setAcceptation({ ...acceptation, minutes: String(m) })
+                  }
+                >
+                  {m} min
+                </Bouton>
+              ))}
+            </div>
+            <Champ
+              label="Temps estimé (minutes)"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={600}
+              value={acceptation.minutes}
+              onChange={(e) =>
+                setAcceptation({ ...acceptation, minutes: e.target.value })
+              }
+            />
+          </div>
+        )}
+      </Modale>
+
+      <Modale
+        ouvert={!!refus}
+        titre={
+          refus
+            ? `Refuser la commande ${numeroCourt(refus.commande.numero)}`
+            : ""
+        }
+        description="Le motif est envoyé au client."
+        onFermer={() => setRefus(null)}
+        largeur="sm"
+        actions={
+          <>
+            <Bouton variante="secondaire" onClick={() => setRefus(null)}>
+              Annuler
+            </Bouton>
+            <Bouton
+              variante="danger"
+              disabled={
+                !!occupe || (refus?.motif === "autre" && !refus.autre.trim())
+              }
+              onClick={async () => {
+                if (
+                  refus &&
+                  (await action("restaurant.commande.refuser", {
+                    id: refus.commande.id,
+                    motif: refus.motif === "autre" ? refus.autre : refus.motif,
+                  }))
+                )
+                  setRefus(null);
+              }}
+            >
+              Refuser
+            </Bouton>
+          </>
+        }
+      >
+        {refus && (
+          <div className="space-y-2">
+            {[...MOTIFS_REFUS, "autre"].map((m) => (
+              <label
+                key={m}
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-bordure p-3 text-sm text-encre"
+              >
+                <input
+                  type="radio"
+                  name="motif"
+                  className="accent-encre"
+                  checked={refus.motif === m}
+                  onChange={() => setRefus({ ...refus, motif: m })}
+                />
+                {m === "autre" ? "Autre motif" : m}
+              </label>
+            ))}
+            {refus.motif === "autre" && (
+              <Champ
+                label="Motif"
+                maxLength={300}
+                value={refus.autre}
+                onChange={(e) => setRefus({ ...refus, autre: e.target.value })}
+              />
+            )}
+          </div>
+        )}
+      </Modale>
+    </div>
+  );
+}
+
+function CarteCommande({
+  c,
+  fuseau,
+  maintenant,
+  etablissement,
+  occupe,
+  onAccepter,
+  onRefuser,
+  onStatut,
+  onPayee,
+  onCourse,
+  onLivreurs,
+}: {
+  c: Commande;
+  fuseau: string;
+  maintenant: number;
+  etablissement: EtabVue;
+  occupe: boolean;
+  onAccepter: () => void;
+  onRefuser: () => void;
+  onStatut: (s: StatutCommande) => void;
+  onPayee: () => void;
+  onCourse: () => void;
+  onLivreurs: () => void;
+}) {
+  const [copie, setCopie] = useState(false);
+  const Icone = ICONES_MODE[c.mode];
+  const suivant = TRANSITIONS[c.statut];
+  const prochaine: { statut: StatutCommande; libelle: string } | null =
+    c.statut === "acceptee"
+      ? { statut: "en_preparation", libelle: "En préparation" }
+      : c.statut === "en_preparation"
+        ? { statut: "prete", libelle: "Prête" }
+        : c.statut === "prete"
+          ? c.mode === "livraison"
+            ? { statut: "en_livraison", libelle: "En livraison" }
+            : { statut: "terminee", libelle: "Terminée" }
+          : c.statut === "en_livraison"
+            ? { statut: "terminee", libelle: "Terminée" }
+            : null;
+  const suiviEnEchec = Object.entries(c.suivi_client ?? {}).find(
+    ([, s]) => s.moyen === "aucun" && s.erreur,
+  );
+  const nouvelle = c.statut === "nouvelle";
+  const lieu =
+    c.mode === "sur_place"
+      ? c.table_nom
+        ? /^\d+$/.test(c.table_nom)
+          ? `Table ${c.table_nom}`
+          : c.table_nom
+        : "Sur place"
+      : c.creneau
+        ? `${c.mode === "livraison" ? "Livraison" : "Retrait"} à ${heure(c.creneau, fuseau)}`
+        : "Dès que possible";
+
+  return (
+    <article
+      className={`rounded-lg border bg-carte p-3 shadow-[var(--shadow-carte)] ${nouvelle ? "border-2 border-attention" : "border-bordure"}`}
+      aria-label={`Commande ${numeroCourt(c.numero)}`}
+    >
+      <header className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-display text-xl font-bold tabular-nums text-encre">
+            {numeroCourt(c.numero)}
+          </p>
+          <p className="text-xs text-texte-secondaire">
+            {heure(c.created_at, fuseau)} · {depuis(c.created_at, maintenant)}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1 whitespace-nowrap">
+          <Pastille ton={c.mode === "livraison" ? "info" : "neutre"}>
+            <Icone className="h-3 w-3" aria-hidden="true" />
+            {LIBELLES_MODE[c.mode]}
+          </Pastille>
+          {!nouvelle && c.statut !== "terminee" && (
+            <span className="text-xs text-texte-secondaire">
+              {libelleStatutCommande(c.statut)}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <p className="mt-2 text-sm font-semibold text-encre">{lieu}</p>
+      {c.pret_estime_le && !["terminee", "en_livraison"].includes(c.statut) && (
+        <p className="text-xs text-texte-secondaire">
+          Prête vers {heure(c.pret_estime_le, fuseau)}
+        </p>
+      )}
+      {c.nom_client && (
+        <p className="truncate text-xs text-texte-secondaire">{c.nom_client}</p>
+      )}
+      {c.mode === "livraison" && c.adresse && (
+        <p className="mt-1 flex items-start gap-1 text-xs text-encre">
+          <MapPin className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">
+            {[c.adresse.texte, c.adresse.quartier].filter(Boolean).join(", ")}
+            {c.adresse.zone ? ` (${c.adresse.zone})` : ""}
+          </span>
+        </p>
+      )}
+
+      <ul className="mt-3 space-y-1.5 border-t border-bordure pt-2">
+        {c.articles.map((a) => (
+          <li key={a.id} className="text-sm">
+            <span className="font-semibold tabular-nums text-encre">
+              {a.quantite} ×
+            </span>{" "}
+            <span className="text-encre">{a.nom}</span>
+            {(a.options.length > 0 || a.choix.length > 0) && (
+              <p className="pl-5 text-xs text-texte-secondaire">
+                {[
+                  ...a.choix.map((x) => x.nom),
+                  ...a.options.map((o) => o.nom),
+                ].join(" · ")}
+              </p>
+            )}
+            {a.remarque && (
+              <p className="ml-5 mt-0.5 rounded bg-attention-pastel px-1.5 py-0.5 text-xs font-medium text-attention-pastel-texte">
+                {a.remarque}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      {c.remarque && (
+        <p className="mt-2 rounded bg-attention-pastel px-2 py-1 text-xs font-medium text-attention-pastel-texte">
+          Remarque : {c.remarque}
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-bordure pt-2 text-sm">
+        <span className="font-semibold tabular-nums text-encre">
+          {formaterPrix(c.total, c.devise)}
+        </span>
+        <Pastille ton={c.paiement_statut === "payee" ? "succes" : "neutre"}>
+          {c.paiement_statut === "payee"
+            ? "Payée"
+            : libellePaiement(c.paiement_mode)}
+        </Pastille>
+      </div>
+
+      {c.mode === "livraison" &&
+        ["acceptee", "en_preparation", "prete", "en_livraison"].includes(
+          c.statut,
+        ) && (
+          <div className="mt-3 rounded-lg bg-brume p-2 text-xs">
+            {etablissement.expedition === "prestataire" ? (
+              <div className="space-y-2">
+                <p className="font-medium text-encre">
+                  Course{" "}
+                  {etablissement.prestataire
+                    ? `(${etablissement.prestataire})`
+                    : "à commander"}
+                </p>
+                <details>
+                  <summary className="cursor-pointer text-bleu-texte">
+                    Voir les infos de la course
+                  </summary>
+                  <pre className="mt-1 whitespace-pre-wrap break-all font-sans text-texte-secondaire">
+                    {texteCourse(c, etablissement)}
+                  </pre>
+                </details>
+                <div className="flex flex-wrap gap-2">
+                  <Bouton
+                    taille="petit"
+                    variante="secondaire"
+                    icone={<Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(
+                        texteCourse(c, etablissement),
+                      );
+                      setCopie(true);
+                      setTimeout(() => setCopie(false), 2000);
+                    }}
+                  >
+                    {copie ? "Copié" : "Copier"}
+                  </Bouton>
+                  {c.course_commandee_le ? (
+                    <Pastille ton="succes">
+                      Course commandée à {heure(c.course_commandee_le, fuseau)}
+                    </Pastille>
+                  ) : (
+                    <Bouton taille="petit" disabled={occupe} onClick={onCourse}>
+                      Course commandée
+                    </Bouton>
+                  )}
+                </div>
+              </div>
+            ) : c.livreurs_prevenus_le ? (
+              <p className="text-encre">
+                Course envoyée aux livreurs à{" "}
+                {heure(c.livreurs_prevenus_le, fuseau)}
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-texte-secondaire">
+                  {etablissement.livreurs > 0
+                    ? "La course part aux livreurs quand la commande est prête."
+                    : "Aucun livreur avec accord dans les réglages."}
+                </span>
+                {etablissement.livreurs > 0 && (
+                  <Bouton
+                    taille="petit"
+                    variante="secondaire"
+                    disabled={occupe}
+                    onClick={onLivreurs}
+                  >
+                    Envoyer maintenant
+                  </Bouton>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+      {suiviEnEchec && (
+        <p className="mt-2 flex items-start gap-1 text-xs text-attention-pastel-texte">
+          <MessageCircle
+            className="mt-0.5 h-3 w-3 shrink-0"
+            aria-hidden="true"
+          />
+          Client non prévenu : {suiviEnEchec[1].erreur}
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {nouvelle && (
+          <>
+            <Bouton
+              className="flex-1"
+              disabled={occupe}
+              icone={<Check className="h-4 w-4" aria-hidden="true" />}
+              onClick={onAccepter}
+            >
+              Accepter
+            </Bouton>
+            <Bouton variante="secondaire" disabled={occupe} onClick={onRefuser}>
+              Refuser
+            </Bouton>
+          </>
+        )}
+        {prochaine && suivant.includes(prochaine.statut) && (
+          <Bouton
+            className="flex-1"
+            disabled={occupe}
+            onClick={() => onStatut(prochaine.statut)}
+          >
+            {prochaine.libelle}
+          </Bouton>
+        )}
+        {c.statut === "acceptee" && (
+          <Bouton variante="discret" disabled={occupe} onClick={onRefuser}>
+            Refuser
+          </Bouton>
+        )}
+        {c.paiement_statut !== "payee" && !nouvelle && (
+          <Bouton
+            variante="secondaire"
+            disabled={occupe}
+            icone={<Store className="h-4 w-4" aria-hidden="true" />}
+            onClick={onPayee}
+          >
+            Payée
+          </Bouton>
+        )}
+      </div>
+    </article>
+  );
+}

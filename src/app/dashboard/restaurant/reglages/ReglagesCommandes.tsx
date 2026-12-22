@@ -1,0 +1,351 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Plus, Trash2 } from "lucide-react";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
+
+// Réglages de commande d'un établissement (R1-b) : prise de commande par
+// l'assistant, modes, retrait, cadence ; livraison ; paiement.
+
+function useEnregistrer(etablissementId: string, section: "commande" | "livraison" | "paiement") {
+  const router = useRouter();
+  const [occupe, setOccupe] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  async function enregistrer(valeurs: unknown) {
+    setOccupe(true);
+    setMessage(null);
+    const r = await ecrireDashboard("restaurant.reglagesCommande.enregistrer", { etablissement_id: etablissementId, section, valeurs });
+    setOccupe(false);
+    setMessage(r.ok ? { ok: true, texte: "Réglages enregistrés." } : { ok: false, texte: r.error });
+    if (r.ok) router.refresh();
+  }
+  return { occupe, message, enregistrer };
+}
+
+function Retour({ message }: { message: { ok: boolean; texte: string } | null }) {
+  if (!message) return null;
+  return (
+    <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
+      {message.texte}
+    </p>
+  );
+}
+
+function Case({ coche, onChange, children, aide, disabled }: { coche: boolean; onChange: (v: boolean) => void; children: React.ReactNode; aide?: string; disabled?: boolean }) {
+  return (
+    <label className={`flex items-start gap-3 rounded-lg border border-bordure p-3 ${disabled ? "opacity-60" : "cursor-pointer hover:border-bordure-forte"}`}>
+      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-encre" checked={coche} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-encre">{children}</span>
+        {aide && <span className="mt-0.5 block text-xs text-texte-secondaire">{aide}</span>}
+      </span>
+    </label>
+  );
+}
+
+function BarreEnregistrer({ occupe, message, onClick }: { occupe: boolean; message: { ok: boolean; texte: string } | null; onClick: () => void }) {
+  return (
+    <div className="sticky bottom-[var(--hauteur-barre-basse)] z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
+      <Bouton onClick={onClick} disabled={occupe}>
+        {occupe ? "Enregistrement…" : "Enregistrer"}
+      </Bouton>
+      <Retour message={message} />
+    </div>
+  );
+}
+
+export function ChoixEtablissement({ etablissements, courant, vue }: { etablissements: { id: string; nom: string }[]; courant: string; vue: string }) {
+  const router = useRouter();
+  return (
+    <div className="mb-4 max-w-sm">
+      <ListeDeroulante label="Établissement" value={courant} onChange={(e) => router.push(`/dashboard/restaurant/reglages?vue=${vue}&e=${e.target.value}`)}>
+        {etablissements.map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.nom}
+          </option>
+        ))}
+      </ListeDeroulante>
+    </div>
+  );
+}
+
+// --- Commandes -----------------------------------------------------------------
+
+export function ReglagesCommandes({
+  etablissement,
+  reglages,
+  numeros,
+}: {
+  etablissement: { id: string; nom: string };
+  reglages: ReglagesCommande;
+  numeros: { id: string; numero: string; nom: string | null }[];
+}) {
+  const [v, setV] = useState({
+    commandes_actives: reglages.commandes_actives,
+    modes: reglages.modes,
+    preparation_minutes: String(reglages.preparation_minutes),
+    intervalle_retrait_minutes: String(reglages.intervalle_retrait_minutes),
+    delai_acceptation_minutes: String(reglages.delai_acceptation_minutes),
+    cadence_max_par_creneau: reglages.cadence_max_par_creneau == null ? "" : String(reglages.cadence_max_par_creneau),
+    channel_account_id: reglages.channel_account_id ?? "",
+  });
+  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "commande");
+  const basculerMode = (m: ModeCommande, on: boolean) => setV({ ...v, modes: on ? [...v.modes, m] : v.modes.filter((x) => x !== m) });
+
+  return (
+    <div className="space-y-5">
+      <Carte>
+        <EnTeteCarte
+          titre="Prise de commande par l'assistant"
+          description="Activée, l'assistant consulte le menu, remplit le panier avec le client, propose une seule suggestion, envoie le récapitulatif et n'enregistre la commande qu'après la confirmation du client. AkilAI transmet les commandes : il n'encaisse rien."
+        />
+        <Case coche={v.commandes_actives} onChange={(c) => setV({ ...v, commandes_actives: c })} aide="Les commandes arrivent dans Restaurant → Commandes et sont notifiées à votre équipe sur WhatsApp.">
+          L&apos;assistant prend les commandes pour {etablissement.nom}
+        </Case>
+        <fieldset className="mt-5">
+          <legend className="mb-2 text-sm font-medium text-encre">Modes acceptés</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {MODES.map((m) => (
+              <Case key={m.code} coche={v.modes.includes(m.code)} onChange={(c) => basculerMode(m.code, c)}>
+                {m.libelle}
+              </Case>
+            ))}
+          </div>
+        </fieldset>
+        {numeros.length > 1 && (
+          <div className="mt-5 max-w-sm">
+            <ListeDeroulante label="Numéro WhatsApp de l'établissement" aide="Utilisé pour les QR codes des tables et pour reconnaître l'établissement." value={v.channel_account_id} onChange={(e) => setV({ ...v, channel_account_id: e.target.value })}>
+              <option value="">Le premier numéro en ligne</option>
+              {numeros.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.nom ? `${n.nom} · ` : ""}
+                  {n.numero}
+                </option>
+              ))}
+            </ListeDeroulante>
+          </div>
+        )}
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="À emporter et cadence" description="Le premier créneau proposé tient compte du temps de préparation, de la pause et du nombre de commandes déjà prises par créneau de 15 minutes." />
+        <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+          <Champ label="Temps de préparation (minutes)" type="number" inputMode="numeric" min={0} max={240} value={v.preparation_minutes} onChange={(e) => setV({ ...v, preparation_minutes: e.target.value })} />
+          <ListeDeroulante label="Créneaux de retrait" value={v.intervalle_retrait_minutes} onChange={(e) => setV({ ...v, intervalle_retrait_minutes: e.target.value })}>
+            <option value="15">Toutes les 15 minutes</option>
+            <option value="30">Toutes les 30 minutes</option>
+            <option value="60">Toutes les heures</option>
+          </ListeDeroulante>
+          <Champ
+            label="Commandes au plus par créneau de 15 min"
+            aide="Vide : pas de limite."
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={200}
+            value={v.cadence_max_par_creneau}
+            onChange={(e) => setV({ ...v, cadence_max_par_creneau: e.target.value })}
+          />
+          <Champ
+            label="Délai pour accepter une commande (minutes)"
+            aide="Passé ce délai, la commande est refusée automatiquement et le client est prévenu."
+            type="number"
+            inputMode="numeric"
+            min={2}
+            max={60}
+            value={v.delai_acceptation_minutes}
+            onChange={(e) => setV({ ...v, delai_acceptation_minutes: e.target.value })}
+          />
+        </div>
+      </Carte>
+      <BarreEnregistrer
+        occupe={occupe}
+        message={message}
+        onClick={() =>
+          enregistrer({ ...v, cadence_max_par_creneau: v.cadence_max_par_creneau === "" ? null : v.cadence_max_par_creneau, channel_account_id: v.channel_account_id || null })
+        }
+      />
+    </div>
+  );
+}
+
+// --- Livraison -----------------------------------------------------------------
+
+type ZoneSaisie = { id: string; nom: string; type: TypeZone; rayon_km: string; valeurs: string; frais: string };
+type LivreurSaisie = { id: string; nom: string; telephone: string; accord: boolean; accord_le: string | null };
+
+const LIBELLES_ZONE: Record<TypeZone, string> = { rayon: "Rayon autour du restaurant", quartiers: "Liste de quartiers", codes_postaux: "Codes postaux" };
+
+export function ReglagesLivraisonVue({ etablissement, livraison, coordonnees }: { etablissement: { id: string; nom: string; devise: string }; livraison: ReglagesLivraison; coordonnees: boolean }) {
+  const [zones, setZones] = useState<ZoneSaisie[]>(
+    livraison.zones.map((z) => ({ id: z.id, nom: z.nom, type: z.type, rayon_km: z.rayon_km == null ? "" : String(z.rayon_km).replace(".", ","), valeurs: z.valeurs.join(", "), frais: String(z.frais) }))
+  );
+  const [livreurs, setLivreurs] = useState<LivreurSaisie[]>(livraison.livreurs.map((l: Livreur) => ({ ...l, accord: !!l.accord_le })));
+  const [g, setG] = useState({
+    minimum: livraison.minimum ? String(livraison.minimum) : "",
+    seuil_gratuit: livraison.seuil_gratuit == null ? "" : String(livraison.seuil_gratuit),
+    delai_minutes: String(livraison.delai_minutes),
+    expedition: livraison.expedition,
+    prestataire: livraison.prestataire ?? "",
+  });
+  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "livraison");
+  const devise = etablissement.devise === "EUR" ? "€" : "F CFA";
+  const majZone = (i: number, p: Partial<ZoneSaisie>) => setZones(zones.map((z, n) => (n === i ? { ...z, ...p } : z)));
+  const majLivreur = (i: number, p: Partial<LivreurSaisie>) => setLivreurs(livreurs.map((l, n) => (n === i ? { ...l, ...p } : l)));
+
+  return (
+    <div className="space-y-5">
+      <Carte>
+        <EnTeteCarte
+          titre="Zones de livraison"
+          description="Un rayon en kilomètres (le client partage sa position WhatsApp), ou une liste de quartiers ou de codes postaux. La première zone qui correspond donne les frais."
+          action={
+            <Bouton variante="secondaire" taille="petit" icone={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={() => setZones([...zones, { id: "", nom: `Zone ${zones.length + 1}`, type: "quartiers", rayon_km: "", valeurs: "", frais: "" }])}>
+              Ajouter une zone
+            </Bouton>
+          }
+        />
+        {zones.some((z) => z.type === "rayon") && !coordonnees && (
+          <p className="mb-4 rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+            Pour une zone en rayon, ajoutez la latitude et la longitude de l&apos;adresse de {etablissement.nom} (Paramètres → Profil de l&apos;entreprise → Adresses).
+          </p>
+        )}
+        {zones.length === 0 && <p className="text-sm text-texte-secondaire">Aucune zone : la livraison ne peut pas être proposée.</p>}
+        <div className="space-y-3">
+          {zones.map((z, i) => (
+            <div key={i} className="grid gap-3 rounded-lg border border-bordure p-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end [&>*]:min-w-0">
+              <Champ label="Nom" value={z.nom} onChange={(e) => majZone(i, { nom: e.target.value })} />
+              <ListeDeroulante label="Type" value={z.type} onChange={(e) => majZone(i, { type: e.target.value as TypeZone })}>
+                {(Object.keys(LIBELLES_ZONE) as TypeZone[]).map((t) => (
+                  <option key={t} value={t}>
+                    {LIBELLES_ZONE[t]}
+                  </option>
+                ))}
+              </ListeDeroulante>
+              <Champ label={`Frais (${devise})`} inputMode="decimal" value={z.frais} placeholder="0 = gratuit" onChange={(e) => majZone(i, { frais: e.target.value })} />
+              <Bouton variante="discret" className="!px-2" aria-label={`Supprimer la zone ${z.nom}`} onClick={() => setZones(zones.filter((_, n) => n !== i))}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </Bouton>
+              <div className="sm:col-span-4">
+                {z.type === "rayon" ? (
+                  <Champ label="Rayon (km)" inputMode="decimal" value={z.rayon_km} placeholder="3" onChange={(e) => majZone(i, { rayon_km: e.target.value })} />
+                ) : (
+                  <Champ
+                    label={z.type === "quartiers" ? "Quartiers (séparés par des virgules)" : "Codes postaux (séparés par des virgules)"}
+                    value={z.valeurs}
+                    placeholder={z.type === "quartiers" ? "Plateau, Médina, Fann" : "75011, 75012"}
+                    onChange={(e) => majZone(i, { valeurs: e.target.value })}
+                  />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="Conditions" />
+        <div className="grid gap-4 sm:grid-cols-3 [&>*]:min-w-0">
+          <Champ label={`Minimum de commande (${devise})`} inputMode="decimal" value={g.minimum} placeholder="Aucun" onChange={(e) => setG({ ...g, minimum: e.target.value })} />
+          <Champ label={`Livraison offerte dès (${devise})`} inputMode="decimal" value={g.seuil_gratuit} placeholder="Jamais" onChange={(e) => setG({ ...g, seuil_gratuit: e.target.value })} />
+          <Champ label="Durée de livraison (minutes)" type="number" inputMode="numeric" min={0} max={240} value={g.delai_minutes} onChange={(e) => setG({ ...g, delai_minutes: e.target.value })} />
+        </div>
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="Expédition des courses" />
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "livreurs" ? "border-encre" : "border-bordure"}`}>
+            <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "livreurs"} onChange={() => setG({ ...g, expedition: "livreurs" })} />
+            <span>
+              <span className="block text-sm font-medium text-encre">Vos livreurs</span>
+              <span className="block text-xs text-texte-secondaire">Livreurs du restaurant ou indépendants : chaque course leur est envoyée sur WhatsApp quand la commande est prête.</span>
+            </span>
+          </label>
+          <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "prestataire" ? "border-encre" : "border-bordure"}`}>
+            <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "prestataire"} onChange={() => setG({ ...g, expedition: "prestataire" })} />
+            <span>
+              <span className="block text-sm font-medium text-encre">Un prestataire de livraison</span>
+              <span className="block text-xs text-texte-secondaire">Uber Direct, Stuart… commandé par vous : l&apos;écran Commandes affiche les informations de la course à copier.</span>
+            </span>
+          </label>
+        </div>
+        {g.expedition === "prestataire" ? (
+          <div className="mt-4 max-w-sm">
+            <Champ label="Nom du prestataire" value={g.prestataire} placeholder="Uber Direct" onChange={(e) => setG({ ...g, prestataire: e.target.value })} />
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm text-texte-secondaire">
+              La course (adresse, lien Google Maps, téléphone du client, montant à encaisser) part du numéro d&apos;AkilAI, avec un modèle approuvé par Meta. Cochez l&apos;accord seulement si le livreur a accepté de recevoir ces messages.
+            </p>
+            {livreurs.map((l, i) => (
+              <div key={i} className="grid gap-3 rounded-lg border border-bordure p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end [&>*]:min-w-0">
+                <Champ label="Nom" value={l.nom} onChange={(e) => majLivreur(i, { nom: e.target.value })} />
+                <Champ label="Numéro WhatsApp" inputMode="tel" placeholder="+221 77 000 00 00" value={l.telephone} onChange={(e) => majLivreur(i, { telephone: e.target.value })} />
+                <Bouton variante="discret" className="!px-2" aria-label={`Retirer ${l.nom || "ce livreur"}`} onClick={() => setLivreurs(livreurs.filter((_, n) => n !== i))}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </Bouton>
+                <label className="flex items-center gap-2 text-sm text-encre sm:col-span-3">
+                  <input type="checkbox" className="h-4 w-4 accent-encre" checked={l.accord} onChange={(e) => majLivreur(i, { accord: e.target.checked, accord_le: e.target.checked ? l.accord_le : null })} />
+                  Ce livreur accepte de recevoir les courses sur WhatsApp
+                  {l.accord_le && <Pastille ton="succes">accord du {new Date(l.accord_le).toLocaleDateString("fr-FR")}</Pastille>}
+                </label>
+              </div>
+            ))}
+            <Bouton variante="secondaire" taille="petit" icone={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={() => setLivreurs([...livreurs, { id: "", nom: "", telephone: "", accord: false, accord_le: null }])}>
+              Ajouter un livreur
+            </Bouton>
+          </div>
+        )}
+      </Carte>
+      <BarreEnregistrer
+        occupe={occupe}
+        message={message}
+        onClick={() =>
+          enregistrer({
+            ...g,
+            zones: zones.map((z) => ({ ...(z.id ? { id: z.id } : {}), nom: z.nom, type: z.type, rayon_km: z.rayon_km, valeurs: z.valeurs, frais: z.frais || "0" })),
+            livreurs: livreurs.map((l) => ({ ...(l.id ? { id: l.id } : {}), nom: l.nom, telephone: l.telephone, accord: l.accord, accord_le: l.accord ? l.accord_le : null })),
+          })
+        }
+      />
+    </div>
+  );
+}
+
+// --- Paiement ------------------------------------------------------------------
+
+export function ReglagesPaiementVue({ etablissement, paiement }: { etablissement: { id: string }; paiement: ReglagesPaiement }) {
+  const [v, setV] = useState({ ...paiement, lien_texte: paiement.lien_texte ?? "" });
+  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "paiement");
+  return (
+    <div className="space-y-5">
+      <Carte>
+        <EnTeteCarte titre="Moyens de paiement" description="L'assistant les propose au client selon le mode de commande. Le paiement se fait chez vous : vous marquez la commande « Payée » dans l'écran Commandes." />
+        <div className="grid gap-2">
+          <Case coche={v.sur_place} onChange={(c) => setV({ ...v, sur_place: c })} aide="Au comptoir ou à table (sur place et à emporter).">
+            Sur place
+          </Case>
+          <Case coche={v.a_la_livraison} onChange={(c) => setV({ ...v, a_la_livraison: c })} aide="Le montant à encaisser est indiqué au livreur.">
+            À la livraison
+          </Case>
+          <Case coche={v.lien_actif} onChange={(c) => setV({ ...v, lien_actif: c })} aide="Lien de paiement ou numéro Wave, Orange Money… donné au client avec le récapitulatif.">
+            Lien ou numéro de paiement du restaurant
+          </Case>
+          {v.lien_actif && (
+            <Champ label="Texte donné au client" value={v.lien_texte} maxLength={200} placeholder="Wave au 77 000 00 00 (nom : Chez Awa)" onChange={(e) => setV({ ...v, lien_texte: e.target.value })} />
+          )}
+        </div>
+      </Carte>
+      <Carte>
+        <EnTeteCarte titre="Paiement en ligne" description="Stripe, Flutterwave et PayDunya : bientôt disponibles. Le client pourra payer depuis la conversation et la commande sera marquée payée automatiquement." />
+        <Pastille>Bientôt</Pastille>
+      </Carte>
+      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(v)} />
+    </div>
+  );
+}

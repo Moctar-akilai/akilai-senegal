@@ -1,0 +1,54 @@
+import { timingSafeEqual } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
+
+// Tâches automatiques du module Restaurant (pg_cron « akilai-restaurant »,
+// chaque minute, seulement si restaurant_a_traiter()) : refus automatique des
+// commandes non acceptées dans le délai (client prévenu), rappel unique des
+// paniers inactifs depuis 1 h, expiration après 2 h. Même secret que la
+// reprise (verifier_secret_reprise_webhooks) ou CRON_SECRET.
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+function egaliteConstante(a: string, b: string) {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+async function estAutorise(request: NextRequest, supabase: ReturnType<typeof createServiceClient>) {
+  const entete = request.headers.get("authorization") ?? "";
+  const secret = entete.startsWith("Bearer ") ? entete.slice("Bearer ".length).trim() : "";
+  if (!secret) return false;
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && egaliteConstante(secret, cronSecret)) return true;
+  const { data, error } = await supabase.rpc("verifier_secret_reprise_webhooks", { p_secret: secret });
+  if (error) {
+    console.error("[restaurant] Vérification du secret impossible", { code: error.code });
+    return false;
+  }
+  return data === true;
+}
+
+async function traiter(request: NextRequest) {
+  const supabase = createServiceClient();
+  if (!(await estAutorise(request, supabase))) return NextResponse.json({ ok: false, error: "Non autorisé" }, { status: 401 });
+  try {
+    const bilan = await traiterTachesRestaurant(supabase);
+    if (bilan.refusees || bilan.rappels || bilan.expires) console.info("[restaurant] Tâches traitées", bilan);
+    return NextResponse.json({ ok: true, data: bilan });
+  } catch (erreur) {
+    console.error("[restaurant] Tâches impossibles", { erreur: (erreur as Error)?.name });
+    return NextResponse.json({ ok: false, error: "Erreur" }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  return traiter(request);
+}
+
+export async function GET(request: NextRequest) {
+  return traiter(request);
+}

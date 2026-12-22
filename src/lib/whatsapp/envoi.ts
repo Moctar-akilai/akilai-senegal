@@ -114,6 +114,8 @@ export type ParametresEnvoiTwilio = {
   // Contenu Twilio de session (ex. carte de localisation « twilio/location ») :
   // envoyé à la place du texte.
   contentSid?: string;
+  // Variables du contenu (listes et boutons interactifs du module Restaurant).
+  contentVariables?: Record<string, string>;
   statusCallback?: string;
 };
 
@@ -124,6 +126,9 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
     to: numeroAvecPrefixeWhatsApp(params.to),
     ...(params.contentSid ? { contentSid: params.contentSid } : params.corps ? { body: params.corps } : {}),
     ...(params.mediaUrl && !params.contentSid ? { mediaUrl: [params.mediaUrl] } : {}),
+    ...(params.contentSid && params.contentVariables && Object.keys(params.contentVariables).length
+      ? { contentVariables: JSON.stringify(params.contentVariables) }
+      : {}),
     ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
   });
   return { sid: message.sid, statut: message.status as string };
@@ -168,6 +173,7 @@ export type DemandeEnvoiTexteLibre = {
   // Contenu Twilio de session (carte de localisation) : corps = texte gardé
   // dans la conversation, non transmis à Twilio.
   contentSid?: string;
+  contentVariables?: Record<string, string>;
   metadonnees?: Record<string, unknown>;
 };
 
@@ -239,7 +245,7 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
       to: demande.to,
       corps: demande.corps,
       mediaUrl: demande.media?.url,
-      ...(demande.contentSid ? { contentSid: demande.contentSid } : {}),
+      ...(demande.contentSid ? { contentSid: demande.contentSid, contentVariables: demande.contentVariables } : {}),
       statusCallback: urlRappelStatut(),
     });
   } catch (erreur) {

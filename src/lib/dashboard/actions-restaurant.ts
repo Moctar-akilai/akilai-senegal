@@ -30,6 +30,20 @@ import {
   supprimerProduit,
   validerImport,
 } from "@/lib/restaurant/menu";
+import {
+  accepterCommande,
+  ajouterTables,
+  changerPause,
+  changerStatutCommande,
+  enregistrerReglagesCommande,
+  ErreurCommande,
+  marquerCourseCommandee,
+  marquerPayee,
+  refuserCommande,
+  renommerTable,
+  renvoyerCourse,
+  supprimerTable,
+} from "@/lib/restaurant/commandes";
 
 // ============================================================================
 // Module Restaurant, étape R1-a (migration 044) : actions du menu. Refusées
@@ -57,7 +71,7 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
   try {
     return await traiter(action, body, gestionnaireId, supabase);
   } catch (e) {
-    if (e instanceof ErreurMenu) return erreur(e.message, e.status);
+    if (e instanceof ErreurMenu || e instanceof ErreurCommande) return erreur(e.message, e.status);
     console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
     return erreur("Action impossible pour le moment.", 500);
   }
@@ -65,6 +79,34 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
 
 async function traiter(action: string, body: Record<string, unknown>, g: string, supabase: SupabaseClient) {
   switch (action) {
+    // R1-b : réglages de commande, pause, tables, écran Commandes.
+    case "restaurant.reglagesCommande.enregistrer":
+      await enregistrerReglagesCommande(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.pause":
+      return ok(await changerPause(supabase, g, body));
+    case "restaurant.table.ajouter":
+      return ok(await ajouterTables(supabase, g, body));
+    case "restaurant.table.renommer":
+      await renommerTable(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.table.supprimer":
+      await supprimerTable(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.commande.accepter":
+      return ok(await accepterCommande(supabase, g, body));
+    case "restaurant.commande.refuser":
+      return ok(await refuserCommande(supabase, g, body));
+    case "restaurant.commande.statut":
+      return ok(await changerStatutCommande(supabase, g, body));
+    case "restaurant.commande.payee":
+      await marquerPayee(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.commande.courseCommandee":
+      await marquerCourseCommandee(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.commande.envoyerLivreurs":
+      return ok({ envoyes: await renvoyerCourse(supabase, g, body.id) });
     case "restaurant.etablissement.enregistrer":
       return ok(await enregistrerEtablissement(supabase, g, body));
     case "restaurant.etablissement.supprimer":
