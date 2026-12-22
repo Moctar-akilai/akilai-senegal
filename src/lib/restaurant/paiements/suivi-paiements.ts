@@ -1,0 +1,291 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { lireConversation } from "@/lib/canaux/conversations";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
+import { formaterPrix } from "../menu-commun";
+import { COLONNES_COMMANDE, libelleCreneau, numeroCourt, type Commande } from "../commandes-commun";
+import { annoncerCommande, envoyerTexteConversation, ErreurHorsFenetre, lireCommande, signalerARembourser, type DependancesSuivi } from "../commandes";
+import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
+import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
+import { nomFournisseur, type Fournisseur } from "./paiements-commun";
+
+// ============================================================================
+// Module Restaurant, R1-c : suivi des paiements en ligne. Notification du
+// fournisseur (signature vérifiée, puis paiement relu chez le fournisseur),
+// vérification régulière, rappel unique, expiration, remboursement à faire.
+// Toutes les mises à jour sont conditionnelles (idempotentes) : une même
+// notification reçue deux fois ne change rien la seconde fois.
+// ============================================================================
+
+export type PaiementLigne = {
+  id: string;
+  gestionnaire_id: string;
+  etablissement_id: string;
+  commande_id: string;
+  compte_id: string | null;
+  fournisseur: Fournisseur;
+  mode_test: boolean;
+  obligatoire: boolean;
+  montant: number;
+  devise: "XOF" | "EUR";
+  statut: "en_attente" | "payee" | "expiree" | "annulee" | "echouee";
+  reference_externe: string;
+  url: string;
+  expire_le: string;
+  rappel_envoye_le: string | null;
+  derniere_verification_le: string | null;
+  created_at: string;
+};
+
+const COLONNES_PAIEMENT =
+  "id, gestionnaire_id, etablissement_id, commande_id, compte_id, fournisseur, mode_test, obligatoire, montant, devise, statut, reference_externe, url, expire_le, rappel_envoye_le, derniere_verification_le, created_at";
+
+const lirePaiement = (l: Record<string, unknown>): PaiementLigne => ({ ...(l as unknown as PaiementLigne), montant: Number(l.montant) });
+
+export type DependancesPaiements = DependancesSuivi & { fournisseurs?: DependancesFournisseurs; notifierEquipe?: typeof notifierEquipeCommande };
+
+async function prevenirClient(supabase: SupabaseClient, c: Commande, cle: string, texte: string, deps: DependancesPaiements) {
+  const enregistrer = async (moyen: "session" | "aucun", erreur: string | null) => {
+    const suivi = { ...c.suivi_client, [cle]: { le: new Date().toISOString(), moyen, erreur } };
+    c.suivi_client = suivi;
+    await supabase.from("restaurant_commandes").update({ suivi_client: suivi }).eq("id", c.id);
+  };
+  try {
+    if (!c.conversation_id) return await enregistrer("aucun", "Conversation introuvable");
+    const conversation = await lireConversation(supabase, c.conversation_id);
+    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: cle } }, deps);
+    await enregistrer("session", null);
+  } catch (erreur) {
+    if (!(erreur instanceof ErreurHorsFenetre)) console.error("[restaurant] Message de paiement non envoyé", { commande: c.id, cle, erreur: (erreur as Error)?.name });
+    await enregistrer("aucun", erreur instanceof ErreurHorsFenetre ? "Le client n'a pas écrit depuis plus de 24 h" : "Envoi impossible").catch(() => undefined);
+  }
+}
+
+async function lireCommandeParId(supabase: SupabaseClient, id: string) {
+  const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", id).maybeSingle();
+  return data ? lireCommande(data as Record<string, unknown>) : null;
+}
+
+async function etablissementNom(supabase: SupabaseClient, id: string) {
+  const { data } = await supabase.from("restaurant_etablissements").select("id, nom").eq("id", id).maybeSingle();
+  return (data as { id: string; nom: string } | null) ?? { id, nom: "Le restaurant" };
+}
+
+// Paiement confirmé par le fournisseur : commande « Payée », arrivée en
+// cuisine si le paiement était obligatoire, client prévenu. Un paiement reçu
+// pour une commande refusée ou annulée devient « À rembourser ».
+export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: PaiementLigne, etat: EtatPaiement, deps: DependancesPaiements = {}) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const { data: maj } = await supabase
+    .from("restaurant_paiements")
+    .update({ statut: "payee", payee_le: maintenant.toISOString(), moyen: etat.moyen, reference_paiement: etat.reference, lien_tableau: etat.lienTableau, derniere_verification_le: maintenant.toISOString(), updated_at: maintenant.toISOString() })
+    .eq("id", p.id)
+    .neq("statut", "payee")
+    .select("id");
+  if (!maj || maj.length === 0) return "deja_traite" as const;
+
+  const c = await lireCommandeParId(supabase, p.commande_id);
+  if (!c) return "commande_introuvable" as const;
+  const champs = {
+    paiement_fournisseur: p.fournisseur,
+    paiement_moyen: etat.moyen ?? nomFournisseur(p.fournisseur),
+    paiement_reference: etat.reference?.slice(0, 120) ?? null,
+    paiement_lien_tableau: etat.lienTableau?.slice(0, 300) ?? null,
+    paiement_mode_test: p.mode_test,
+    payee_le: maintenant.toISOString(),
+    updated_at: maintenant.toISOString(),
+  };
+  const etab = await etablissementNom(supabase, c.etablissement_id);
+  const montant = formaterPrix(p.montant, p.devise);
+
+  if (c.statut === "refusee" || c.statut === "annulee") {
+    const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "a_rembourser" }).eq("id", c.id).in("paiement_statut", ["a_payer"]).select(COLONNES_COMMANDE).maybeSingle();
+    if (data) {
+      const cm = lireCommande(data as Record<string, unknown>);
+      await signalerARembourser(supabase, cm);
+      await prevenirClient(supabase, cm, "paiement_a_rembourser", `Nous avons bien reçu votre paiement de ${montant} pour la commande ${numeroCourt(c.numero)}, mais elle a été annulée. ${etab.nom} va vous rembourser : le remboursement est en cours.`, deps);
+    }
+    return "a_rembourser" as const;
+  }
+
+  if (c.statut === "attente_paiement") {
+    const { data } = await supabase
+      .from("restaurant_commandes")
+      .update({ ...champs, paiement_statut: "payee", statut: "nouvelle", recue_le: maintenant.toISOString() })
+      .eq("id", c.id)
+      .eq("statut", "attente_paiement")
+      .select(COLONNES_COMMANDE)
+      .maybeSingle();
+    if (data) {
+      const cm = lireCommande(data as Record<string, unknown>);
+      await annoncerCommande(supabase, p.gestionnaire_id, cm, etab, deps);
+      await prevenirClient(supabase, cm, "paiement_recu", `Paiement de ${montant} reçu, merci ! Votre commande ${numeroCourt(c.numero)} est transmise à ${etab.nom} : vous recevrez un message dès qu'elle sera acceptée.`, deps);
+    }
+    return "envoyee_en_cuisine" as const;
+  }
+
+  const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "payee" }).eq("id", c.id).eq("paiement_statut", "a_payer").select(COLONNES_COMMANDE).maybeSingle();
+  if (data) await prevenirClient(supabase, lireCommande(data as Record<string, unknown>), "paiement_recu", `Paiement de ${montant} reçu pour votre commande ${numeroCourt(c.numero)}. Merci !`, deps);
+  return "payee" as const;
+}
+
+// Relit le paiement chez le fournisseur et applique le résultat.
+export async function verifierEtAppliquer(supabase: SupabaseClient, p: PaiementLigne, compte: CompteAvecCles | null, deps: DependancesPaiements = {}): Promise<EtatPaiement | null> {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  if (!compte) return null;
+  let etat: EtatPaiement;
+  try {
+    etat = await verifierPaiement(p.fournisseur, compte.cles, p.reference_externe, { montant: p.montant, devise: p.devise, test: p.mode_test }, deps.fournisseurs);
+  } catch (erreur) {
+    await supabase.from("restaurant_paiements").update({ derniere_verification_le: maintenant.toISOString() }).eq("id", p.id);
+    if (erreur instanceof ErreurFournisseur && erreur.code === "cle_invalide") await signalerErreurCompte(supabase, compte, erreur.message);
+    else console.error("[restaurant] Vérification de paiement impossible", { paiement: p.id, erreur: (erreur as Error)?.name });
+    return null;
+  }
+  await marquerCompteFonctionnel(supabase, compte.id);
+  if (etat.statut === "payee") {
+    await appliquerPaiementConfirme(supabase, p, etat, deps);
+  } else {
+    await supabase.from("restaurant_paiements").update({ derniere_verification_le: maintenant.toISOString(), ...(etat.lienTableau ? { lien_tableau: etat.lienTableau } : {}) }).eq("id", p.id);
+  }
+  return etat;
+}
+
+// --- Notifications des fournisseurs ---------------------------------------------
+
+// Vérifie la signature et renvoie les références de paiement à relire.
+// null = signature refusée.
+export function referencesNotification(fournisseur: Fournisseur, compte: CompteAvecCles, corps: string, entetes: Headers, maintenant = new Date()): string[] | null {
+  if (fournisseur === "stripe") {
+    const secret = compte.cles.webhook_secret;
+    if (!secret || !verifierSignatureStripe(corps, entetes.get("stripe-signature"), secret, maintenant)) return null;
+    try {
+      const ev = JSON.parse(corps) as { type?: string; data?: { object?: { id?: string; object?: string } } };
+      const o = ev.data?.object;
+      return o?.object === "checkout.session" && typeof o.id === "string" ? [o.id] : [];
+    } catch {
+      return [];
+    }
+  }
+  if (fournisseur === "flutterwave") {
+    if (!verifierHashFlutterwave(entetes.get("verif-hash"), compte.cles.hash ?? "")) return null;
+    try {
+      const j = JSON.parse(corps) as { data?: { tx_ref?: string }; txRef?: string; tx_ref?: string };
+      const ref = j.data?.tx_ref ?? j.txRef ?? j.tx_ref;
+      return typeof ref === "string" ? [ref] : [];
+    } catch {
+      return [];
+    }
+  }
+  // PayDunya : formulaire « data[hash]=…&data[invoice][token]=… » (ou JSON).
+  let hash: string | null = null;
+  let token: string | null = null;
+  const type = entetes.get("content-type") ?? "";
+  if (type.includes("json")) {
+    try {
+      const j = JSON.parse(corps) as { data?: { hash?: string; invoice?: { token?: string } } };
+      hash = j.data?.hash ?? null;
+      token = j.data?.invoice?.token ?? null;
+    } catch {
+      return null;
+    }
+  } else {
+    const f = new URLSearchParams(corps);
+    hash = f.get("data[hash]");
+    token = f.get("data[invoice][token]");
+  }
+  if (!verifierHashPaydunya(hash, compte.cles.master ?? "")) return null;
+  return token ? [token] : [];
+}
+
+export async function traiterNotification(supabase: SupabaseClient, compte: CompteAvecCles, references: string[], deps: DependancesPaiements = {}) {
+  for (const ref of references.slice(0, 5)) {
+    const { data } = await supabase
+      .from("restaurant_paiements")
+      .select(COLONNES_PAIEMENT)
+      .eq("fournisseur", compte.fournisseur)
+      .eq("reference_externe", ref)
+      .eq("gestionnaire_id", compte.gestionnaire_id)
+      .maybeSingle();
+    if (!data) continue;
+    const p = lirePaiement(data as Record<string, unknown>);
+    if (p.statut === "payee") continue;
+    await verifierEtAppliquer(supabase, p, compte, deps);
+  }
+}
+
+// --- Tâches (pg_cron « akilai-restaurant ») ----------------------------------------
+
+export const MOTIF_ANNULATION_PAIEMENT = "Paiement non reçu dans le délai";
+
+export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: DependancesPaiements = {}) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const bilan = { verifies: 0, payes: 0, rappels: 0, expires: 0 };
+  const { data } = await supabase.from("restaurant_paiements").select(COLONNES_PAIEMENT).eq("statut", "en_attente").order("expire_le").limit(40);
+  const comptes = new Map<string, CompteAvecCles | null>();
+  for (const brut of (data ?? []) as Record<string, unknown>[]) {
+    const p = lirePaiement(brut);
+    if (p.compte_id && !comptes.has(p.compte_id)) comptes.set(p.compte_id, await compteAvecCles(supabase, { id: p.compte_id }));
+    const compte = p.compte_id ? comptes.get(p.compte_id) ?? null : null;
+    const expire = maintenant.getTime() >= Date.parse(p.expire_le);
+
+    // Vérification régulière : chaque minute sans notification, toutes les
+    // 5 minutes en secours sinon, et toujours juste avant l'expiration.
+    const intervalle = compte?.notification === "verification" ? 50_000 : 5 * 60_000;
+    const due = !p.derniere_verification_le || maintenant.getTime() - Date.parse(p.derniere_verification_le) >= intervalle;
+    if (compte && (due || expire)) {
+      bilan.verifies++;
+      const etat = await verifierEtAppliquer(supabase, p, compte, deps);
+      if (etat?.statut === "payee") {
+        bilan.payes++;
+        continue;
+      }
+    }
+
+    if (expire) {
+      const { data: fermes } = await supabase
+        .from("restaurant_paiements")
+        .update({ statut: "expiree", updated_at: maintenant.toISOString() })
+        .eq("id", p.id)
+        .eq("statut", "en_attente")
+        .select("id");
+      if (!fermes?.length) continue;
+      bilan.expires++;
+      if (compte) await annulerLien(p.fournisseur, compte.cles, p.reference_externe, deps.fournisseurs).catch(() => undefined);
+      if (p.obligatoire) {
+        const { data: annulee } = await supabase
+          .from("restaurant_commandes")
+          .update({ statut: "annulee", annulee_le: maintenant.toISOString(), motif_annulation: MOTIF_ANNULATION_PAIEMENT, updated_at: maintenant.toISOString() })
+          .eq("id", p.commande_id)
+          .eq("statut", "attente_paiement")
+          .select(COLONNES_COMMANDE)
+          .maybeSingle();
+        if (annulee) {
+          const c = lireCommande(annulee as Record<string, unknown>);
+          await prevenirClient(supabase, c, "paiement_expire", `Le délai de paiement de votre commande ${numeroCourt(c.numero)} est dépassé : elle a été annulée et rien ne vous a été débité. Écrivez-nous si vous souhaitez commander à nouveau.`, deps);
+        }
+      }
+      continue;
+    }
+
+    // Rappel unique à mi-délai, seulement quand le paiement conditionne la commande.
+    const milieu = Date.parse(p.created_at) + (Date.parse(p.expire_le) - Date.parse(p.created_at)) / 2;
+    if (p.obligatoire && !p.rappel_envoye_le && maintenant.getTime() >= milieu) {
+      const { data: marque } = await supabase.from("restaurant_paiements").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id).is("rappel_envoye_le", null).select("id");
+      if (!marque?.length) continue;
+      const c = await lireCommandeParId(supabase, p.commande_id);
+      if (c?.statut === "attente_paiement") {
+        const fuseau = await lireFuseau(supabase, p.gestionnaire_id);
+        await prevenirClient(
+          supabase,
+          c,
+          "rappel_paiement",
+          `Votre commande ${numeroCourt(c.numero)} attend son paiement (${formaterPrix(p.montant, p.devise)}) pour partir en cuisine : ${p.url}\nLe lien est valable jusqu'à ${libelleCreneau(p.expire_le, maintenant, fuseau)}.`,
+          deps
+        );
+        bilan.rappels++;
+      }
+    }
+  }
+  return bilan;
+}

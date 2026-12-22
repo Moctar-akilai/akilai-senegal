@@ -14,6 +14,9 @@ import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { ACTION_MESSAGE_MODELE, debiterCredits, estimerModeles, lierCoutAuDebit, lireTarifs, rembourserCredits } from "@/lib/credits/credits";
 import { notifierEquipeCommande, urlApplication } from "@/lib/assistant/notification-equipe";
 import { exigerEtablissement } from "./menu";
+import { annulerLien, ErreurFournisseur, type DependancesFournisseurs } from "./paiements/fournisseurs";
+import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
+import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
 import {
   cleCreneau,
@@ -127,6 +130,11 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
   } else if (section === "paiement") {
     const r = validerPaiement(body.valeurs);
     if (typeof r === "string") throw new ErreurCommande(r);
+    if (!e.reglages.paiement_connecte && Object.values(r.en_ligne).some((c) => c !== "non")) {
+      throw new ErreurCommande("Connectez d'abord un compte de paiement pour proposer le paiement en ligne.");
+    }
+    const sansAutre = (["sur_place", "a_emporter", "livraison"] as const).filter((m) => e.reglages.modes.includes(m) && r.en_ligne[m] === "choix" && !r.sur_place && !r.lien_actif && !(m === "livraison" && r.a_la_livraison));
+    if (sansAutre.length) throw new ErreurCommande("« Au choix du client » demande un autre moyen de paiement pour ce mode : cochez-en un, ou choisissez « obligatoire ».");
     maj = { paiement: r };
   } else throw new ErreurCommande("Section de réglages inconnue.");
   const { error } = await supabase
@@ -322,7 +330,11 @@ export type FiltresCommandes = { recherche?: string; statut?: string; mode?: str
 export async function listerCommandes(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, vue: "cuisine" | "historique", filtres: FiltresCommandes = {}, maintenant = new Date()) {
   let q = supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", etablissementId);
   if (vue === "cuisine") {
-    q = q.gte("created_at", new Date(maintenant.getTime() - 36 * 3600_000).toISOString()).order("created_at", { ascending: true }).limit(300);
+    q = q
+      .neq("statut", "attente_paiement")
+      .gte("created_at", new Date(maintenant.getTime() - 36 * 3600_000).toISOString())
+      .order("created_at", { ascending: true })
+      .limit(300);
   } else {
     if (filtres.statut && /^[a-z_]{3,20}$/.test(filtres.statut)) q = q.eq("statut", filtres.statut);
     if (filtres.mode && /^[a-z_]{3,20}$/.test(filtres.mode)) q = q.eq("mode", filtres.mode);
@@ -357,16 +369,71 @@ export type EntreeCreation = {
   nom_client: string | null;
   remarque: string | null;
   frais: number;
+  // R1-c : statistiques et paiement en ligne.
+  venteAdditionnelle?: Commande["vente_additionnelle"];
+  interventionHumaine?: boolean | null;
+  email?: string | null;
 };
 
-export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation, deps: { notifierEquipe?: typeof notifierEquipeCommande } = {}): Promise<Commande> {
+export type LienPaiementCommande = { url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
+export type CommandeCreee = Commande & { lien_paiement?: LienPaiementCommande };
+
+export class ErreurLienPaiement extends ErreurCommande {
+  constructor(message: string) {
+    super(message, 502);
+    this.name = "ErreurLienPaiement";
+  }
+}
+
+export type DependancesCreation = {
+  notifierEquipe?: typeof notifierEquipeCommande;
+  preparerLien?: typeof preparerLienCommande;
+  fournisseurs?: DependancesFournisseurs;
+  maintenant?: () => Date;
+};
+
+export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation, deps: DependancesCreation = {}): Promise<CommandeCreee> {
+  const maintenant = deps.maintenant?.() ?? new Date();
   const { data: numero, error: erreurNumero } = await supabase.rpc("restaurant_numero_commande", { p_etablissement: e.etablissement.id });
   if (erreurNumero || typeof numero !== "number") throw new ErreurCommande("Numérotation de la commande impossible.", 500);
   const st = sousTotal(e.articles);
   const frais = e.mode === "livraison" ? e.frais : 0;
+  const total = st + frais;
+  const id = crypto.randomUUID();
+
+  // Paiement en ligne : le lien est créé AVANT l'enregistrement. S'il ne peut
+  // pas l'être, rien n'est enregistré et l'assistant propose un autre moyen.
+  let lien: LienCommande | null = null;
+  const enLigne = e.paiement === "en_ligne";
+  const obligatoire = enLigne && e.etablissement.reglages.paiement.en_ligne[e.mode] === "obligatoire";
+  if (enLigne) {
+    try {
+      lien = await (deps.preparerLien ?? preparerLienCommande)(
+        supabase,
+        {
+          gestionnaireId: e.gestionnaireId,
+          etablissementId: e.etablissement.id,
+          etablissementNom: e.etablissement.nom,
+          commandeId: id,
+          reference: `Commande ${numeroCourt(numero)}`,
+          montant: total,
+          devise: e.etablissement.devise,
+          delaiMinutes: e.etablissement.reglages.paiement.delai_lien_minutes,
+          client: { nom: e.nom_client ?? e.contact.nom, telephone: e.contact.telephone, email: e.email ?? null },
+          maintenant,
+        },
+        deps.fournisseurs
+      );
+    } catch (erreur) {
+      console.error("[restaurant] Lien de paiement non créé", { etablissement: e.etablissement.id, erreur: (erreur as Error)?.name, code: erreur instanceof ErreurFournisseur ? erreur.code : undefined });
+      throw new ErreurLienPaiement("Le lien de paiement n'a pas pu être créé.");
+    }
+  }
+
   const { data, error } = await supabase
     .from("restaurant_commandes")
     .insert({
+      id,
       gestionnaire_id: e.gestionnaireId,
       etablissement_id: e.etablissement.id,
       numero,
@@ -384,34 +451,76 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       devise: e.etablissement.devise,
       sous_total: st,
       frais_livraison: frais,
-      total: st + frais,
+      total,
       paiement_mode: e.paiement,
+      statut: obligatoire ? "attente_paiement" : "nouvelle",
+      recue_le: obligatoire ? null : maintenant.toISOString(),
+      paiement_fournisseur: lien?.compte.fournisseur ?? null,
+      paiement_mode_test: lien?.compte.mode_test ?? false,
+      vente_additionnelle: e.venteAdditionnelle ?? null,
+      intervention_humaine: e.interventionHumaine ?? null,
     })
     .select(COLONNES_COMMANDE)
     .single();
-  if (error || !data) throw new ErreurCommande("Enregistrement de la commande impossible.", 500);
-  const commande = lireCommande(data as Record<string, unknown>);
+  if (error || !data) {
+    if (lien) await annulerLien(lien.compte.fournisseur, lien.compte.cles, lien.referenceExterne, deps.fournisseurs).catch(() => undefined);
+    throw new ErreurCommande("Enregistrement de la commande impossible.", 500);
+  }
+  const commande: CommandeCreee = lireCommande(data as Record<string, unknown>);
 
-  // Écran Commandes : notification du tableau de bord + WhatsApp de l'équipe.
-  const lien = `${urlApplication()}/dashboard/restaurant/commandes?e=${e.etablissement.id}`;
+  if (lien) {
+    const { error: erreurPaiement } = await supabase.from("restaurant_paiements").insert({
+      gestionnaire_id: e.gestionnaireId,
+      etablissement_id: e.etablissement.id,
+      commande_id: commande.id,
+      compte_id: lien.compte.id,
+      fournisseur: lien.compte.fournisseur,
+      mode_test: lien.compte.mode_test,
+      obligatoire,
+      montant: total,
+      devise: e.etablissement.devise,
+      reference_externe: lien.referenceExterne,
+      url: lien.url,
+      lien_tableau: lien.lienTableau,
+      expire_le: lien.expireLe.toISOString(),
+    });
+    if (erreurPaiement) console.error("[restaurant] Paiement non enregistré", { commande: commande.id, code: erreurPaiement.code });
+    commande.lien_paiement = {
+      url: lien.url,
+      expire_le: lien.expireLe.toISOString(),
+      minutes: e.etablissement.reglages.paiement.delai_lien_minutes,
+      obligatoire,
+      test: lien.compte.mode_test,
+      fournisseur: nomFournisseur(lien.compte.fournisseur),
+    };
+  }
+
+  // Paiement obligatoire : l'équipe n'est prévenue qu'au paiement.
+  if (!obligatoire) await annoncerCommande(supabase, e.gestionnaireId, commande, e.etablissement, deps);
+  console.info("[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode, statut: commande.statut });
+  return commande;
+}
+
+// Arrivée d'une commande sur l'écran Commandes : notification du tableau de
+// bord + WhatsApp de l'équipe.
+export async function annoncerCommande(supabase: SupabaseClient, gestionnaireId: string, commande: Commande, e: Pick<Etablissement, "id" | "nom">, deps: { notifierEquipe?: typeof notifierEquipeCommande } = {}) {
+  const lien = `${urlApplication()}/dashboard/restaurant/commandes?e=${e.id}`;
   const { error: erreurNotif } = await supabase.from("notifications").insert({
-    gestionnaire_id: e.gestionnaireId,
+    gestionnaire_id: gestionnaireId,
     type: "nouvelle_commande",
-    titre: `Nouvelle commande ${numeroCourt(commande.numero)}`,
-    message: `${e.etablissement.nom} : ${resumeArticles(commande.articles, 200)} — ${formaterPrix(commande.total, commande.devise)}.`,
-    lien: `/dashboard/restaurant/commandes?e=${e.etablissement.id}`,
+    titre: `Nouvelle commande ${numeroCourt(commande.numero)}${commande.paiement_statut === "payee" ? " (payée)" : ""}`,
+    message: `${e.nom} : ${resumeArticles(commande.articles, 200)} — ${formaterPrix(commande.total, commande.devise)}.`,
+    lien: `/dashboard/restaurant/commandes?e=${e.id}`,
   });
   if (erreurNotif) console.error("[restaurant] Notification de commande non créée", { commande: commande.id, code: erreurNotif.code });
   await (deps.notifierEquipe ?? notifierEquipeCommande)(supabase, {
-    gestionnaireId: e.gestionnaireId,
+    gestionnaireId,
     numero: numeroCourt(commande.numero),
-    restaurant: e.etablissement.nom,
+    restaurant: e.nom,
     articles: resumeArticles(commande.articles),
     total: formaterPrix(commande.total, commande.devise),
     lien,
   });
-  console.info("[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode });
-  return commande;
 }
 
 // --- Actions de l'écran Commandes -------------------------------------------------
@@ -457,7 +566,12 @@ export async function refuserCommande(supabase: SupabaseClient, gestionnaireId: 
     refusee_le: maintenant.toISOString(),
     motif_refus: motif,
     refus_automatique: automatique,
+    // Pas de remboursement automatique : le restaurant rembourse depuis son
+    // compte puis clique « Remboursée ».
+    ...(c.paiement_statut === "payee" && c.paiement_mode === "en_ligne" ? { paiement_statut: "a_rembourser" } : {}),
   });
+  if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
+  else await abandonnerLienEnAttente(supabase, gestionnaireId, c.id);
   await envoyerSuiviClient(supabase, maj, "refusee", deps);
   return maj;
 }
@@ -481,13 +595,59 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
 
 export async function marquerPayee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
   const c = await exigerCommande(supabase, gestionnaireId, id);
-  if (c.statut === "refusee") throw new ErreurCommande("Cette commande a été refusée.", 409);
+  if (c.statut === "refusee" || c.statut === "annulee") throw new ErreurCommande("Cette commande a été refusée ou annulée.", 409);
   const { error } = await supabase
     .from("restaurant_commandes")
     .update({ paiement_statut: "payee", payee_le: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("id", c.id)
-    .eq("gestionnaire_id", gestionnaireId);
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("paiement_statut", "a_payer");
   if (error) throw new ErreurCommande("Mise à jour impossible.", 500);
+  // Payée à la main : un lien en ligne encore ouvert n'a plus lieu d'être.
+  await abandonnerLienEnAttente(supabase, gestionnaireId, c.id);
+}
+
+// Remboursement fait par le restaurant depuis son compte de paiement.
+export async function marquerRemboursee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  const c = await exigerCommande(supabase, gestionnaireId, id);
+  if (c.paiement_statut !== "a_rembourser") throw new ErreurCommande("Cette commande n'est pas à rembourser.", 409);
+  const { error } = await supabase
+    .from("restaurant_commandes")
+    .update({ paiement_statut: "remboursee", rembourse_le: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq("id", c.id)
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("paiement_statut", "a_rembourser");
+  if (error) throw new ErreurCommande("Mise à jour impossible.", 500);
+}
+
+export async function signalerARembourser(supabase: SupabaseClient, c: Commande) {
+  const { data } = await supabase.from("restaurant_commandes").select("gestionnaire_id").eq("id", c.id).maybeSingle();
+  const g = (data as { gestionnaire_id: string } | null)?.gestionnaire_id;
+  if (!g) return;
+  await supabase.from("notifications").insert({
+    gestionnaire_id: g,
+    type: "commande_a_rembourser",
+    titre: `Commande ${numeroCourt(c.numero)} à rembourser`,
+    message: `${formaterPrix(c.total, c.devise)} payés en ligne (${nomFournisseur(c.paiement_fournisseur)}) : remboursez le client depuis votre compte, puis cliquez « Remboursée ».`,
+    lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}&vue=historique&q=${c.numero}`,
+  });
+}
+
+// Lien de paiement encore ouvert (paiement au choix) : il est fermé quand la
+// commande est refusée ou payée autrement.
+async function abandonnerLienEnAttente(supabase: SupabaseClient, gestionnaireId: string, commandeId: string) {
+  const { data } = await supabase
+    .from("restaurant_paiements")
+    .update({ statut: "annulee", updated_at: new Date().toISOString() })
+    .eq("commande_id", commandeId)
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("statut", "en_attente")
+    .select("compte_id, fournisseur, reference_externe");
+  for (const p of (data ?? []) as { compte_id: string | null; fournisseur: string; reference_externe: string }[]) {
+    if (!p.compte_id) continue;
+    const compte = await compteAvecCles(supabase, { id: p.compte_id, gestionnaireId });
+    if (compte) await annulerLien(compte.fournisseur, compte.cles, p.reference_externe).catch(() => undefined);
+  }
 }
 
 export async function marquerCourseCommandee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
@@ -658,18 +818,18 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   // 1. Commandes non acceptées dans le délai : refus automatique.
   const { data: nouvelles } = await supabase
     .from("restaurant_commandes")
-    .select("id, gestionnaire_id, etablissement_id, numero, created_at")
+    .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le")
     .eq("statut", "nouvelle")
     .lt("created_at", new Date(maintenant.getTime() - 2 * 60_000).toISOString())
     .order("created_at")
     .limit(50);
   const delais = new Map<string, number>();
-  for (const c of (nouvelles ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string }[]) {
+  for (const c of (nouvelles ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string; recue_le: string | null }[]) {
     if (!delais.has(c.etablissement_id)) {
       const { data } = await supabase.from("restaurant_etablissements").select("delai_acceptation_minutes").eq("id", c.etablissement_id).maybeSingle();
       delais.set(c.etablissement_id, (data as { delai_acceptation_minutes: number } | null)?.delai_acceptation_minutes ?? 10);
     }
-    if (maintenant.getTime() - new Date(c.created_at).getTime() < (delais.get(c.etablissement_id) ?? 10) * 60_000) continue;
+    if (maintenant.getTime() - new Date(c.recue_le ?? c.created_at).getTime() < (delais.get(c.etablissement_id) ?? 10) * 60_000) continue;
     try {
       await refuserCommande(supabase, c.gestionnaire_id, { id: c.id, motif: MOTIF_REFUS_AUTO }, deps, true);
       bilan.refusees++;

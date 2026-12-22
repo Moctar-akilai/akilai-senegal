@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { CHOIX_EN_LIGNE, DELAIS_LIEN, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
+import { ConnexionPaiement, type CompteAffiche } from "./PaiementEnLigne";
 import { MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
 
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
@@ -319,13 +321,26 @@ export function ReglagesLivraisonVue({ etablissement, livraison, coordonnees }: 
 
 // --- Paiement ------------------------------------------------------------------
 
-export function ReglagesPaiementVue({ etablissement, paiement }: { etablissement: { id: string }; paiement: ReglagesPaiement }) {
+export function ReglagesPaiementVue({
+  etablissement,
+  paiement,
+  modes,
+  compte,
+  urlsNotification,
+}: {
+  etablissement: { id: string; devise: "XOF" | "EUR" };
+  paiement: ReglagesPaiement;
+  modes: ModeCommande[];
+  compte: CompteAffiche | null;
+  urlsNotification: Record<Fournisseur, string>;
+}) {
   const [v, setV] = useState({ ...paiement, lien_texte: paiement.lien_texte ?? "" });
   const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "paiement");
+  const modesAffiches = modes.length ? modes : MODES.map((m) => m.code);
   return (
     <div className="space-y-5">
       <Carte>
-        <EnTeteCarte titre="Moyens de paiement" description="L'assistant les propose au client selon le mode de commande. Le paiement se fait chez vous : vous marquez la commande « Payée » dans l'écran Commandes." />
+        <EnTeteCarte titre="Moyens de paiement" description="L'assistant les propose au client selon le mode de commande. Ces paiements se font chez vous : vous marquez la commande « Payée » dans l'écran Commandes." />
         <div className="grid gap-2">
           <Case coche={v.sur_place} onChange={(c) => setV({ ...v, sur_place: c })} aide="Au comptoir ou à table (sur place et à emporter).">
             Sur place
@@ -333,7 +348,7 @@ export function ReglagesPaiementVue({ etablissement, paiement }: { etablissement
           <Case coche={v.a_la_livraison} onChange={(c) => setV({ ...v, a_la_livraison: c })} aide="Le montant à encaisser est indiqué au livreur.">
             À la livraison
           </Case>
-          <Case coche={v.lien_actif} onChange={(c) => setV({ ...v, lien_actif: c })} aide="Lien de paiement ou numéro Wave, Orange Money… donné au client avec le récapitulatif.">
+          <Case coche={v.lien_actif} onChange={(c) => setV({ ...v, lien_actif: c })} aide="Lien de paiement ou numéro Wave, Orange Money… donné au client avec le récapitulatif ; vous confirmez à la main.">
             Lien ou numéro de paiement du restaurant
           </Case>
           {v.lien_actif && (
@@ -341,11 +356,56 @@ export function ReglagesPaiementVue({ etablissement, paiement }: { etablissement
           )}
         </div>
       </Carte>
-      <Carte>
-        <EnTeteCarte titre="Paiement en ligne" description="Stripe, Flutterwave et PayDunya : bientôt disponibles. Le client pourra payer depuis la conversation et la commande sera marquée payée automatiquement." />
-        <Pastille>Bientôt</Pastille>
-      </Carte>
-      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(v)} />
+
+      <ConnexionPaiement etablissementId={etablissement.id} devise={etablissement.devise} compte={compte} urlsNotification={urlsNotification} />
+
+      {compte && (
+        <Carte>
+          <EnTeteCarte titre="Paiement en ligne selon le mode" description="Le lien est envoyé par l'assistant juste après la confirmation de la commande, au montant exact." />
+          <div className="space-y-4">
+            {modesAffiches.map((m) => (
+              <fieldset key={m} className="rounded-lg border border-bordure p-3">
+                <legend className="px-1 text-sm font-medium text-encre">{MODES.find((x) => x.code === m)?.libelle}</legend>
+                <div className="mt-1 grid gap-2">
+                  {CHOIX_EN_LIGNE.map((c) => (
+                    <label key={c.code} className="flex cursor-pointer items-start gap-3 rounded-md p-1.5 hover:bg-brume">
+                      <input
+                        type="radio"
+                        name={`en-ligne-${m}`}
+                        className="mt-0.5 h-4 w-4 accent-encre"
+                        checked={v.en_ligne[m] === c.code}
+                        onChange={() => setV({ ...v, en_ligne: { ...v.en_ligne, [m]: c.code } })}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm text-encre">{c.libelle}</span>
+                        <span className="block text-xs text-texte-secondaire">{c.aide}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+            <div className="max-w-xs">
+              <ListeDeroulante
+                label="Validité du lien"
+                aide="Paiement obligatoire : un rappel est envoyé à mi-délai, puis la commande est annulée et le client prévenu."
+                value={String(v.delai_lien_minutes)}
+                onChange={(e) => setV({ ...v, delai_lien_minutes: Number(e.target.value) })}
+              >
+                {DELAIS_LIEN.map((d) => (
+                  <option key={d} value={d}>
+                    {d < 60 ? `${d} minutes` : d === 60 ? "1 heure" : d === 90 ? "1 h 30" : `${d / 60} heures`}
+                  </option>
+                ))}
+              </ListeDeroulante>
+            </div>
+            <p className="text-xs text-texte-secondaire">
+              Commande refusée ou annulée après paiement : rien n&apos;est remboursé automatiquement. La carte affiche « À rembourser » avec un lien vers votre tableau de bord ; vous remboursez depuis votre compte puis cliquez « Remboursée ».
+            </p>
+          </div>
+        </Carte>
+      )}
+      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer({ ...v, en_ligne: compte ? v.en_ligne : { sur_place: "non", a_emporter: "non", livraison: "non" } })} />
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { Carte, EnTeteCarte, EnTetePage } from "@/components/ui";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
-import { lireReglagesPublication } from "@/lib/publication/modules";
+import { lireReglagesPublication, modulesActifs } from "@/lib/publication/modules";
+import { lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
 import { lireStatistiques } from "@/lib/statistiques/statistiques";
 import {
   LIBELLE_CANAL_STAT,
@@ -25,63 +25,18 @@ import {
   variation,
   type SectionStat,
   type StatistiquesBrutes,
-  type Variation,
 } from "@/lib/statistiques/statistiques-commun";
 import { libelleMontant } from "@/lib/credits/credits-commun";
 import { GraphiqueParJour, Repartition } from "./Graphiques";
 import { BoutonExport } from "./BoutonExport";
+import { Indicateur, PasDeDonnees } from "./elements";
+import { SectionRestaurant } from "./SectionRestaurant";
 
 // Statistiques (refonte, étape 7) : vraies données du compte seulement
 // (statistiques_tableau, migration 042), période choisie comparée à la
 // période précédente de même durée. Une section sans données l'indique
 // (« Pas encore de données ») ; la section Publications n'apparaît que si
 // le module est actif.
-
-function PasDeDonnees({ aide }: { aide?: string }) {
-  return (
-    <div className="rounded-lg border border-dashed border-bordure-forte px-4 py-8 text-center">
-      <p className="text-sm font-medium text-encre">Pas encore de données</p>
-      {aide && <p className="mt-1 text-sm text-texte-secondaire">{aide}</p>}
-    </div>
-  );
-}
-
-function Evolution({ v, inverse = false }: { v: Variation; inverse?: boolean }) {
-  if (!v) return <span className="text-xs text-texte-secondaire">Pas de comparaison</span>;
-  if (v.sens === "stable") {
-    return (
-      <span className="inline-flex items-center gap-0.5 text-xs text-texte-secondaire">
-        <Minus className="h-3.5 w-3.5" aria-hidden="true" /> Stable
-      </span>
-    );
-  }
-  // Une hausse est favorable, sauf pour un indicateur « inverse » (délai, échecs).
-  const favorable = (v.sens === "hausse") !== inverse;
-  const Icone = v.sens === "hausse" ? ArrowUpRight : ArrowDownRight;
-  return (
-    <span className={`inline-flex items-center gap-0.5 text-xs font-medium ${favorable ? "text-succes" : "text-erreur"}`}>
-      <Icone className="h-3.5 w-3.5" aria-hidden="true" />
-      {v.sens === "hausse" ? "+" : "−"}
-      {v.pourcentage} %<span className="sr-only"> par rapport à la période précédente</span>
-    </span>
-  );
-}
-
-function Indicateur({ libelle, valeur, v, inverse, aide }: { libelle: string; valeur: ReactNode; v?: Variation; inverse?: boolean; aide?: string }) {
-  return (
-    <div className="rounded-lg border border-bordure bg-carte p-3 sm:p-4">
-      <p className="text-xs text-texte-secondaire" title={aide}>
-        {libelle}
-      </p>
-      <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-encre">{valeur}</p>
-      {v !== undefined && (
-        <div className="mt-1">
-          <Evolution v={v} inverse={inverse} />
-        </div>
-      )}
-    </div>
-  );
-}
 
 function Section({ titre, description, section, a, b, nomPeriode, children }: { titre: string; description: string; section: SectionStat; a: StatistiquesBrutes; b: StatistiquesBrutes | null; nomPeriode: string; children: ReactNode }) {
   const { entete, lignes } = lignesSection(section, a, b);
@@ -102,8 +57,10 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
   const periode = lirePeriode(params.periode);
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
-  const [fuseau, reglages] = await Promise.all([lireFuseau(supabase, user.id), lireReglagesPublication(supabase, user.id)]);
+  const [fuseau, reglages, modules] = await Promise.all([lireFuseau(supabase, user.id), lireReglagesPublication(supabase, user.id), modulesActifs(supabase, user.id)]);
   const { periodes, actuelles: a, precedentes: b } = await lireStatistiques(supabase, user.id, periode, fuseau);
+  // Module Restaurant (R1-c) : section affichée seulement s'il est actif.
+  const resto = modules.includes("restaurant") ? await lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau) : null;
   const v = (f: (s: StatistiquesBrutes) => number | null) => (b ? variation(f(a), f(b)) : null);
 
   const formatDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: fuseau });
@@ -278,6 +235,8 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
           )}
         </Section>
       )}
+
+      {resto && <SectionRestaurant a={resto.actuelles} b={resto.precedentes} jours={periodes.jours} nomPeriode={periode} />}
 
       <Section titre="Crédits consommés" description="Crédits débités moins les remboursements (messages non livrés), par type d'usage." section="credits" a={a} b={b} nomPeriode={periode}>
         {credits.length === 0 ? (

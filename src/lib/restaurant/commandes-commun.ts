@@ -1,6 +1,7 @@
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
+import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, FOURNISSEURS_PAIEMENT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
 
 // ============================================================================
 // Module Restaurant, étape R1-b : commande conversationnelle et réception des
@@ -10,12 +11,14 @@ import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from ".
 // livraison, créneaux, vente additionnelle, récapitulatif, statuts.
 //
 // AkilAI prend et transmet les commandes : ce n'est pas une caisse. Le
-// paiement est noté et confirmé à la main (« Payée »).
+// paiement est noté et confirmé à la main (« Payée »), ou en ligne sur le
+// compte du restaurant (R1-c, paiements/).
 // ============================================================================
 
 export type ModeCommande = "sur_place" | "a_emporter" | "livraison";
-export type ModePaiement = "sur_place" | "livraison" | "lien";
-export type StatutCommande = "nouvelle" | "acceptee" | "en_preparation" | "prete" | "en_livraison" | "terminee" | "refusee";
+export type ModePaiement = "sur_place" | "livraison" | "lien" | "en_ligne";
+export type StatutCommande = "attente_paiement" | "nouvelle" | "acceptee" | "en_preparation" | "prete" | "en_livraison" | "terminee" | "refusee" | "annulee";
+export type StatutPaiementCommande = "a_payer" | "payee" | "a_rembourser" | "remboursee";
 export type TypeZone = "rayon" | "quartiers" | "codes_postaux";
 
 export type ZoneLivraison = { id: string; nom: string; type: TypeZone; rayon_km: number | null; valeurs: string[]; frais: number };
@@ -29,7 +32,15 @@ export type ReglagesLivraison = {
   livreurs: Livreur[];
   prestataire: string | null;
 };
-export type ReglagesPaiement = { sur_place: boolean; a_la_livraison: boolean; lien_actif: boolean; lien_texte: string | null };
+export type ReglagesPaiement = {
+  sur_place: boolean;
+  a_la_livraison: boolean;
+  lien_actif: boolean;
+  lien_texte: string | null;
+  // R1-c : paiement en ligne par mode (compte du restaurant connecté).
+  en_ligne: Record<ModeCommande, ChoixEnLigne>;
+  delai_lien_minutes: number;
+};
 
 export type ReglagesCommande = {
   commandes_actives: boolean;
@@ -41,12 +52,12 @@ export type ReglagesCommande = {
   pause_jusqu_au: string | null;
   livraison: ReglagesLivraison;
   paiement: ReglagesPaiement;
-  paiement_connecte: null;
+  paiement_connecte: Fournisseur | null;
   channel_account_id: string | null;
 };
 
 export const COLONNES_REGLAGES =
-  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, channel_account_id";
+  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, paiement_connecte, channel_account_id";
 
 export const MODES: { code: ModeCommande; libelle: string }[] = [
   { code: "sur_place", libelle: "Sur place" },
@@ -59,10 +70,12 @@ export const PAIEMENTS: { code: ModePaiement; libelle: string }[] = [
   { code: "sur_place", libelle: "Sur place" },
   { code: "livraison", libelle: "À la livraison" },
   { code: "lien", libelle: "Lien ou numéro de paiement" },
+  { code: "en_ligne", libelle: "Paiement en ligne" },
 ];
 export const libellePaiement = (p: string) => PAIEMENTS.find((x) => x.code === p)?.libelle ?? p;
 
 export const STATUTS_COMMANDE: { code: StatutCommande; libelle: string; ton: "bleu" | "attention" | "succes" | "neutre" | "erreur" }[] = [
+  { code: "attente_paiement", libelle: "En attente de paiement", ton: "neutre" },
   { code: "nouvelle", libelle: "Nouvelle", ton: "attention" },
   { code: "acceptee", libelle: "Acceptée", ton: "bleu" },
   { code: "en_preparation", libelle: "En préparation", ton: "bleu" },
@@ -70,6 +83,14 @@ export const STATUTS_COMMANDE: { code: StatutCommande; libelle: string; ton: "bl
   { code: "en_livraison", libelle: "En livraison", ton: "succes" },
   { code: "terminee", libelle: "Terminée", ton: "neutre" },
   { code: "refusee", libelle: "Refusée", ton: "erreur" },
+  { code: "annulee", libelle: "Annulée", ton: "erreur" },
+];
+
+export const STATUTS_PAIEMENT: { code: StatutPaiementCommande; libelle: string; ton: "attention" | "succes" | "neutre" | "erreur" }[] = [
+  { code: "a_payer", libelle: "À payer", ton: "neutre" },
+  { code: "payee", libelle: "Payée", ton: "succes" },
+  { code: "a_rembourser", libelle: "À rembourser", ton: "attention" },
+  { code: "remboursee", libelle: "Remboursée", ton: "neutre" },
 ];
 export const libelleStatutCommande = (s: string) => STATUTS_COMMANDE.find((x) => x.code === s)?.libelle ?? s;
 
@@ -84,6 +105,7 @@ export const COLONNES_CUISINE: { id: string; titre: string; statuts: StatutComma
 // Transitions permises depuis l'écran (le refus et l'acceptation ont leurs
 // propres actions).
 export const TRANSITIONS: Record<StatutCommande, StatutCommande[]> = {
+  attente_paiement: [],
   nouvelle: [],
   acceptee: ["en_preparation", "prete", "terminee"],
   en_preparation: ["prete", "terminee"],
@@ -91,6 +113,7 @@ export const TRANSITIONS: Record<StatutCommande, StatutCommande[]> = {
   en_livraison: ["terminee"],
   terminee: [],
   refusee: [],
+  annulee: [],
 };
 
 export const DUREES_PAUSE: { minutes: number | null; libelle: string }[] = [
@@ -128,7 +151,7 @@ export const REGLAGES_DEFAUT: ReglagesCommande = {
   cadence_max_par_creneau: null,
   pause_jusqu_au: null,
   livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null },
-  paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null },
+  paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null, en_ligne: { sur_place: "non", a_emporter: "non", livraison: "non" }, delai_lien_minutes: DELAI_LIEN_DEFAUT },
   paiement_connecte: null,
   channel_account_id: null,
 };
@@ -169,7 +192,15 @@ export function lireReglagesPaiement(v: unknown): ReglagesPaiement {
     a_la_livraison: typeof o.a_la_livraison === "boolean" ? o.a_la_livraison : d.a_la_livraison,
     lien_actif: o.lien_actif === true,
     lien_texte: typeof o.lien_texte === "string" && o.lien_texte ? o.lien_texte : null,
+    en_ligne: lireEnLigne(o.en_ligne),
+    delai_lien_minutes: DELAIS_LIEN.includes(Number(o.delai_lien_minutes)) ? Number(o.delai_lien_minutes) : DELAI_LIEN_DEFAUT,
   };
+}
+
+function lireEnLigne(v: unknown): Record<ModeCommande, ChoixEnLigne> {
+  const o = objet(v);
+  const lire = (x: unknown): ChoixEnLigne => (x === "obligatoire" || x === "choix" ? x : "non");
+  return { sur_place: lire(o.sur_place), a_emporter: lire(o.a_emporter), livraison: lire(o.livraison) };
 }
 
 // Ligne de restaurant_etablissements → réglages typés.
@@ -186,7 +217,7 @@ export function lireReglages(ligne: Record<string, unknown>): ReglagesCommande {
     pause_jusqu_au: typeof ligne.pause_jusqu_au === "string" ? ligne.pause_jusqu_au : null,
     livraison: lireReglagesLivraison(ligne.livraison),
     paiement: lireReglagesPaiement(ligne.paiement),
-    paiement_connecte: null,
+    paiement_connecte: FOURNISSEURS_PAIEMENT.includes(ligne.paiement_connecte as Fournisseur) ? (ligne.paiement_connecte as Fournisseur) : null,
     channel_account_id: typeof ligne.channel_account_id === "string" ? ligne.channel_account_id : null,
   };
 }
@@ -275,9 +306,19 @@ export function validerLivraison(v: unknown, devise: Devise): ReglagesLivraison 
 export function validerPaiement(v: unknown): ReglagesPaiement | string {
   const o = objet(v);
   const lienTexte = texte(o.lien_texte, 200) || null;
-  const p: ReglagesPaiement = { sur_place: o.sur_place === true, a_la_livraison: o.a_la_livraison === true, lien_actif: o.lien_actif === true, lien_texte: lienTexte };
+  const delai = Number(o.delai_lien_minutes ?? DELAI_LIEN_DEFAUT);
+  if (!DELAIS_LIEN.includes(delai)) return "Délai de validité du lien invalide.";
+  const p: ReglagesPaiement = {
+    sur_place: o.sur_place === true,
+    a_la_livraison: o.a_la_livraison === true,
+    lien_actif: o.lien_actif === true,
+    lien_texte: lienTexte,
+    en_ligne: lireEnLigne(o.en_ligne),
+    delai_lien_minutes: delai,
+  };
   if (p.lien_actif && !p.lien_texte) return "Indiquez le lien ou le numéro de paiement (par exemple « Wave au 77 000 00 00 »).";
-  if (!p.sur_place && !p.a_la_livraison && !p.lien_actif) return "Choisissez au moins un moyen de paiement.";
+  const enLigne = Object.values(p.en_ligne).some((c) => c !== "non");
+  if (!p.sur_place && !p.a_la_livraison && !p.lien_actif && !enLigne) return "Choisissez au moins un moyen de paiement.";
   return p;
 }
 
@@ -287,12 +328,36 @@ export function validerNomTable(v: unknown): string | null {
 }
 
 // Paiements possibles pour un mode.
-export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiement): ModePaiement[] {
+// Paiement en ligne (R1-c) : seulement si un compte est connecté ;
+// « obligatoire » ne laisse que le paiement en ligne pour ce mode.
+export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiement, connecte = false): ModePaiement[] {
+  const enLigne = connecte && mode ? p.en_ligne[mode] : "non";
+  if (enLigne === "obligatoire") return ["en_ligne"];
   const liste: ModePaiement[] = [];
   if (p.sur_place && mode !== "livraison") liste.push("sur_place");
   if (p.a_la_livraison && mode === "livraison") liste.push("livraison");
   if (p.lien_actif && p.lien_texte) liste.push("lien");
+  if (enLigne === "choix") liste.push("en_ligne");
   return liste;
+}
+
+export const paiementEnLigneObligatoire = (mode: ModeCommande | null, p: ReglagesPaiement, connecte: boolean) => connecte && !!mode && p.en_ligne[mode] === "obligatoire";
+
+// Vente additionnelle proposée (gardée au panier) et résultat enregistré sur
+// la commande pour les statistiques.
+export type VenteDetail = { type: string; ref_id: string | null; sous_total_avant: number; articles_avant: string[] };
+export type VenteCommande = { type: string; proposee: true; acceptee: boolean; montant: number };
+
+export function resultatVente(detail: VenteDetail | null | undefined, articles: ArticlePanier[], mode: ModeCommande | null, seuil: number | null): VenteCommande | null {
+  if (!detail || detail.type === "aucune") return null;
+  const st = sousTotal(articles);
+  const nouveaux = articles.filter((a) => !detail.articles_avant.includes(a.id));
+  let acceptee = false;
+  if (detail.type === "suggestion" || detail.type === "boisson_dessert") acceptee = nouveaux.some((a) => a.ref_id === detail.ref_id || a.choix.some((c) => c.produit_id === detail.ref_id));
+  else if (detail.type === "formule") acceptee = nouveaux.some((a) => a.type === "formule" && a.ref_id === detail.ref_id);
+  else if (detail.type === "livraison_offerte") acceptee = mode === "livraison" && seuil != null && detail.sous_total_avant < seuil && st >= seuil;
+  const montant = acceptee ? Math.max(0, Math.round((st - detail.sous_total_avant) * 100) / 100) : 0;
+  return { type: detail.type, proposee: true, acceptee, montant };
 }
 
 // --- Panier --------------------------------------------------------------------
@@ -330,6 +395,7 @@ export type Panier = {
   nom_client: string | null;
   remarque: string | null;
   vente_additionnelle: string | null;
+  vente_detail?: VenteDetail | null;
   recap_empreinte: string | null;
   recap_le: string | null;
 };
@@ -570,7 +636,7 @@ const MOTS: Record<Langue, Record<string, string>> = {
   en: { titre: "Your order summary", sousTotal: "Subtotal", frais: "Delivery", offerte: "free", total: "Total", mode: "Mode", table: "Table", retrait: "Pick-up", livraison: "Delivery", adresse: "Address", paiement: "Payment", asap: "as soon as possible", remarque: "Note", nom: "Name", question: "Do you confirm this order?" },
 };
 const MODES_EN: Record<ModeCommande, string> = { sur_place: "Dine in", a_emporter: "Takeaway", livraison: "Delivery" };
-const PAIEMENTS_EN: Record<ModePaiement, string> = { sur_place: "On site", livraison: "Cash on delivery", lien: "Payment link or number" };
+const PAIEMENTS_EN: Record<ModePaiement, string> = { sur_place: "On site", livraison: "Cash on delivery", lien: "Payment link or number", en_ligne: "Online payment (link sent after confirmation)" };
 
 export function ligneArticle(a: ArticlePanier, devise: Devise) {
   const details = [
@@ -599,7 +665,7 @@ export function texteRecapitulatif(
     lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
   }
   if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${p.adresse.texte}${p.adresse.quartier && !normaliser(p.adresse.texte).includes(normaliser(p.adresse.quartier)) ? `, ${p.adresse.quartier}` : ""}`);
-  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}`);
+  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}${p.paiement === "en_ligne" && l !== "en" ? " (lien envoyé après votre confirmation)" : ""}`);
   if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
   if (p.remarque) lignes.push(`${m.remarque} : ${p.remarque}`);
   lignes.push("", m.question);
@@ -629,7 +695,18 @@ export type Commande = {
   frais_livraison: number;
   total: number;
   paiement_mode: ModePaiement;
-  paiement_statut: "a_payer" | "payee";
+  paiement_statut: StatutPaiementCommande;
+  paiement_fournisseur: Fournisseur | null;
+  paiement_moyen: string | null;
+  paiement_reference: string | null;
+  paiement_lien_tableau: string | null;
+  paiement_mode_test: boolean;
+  rembourse_le: string | null;
+  annulee_le: string | null;
+  motif_annulation: string | null;
+  recue_le: string | null;
+  vente_additionnelle: VenteCommande | null;
+  intervention_humaine: boolean | null;
   temps_estime_minutes: number | null;
   pret_estime_le: string | null;
   motif_refus: string | null;
@@ -647,7 +724,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -658,8 +735,9 @@ export function lienMaps(adresse: Pick<AdresseLivraison, "texte" | "quartier" | 
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
 }
 
-export function montantAEncaisser(c: Pick<Commande, "paiement_mode" | "paiement_statut" | "total">) {
-  return c.paiement_mode === "livraison" && c.paiement_statut !== "payee" ? c.total : 0;
+export function montantAEncaisser(c: Pick<Commande, "paiement_mode" | "paiement_statut" | "total"> & { mode?: ModeCommande }) {
+  const aEncaisser = c.paiement_mode === "livraison" || (c.paiement_mode === "en_ligne" && c.mode === "livraison");
+  return aEncaisser && c.paiement_statut === "a_payer" ? c.total : 0;
 }
 
 // Texte complet de la course (prestataire externe, à copier).
@@ -678,7 +756,7 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
 }
 
 // Messages de suivi au client (dans la fenêtre de 24 h).
-export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus">, etablissement: string, maintenant: Date, fuseau: string) {
+export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande }, etablissement: string, maintenant: Date, fuseau: string) {
   const n = numeroCourt(c.numero);
   if (type === "acceptee") {
     const vers = c.pret_estime_le ? libelleCreneau(c.pret_estime_le, maintenant, fuseau) : null;
@@ -688,7 +766,8 @@ export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refu
   }
   if (type === "prete") return c.mode === "sur_place" ? `Votre commande ${n} est prête, elle arrive à votre table.` : `Votre commande ${n} est prête : vous pouvez venir la récupérer chez ${etablissement}.`;
   if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.`;
-  return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}. Vous pouvez nous écrire pour commander autre chose.`;
+  const rembourse = c.paiement_statut === "a_rembourser" ? " Votre paiement va vous être remboursé : le remboursement est en cours." : "";
+  return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}.${rembourse} Vous pouvez nous écrire pour commander autre chose.`;
 }
 
 // Noms des modèles utilitaires (bibliothèque, métier Restauration) utilisés

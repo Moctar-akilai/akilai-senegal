@@ -3395,6 +3395,7 @@ export type Database = {
         Row: {
           acceptee_le: string | null
           adresse: Json | null
+          annulee_le: string | null
           articles: NonNullable<Json>
           canal: string
           contact_id: string | null
@@ -3409,19 +3410,28 @@ export type Database = {
           frais_livraison: number
           gestionnaire_id: string
           id: string
+          intervention_humaine: boolean | null
           livreurs_prevenus_le: string | null
           mode: string
+          motif_annulation: string | null
           motif_refus: string | null
           nom_client: string | null
           numero: number
+          paiement_fournisseur: string | null
+          paiement_lien_tableau: string | null
           paiement_mode: string
+          paiement_mode_test: boolean
+          paiement_moyen: string | null
+          paiement_reference: string | null
           paiement_statut: string
           payee_le: string | null
           pret_estime_le: string | null
           prete_le: string | null
+          recue_le: string | null
           refus_automatique: boolean
           refusee_le: string | null
           remarque: string | null
+          rembourse_le: string | null
           sous_total: number
           statut: string
           suivi_client: NonNullable<Json>
@@ -3431,11 +3441,13 @@ export type Database = {
           terminee_le: string | null
           total: number
           updated_at: string
+          vente_additionnelle: Json | null
         }
         ComputedFields: never
         Insert: {
           acceptee_le?: string | null
           adresse?: Json | null
+          annulee_le?: string | null
           articles: NonNullable<Json>
           canal: string
           contact_id?: string | null
@@ -3450,19 +3462,28 @@ export type Database = {
           frais_livraison?: number
           gestionnaire_id: string
           id?: string
+          intervention_humaine?: boolean | null
           livreurs_prevenus_le?: string | null
           mode: string
+          motif_annulation?: string | null
           motif_refus?: string | null
           nom_client?: string | null
           numero: number
+          paiement_fournisseur?: string | null
+          paiement_lien_tableau?: string | null
           paiement_mode: string
+          paiement_mode_test?: boolean
+          paiement_moyen?: string | null
+          paiement_reference?: string | null
           paiement_statut?: string
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
           remarque?: string | null
+          rembourse_le?: string | null
           sous_total: number
           statut?: string
           suivi_client?: NonNullable<Json>
@@ -3472,10 +3493,12 @@ export type Database = {
           terminee_le?: string | null
           total: number
           updated_at?: string
+          vente_additionnelle?: Json | null
         }
         Update: {
           acceptee_le?: string | null
           adresse?: Json | null
+          annulee_le?: string | null
           articles?: NonNullable<Json>
           canal?: string
           contact_id?: string | null
@@ -3490,19 +3513,28 @@ export type Database = {
           frais_livraison?: number
           gestionnaire_id?: string
           id?: string
+          intervention_humaine?: boolean | null
           livreurs_prevenus_le?: string | null
           mode?: string
+          motif_annulation?: string | null
           motif_refus?: string | null
           nom_client?: string | null
           numero?: number
+          paiement_fournisseur?: string | null
+          paiement_lien_tableau?: string | null
           paiement_mode?: string
+          paiement_mode_test?: boolean
+          paiement_moyen?: string | null
+          paiement_reference?: string | null
           paiement_statut?: string
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
           remarque?: string | null
+          rembourse_le?: string | null
           sous_total?: number
           statut?: string
           suivi_client?: NonNullable<Json>
@@ -3512,6 +3544,7 @@ export type Database = {
           terminee_le?: string | null
           total?: number
           updated_at?: string
+          vente_additionnelle?: Json | null
         }
         Relationships: [
           {
@@ -3537,6 +3570,76 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_commandes_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_comptes_paiement: {
+        Row: {
+          cle_apercu: string | null
+          cles_chiffrees: string
+          compte_nom: string | null
+          created_at: string
+          derniere_erreur: string | null
+          etablissement_id: string
+          fournisseur: string
+          gestionnaire_id: string
+          id: string
+          mode_test: boolean
+          notification: string
+          statut: string
+          updated_at: string
+          verifie_le: string | null
+          webhook_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          cle_apercu?: string | null
+          cles_chiffrees: string
+          compte_nom?: string | null
+          created_at?: string
+          derniere_erreur?: string | null
+          etablissement_id: string
+          fournisseur: string
+          gestionnaire_id: string
+          id?: string
+          mode_test?: boolean
+          notification?: string
+          statut?: string
+          updated_at?: string
+          verifie_le?: string | null
+          webhook_id?: string | null
+        }
+        Update: {
+          cle_apercu?: string | null
+          cles_chiffrees?: string
+          compte_nom?: string | null
+          created_at?: string
+          derniere_erreur?: string | null
+          etablissement_id?: string
+          fournisseur?: string
+          gestionnaire_id?: string
+          id?: string
+          mode_test?: boolean
+          notification?: string
+          statut?: string
+          updated_at?: string
+          verifie_le?: string | null
+          webhook_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_comptes_paiement_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_comptes_paiement_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -3860,6 +3963,111 @@ export type Database = {
           },
         ]
       }
+      restaurant_paiements: {
+        Row: {
+          commande_id: string
+          compte_id: string | null
+          created_at: string
+          derniere_verification_le: string | null
+          devise: string
+          etablissement_id: string
+          expire_le: string
+          fournisseur: string
+          gestionnaire_id: string
+          id: string
+          lien_tableau: string | null
+          mode_test: boolean
+          montant: number
+          moyen: string | null
+          obligatoire: boolean
+          payee_le: string | null
+          rappel_envoye_le: string | null
+          reference_externe: string
+          reference_paiement: string | null
+          statut: string
+          updated_at: string
+          url: string
+        }
+        ComputedFields: never
+        Insert: {
+          commande_id: string
+          compte_id?: string | null
+          created_at?: string
+          derniere_verification_le?: string | null
+          devise: string
+          etablissement_id: string
+          expire_le: string
+          fournisseur: string
+          gestionnaire_id: string
+          id?: string
+          lien_tableau?: string | null
+          mode_test?: boolean
+          montant: number
+          moyen?: string | null
+          obligatoire?: boolean
+          payee_le?: string | null
+          rappel_envoye_le?: string | null
+          reference_externe: string
+          reference_paiement?: string | null
+          statut?: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          commande_id?: string
+          compte_id?: string | null
+          created_at?: string
+          derniere_verification_le?: string | null
+          devise?: string
+          etablissement_id?: string
+          expire_le?: string
+          fournisseur?: string
+          gestionnaire_id?: string
+          id?: string
+          lien_tableau?: string | null
+          mode_test?: boolean
+          montant?: number
+          moyen?: string | null
+          obligatoire?: boolean
+          payee_le?: string | null
+          rappel_envoye_le?: string | null
+          reference_externe?: string
+          reference_paiement?: string | null
+          statut?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_paiements_commande_id_fkey"
+            columns: ["commande_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_commandes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paiements_compte_id_fkey"
+            columns: ["compte_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_comptes_paiement"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paiements_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_paiements_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_paniers: {
         Row: {
           adresse: Json | null
@@ -3883,6 +4091,7 @@ export type Database = {
           table_nom: string | null
           updated_at: string
           vente_additionnelle: string | null
+          vente_detail: Json | null
         }
         ComputedFields: never
         Insert: {
@@ -3907,6 +4116,7 @@ export type Database = {
           table_nom?: string | null
           updated_at?: string
           vente_additionnelle?: string | null
+          vente_detail?: Json | null
         }
         Update: {
           adresse?: Json | null
@@ -3930,6 +4140,7 @@ export type Database = {
           table_nom?: string | null
           updated_at?: string
           vente_additionnelle?: string | null
+          vente_detail?: Json | null
         }
         Relationships: [
           {

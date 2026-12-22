@@ -82,13 +82,14 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/automatisations", label: "Automatisations" },
     ],
   },
-  // Module Restaurant (migration 044) : menu ; commandes en R1-b.
+  // Module Restaurant (migration 044) : aperçu (R1-c), menu, commandes (R1-b), réglages.
   {
     id: "restaurant",
     label: "Restaurant",
     icone: "UtensilsCrossed",
     module: "restaurant",
     liens: [
+      { href: "/dashboard/restaurant", label: "Aperçu" },
       { href: "/dashboard/restaurant/menu", label: "Menu" },
       { href: "/dashboard/restaurant/commandes", label: "Commandes" },
       { href: "/dashboard/restaurant/reglages", label: "Réglages" },

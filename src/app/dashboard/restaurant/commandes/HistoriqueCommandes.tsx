@@ -5,11 +5,14 @@ import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { Bouton, Champ, ListeDeroulante, PageVide, Pastille } from "@/components/ui";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
-import { libelleMode, libellePaiement, MODES, numeroCourt, resumeArticles, STATUTS_COMMANDE, type Commande } from "@/lib/restaurant/commandes-commun";
+import { libelleMode, libellePaiement, MODES, numeroCourt, resumeArticles, STATUTS_COMMANDE, STATUTS_PAIEMENT, type Commande } from "@/lib/restaurant/commandes-commun";
+import { nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 
 type Filtres = { recherche?: string; statut?: string; mode?: string; jour?: string };
 
-const TON: Record<string, "succes" | "attention" | "erreur" | "neutre" | "info"> = { nouvelle: "attention", acceptee: "info", en_preparation: "info", prete: "succes", en_livraison: "succes", terminee: "neutre", refusee: "erreur" };
+const TON: Record<string, "succes" | "attention" | "erreur" | "neutre" | "info"> = { nouvelle: "attention", acceptee: "info", en_preparation: "info", prete: "succes", en_livraison: "succes", terminee: "neutre", refusee: "erreur", annulee: "erreur", attente_paiement: "attention" };
+
+const TON_PAIEMENT: Record<string, "succes" | "attention" | "neutre"> = { a_payer: "neutre", payee: "succes", a_rembourser: "attention", remboursee: "neutre" };
 
 export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementId }: { commandes: Commande[]; filtres: Filtres; fuseau: string; etablissementId: string | null }) {
   const router = useRouter();
@@ -64,12 +67,16 @@ export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementI
                   {c.table_nom ? ` · table ${c.table_nom}` : ""}
                   {c.nom_client ? ` · ${c.nom_client}` : ""}
                   {c.motif_refus ? ` · motif : ${c.motif_refus}${c.refus_automatique ? " (automatique)" : ""}` : ""}
+                  {c.motif_annulation ? ` · ${c.motif_annulation}` : ""}
+                  {c.paiement_fournisseur && c.paiement_statut !== "a_payer"
+                    ? ` · ${c.paiement_moyen ?? nomFournisseur(c.paiement_fournisseur)}${c.paiement_reference ? ` réf. ${c.paiement_reference}` : ""}${c.paiement_mode_test ? " (mode test)" : ""}`
+                    : ""}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <span className="text-sm font-semibold tabular-nums text-encre">{formaterPrix(c.total, c.devise)}</span>
                 <Pastille ton={TON[c.statut]}>{STATUTS_COMMANDE.find((s) => s.code === c.statut)?.libelle}</Pastille>
-                <Pastille ton={c.paiement_statut === "payee" ? "succes" : "neutre"}>{c.paiement_statut === "payee" ? "Payée" : libellePaiement(c.paiement_mode)}</Pastille>
+                <Pastille ton={TON_PAIEMENT[c.paiement_statut]}>{c.paiement_statut === "a_payer" ? libellePaiement(c.paiement_mode) : STATUTS_PAIEMENT.find((s) => s.code === c.paiement_statut)?.libelle}</Pastille>
               </div>
             </li>
           ))}

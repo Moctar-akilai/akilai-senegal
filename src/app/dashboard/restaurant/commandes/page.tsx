@@ -48,7 +48,8 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
   const aujourdHui = utcVersLocal(maintenant, fuseau).date;
   const commandes = (await listerCommandes(supabase, user.id, etab.id, "cuisine", {}, maintenant)).filter((c) => {
     if (c.statut === "terminee") return utcVersLocal(c.terminee_le ?? c.created_at, fuseau).date === aujourdHui;
-    if (c.statut === "refusee") return false;
+    // Refusées ou annulées : seulement si un paiement en ligne reste à rembourser.
+    if (c.statut === "refusee" || c.statut === "annulee") return c.paiement_statut === "a_rembourser";
     return true;
   });
   const adresse = await adresseEtablissement(supabase, user.id, etab);

@@ -11,6 +11,8 @@ import { chargerEtablissement } from "../donnees";
 import { ReglagesRestaurant } from "./ReglagesRestaurant";
 import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPaiementVue } from "./ReglagesCommandes";
 import { TablesQr } from "./TablesQr";
+import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
+import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 
 const VUES = [
   { id: "etablissements", label: "Établissements" },
@@ -65,10 +67,12 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "paiement") {
+      const comptes = await comptesPaiement(supabase, user.id);
+      const urlsNotification = Object.fromEntries(FOURNISSEURS_PAIEMENT.map((f) => [f, urlNotificationPaiement(f, etab.id)])) as Record<Fournisseur, string>;
       contenu = (
         <>
           {choix}
-          <ReglagesPaiementVue etablissement={{ id: etab.id }} paiement={etab.reglages.paiement} />
+          <ReglagesPaiementVue etablissement={{ id: etab.id, devise: etab.devise }} paiement={etab.reglages.paiement} modes={etab.reglages.modes} compte={comptes[etab.id] ?? null} urlsNotification={urlsNotification} />
         </>
       );
     } else {

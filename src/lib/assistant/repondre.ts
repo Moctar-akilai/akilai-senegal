@@ -233,9 +233,12 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     }
   );
   const resto = reponse.restaurant;
+  // Lien de paiement en ligne (R1-c) : paragraphe fixe écrit par le serveur,
+  // ajouté à la réponse de l'assistant (jamais un lien écrit par l'IA).
+  if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
   const metadonnees =
     reponse.outils?.length || resto?.commande
-      ? { ...(reponse.outils?.length ? { outils: reponse.outils } : {}), ...(resto?.commande ? { restaurant: { commande: resto.commande.numero } } : {}) }
+      ? { ...(reponse.outils?.length ? { outils: reponse.outils } : {}), ...(resto?.commande ? { restaurant: { commande: resto.commande.numero, ...(resto.lienPaiement ? { lien_paiement: true } : {}) } } : {}) }
       : undefined;
 
   if (demande.commentairePublic && !reponse.transfert && reponse.texte.trim() === REPONSE_IGNORER) {

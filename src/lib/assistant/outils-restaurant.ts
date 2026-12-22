@@ -8,6 +8,7 @@ import {
   adresseEtablissement,
   chargerContexteCreneaux,
   creerCommande,
+  ErreurLienPaiement,
   etablissementsCommande,
   evaluerCreneaux,
   listerTables,
@@ -31,6 +32,7 @@ import {
   paiementsPossibles,
   panierVide,
   propositionVente,
+  resultatVente,
   sousTotal,
   tableDepuisMessage,
   texteRecapitulatif,
@@ -44,6 +46,7 @@ import {
   type ZoneLivraison,
 } from "@/lib/restaurant/commandes-commun";
 import type { Interactif } from "@/lib/restaurant/interactifs";
+import { nomFournisseur, texteLienPaiement } from "@/lib/restaurant/paiements/paiements-commun";
 
 // ============================================================================
 // Outils de l'assistant pour le module Restaurant (R1-b, migration 045) :
@@ -89,10 +92,12 @@ export type PiecesRestaurant = {
   langue: Langue;
   venteCeTour: boolean;
   validee: boolean;
+  // Lien de paiement en ligne (R1-c) : paragraphe fixe ajouté par le serveur.
+  lienPaiement: string | null;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {
-  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false };
+  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false, lienPaiement: null };
 }
 
 type MessageHisto = { direction: string; contenu: string | null; metadonnees?: Record<string, unknown> | null; created_at?: string | null };
@@ -206,6 +211,7 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     nom_client: p.nom_client,
     remarque: p.remarque,
     vente_additionnelle: p.vente_additionnelle,
+    vente_detail: p.vente_detail ?? null,
     recap_empreinte: p.recap_empreinte,
     recap_le: p.recap_le,
     derniere_activite_le: maintenant.toISOString(),
@@ -259,7 +265,7 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
       if (ctx.evaluation.ouvert && !ev.premier) manquant.push("un créneau (aucun disponible)");
     } else creneau = new Date(p.creneau);
   }
-  const paiements = paiementsPossibles(p.mode, r.paiement);
+  const paiements = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte);
   if (p.mode && !p.paiement) manquant.push(`le paiement (${paiements.map(libellePaiement).join(", ")})`);
   else if (p.paiement && !paiements.includes(p.paiement)) manquant.push(`un paiement accepté pour ce mode (${paiements.map(libellePaiement).join(", ")})`);
   return { sousTotal: st, frais: p.mode === "livraison" ? fraisLivraison(zone, st, r.livraison) : 0, zone, creneau, manquant, paiements };
@@ -331,7 +337,7 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
             adresse: { type: "string", description: "Adresse de livraison complète." },
             quartier: { type: "string" },
             code_postal: { type: "string" },
-            paiement: { type: "string", enum: ["sur_place", "livraison", "lien"] },
+            paiement: { type: "string", enum: r.paiement_connecte ? ["sur_place", "livraison", "lien", "en_ligne"] : ["sur_place", "livraison", "lien"] },
             nom_client: { type: "string" },
             remarque_commande: { type: "string", description: "Remarque générale sur la commande." },
             langue: LANGUE,
@@ -391,7 +397,17 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
     );
   }
   const paiements = [r.paiement.sur_place && "sur place", r.paiement.a_la_livraison && "à la livraison", r.paiement.lien_actif && r.paiement.lien_texte && `par ${r.paiement.lien_texte}`].filter(Boolean).join(", ");
-  lignes.push(`- Paiement accepté : ${paiements}. Le paiement en ligne n'est pas encore disponible.`);
+  if (r.paiement_connecte) {
+    const parMode = r.modes
+      .map((m) => (r.paiement.en_ligne[m] === "obligatoire" ? `${libelleMode(m)} : paiement en ligne obligatoire avant l'envoi en cuisine` : r.paiement.en_ligne[m] === "choix" ? `${libelleMode(m)} : paiement en ligne au choix du client` : null))
+      .filter(Boolean)
+      .join(" ; ");
+    lignes.push(
+      `- Paiement accepté : ${[paiements, parMode && `en ligne (${nomFournisseur(r.paiement_connecte)})`].filter(Boolean).join(", ") || "voir ci-dessous"}.${parMode ? ` ${parMode}.` : ""} Le lien de paiement en ligne est créé et ajouté par le serveur APRÈS valider_commande, au montant exact : n'écris jamais de lien toi-même.`
+    );
+  } else {
+    lignes.push(`- Paiement accepté : ${paiements}. Le paiement en ligne n'est pas proposé.`);
+  }
   if (ctx.tableDetectee) lignes.push(`- Le client est à la table ${ctx.tableDetectee} (QR code) : commande sur place pour cette table, ne demande ni mode ni adresse.`);
   if (ctx.positionClient) lignes.push("- Le client a partagé sa position WhatsApp : elle sert à vérifier la zone de livraison.");
   if (!ctx.interactifs) lignes.push("- Sur ce canal, pas de boutons : présente les catégories et les plats en liste courte numérotée.");
@@ -624,7 +640,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             p.creneau = null;
             if (p.mode !== "livraison") p.adresse = null;
             if (p.mode !== "sur_place") p.table_nom = null;
-            if (p.paiement && !paiementsPossibles(p.mode, r.paiement).includes(p.paiement)) p.paiement = null;
+            if (p.paiement && !paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte).includes(p.paiement)) p.paiement = null;
           }
         }
         const table = texte(args.table, 30);
@@ -662,11 +678,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           if (!("zone" in z)) erreurs.push(z.erreur === "position_requise" ? "Pour vérifier la distance, demande au client de partager sa localisation WhatsApp (ou son quartier s'il est dans une zone)." : "Cette adresse est hors de nos zones de livraison : propose la vente à emporter si elle est proposée.");
         }
         if (typeof args.paiement === "string") {
-          const possibles = paiementsPossibles(p.mode, r.paiement);
+          const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte);
           if (!possibles.includes(args.paiement as ModePaiement)) erreurs.push(`Paiement non accepté pour ce mode. Possibles : ${possibles.map(libellePaiement).join(", ")}.`);
           else p.paiement = args.paiement as ModePaiement;
         }
-        const possibles = paiementsPossibles(p.mode, r.paiement);
+        const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte);
         if (p.mode && !p.paiement && possibles.length === 1) p.paiement = possibles[0];
         const nomClient = texte(args.nom_client, 80);
         if (nomClient) p.nom_client = nomClient;
@@ -705,6 +721,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       if (p.vente_additionnelle !== null) return sortie({ succes: true, deja_faite: true, consigne: "Une proposition a déjà été faite pour cette commande : n'en fais pas d'autre." });
       const prop = propositionVente(ctx.menu, p, ctx.etablissement.reglages.livraison);
       p.vente_additionnelle = prop.type === "aucune" ? "aucune" : couper(prop.texte, 300);
+      p.vente_detail = { type: prop.type, ref_id: "ref" in prop ? (ctx.menu.categories.flatMap((c) => c.produits).find((x) => x.ref === prop.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === prop.ref)?.id ?? null) : null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((a) => a.id) };
       pieces.venteCeTour = true;
       await sauverPanier(supabase, ctx, maintenant);
       if (prop.type !== "aucune" && "ref" in prop && ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, { id: "VALIDER", titre: pieces.langue === "en" ? "No thanks" : "Non merci" }] };
@@ -727,6 +744,19 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (refus) return sortie({ succes: false, erreur: "Ce créneau n'est plus disponible : propose le suivant et refais le récapitulatif." });
       }
       try {
+        const r = ctx.etablissement.reglages;
+        const [{ data: contactLigne }, { count: humains }] = await Promise.all([
+          supabase.from("contacts").select("email").eq("id", ctx.contactId).eq("gestionnaire_id", ctx.gestionnaireId).maybeSingle(),
+          // Statistiques : un message de l'équipe dans la conversation depuis
+          // le début du panier = commande traitée avec intervention humaine.
+          supabase
+            .from("messages")
+            .select("id", { count: "exact", head: true })
+            .eq("conversation_id", ctx.conversationId)
+            .eq("auteur", "humain")
+            .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS - 3600_000).toISOString()),
+        ]);
+        const email = (contactLigne as { email: string | null } | null)?.email ?? null;
         const commande = await (x.deps?.creer ?? creerCommande)(supabase, {
           gestionnaireId: ctx.gestionnaireId,
           etablissement: ctx.etablissement,
@@ -741,18 +771,37 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           nom_client: p.nom_client,
           remarque: p.remarque,
           frais: a.frais,
+          venteAdditionnelle: resultatVente(p.vente_detail, p.articles, p.mode, r.livraison.seuil_gratuit),
+          interventionHumaine: typeof humains === "number" ? humains > 0 : null,
+          email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
         });
         await sauverPanier(supabase, ctx, maintenant, "valide");
         pieces.validee = true;
         pieces.commande = { numero: numeroCourt(commande.numero), total: prix(commande.total) };
         pieces.interactif = null;
+        const lp = commande.lien_paiement;
+        if (lp) pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: prix(commande.total), minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, langue: pieces.langue });
         return sortie({
           succes: true,
           numero: numeroCourt(commande.numero),
           total: prix(commande.total),
-          consigne: "Remercie le client, donne le numéro et dis que le restaurant va confirmer la commande (il recevra un message à l'acceptation)." + (p.paiement === "lien" ? ` Rappelle le paiement : ${ctx.etablissement.reglages.paiement.lien_texte}.` : ""),
+          consigne: lp
+            ? `Remercie le client et donne le numéro. Le lien de paiement ${lp.fournisseur} est ajouté automatiquement à la fin de ton message : ne l'écris pas et n'invente aucun lien.` +
+              (lp.obligatoire ? " Dis que la commande sera transmise au restaurant dès que le paiement sera confirmé." : " Dis que le restaurant va confirmer la commande (il recevra un message à l'acceptation).")
+            : "Remercie le client, donne le numéro et dis que le restaurant va confirmer la commande (il recevra un message à l'acceptation)." + (p.paiement === "lien" ? ` Rappelle le paiement : ${r.paiement.lien_texte}.` : ""),
         });
-      } catch {
+      } catch (erreur) {
+        if (erreur instanceof ErreurLienPaiement) {
+          const autres = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, false);
+          return sortie({
+            succes: false,
+            erreur:
+              autres.length > 0
+                ? `Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Propose au client un autre moyen accepté (${autres.map(libellePaiement).join(", ")}), refais le récapitulatif, puis attends sa confirmation.`
+                : "Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Excuse-toi et passe la main à l'équipe avec l'outil de transfert s'il est disponible, sinon dis que l'équipe va recontacter le client.",
+            ...(autres.length > 0 ? { paiements_possibles: autres } : {}),
+          });
+        }
         return sortie({ succes: false, erreur: "La commande n'a pas pu être enregistrée : dis au client que l'équipe va le recontacter." });
       }
     }

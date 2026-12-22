@@ -9,6 +9,7 @@ import {
   Bike,
   Check,
   Copy,
+  ExternalLink,
   MapPin,
   MessageCircle,
   ShoppingBag,
@@ -18,6 +19,7 @@ import {
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   Bouton,
+  classesBouton,
   Champ,
   ListeDeroulante,
   Modale,
@@ -25,6 +27,7 @@ import {
   Pastille,
 } from "@/components/ui";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
+import { DEFINITIONS_PAIEMENT, nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import {
   COLONNES_CUISINE,
   libellePaiement,
@@ -128,6 +131,9 @@ export function EcranCommandes({
   const [erreur, setErreur] = useState<string | null>(null);
 
   const nouvelles = commandes.filter((c) => c.statut === "nouvelle");
+  const aRembourser = commandes.filter(
+    (c) => c.paiement_statut === "a_rembourser" && (c.statut === "refusee" || c.statut === "annulee"),
+  );
   const parColonne = useMemo(
     () =>
       Object.fromEntries(
@@ -144,6 +150,41 @@ export function EcranCommandes({
       ),
     [commandes],
   );
+
+  // Actions d'une carte (colonnes et commandes à rembourser).
+  const actionsCarte = (c: Commande) => ({
+    onAccepter: () =>
+                          setAcceptation({
+                            commande: c,
+                            minutes: String(
+                              c.mode === "livraison"
+                                ? etablissement.preparation + 15
+                                : etablissement.preparation,
+                            ),
+                          }),
+    onRefuser: () =>
+                          setRefus({
+                            commande: c,
+                            motif: MOTIFS_REFUS[0],
+                            autre: "",
+                          }),
+    onStatut: (statut: StatutCommande) =>
+                          action("restaurant.commande.statut", {
+                            id: c.id,
+                            statut,
+                          }),
+    onPayee: () =>
+                          action("restaurant.commande.payee", { id: c.id }),
+    onCourse: () =>
+                          action("restaurant.commande.courseCommandee", {
+                            id: c.id,
+                          }),
+    onLivreurs: () =>
+                          action("restaurant.commande.envoyerLivreurs", {
+                            id: c.id,
+                          }),
+    onRembourse: () => action("restaurant.commande.remboursee", { id: c.id }),
+  });
 
   useEffect(() => {
     const t = setInterval(() => setMaintenant(Date.now()), 20_000);
@@ -286,6 +327,26 @@ export function EcranCommandes({
         />
       ) : (
         <>
+          {aRembourser.length > 0 && (
+            <section aria-label="À rembourser" className="mb-4">
+              <h2 className="mb-2 text-sm font-semibold text-encre">
+                À rembourser ({aRembourser.length})
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
+                {aRembourser.map((c) => (
+                  <CarteCommande
+                    key={c.id}
+                    c={c}
+                    fuseau={fuseau}
+                    maintenant={maintenant}
+                    etablissement={etablissement}
+                    occupe={occupe === c.id}
+                    {...actionsCarte(c)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
           {/* Téléphone : une colonne à la fois. */}
           <div
             className="mb-3 flex gap-1 overflow-x-auto md:hidden"
@@ -327,42 +388,7 @@ export function EcranCommandes({
                         maintenant={maintenant}
                         etablissement={etablissement}
                         occupe={occupe === c.id}
-                        onAccepter={() =>
-                          setAcceptation({
-                            commande: c,
-                            minutes: String(
-                              c.mode === "livraison"
-                                ? etablissement.preparation + 15
-                                : etablissement.preparation,
-                            ),
-                          })
-                        }
-                        onRefuser={() =>
-                          setRefus({
-                            commande: c,
-                            motif: MOTIFS_REFUS[0],
-                            autre: "",
-                          })
-                        }
-                        onStatut={(statut) =>
-                          action("restaurant.commande.statut", {
-                            id: c.id,
-                            statut,
-                          })
-                        }
-                        onPayee={() =>
-                          action("restaurant.commande.payee", { id: c.id })
-                        }
-                        onCourse={() =>
-                          action("restaurant.commande.courseCommandee", {
-                            id: c.id,
-                          })
-                        }
-                        onLivreurs={() =>
-                          action("restaurant.commande.envoyerLivreurs", {
-                            id: c.id,
-                          })
-                        }
+                        {...actionsCarte(c)}
                       />
                     ))}
                     {parColonne[col.id].length === 0 && (
@@ -526,6 +552,7 @@ function CarteCommande({
   onPayee,
   onCourse,
   onLivreurs,
+  onRembourse,
 }: {
   c: Commande;
   fuseau: string;
@@ -538,6 +565,7 @@ function CarteCommande({
   onPayee: () => void;
   onCourse: () => void;
   onLivreurs: () => void;
+  onRembourse: () => void;
 }) {
   const [copie, setCopie] = useState(false);
   const Icone = ICONES_MODE[c.mode];
@@ -648,12 +676,61 @@ function CarteCommande({
         <span className="font-semibold tabular-nums text-encre">
           {formaterPrix(c.total, c.devise)}
         </span>
-        <Pastille ton={c.paiement_statut === "payee" ? "succes" : "neutre"}>
+        <Pastille
+          ton={
+            c.paiement_statut === "payee"
+              ? "succes"
+              : c.paiement_statut === "a_rembourser"
+                ? "attention"
+                : "neutre"
+          }
+        >
           {c.paiement_statut === "payee"
-            ? "Payée"
-            : libellePaiement(c.paiement_mode)}
+            ? c.paiement_mode === "en_ligne"
+              ? "Payée en ligne"
+              : "Payée"
+            : c.paiement_statut === "a_rembourser"
+              ? "À rembourser"
+              : c.paiement_statut === "remboursee"
+                ? "Remboursée"
+                : c.paiement_mode === "en_ligne"
+                  ? "Lien de paiement envoyé"
+                  : libellePaiement(c.paiement_mode)}
         </Pastille>
       </div>
+      {c.paiement_fournisseur && c.paiement_statut !== "a_payer" && (
+        <p className="mt-1 text-xs text-texte-secondaire">
+          {[
+            c.paiement_moyen ?? nomFournisseur(c.paiement_fournisseur),
+            c.paiement_reference ? `réf. ${c.paiement_reference}` : null,
+            c.paiement_mode_test ? "mode test" : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {c.paiement_statut === "a_rembourser" && (
+        <div className="mt-2 space-y-2 rounded-lg border border-attention bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
+          <p>
+            Payée en ligne puis {c.statut === "annulee" ? "annulée" : "refusée"} : remboursez le client depuis votre compte{" "}
+            {nomFournisseur(c.paiement_fournisseur)}, puis confirmez ici. Le client sait que le remboursement est en cours.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={c.paiement_lien_tableau ?? (c.paiement_fournisseur ? DEFINITIONS_PAIEMENT[c.paiement_fournisseur].tableau : "#")}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={classesBouton("secondaire", "petit")}
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Ouvrir {nomFournisseur(c.paiement_fournisseur)}
+            </a>
+            <Bouton taille="petit" disabled={occupe} onClick={onRembourse}>
+              Remboursée
+            </Bouton>
+          </div>
+        </div>
+      )}
 
       {c.mode === "livraison" &&
         ["acceptee", "en_preparation", "prete", "en_livraison"].includes(
@@ -769,7 +846,7 @@ function CarteCommande({
             Refuser
           </Bouton>
         )}
-        {c.paiement_statut !== "payee" && !nouvelle && (
+        {c.paiement_statut === "a_payer" && !nouvelle && !["refusee", "annulee"].includes(c.statut) && (
           <Bouton
             variante="secondaire"
             disabled={occupe}

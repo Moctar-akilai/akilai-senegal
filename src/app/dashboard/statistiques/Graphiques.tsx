@@ -69,3 +69,25 @@ export function Repartition({ elements, unite }: { elements: { libelle: string; 
     </ul>
   );
 }
+
+// Heures de pointe (commandes reçues par heure, dans le fuseau de l'entreprise).
+export function GraphiqueHeures({ heures, libelle }: { heures: number[]; libelle: string }) {
+  const serie = heures.map((valeur, h) => ({ heure: `${String(h).padStart(2, "0")} h`, valeur }));
+  return (
+    <div className="h-48 w-full" role="img" aria-label={`${libelle} par heure`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={serie} margin={{ top: 8, right: 4, left: -16, bottom: 0 }} barCategoryGap={2}>
+          <CartesianGrid vertical={false} stroke={GRILLE} />
+          <XAxis dataKey="heure" interval={2} tick={{ fill: AXE, fontSize: 11 }} axisLine={{ stroke: GRILLE }} tickLine={false} />
+          <YAxis allowDecimals={false} tick={{ fill: AXE, fontSize: 11 }} axisLine={false} tickLine={false} width={40} />
+          <Tooltip
+            cursor={{ fill: "rgba(79,155,214,0.08)" }}
+            formatter={(v) => [new Intl.NumberFormat("fr-FR").format(Number(v)), libelle]}
+            contentStyle={{ borderRadius: 8, border: `1px solid ${GRILLE}`, fontSize: 12, color: "#0E1014" }}
+          />
+          <Bar dataKey="valeur" fill={BLEU} radius={[4, 4, 0, 0]} maxBarSize={22} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}

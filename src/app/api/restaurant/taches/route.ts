@@ -2,11 +2,13 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
+import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
 
 // Tâches automatiques du module Restaurant (pg_cron « akilai-restaurant »,
 // chaque minute, seulement si restaurant_a_traiter()) : refus automatique des
 // commandes non acceptées dans le délai (client prévenu), rappel unique des
-// paniers inactifs depuis 1 h, expiration après 2 h. Même secret que la
+// paniers inactifs depuis 1 h, expiration après 2 h ; paiements en ligne en
+// attente (vérification, rappel unique, expiration). Même secret que la
 // reprise (verifier_secret_reprise_webhooks) ou CRON_SECRET.
 
 export const runtime = "nodejs";
@@ -38,7 +40,9 @@ async function traiter(request: NextRequest) {
   try {
     const bilan = await traiterTachesRestaurant(supabase);
     if (bilan.refusees || bilan.rappels || bilan.expires) console.info("[restaurant] Tâches traitées", bilan);
-    return NextResponse.json({ ok: true, data: bilan });
+    const paiements = await traiterPaiementsEnAttente(supabase);
+    if (paiements.payes || paiements.rappels || paiements.expires) console.info("[restaurant] Paiements en attente traités", paiements);
+    return NextResponse.json({ ok: true, data: { ...bilan, paiements } });
   } catch (erreur) {
     console.error("[restaurant] Tâches impossibles", { erreur: (erreur as Error)?.name });
     return NextResponse.json({ ok: false, error: "Erreur" }, { status: 500 });

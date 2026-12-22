@@ -38,12 +38,14 @@ import {
   enregistrerReglagesCommande,
   ErreurCommande,
   marquerCourseCommandee,
+  marquerRemboursee,
   marquerPayee,
   refuserCommande,
   renommerTable,
   renvoyerCourse,
   supprimerTable,
 } from "@/lib/restaurant/commandes";
+import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
 
 // ============================================================================
 // Module Restaurant, étape R1-a (migration 044) : actions du menu. Refusées
@@ -71,7 +73,7 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
   try {
     return await traiter(action, body, gestionnaireId, supabase);
   } catch (e) {
-    if (e instanceof ErreurMenu || e instanceof ErreurCommande) return erreur(e.message, e.status);
+    if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement) return erreur(e.message, e.status);
     console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
     return erreur("Action impossible pour le moment.", 500);
   }
@@ -101,6 +103,14 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       return ok(await changerStatutCommande(supabase, g, body));
     case "restaurant.commande.payee":
       await marquerPayee(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.commande.remboursee":
+      await marquerRemboursee(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.paiement.connecter":
+      return ok(await connecterComptePaiement(supabase, g, body));
+    case "restaurant.paiement.deconnecter":
+      await deconnecterComptePaiement(supabase, g, body);
       return ok(undefined);
     case "restaurant.commande.courseCommandee":
       await marquerCourseCommandee(supabase, g, body.id);

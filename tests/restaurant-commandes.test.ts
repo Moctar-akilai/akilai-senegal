@@ -63,7 +63,7 @@ function reglages(p: Partial<ReglagesCommande> = {}): ReglagesCommande {
     ...REGLAGES_DEFAUT,
     commandes_actives: true,
     modes: ["sur_place", "a_emporter", "livraison"],
-    paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null },
+    paiement: { ...REGLAGES_DEFAUT.paiement, sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null },
     livraison: { zones: [{ id: "z1", nom: "Plateau", type: "quartiers", rayon_km: null, valeurs: ["Plateau", "Médina"], frais: 1000 }], minimum: 2000, seuil_gratuit: 10000, delai_minutes: 30, expedition: "prestataire", livreurs: [], prestataire: "Uber Direct" },
     ...p,
   };
