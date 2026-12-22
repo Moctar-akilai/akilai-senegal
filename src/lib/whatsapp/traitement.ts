@@ -233,10 +233,10 @@ export async function traiterEvenementReserve(
     return "caisse";
   }
 
-  // Statuts des courses Uber Direct (livraison du module Restaurant).
-  if (evenement.fournisseur === "uber_direct") {
-    const { traiterEvenementUber } = await import("@/lib/restaurant/uber/courses");
-    await traiterEvenementUber(deps.supabase, { compte_fournisseur: evenement.compte_fournisseur, charge_utile: (evenement.charge_utile ?? null) as unknown as Record<string, unknown> | null });
+  // Statuts des courses Uber Direct et Stuart (livraison du module Restaurant).
+  if (evenement.fournisseur === "uber_direct" || evenement.fournisseur === "stuart") {
+    const { traiterEvenementLivraison } = await import("@/lib/restaurant/livraison/courses");
+    await traiterEvenementLivraison(deps.supabase, evenement.fournisseur, { compte_fournisseur: evenement.compte_fournisseur, charge_utile: (evenement.charge_utile ?? null) as unknown as Record<string, unknown> | null });
     return "livraison";
   }
 

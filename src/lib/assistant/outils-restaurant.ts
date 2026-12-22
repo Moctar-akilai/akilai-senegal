@@ -20,7 +20,8 @@ import {
 import {
   EXPIRATION_PANIER_MS,
   empreintePanier,
-  fraisAuTarifUber,
+  fraisAuTarifPrestataire,
+  parPrestataire,
   fraisLivraison,
   idCourt,
   LIMITES_COMMANDE,
@@ -49,8 +50,8 @@ import {
 import type { Interactif } from "@/lib/restaurant/interactifs";
 import { nomFournisseur, texteLienPaiement } from "@/lib/restaurant/paiements/paiements-commun";
 import { normaliserTelephone } from "@/lib/crm/import";
-import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/uber/courses";
-import { ErreurUber } from "@/lib/restaurant/uber/api";
+import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/courses";
+import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 
 // ============================================================================
@@ -219,7 +220,7 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     vente_detail: p.vente_detail ?? null,
     recap_empreinte: p.recap_empreinte,
     recap_le: p.recap_le,
-    uber_devis: p.uber_devis ?? null,
+    livraison_devis: p.livraison_devis ?? null,
     telephone_client: p.telephone_client ?? null,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
@@ -242,7 +243,7 @@ export type AnalysePanier = {
   creneau: Date | null;
   manquant: string[];
   paiements: ModePaiement[];
-  devis: Panier["uber_devis"] | null;
+  devis: Panier["livraison_devis"] | null;
 };
 
 export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): AnalysePanier {
@@ -255,19 +256,20 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
   if (!p.mode) manquant.push(`le mode (${r.modes.map(libelleMode).join(", ")})`);
   let zone: ZoneLivraison | null = null;
   let creneau: Date | null = null;
-  const tarifUber = fraisAuTarifUber(r.livraison);
+  const tarifUber = fraisAuTarifPrestataire(r.livraison);
   const devis = tarifUber ? devisValable(p) : null;
   if (p.mode === "sur_place" && !ctx.evaluation.ouvert) manquant.push("commande sur place impossible pour l'instant (restaurant fermé ou en pause)");
   if (p.mode === "livraison") {
     if (!p.adresse?.texte) manquant.push("l'adresse de livraison");
     else if (tarifUber) {
-      // Tarif Uber : la livraison est vérifiée par le devis du récapitulatif.
+      // Tarif du prestataire : la livraison est vérifiée par le devis du
+      // récapitulatif.
     } else {
       const res = zonePour(p.adresse, r.livraison.zones, ctx.origine);
       if ("zone" in res) zone = res.zone;
       else manquant.push(res.erreur === "position_requise" ? "la position du client (lui demander de partager sa localisation WhatsApp) ou un quartier couvert" : "une adresse dans une zone de livraison couverte");
     }
-    if (r.livraison.expedition === "uber_direct" && ctx.canal !== "whatsapp" && !p.telephone_client) manquant.push("le numéro de téléphone du client (le livreur Uber en a besoin)");
+    if (parPrestataire(r.livraison) && ctx.canal !== "whatsapp" && !p.telephone_client) manquant.push(`le numéro de téléphone du client (le livreur ${nomLivreur(r.livraison.expedition)} en a besoin)`);
     if (r.livraison.minimum > 0 && st < r.livraison.minimum) manquant.push(`le minimum de commande en livraison (${formaterPrix(r.livraison.minimum, devise)}, il manque ${formaterPrix(r.livraison.minimum - st, devise)})`);
   }
   if (p.mode === "a_emporter" || p.mode === "livraison") {
@@ -278,17 +280,20 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
       if (ctx.evaluation.ouvert && !ev.premier) manquant.push("un créneau (aucun disponible)");
     } else creneau = new Date(p.creneau);
   }
-  const paiements = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, r.livraison.expedition === "uber_direct");
+  const paiements = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison));
   if (p.mode && !p.paiement) manquant.push(`le paiement (${paiements.map(libellePaiement).join(", ")})`);
   else if (p.paiement && !paiements.includes(p.paiement)) manquant.push(`un paiement accepté pour ce mode (${paiements.map(libellePaiement).join(", ")})`);
   const frais = p.mode !== "livraison" ? 0 : tarifUber ? (devis?.frais_client ?? 0) : fraisLivraison(zone, st, r.livraison);
   return { sousTotal: st, frais, zone, creneau, manquant, paiements, devis };
 }
 
-// Devis Uber gardé au panier, valable pour l'adresse actuelle.
+// Nom court du prestataire de l'expédition (« Uber », « Stuart »).
+const nomLivreur = (expedition: string) => (estPrestataire(expedition) ? NOMS_COURTS[expedition] : "Uber");
+
+// Devis du prestataire gardé au panier, valable pour l'adresse actuelle.
 function devisValable(p: Panier) {
-  if (!p.uber_devis || !p.adresse?.texte) return null;
-  return p.uber_devis.adresse === adresseLivraisonUber(p.adresse) ? p.uber_devis : null;
+  if (!p.livraison_devis || !p.adresse?.texte) return null;
+  return p.livraison_devis.adresse === adresseLivraisonUber(p.adresse) ? p.livraison_devis : null;
 }
 
 function etatPanier(ctx: ContexteRestaurant, maintenant: Date) {
@@ -299,8 +304,8 @@ function etatPanier(ctx: ContexteRestaurant, maintenant: Date) {
     lignes: p.articles.map((x, i) => `ligne ${i + 1} : ${ligneArticle(x, devise)}`),
     sous_total: formaterPrix(a.sousTotal, devise),
     ...(p.mode === "livraison"
-      ? fraisAuTarifUber(ctx.etablissement.reglages.livraison)
-        ? { frais_livraison: a.devis ? (a.frais > 0 ? formaterPrix(a.frais, devise) : "offerte") : "tarif Uber, calculé au récapitulatif selon l'adresse" }
+      ? fraisAuTarifPrestataire(ctx.etablissement.reglages.livraison)
+        ? { frais_livraison: a.devis ? (a.frais > 0 ? formaterPrix(a.frais, devise) : "offerte") : `tarif ${nomLivreur(ctx.etablissement.reglages.livraison.expedition)}, calculé au récapitulatif selon l'adresse` }
         : { frais_livraison: a.zone ? (a.frais > 0 ? formaterPrix(a.frais, devise) : "offerte") : "selon la zone", zone: a.zone?.nom ?? null }
       : {}),
     total: formaterPrix(a.sousTotal + a.frais, devise),
@@ -363,7 +368,7 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
             code_postal: { type: "string" },
             paiement: { type: "string", enum: r.paiement_connecte ? ["sur_place", "livraison", "lien", "en_ligne"] : ["sur_place", "livraison", "lien"] },
             nom_client: { type: "string" },
-            ...(r.livraison.expedition === "uber_direct" && ctx.canal !== "whatsapp" ? { telephone: { type: "string", description: "Numéro de téléphone du client au format international (demandé pour le livreur)." } } : {}),
+            ...(parPrestataire(r.livraison) && ctx.canal !== "whatsapp" ? { telephone: { type: "string", description: "Numéro de téléphone du client au format international (demandé pour le livreur)." } } : {}),
             remarque_commande: { type: "string", description: "Remarque générale sur la commande." },
             langue: LANGUE,
           },
@@ -415,9 +420,9 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
     "- Quand le panier est complet (mode, créneau ou table, adresse en livraison, paiement), appelle gerer_panier action recapitulatif : le récapitulatif complet est envoyé tel quel au client, n'en écris pas un autre. Attends sa confirmation explicite dans son message suivant, puis appelle valider_commande avec confirmation_client: true. N'annonce jamais qu'une commande est enregistrée sans le succès de valider_commande ; donne alors son numéro.",
     `- Créneaux : à emporter, prêt au plus tôt ${r.preparation_minutes} min après la commande (créneaux de ${r.intervalle_retrait_minutes} min)${r.modes.includes("livraison") ? ` ; livraison en ${r.preparation_minutes + r.livraison.delai_minutes} min environ` : ""}.`
   );
-  if (r.modes.includes("livraison") && fraisAuTarifUber(r.livraison)) {
+  if (r.modes.includes("livraison") && fraisAuTarifPrestataire(r.livraison)) {
     lignes.push(
-      `- Livraison par Uber Direct : les frais sont calculés par Uber au récapitulatif, selon l'adresse (n'annonce aucun montant avant)${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Demande l'adresse complète (numéro, rue, ville et code postal)${ctx.canal === "whatsapp" ? " ; le client peut aussi partager sa localisation WhatsApp" : " et un numéro de téléphone pour le livreur"}. Si la livraison n'est pas possible, propose le retrait. Le livreur n'encaisse rien.`
+      `- Livraison par ${estPrestataire(r.livraison.expedition) ? NOMS_PRESTATAIRES[r.livraison.expedition] : "Uber Direct"} : les frais sont calculés par ${nomLivreur(r.livraison.expedition)} au récapitulatif, selon l'adresse (n'annonce aucun montant avant)${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Demande l'adresse complète (numéro, rue, ville et code postal)${ctx.canal === "whatsapp" ? " ; le client peut aussi partager sa localisation WhatsApp" : " et un numéro de téléphone pour le livreur"}. Si la livraison n'est pas possible, propose le retrait. Le livreur n'encaisse rien.`
     );
   } else if (r.modes.includes("livraison")) {
     const z = r.livraison.zones.map((x) => `${x.nom} (${x.type === "rayon" ? `${x.rayon_km} km autour du restaurant` : x.valeurs.slice(0, 15).join(", ")} : ${x.frais > 0 ? formaterPrix(x.frais, devise) : "gratuit"})`).join(" ; ");
@@ -521,7 +526,7 @@ export type ContexteExecutionRestaurant = {
   ctx: ContexteRestaurant;
   pieces: PiecesRestaurant;
   maintenant: Date;
-  deps?: { creer?: typeof creerCommande; devisUber?: typeof devisPourPanier };
+  deps?: { creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier };
 };
 
 function resoudreCreneau(ctx: ContexteRestaurant, valeur: string, mode: ModeCommande, maintenant: Date): { creneau: string } | { erreur: string } {
@@ -669,7 +674,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             p.creneau = null;
             if (p.mode !== "livraison") p.adresse = null;
             if (p.mode !== "sur_place") p.table_nom = null;
-            if (p.paiement && !paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, r.livraison.expedition === "uber_direct").includes(p.paiement)) p.paiement = null;
+            if (p.paiement && !paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison)).includes(p.paiement)) p.paiement = null;
           }
         }
         const table = texte(args.table, 30);
@@ -707,7 +712,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           if (t) p.telephone_client = t;
           else erreurs.push("Numéro de téléphone invalide : demande-le au format international (ex. +33 6 12 34 56 78).");
         }
-        if (p.adresse && p.mode === "livraison" && fraisAuTarifUber(r.livraison)) {
+        if (p.adresse && p.mode === "livraison" && fraisAuTarifPrestataire(r.livraison)) {
           p.adresse.zone = null;
         } else if (p.adresse && p.mode === "livraison") {
           const z = zonePour(p.adresse, r.livraison.zones, ctx.origine);
@@ -715,11 +720,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           if (!("zone" in z)) erreurs.push(z.erreur === "position_requise" ? "Pour vérifier la distance, demande au client de partager sa localisation WhatsApp (ou son quartier s'il est dans une zone)." : "Cette adresse est hors de nos zones de livraison : propose la vente à emporter si elle est proposée.");
         }
         if (typeof args.paiement === "string") {
-          const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, r.livraison.expedition === "uber_direct");
+          const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison));
           if (!possibles.includes(args.paiement as ModePaiement)) erreurs.push(`Paiement non accepté pour ce mode. Possibles : ${possibles.map(libellePaiement).join(", ")}.`);
           else p.paiement = args.paiement as ModePaiement;
         }
-        const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, r.livraison.expedition === "uber_direct");
+        const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison));
         if (p.mode && !p.paiement && possibles.length === 1) p.paiement = possibles[0];
         const nomClient = texte(args.nom_client, 80);
         if (nomClient) p.nom_client = nomClient;
@@ -733,12 +738,13 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (a.manquant.length) return sortie({ succes: false, erreur: "Panier incomplet : demande au client ce qui manque.", a_completer: a.manquant });
         if (p.vente_additionnelle === null) return sortie({ succes: false, erreur: "Appelle d'abord proposer_vente_additionnelle (une fois)." });
         if (pieces.venteCeTour && p.vente_additionnelle !== "aucune") return sortie({ succes: false, erreur: "Fais d'abord la proposition au client et attends sa réponse avant le récapitulatif." });
-        // Tarif Uber : devis demandé à chaque récapitulatif (adresse du
-        // restaurant → adresse du client). Échec : la livraison n'est pas
-        // proposée, l'assistant propose le retrait.
-        if (p.mode === "livraison" && fraisAuTarifUber(ctx.etablissement.reglages.livraison) && p.adresse) {
+        // Tarif du prestataire : devis demandé à chaque récapitulatif
+        // (adresse du restaurant → adresse du client), au prestataire
+        // prioritaire ou aux deux (« le moins cher »). Échec : la livraison
+        // n'est pas proposée, l'assistant propose le retrait.
+        if (p.mode === "livraison" && fraisAuTarifPrestataire(ctx.etablissement.reglages.livraison) && p.adresse) {
           try {
-            p.uber_devis = await (x.deps?.devisUber ?? devisPourPanier)(supabase, {
+            p.livraison_devis = await (x.deps?.devisLivraison ?? devisPourPanier)(supabase, {
               gestionnaireId: ctx.gestionnaireId,
               etablissement: ctx.etablissement,
               livraison: ctx.etablissement.reglages.livraison,
@@ -749,11 +755,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
               maintenant,
             });
           } catch (erreur) {
-            p.uber_devis = null;
+            p.livraison_devis = null;
             await sauverPanier(supabase, ctx, maintenant);
             const retrait = ctx.etablissement.reglages.modes.includes("a_emporter");
-            const adresseRefusee = erreur instanceof ErreurUber && erreur.livraisonImpossible;
-            console.error("[restaurant] Devis Uber impossible", { etablissement: ctx.etablissement.id, code: erreur instanceof ErreurUber ? erreur.code : erreur instanceof ErreurCourse ? "configuration" : null });
+            const adresseRefusee = erreur instanceof ErreurLivraison && erreur.livraisonImpossible;
+            console.error("[restaurant] Devis de livraison impossible", { etablissement: ctx.etablissement.id, code: erreur instanceof ErreurLivraison ? erreur.code : erreur instanceof ErreurCourse ? "configuration" : null });
             return sortie({
               succes: false,
               erreur:
@@ -839,7 +845,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           remarque: p.remarque,
           frais: a.frais,
           telephone: p.telephone_client ?? null,
-          devisUber: fraisAuTarifUber(r.livraison) ? (a.devis ?? null) : null,
+          devisLivraison: fraisAuTarifPrestataire(r.livraison) ? (a.devis ?? null) : null,
           venteAdditionnelle: resultatVente(p.vente_detail, p.articles, p.mode, r.livraison.seuil_gratuit),
           interventionHumaine: typeof humains === "number" ? humains > 0 : null,
           email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
@@ -861,7 +867,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         });
       } catch (erreur) {
         if (erreur instanceof ErreurLienPaiement) {
-          const autres = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, false, ctx.etablissement.reglages.livraison.expedition === "uber_direct");
+          const autres = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, false, parPrestataire(ctx.etablissement.reglages.livraison));
           return sortie({
             succes: false,
             erreur:

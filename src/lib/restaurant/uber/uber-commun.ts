@@ -24,12 +24,34 @@
 //     corps brut avec la clé de signature du webhook).
 // La même forme d'adresse (texte libre) est envoyée au devis et à la course,
 // comme le recommande la FAQ.
+// Depuis la migration 049, le cadre commun des prestataires
+// (../livraison/livraison-commun.ts) porte les statuts, l'ajustement des
+// frais et le mode manuel ; ce fichier garde ce qui est propre à Uber.
 // ============================================================================
+
+import {
+  adresseTexteCourse,
+  apercuIdentifiant as apercuCommun,
+  arrondiDevise,
+  avanceStatutLivraison,
+  nomArticleCourse,
+  tronquer,
+  type AdresseCourse,
+  type ArticleCourse,
+  type LivreurCourse,
+  type Retrait,
+  type StatutCourseActive,
+  type StatutLivraison,
+} from "../livraison/livraison-commun";
+
+export type { AdresseCourse, ArticleCourse, Retrait } from "../livraison/livraison-commun";
 
 export type Devise = "XOF" | "EUR";
 
 // --- Réglages (dans restaurant_etablissements.livraison) ----------------------
 
+// « uber » : tarif du prestataire connecté (Uber Direct ou Stuart) ; la clé
+// garde son nom d'origine (réglages déjà enregistrés).
 export type FraisMode = "zones" | "uber";
 export type AjustementUber = { mode: "identique" | "marge" | "prise_en_charge"; pourcentage: number; fixe: number };
 export type CreationCourse = "prete" | "avance";
@@ -46,7 +68,7 @@ export const LIBELLES_AJUSTEMENT: Record<AjustementUber["mode"], string> = {
 
 // --- Montants -------------------------------------------------------------------------
 
-const arrondi = (n: number, devise: Devise) => (devise === "XOF" ? Math.round(n) : Math.round(n * 100) / 100);
+const arrondi = arrondiDevise;
 
 // fee des réponses Uber : centimes (1/100 de l'unité de la devise).
 export function montantDepuisCentimes(fee: number, devise: Devise) {
@@ -56,7 +78,8 @@ export function centimes(montant: number) {
   return Math.round(montant * 100);
 }
 
-// Frais affichés au client à partir du tarif Uber et du réglage du restaurant.
+// Frais affichés au client à partir du tarif du prestataire (Uber Direct ou
+// Stuart) et du réglage du restaurant.
 export function fraisClientUber(tarif: number, a: AjustementUber, devise: Devise) {
   const p = Math.max(0, Math.min(a.mode === "marge" ? 300 : 100, a.pourcentage || 0));
   const fixe = Math.max(0, a.fixe || 0);
@@ -79,10 +102,10 @@ export function validerAjustement(v: unknown, lirePrix: (x: unknown) => number |
   return { mode, pourcentage: Math.round(pourcentage * 10) / 10, fixe };
 }
 
-export function resumeAjustement(a: AjustementUber, formater: (n: number) => string) {
-  if (a.mode === "identique") return "tarif Uber, sans changement";
+export function resumeAjustement(a: AjustementUber, formater: (n: number) => string, nom = "Uber") {
+  if (a.mode === "identique") return `tarif ${nom}, sans changement`;
   const parts = [a.pourcentage ? `${String(a.pourcentage).replace(".", ",")} %` : null, a.fixe ? formater(a.fixe) : null].filter(Boolean).join(" + ");
-  return a.mode === "marge" ? `tarif Uber + ${parts}` : `tarif Uber − ${parts} pris en charge par le restaurant`;
+  return a.mode === "marge" ? `tarif ${nom} + ${parts}` : `tarif ${nom} − ${parts} pris en charge par le restaurant`;
 }
 
 // --- Identifiants ---------------------------------------------------------------------
@@ -106,7 +129,7 @@ export function validerIdentifiantsForme(v: Record<string, unknown>, normaliserT
   return { customer_id, client_id, client_secret, signing_key, telephone, mode_test: v.mode_test !== false };
 }
 
-export const apercuIdentifiant = (id: string) => (id.length <= 8 ? "••••" : `${id.slice(0, 4)}••••${id.slice(-4)}`);
+export const apercuIdentifiant = apercuCommun;
 
 // Étapes du guide affiché dans Réglages → Livraison.
 export const GUIDE_UBER = [
@@ -119,15 +142,8 @@ export const GUIDE_UBER = [
 
 // --- Adresses et corps des requêtes -----------------------------------------------
 
-export type AdresseCourse = { texte: string | null; quartier: string | null; code_postal: string | null; latitude: number | null; longitude: number | null };
-
 // Adresse en texte libre (même forme pour le devis et la course).
-export function adresseLivraisonUber(a: AdresseCourse) {
-  const parts = [a.texte, a.quartier && !(a.texte ?? "").toLowerCase().includes(a.quartier.toLowerCase()) ? a.quartier : null, a.code_postal && !(a.texte ?? "").includes(a.code_postal) ? a.code_postal : null];
-  return parts.filter(Boolean).join(", ").slice(0, 400);
-}
-
-export type Retrait = { nom: string; adresse: string; latitude: number | null; longitude: number | null; telephone: string };
+export const adresseLivraisonUber = adresseTexteCourse;
 
 const coord = (prefixe: "pickup" | "dropoff", lat: number | null, lng: number | null) =>
   lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng) ? { [`${prefixe}_latitude`]: lat, [`${prefixe}_longitude`]: lng } : {};
@@ -145,9 +161,6 @@ export function corpsDevis(r: Retrait, livraison: AdresseCourse, entree: { telep
   };
 }
 
-export type ArticleCourse = { nom: string; quantite: number; prix_unitaire: number; options: { nom: string }[]; choix: { nom: string }[] };
-
-const tronquer = (t: string, max: number) => (t.length <= max ? t : `${t.slice(0, max - 1)}…`);
 
 export function corpsCourse(
   r: Retrait & { etablissement: string },
@@ -170,7 +183,7 @@ export function corpsCourse(
     ...(instructions ? { dropoff_notes: tronquer(instructions, 280) } : {}),
     manifest_reference: tronquer(`${c.numero} ${r.etablissement}`, 100),
     manifest_items: c.articles.slice(0, 50).map((a) => ({
-      name: tronquer([a.nom, ...a.choix.map((x) => x.nom), ...a.options.map((o) => o.nom)].join(" · "), 200),
+      name: tronquer(nomArticleCourse(a), 200),
       quantity: Math.max(1, Math.min(99, Math.round(a.quantite))),
       size: "small",
       price: centimes(a.prix_unitaire),
@@ -187,41 +200,30 @@ export function corpsCourse(
 // --- Statuts --------------------------------------------------------------------------
 
 export type StatutUber = "pending" | "pickup" | "pickup_complete" | "dropoff" | "delivered" | "canceled" | "returned";
-export type StatutCourse = StatutUber | "a_creer" | "creation" | "erreur" | "echec";
 export const STATUTS_UBER: StatutUber[] = ["pending", "pickup", "pickup_complete", "dropoff", "delivered", "canceled", "returned"];
-export const STATUTS_EN_COURS: StatutCourse[] = ["pending", "pickup", "pickup_complete", "dropoff"];
-export const STATUTS_FINAUX: StatutCourse[] = ["delivered", "canceled", "returned"];
-// Une annulation n'est possible qu'avant la récupération de la commande.
-export const STATUTS_ANNULABLES: StatutCourse[] = ["pending", "pickup"];
 
-export const LIBELLES_STATUT_UBER: Record<StatutCourse, string> = {
-  a_creer: "Course Uber à commander",
-  creation: "Commande de la course Uber…",
-  erreur: "Course Uber : nouvel essai en cours",
-  echec: "Course Uber impossible",
-  pending: "Uber cherche un livreur",
-  pickup: "Livreur en route vers le restaurant",
-  pickup_complete: "Commande récupérée par le livreur",
-  dropoff: "Livreur en route vers le client",
-  delivered: "Livrée",
-  canceled: "Course Uber annulée",
-  returned: "Commande rapportée au restaurant",
+// Statuts Uber → statuts communs AkilAI.
+export const STATUT_COMMUN_UBER: Record<StatutUber, StatutCourseActive> = {
+  pending: "recherche",
+  pickup: "vers_restaurant",
+  pickup_complete: "recuperee",
+  dropoff: "vers_client",
+  delivered: "livree",
+  canceled: "annulee",
+  returned: "retournee",
 };
-
-const RANG: Record<StatutUber, number> = { pending: 0, pickup: 1, pickup_complete: 2, dropoff: 3, delivered: 4, canceled: 4, returned: 5 };
+export const statutCommunUber = (s: unknown): StatutCourseActive | null => ((STATUTS_UBER as string[]).includes(String(s)) ? STATUT_COMMUN_UBER[s as StatutUber] : null);
 
 // Un webhook peut arriver en retard : on ne revient jamais à une étape
-// antérieure (sauf « returned » après « canceled », qui suit un retour).
-export function statutPlusRecent(actuel: StatutCourse | null, nouveau: StatutUber) {
-  if (!actuel || !(STATUTS_UBER as string[]).includes(actuel)) return true;
-  if (actuel === nouveau) return false;
-  if (actuel === "delivered" || actuel === "returned") return false;
-  return RANG[nouveau] >= RANG[actuel as StatutUber];
+// antérieure (règle commune, appliquée aux statuts Uber).
+export function statutPlusRecent(actuel: StatutUber | StatutLivraison | null, nouveau: StatutUber) {
+  const a = actuel && (STATUTS_UBER as string[]).includes(actuel) ? STATUT_COMMUN_UBER[actuel as StatutUber] : (actuel as StatutLivraison | null);
+  return avanceStatutLivraison(a, STATUT_COMMUN_UBER[nouveau]);
 }
 
 // Livreur : prénom + initiale et véhicule seulement (la doc indique que le
 // numéro est masqué ; on ne le garde pas).
-export type LivreurUber = { nom: string | null; vehicule: string | null; note: number | null };
+export type LivreurUber = LivreurCourse;
 export function livreurDepuis(courier: unknown): LivreurUber | null {
   if (!courier || typeof courier !== "object") return null;
   const c = courier as Record<string, unknown>;
@@ -287,5 +289,4 @@ export function traduireErreurUber(code: string | null, statusHttp: number | nul
   return { texte: "Uber a refusé la demande.", definitif: true };
 }
 
-// Délais des nouveaux essais de création (1, 2 puis 5 min), puis échec.
-export const ESSAIS_COURSE_MINUTES = [1, 2, 5];
+export { ESSAIS_COURSE_MINUTES } from "../livraison/livraison-commun";

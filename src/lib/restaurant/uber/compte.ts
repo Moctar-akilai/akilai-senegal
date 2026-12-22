@@ -45,6 +45,8 @@ export type CompteUber = {
   mode_test: boolean;
   statut: "connecte" | "erreur";
   signature: boolean;
+  // Cadre commun (migration 049) : webhooks signés configurés.
+  notifications: boolean;
   identifiants: Identifiants;
   jeton: string | null;
   jeton_expire_le: string | null;
@@ -96,6 +98,7 @@ function avecIdentifiants(l: Record<string, unknown>): CompteUber | null {
       mode_test: l.mode_test === true,
       statut: l.statut === "erreur" ? "erreur" : "connecte",
       signature: l.signature_configuree === true,
+      notifications: l.signature_configuree === true,
       identifiants,
       jeton,
       jeton_expire_le: (l.jeton_expire_le as string | null) ?? null,
@@ -239,7 +242,8 @@ export async function modifierUber(supabase: SupabaseClient, gestionnaireId: str
 
 // Déconnexion : identifiants et jeton effacés (la doc ne prévoit pas de
 // révocation d'un jeton client_credentials). Les courses en cours restent
-// suivies chez Uber ; l'expédition repasse en « prestataire » (manuel).
+// suivies chez Uber ; l'expédition passe à Stuart s'il est connecté, sinon
+// repasse en « prestataire » (manuel).
 export async function deconnecterUber(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
   const etab = await exigerEtablissement(supabase, gestionnaireId, body.etablissement_id);
   const { error } = await supabase.from("restaurant_uber_direct").delete().eq("etablissement_id", etab.id).eq("gestionnaire_id", gestionnaireId);
@@ -247,9 +251,10 @@ export async function deconnecterUber(supabase: SupabaseClient, gestionnaireId: 
   const { data } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", etab.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
   const livraison = ((data as { livraison: Record<string, unknown> | null } | null)?.livraison ?? {}) as Record<string, unknown>;
   if (livraison.expedition === "uber_direct") {
+    const { data: stuart } = await supabase.from("restaurant_stuart").select("id").eq("etablissement_id", etab.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
     await supabase
       .from("restaurant_etablissements")
-      .update({ livraison: { ...livraison, expedition: "prestataire", prestataire: "Uber Direct", frais_mode: "zones" }, updated_at: new Date().toISOString() })
+      .update({ livraison: stuart ? { ...livraison, expedition: "stuart" } : { ...livraison, expedition: "prestataire", prestataire: "Uber Direct", frais_mode: "zones" }, updated_at: new Date().toISOString() })
       .eq("id", etab.id)
       .eq("gestionnaire_id", gestionnaireId);
   }

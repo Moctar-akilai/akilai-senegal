@@ -8,6 +8,8 @@ import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/
 import { CHOIX_EN_LIGNE, DELAIS_LIEN, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { ConnexionPaiement, type CompteAffiche } from "./PaiementEnLigne";
 import { ConnexionUberDirect, type CompteUberAffiche } from "./LivraisonUber";
+import { ConnexionStuart, type CompteStuartAffiche } from "./LivraisonStuart";
+import { LIBELLES_TAILLES, NOMS_COURTS, NOMS_PRESTATAIRES, TAILLES_COLIS, type Prestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { AVANCES_MINUTES, fraisClientUber, LIBELLES_AJUSTEMENT } from "@/lib/restaurant/uber/uber-commun";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
 import { MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
@@ -189,11 +191,13 @@ export function ReglagesLivraisonVue({
   livraison,
   coordonnees,
   uber,
+  stuart,
 }: {
   etablissement: { id: string; nom: string; devise: string };
   livraison: ReglagesLivraison;
   coordonnees: boolean;
   uber: { compte: CompteUberAffiche | null; urlWebhook: string };
+  stuart: { compte: CompteStuartAffiche | null; urlWebhook: string };
 }) {
   const [zones, setZones] = useState<ZoneSaisie[]>(
     livraison.zones.map((z) => ({ id: z.id, nom: z.nom, type: z.type, rayon_km: z.rayon_km == null ? "" : String(z.rayon_km).replace(".", ","), valeurs: z.valeurs.join(", "), frais: String(z.frais) }))
@@ -208,13 +212,20 @@ export function ReglagesLivraisonVue({
     frais_mode: livraison.frais_mode,
     uber_creation: livraison.uber_creation,
     uber_avance_minutes: String(livraison.uber_avance_minutes),
+    choix_prestataire: livraison.choix_prestataire,
+    stuart_colis: livraison.stuart_colis,
   });
   const [ajustement, setAjustement] = useState({
     mode: livraison.uber_ajustement.mode,
     pourcentage: livraison.uber_ajustement.pourcentage ? String(livraison.uber_ajustement.pourcentage).replace(".", ",") : "",
     fixe: livraison.uber_ajustement.fixe ? String(livraison.uber_ajustement.fixe) : "",
   });
-  const tarifUber = g.expedition === "uber_direct" && g.frais_mode === "uber";
+  const prestataire: Prestataire | null = g.expedition === "uber_direct" || g.expedition === "stuart" ? g.expedition : null;
+  const nomCourt = prestataire ? NOMS_COURTS[prestataire] : "Uber";
+  const autre: Prestataire | null = prestataire === "uber_direct" ? "stuart" : prestataire === "stuart" ? "uber_direct" : null;
+  const connectes = { uber_direct: !!uber.compte, stuart: !!stuart.compte };
+  const lesDeux = connectes.uber_direct && connectes.stuart;
+  const tarifUber = !!prestataire && g.frais_mode === "uber";
   const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "livraison");
   const devise = etablissement.devise === "EUR" ? "€" : "F CFA";
   const majZone = (i: number, p: Partial<ZoneSaisie>) => setZones(zones.map((z, n) => (n === i ? { ...z, ...p } : z)));
@@ -222,22 +233,22 @@ export function ReglagesLivraisonVue({
 
   return (
     <div className="space-y-5">
-      {g.expedition === "uber_direct" && (
+      {prestataire && (
         <Carte>
-          <EnTeteCarte titre="Frais de livraison" description="Ce que paie le client pour la livraison par Uber Direct." />
+          <EnTeteCarte titre="Frais de livraison" description={`Ce que paie le client pour la livraison par ${lesDeux ? "Uber Direct ou Stuart" : NOMS_PRESTATAIRES[prestataire]}.`} />
           <div className="grid gap-2 sm:grid-cols-2">
             <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.frais_mode === "zones" ? "border-encre" : "border-bordure"}`}>
               <input type="radio" name="frais_mode" className="mt-0.5 accent-encre" checked={g.frais_mode === "zones"} onChange={() => setG({ ...g, frais_mode: "zones" })} />
               <span>
                 <span className="block text-sm font-medium text-encre">Frais fixes par zone</span>
-                <span className="block text-xs text-texte-secondaire">Les zones ci-dessous donnent les frais ; Uber vous facture sa course à part.</span>
+                <span className="block text-xs text-texte-secondaire">Les zones ci-dessous donnent les frais ; {lesDeux ? "le prestataire" : nomCourt} vous facture sa course à part.</span>
               </span>
             </label>
             <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.frais_mode === "uber" ? "border-encre" : "border-bordure"}`}>
               <input type="radio" name="frais_mode" className="mt-0.5 accent-encre" checked={g.frais_mode === "uber"} onChange={() => setG({ ...g, frais_mode: "uber" })} />
               <span>
-                <span className="block text-sm font-medium text-encre">Tarif Uber</span>
-                <span className="block text-xs text-texte-secondaire">Au récapitulatif, l&apos;assistant demande un devis à Uber pour l&apos;adresse du client et annonce les frais. Adresse non livrable : il propose le retrait.</span>
+                <span className="block text-sm font-medium text-encre">Tarif {lesDeux ? "du prestataire" : nomCourt}</span>
+                <span className="block text-xs text-texte-secondaire">Au récapitulatif, l&apos;assistant demande un devis à {lesDeux ? "Uber Direct et/ou Stuart" : nomCourt} pour l&apos;adresse du client et annonce les frais. Adresse non livrable : il propose le retrait.</span>
               </span>
             </label>
           </div>
@@ -269,7 +280,7 @@ export function ReglagesLivraisonVue({
                 </>
               )}
               <p className="text-xs text-texte-secondaire sm:col-span-3">
-                Exemple pour une course facturée 6,00 {devise} par Uber :{" "}
+                Exemple pour une course facturée 6,00 {devise} par {lesDeux ? "le prestataire" : nomCourt} :{" "}
                 <strong className="font-semibold text-encre">
                   {formaterPrix(
                     fraisClientUber(6, { mode: ajustement.mode, pourcentage: Number(ajustement.pourcentage.replace(",", ".")) || 0, fixe: Number(ajustement.fixe.replace(",", ".")) || 0 }, etablissement.devise === "XOF" ? "XOF" : "EUR"),
@@ -356,7 +367,7 @@ export function ReglagesLivraisonVue({
             <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "prestataire"} onChange={() => setG({ ...g, expedition: "prestataire" })} />
             <span>
               <span className="block text-sm font-medium text-encre">Un prestataire de livraison</span>
-              <span className="block text-xs text-texte-secondaire">Stuart, coursier… commandé par vous : l&apos;écran Commandes affiche les informations de la course à copier.</span>
+              <span className="block text-xs text-texte-secondaire">Coursier ou service de livraison commandé par vous : l&apos;écran Commandes affiche les informations de la course à copier.</span>
             </span>
           </label>
           <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "uber_direct" ? "border-encre" : "border-bordure"}`}>
@@ -366,12 +377,62 @@ export function ReglagesLivraisonVue({
               <span className="block text-xs text-texte-secondaire">La course est commandée automatiquement sur votre compte Uber Direct ; le client reçoit le lien de suivi.</span>
             </span>
           </label>
+          <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "stuart" ? "border-encre" : "border-bordure"}`}>
+            <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "stuart"} onChange={() => setG({ ...g, expedition: "stuart" })} />
+            <span>
+              <span className="block text-sm font-medium text-encre">Stuart</span>
+              <span className="block text-xs text-texte-secondaire">La course est commandée automatiquement sur votre compte Stuart ; le client reçoit le lien de suivi.</span>
+            </span>
+          </label>
         </div>
-        {g.expedition === "uber_direct" ? (
+        {prestataire ? (
           <div className="mt-4 space-y-3">
-            {!uber.compte && (
-              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">Connectez le compte Uber Direct de {etablissement.nom} ci-dessous avant d&apos;enregistrer.</p>
+            {!connectes[prestataire] && (
+              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+                Connectez le compte {NOMS_PRESTATAIRES[prestataire]} de {etablissement.nom} ci-dessous avant d&apos;enregistrer.
+              </p>
             )}
+            {lesDeux && (
+              <section aria-labelledby="choix-prestataire" className="space-y-2 rounded-lg border border-bordure p-3">
+                <h3 id="choix-prestataire" className="text-sm font-semibold text-encre">
+                  Uber Direct et Stuart sont connectés : quel prestataire choisir ?
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      { cle: "uber_direct", choix: "priorite", titre: "Uber Direct en priorité", texte: "Stuart seulement si Uber ne livre pas ou ne trouve pas de livreur." },
+                      { cle: "stuart", choix: "priorite", titre: "Stuart en priorité", texte: "Uber Direct seulement si Stuart ne livre pas ou ne trouve pas de livreur." },
+                      { cle: g.expedition, choix: "moins_cher", titre: "Le moins cher", texte: "Devis demandés aux deux au récapitulatif ; le moins cher est retenu pour la commande." },
+                    ] as const
+                  ).map((o) => {
+                    const actif = g.choix_prestataire === o.choix && (o.choix === "moins_cher" || g.expedition === o.cle);
+                    return (
+                      <label key={o.titre} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${actif ? "border-encre" : "border-bordure"}`}>
+                        <input type="radio" name="choix_prestataire" className="mt-0.5 accent-encre" checked={actif} onChange={() => setG({ ...g, choix_prestataire: o.choix, expedition: o.cle })} />
+                        <span>
+                          <span className="block text-sm font-medium text-encre">{o.titre}</span>
+                          <span className="block text-xs text-texte-secondaire">{o.texte}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-texte-secondaire">
+                  Si le prestataire retenu refuse la course ou ne trouve pas de livreur, AkilAI la commande chez l&apos;autre et vous prévient. Le client n&apos;est pas refacturé : l&apos;écart éventuel est à votre charge (affiché sur la commande).
+                </p>
+              </section>
+            )}
+            {g.expedition === "stuart" || stuart.compte ? (
+              <div className="max-w-sm">
+                <ListeDeroulante label="Taille du colis (Stuart)" value={g.stuart_colis} onChange={(e) => setG({ ...g, stuart_colis: e.target.value as typeof g.stuart_colis })}>
+                  {TAILLES_COLIS.map((t) => (
+                    <option key={t} value={t}>
+                      {LIBELLES_TAILLES[t]}
+                    </option>
+                  ))}
+                </ListeDeroulante>
+              </div>
+            ) : null}
             <div className="grid gap-2 sm:grid-cols-2">
               <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.uber_creation === "prete" ? "border-encre" : "border-bordure"}`}>
                 <input type="radio" name="uber_creation" className="mt-0.5 accent-encre" checked={g.uber_creation === "prete"} onChange={() => setG({ ...g, uber_creation: "prete" })} />
@@ -384,7 +445,7 @@ export function ReglagesLivraisonVue({
                 <input type="radio" name="uber_creation" className="mt-0.5 accent-encre" checked={g.uber_creation === "avance"} onChange={() => setG({ ...g, uber_creation: "avance" })} />
                 <span>
                   <span className="block text-sm font-medium text-encre">En avance, pour que le livreur arrive à temps</span>
-                  <span className="block text-xs text-texte-secondaire">Avant l&apos;heure de fin de préparation estimée à l&apos;acceptation (heure de retrait transmise à Uber).</span>
+                  <span className="block text-xs text-texte-secondaire">Avant l&apos;heure de fin de préparation estimée à l&apos;acceptation (heure de retrait transmise au prestataire).</span>
                 </span>
               </label>
             </div>
@@ -400,7 +461,8 @@ export function ReglagesLivraisonVue({
               </div>
             )}
             <p className="text-sm text-texte-secondaire">
-              Le livreur Uber n&apos;encaisse rien : le paiement « à la livraison » n&apos;est pas proposé au client. En cas d&apos;échec (aucun livreur, erreur), vous êtes prévenu et la commande passe en livraison manuelle.
+              Le livreur {lesDeux ? "" : `${nomCourt} `}n&apos;encaisse rien : le paiement « à la livraison » n&apos;est pas proposé au client. En cas d&apos;échec (aucun livreur, erreur), vous êtes prévenu
+              {autre && connectes[autre] ? `, la course est commandée chez ${NOMS_PRESTATAIRES[autre]}` : ""} et, si rien n&apos;aboutit, la commande passe en livraison manuelle.
             </p>
           </div>
         ) : g.expedition === "prestataire" ? (
@@ -438,7 +500,7 @@ export function ReglagesLivraisonVue({
         onClick={() =>
           enregistrer({
             ...g,
-            frais_mode: g.expedition === "uber_direct" ? g.frais_mode : "zones",
+            frais_mode: prestataire ? g.frais_mode : "zones",
             uber_ajustement: ajustement,
             zones: zones.map((z) => ({ ...(z.id ? { id: z.id } : {}), nom: z.nom, type: z.type, rayon_km: z.rayon_km, valeurs: z.valeurs, frais: z.frais || "0" })),
             livreurs: livreurs.map((l) => ({ ...(l.id ? { id: l.id } : {}), nom: l.nom, telephone: l.telephone, accord: l.accord, accord_le: l.accord ? l.accord_le : null })),
@@ -446,6 +508,7 @@ export function ReglagesLivraisonVue({
         }
       />
       {(g.expedition === "uber_direct" || uber.compte) && <ConnexionUberDirect etablissementId={etablissement.id} compte={uber.compte} urlWebhook={uber.urlWebhook} />}
+      {(g.expedition === "stuart" || stuart.compte) && <ConnexionStuart etablissementId={etablissement.id} compte={stuart.compte} urlWebhook={stuart.urlWebhook} />}
     </div>
   );
 }

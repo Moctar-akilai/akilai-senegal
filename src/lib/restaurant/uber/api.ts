@@ -1,3 +1,4 @@
+import { ErreurLivraison } from "../livraison/livraison-commun";
 import { traduireErreurUber } from "./uber-commun";
 
 // ============================================================================
@@ -16,19 +17,13 @@ export type Fetch = typeof fetch;
 export type DependancesUber = { fetch?: Fetch; maintenant?: () => Date };
 const DELAI_MS = 12_000;
 
-export class ErreurUber extends Error {
-  status: number | null;
-  code: string | null;
-  definitif: boolean;
-  livraisonImpossible: boolean;
+// Erreur Uber traduite (cadre commun des prestataires, migration 049).
+const SANS_LIVREUR = new Set(["couriers_busy", "robo_couriers_busy", "address_undeliverable_limited_couriers"]);
+export class ErreurUber extends ErreurLivraison {
   constructor(code: string | null, status: number | null, texte?: string) {
     const t = traduireErreurUber(code, status);
-    super(texte ?? t.texte);
+    super(texte ?? t.texte, { status, code, definitif: t.definitif, livraisonImpossible: "livraisonImpossible" in t && t.livraisonImpossible === true, sansLivreur: !!code && SANS_LIVREUR.has(code) });
     this.name = "ErreurUber";
-    this.status = status;
-    this.code = code;
-    this.definitif = t.definitif;
-    this.livraisonImpossible = "livraisonImpossible" in t && t.livraisonImpossible === true;
   }
 }
 

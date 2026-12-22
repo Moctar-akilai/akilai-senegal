@@ -6,7 +6,7 @@ import { panierVide, REGLAGES_DEFAUT } from "@/lib/restaurant/commandes-commun";
 import { executerOutilRestaurant, piecesRestaurantVides, type ContexteRestaurant } from "@/lib/assistant/outils-restaurant";
 import { evaluerCreneaux, type EtablissementCommande } from "@/lib/restaurant/commandes";
 import { ErreurUber } from "@/lib/restaurant/uber/api";
-import type { devisPourPanier } from "@/lib/restaurant/uber/courses";
+import type { devisPourPanier } from "@/lib/restaurant/livraison/courses";
 
 // Tarif Uber au récapitulatif (migration 048) : devis demandé pour l'adresse
 // du client, frais affichés (avec la marge du restaurant), paiement à la
@@ -62,7 +62,7 @@ async function scenario(devis: typeof devisPourPanier, adresse: string) {
   const sorties: Record<string, { r: Record<string, unknown>; recap: string | null }> = {};
   const appel = async (cle: string, nom: string, args: Record<string, unknown>) => {
     const pieces = piecesRestaurantVides();
-    const r = JSON.parse(await executerOutilRestaurant(nom, JSON.stringify(args), { supabase: b.client(), ctx, pieces, maintenant: T, deps: { devisUber: devis } }));
+    const r = JSON.parse(await executerOutilRestaurant(nom, JSON.stringify(args), { supabase: b.client(), ctx, pieces, maintenant: T, deps: { devisLivraison: devis } }));
     sorties[cle] = { r, recap: pieces.recap };
     return r;
   };
@@ -91,7 +91,7 @@ describe("Assistant : tarif Uber au récapitulatif", () => {
     expect(sorties.recap.r.succes).toBe(true);
     expect(sorties.recap.recap).toMatch(/4,49/);
     expect(sorties.recap.recap).toMatch(/40,49/);
-    expect(ctx.panier.uber_devis?.quote_id).toBe("dqt_1");
+    expect(ctx.panier.livraison_devis?.quote_id).toBe("dqt_1");
     if (process.env.SORTIE_CONV_UBER) writeFileSync(process.env.SORTIE_CONV_UBER, JSON.stringify({ ok: sorties }, null, 1));
   });
 
@@ -104,7 +104,7 @@ describe("Assistant : tarif Uber au récapitulatif", () => {
     expect(String(sorties.recap.r.erreur)).toMatch(/pas possible à cette adresse/);
     expect(String(sorties.recap.r.erreur)).toMatch(/venir chercher sa commande/);
     expect(sorties.recap.recap).toBeNull();
-    expect(ctx.panier.uber_devis ?? null).toBeNull();
+    expect(ctx.panier.livraison_devis ?? null).toBeNull();
     if (process.env.SORTIE_CONV_UBER) writeFileSync(process.env.SORTIE_CONV_UBER + ".ko.json", JSON.stringify(sorties, null, 1));
   });
 });

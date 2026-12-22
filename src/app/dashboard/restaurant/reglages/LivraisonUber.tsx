@@ -143,7 +143,7 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
         <Modale
           ouvert={confirmer}
           titre="Déconnecter Uber Direct ?"
-          description="Les identifiants sont effacés et les nouvelles courses ne seront plus commandées chez Uber : l'expédition repasse en « prestataire » (course à commander vous-même). Les courses déjà en cours continuent chez Uber : suivez-les depuis direct.uber.com."
+          description="Les identifiants sont effacés et les nouvelles courses ne seront plus commandées chez Uber (Stuart prend le relais s'il est connecté, sinon l'expédition repasse en « prestataire », course à commander vous-même). Les courses déjà en cours continuent chez Uber : suivez-les depuis direct.uber.com."
           onFermer={() => setConfirmer(false)}
           actions={
             <>

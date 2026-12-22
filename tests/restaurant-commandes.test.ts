@@ -64,7 +64,7 @@ function reglages(p: Partial<ReglagesCommande> = {}): ReglagesCommande {
     commandes_actives: true,
     modes: ["sur_place", "a_emporter", "livraison"],
     paiement: { ...REGLAGES_DEFAUT.paiement, sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null },
-    livraison: { zones: [{ id: "z1", nom: "Plateau", type: "quartiers", rayon_km: null, valeurs: ["Plateau", "Médina"], frais: 1000 }], minimum: 2000, seuil_gratuit: 10000, delai_minutes: 30, expedition: "prestataire", livreurs: [], prestataire: "Uber Direct", frais_mode: "zones", uber_ajustement: { mode: "identique", pourcentage: 0, fixe: 0 }, uber_creation: "prete", uber_avance_minutes: 10 },
+    livraison: { zones: [{ id: "z1", nom: "Plateau", type: "quartiers", rayon_km: null, valeurs: ["Plateau", "Médina"], frais: 1000 }], minimum: 2000, seuil_gratuit: 10000, delai_minutes: 30, expedition: "prestataire", livreurs: [], prestataire: "Uber Direct", frais_mode: "zones", uber_ajustement: { mode: "identique", pourcentage: 0, fixe: 0 }, uber_creation: "prete", uber_avance_minutes: 10, choix_prestataire: "priorite", stuart_colis: "small" },
     ...p,
   };
 }

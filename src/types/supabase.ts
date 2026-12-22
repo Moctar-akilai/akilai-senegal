@@ -3423,6 +3423,32 @@ export type Database = {
           hubrise_tentatives: number
           id: string
           intervention_humaine: boolean | null
+          livraison_annulee_par_restaurant: boolean
+          livraison_arrivee_eta: string | null
+          livraison_bascule_de: string | null
+          livraison_bascule_le: string | null
+          livraison_creation_prevue_le: string | null
+          livraison_creations: number
+          livraison_devis_compares: Json | null
+          livraison_devis_expire_le: string | null
+          livraison_devis_id: string | null
+          livraison_devise: string | null
+          livraison_erreur: string | null
+          livraison_frais: number | null
+          livraison_frais_prevus: number | null
+          livraison_id: string | null
+          livraison_job_id: string | null
+          livraison_livreur: Json | null
+          livraison_maj_le: string | null
+          livraison_mode_test: boolean | null
+          livraison_prestataire: string | null
+          livraison_prochain_essai_le: string | null
+          livraison_prochaine_verif_le: string | null
+          livraison_reference: string | null
+          livraison_retrait_eta: string | null
+          livraison_statut: string | null
+          livraison_suivi_url: string | null
+          livraison_tentatives: number
           livreurs_prevenus_le: string | null
           mode: string
           motif_annulation: string | null
@@ -3452,24 +3478,6 @@ export type Database = {
           temps_estime_minutes: number | null
           terminee_le: string | null
           total: number
-          uber_annulee_par_restaurant: boolean
-          uber_creation_prevue_le: string | null
-          uber_delivery_id: string | null
-          uber_devis_expire_le: string | null
-          uber_devise: string | null
-          uber_erreur: string | null
-          uber_frais: number | null
-          uber_livraison_eta: string | null
-          uber_livreur: Json | null
-          uber_maj_le: string | null
-          uber_mode_test: boolean | null
-          uber_prochain_essai_le: string | null
-          uber_prochaine_verif_le: string | null
-          uber_quote_id: string | null
-          uber_retrait_eta: string | null
-          uber_statut: string | null
-          uber_tentatives: number
-          uber_tracking_url: string | null
           updated_at: string
           vente_additionnelle: Json | null
         }
@@ -3502,6 +3510,32 @@ export type Database = {
           hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
+          livraison_annulee_par_restaurant?: boolean
+          livraison_arrivee_eta?: string | null
+          livraison_bascule_de?: string | null
+          livraison_bascule_le?: string | null
+          livraison_creation_prevue_le?: string | null
+          livraison_creations?: number
+          livraison_devis_compares?: Json | null
+          livraison_devis_expire_le?: string | null
+          livraison_devis_id?: string | null
+          livraison_devise?: string | null
+          livraison_erreur?: string | null
+          livraison_frais?: number | null
+          livraison_frais_prevus?: number | null
+          livraison_id?: string | null
+          livraison_job_id?: string | null
+          livraison_livreur?: Json | null
+          livraison_maj_le?: string | null
+          livraison_mode_test?: boolean | null
+          livraison_prestataire?: string | null
+          livraison_prochain_essai_le?: string | null
+          livraison_prochaine_verif_le?: string | null
+          livraison_reference?: string | null
+          livraison_retrait_eta?: string | null
+          livraison_statut?: string | null
+          livraison_suivi_url?: string | null
+          livraison_tentatives?: number
           livreurs_prevenus_le?: string | null
           mode: string
           motif_annulation?: string | null
@@ -3531,24 +3565,6 @@ export type Database = {
           temps_estime_minutes?: number | null
           terminee_le?: string | null
           total: number
-          uber_annulee_par_restaurant?: boolean
-          uber_creation_prevue_le?: string | null
-          uber_delivery_id?: string | null
-          uber_devis_expire_le?: string | null
-          uber_devise?: string | null
-          uber_erreur?: string | null
-          uber_frais?: number | null
-          uber_livraison_eta?: string | null
-          uber_livreur?: Json | null
-          uber_maj_le?: string | null
-          uber_mode_test?: boolean | null
-          uber_prochain_essai_le?: string | null
-          uber_prochaine_verif_le?: string | null
-          uber_quote_id?: string | null
-          uber_retrait_eta?: string | null
-          uber_statut?: string | null
-          uber_tentatives?: number
-          uber_tracking_url?: string | null
           updated_at?: string
           vente_additionnelle?: Json | null
         }
@@ -3580,6 +3596,32 @@ export type Database = {
           hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
+          livraison_annulee_par_restaurant?: boolean
+          livraison_arrivee_eta?: string | null
+          livraison_bascule_de?: string | null
+          livraison_bascule_le?: string | null
+          livraison_creation_prevue_le?: string | null
+          livraison_creations?: number
+          livraison_devis_compares?: Json | null
+          livraison_devis_expire_le?: string | null
+          livraison_devis_id?: string | null
+          livraison_devise?: string | null
+          livraison_erreur?: string | null
+          livraison_frais?: number | null
+          livraison_frais_prevus?: number | null
+          livraison_id?: string | null
+          livraison_job_id?: string | null
+          livraison_livreur?: Json | null
+          livraison_maj_le?: string | null
+          livraison_mode_test?: boolean | null
+          livraison_prestataire?: string | null
+          livraison_prochain_essai_le?: string | null
+          livraison_prochaine_verif_le?: string | null
+          livraison_reference?: string | null
+          livraison_retrait_eta?: string | null
+          livraison_statut?: string | null
+          livraison_suivi_url?: string | null
+          livraison_tentatives?: number
           livreurs_prevenus_le?: string | null
           mode?: string
           motif_annulation?: string | null
@@ -3609,24 +3651,6 @@ export type Database = {
           temps_estime_minutes?: number | null
           terminee_le?: string | null
           total?: number
-          uber_annulee_par_restaurant?: boolean
-          uber_creation_prevue_le?: string | null
-          uber_delivery_id?: string | null
-          uber_devis_expire_le?: string | null
-          uber_devise?: string | null
-          uber_erreur?: string | null
-          uber_frais?: number | null
-          uber_livraison_eta?: string | null
-          uber_livreur?: Json | null
-          uber_maj_le?: string | null
-          uber_mode_test?: boolean | null
-          uber_prochain_essai_le?: string | null
-          uber_prochaine_verif_le?: string | null
-          uber_quote_id?: string | null
-          uber_retrait_eta?: string | null
-          uber_statut?: string | null
-          uber_tentatives?: number
-          uber_tracking_url?: string | null
           updated_at?: string
           vente_additionnelle?: Json | null
         }
@@ -4295,6 +4319,7 @@ export type Database = {
           etablissement_id: string
           gestionnaire_id: string
           id: string
+          livraison_devis: Json | null
           mode: string | null
           nom_client: string | null
           paiement: string | null
@@ -4305,7 +4330,6 @@ export type Database = {
           statut: string
           table_nom: string | null
           telephone_client: string | null
-          uber_devis: Json | null
           updated_at: string
           vente_additionnelle: string | null
           vente_detail: Json | null
@@ -4322,6 +4346,7 @@ export type Database = {
           etablissement_id: string
           gestionnaire_id: string
           id?: string
+          livraison_devis?: Json | null
           mode?: string | null
           nom_client?: string | null
           paiement?: string | null
@@ -4332,7 +4357,6 @@ export type Database = {
           statut?: string
           table_nom?: string | null
           telephone_client?: string | null
-          uber_devis?: Json | null
           updated_at?: string
           vente_additionnelle?: string | null
           vente_detail?: Json | null
@@ -4348,6 +4372,7 @@ export type Database = {
           etablissement_id?: string
           gestionnaire_id?: string
           id?: string
+          livraison_devis?: Json | null
           mode?: string | null
           nom_client?: string | null
           paiement?: string | null
@@ -4358,7 +4383,6 @@ export type Database = {
           statut?: string
           table_nom?: string | null
           telephone_client?: string | null
-          uber_devis?: Json | null
           updated_at?: string
           vente_additionnelle?: string | null
           vente_detail?: Json | null
@@ -4497,6 +4521,88 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_produits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_stuart: {
+        Row: {
+          client_id_apercu: string | null
+          created_at: string
+          dernier_webhook_le: string | null
+          derniere_erreur: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          identifiants_chiffres: string
+          jeton_chiffre: string | null
+          jeton_demande_le: string | null
+          jeton_expire_le: string | null
+          mode_test: boolean
+          statut: string
+          telephone_retrait: string
+          updated_at: string
+          verifie_le: string | null
+          webhook_cle_chiffree: string | null
+          webhook_erreur: string | null
+          webhook_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          client_id_apercu?: string | null
+          created_at?: string
+          dernier_webhook_le?: string | null
+          derniere_erreur?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          identifiants_chiffres: string
+          jeton_chiffre?: string | null
+          jeton_demande_le?: string | null
+          jeton_expire_le?: string | null
+          mode_test?: boolean
+          statut?: string
+          telephone_retrait: string
+          updated_at?: string
+          verifie_le?: string | null
+          webhook_cle_chiffree?: string | null
+          webhook_erreur?: string | null
+          webhook_id?: string | null
+        }
+        Update: {
+          client_id_apercu?: string | null
+          created_at?: string
+          dernier_webhook_le?: string | null
+          derniere_erreur?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          identifiants_chiffres?: string
+          jeton_chiffre?: string | null
+          jeton_demande_le?: string | null
+          jeton_expire_le?: string | null
+          mode_test?: boolean
+          statut?: string
+          telephone_retrait?: string
+          updated_at?: string
+          verifie_le?: string | null
+          webhook_cle_chiffree?: string | null
+          webhook_erreur?: string | null
+          webhook_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_stuart_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_stuart_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
