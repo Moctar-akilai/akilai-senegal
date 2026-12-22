@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { EnTetePage, Onglets } from "@/components/ui";
 import { STATUT_FACTURE_BADGE, STATUT_FACTURE_LABEL, type StatutFacture } from "@/lib/factures/statuts";
 
 const DUREE_URL_SIGNEE = 3600; // 1h
@@ -37,7 +38,15 @@ export default async function FacturesPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-encre">Mes factures</h1>
+      <EnTetePage titre="Crédits et facturation" description="Votre solde de crédits, leur consommation et vos factures." />
+      <Onglets
+        label="Crédits et facturation"
+        actif="factures"
+        onglets={[
+          { id: "credits", label: "Crédits", href: "/dashboard/credits" },
+          { id: "factures", label: "Factures", href: "/dashboard/factures" },
+        ]}
+      />
 
       {facturesAvecUrl.length === 0 ? (
         <div className="rounded-lg border border-dashed border-bordure p-8 text-center text-sm text-texte-secondaire">

@@ -6,7 +6,8 @@ import {
   creerEvenement,
   type EvenementGoogle,
 } from "@/lib/integrations/google-calendar";
-import type { EvenementAgenda } from "@/app/dashboard/agenda/CalendarGrid";
+import { enrichirEvenements } from "@/lib/agenda/evenements";
+import type { EvenementAgenda } from "@/lib/agenda/agenda-commun";
 import { createServiceClient } from "@/lib/supabase/service";
 import { enregistrerRendezVous } from "@/lib/automatiques/rappels";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
@@ -43,10 +44,13 @@ export async function GET(request: NextRequest) {
 
   try {
     const connexion = await obtenirConnexionGoogleCalendar(gestionnaire.id);
-    if (!connexion) return erreur("Google Calendar n'est pas connecté.", 400);
+    if (!connexion) return erreur("Google Agenda n'est pas connecté.", 400);
 
     const evenements = await listerEvenements(connexion.accessToken, connexion.calendarId, debut, fin);
-    return NextResponse.json<Reponse<EvenementAgenda[]>>({ ok: true, data: evenements.map(versEvenementAgenda) });
+    // Origine, statut, contact, conversation et rappels depuis rendez_vous
+    // (du compte seulement), plus les rendez-vous annulés de la période.
+    const enrichis = await enrichirEvenements(createServiceClient(), gestionnaire.id, evenements.map(versEvenementAgenda), debut, fin);
+    return NextResponse.json<Reponse<EvenementAgenda[]>>({ ok: true, data: enrichis });
   } catch (e) {
     console.error("[agenda] Échec de la lecture des événements Google Calendar:", e);
     return erreur(e instanceof Error ? e.message : "Impossible de lire le calendrier.", 502);
@@ -68,7 +72,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const connexion = await obtenirConnexionGoogleCalendar(gestionnaire.id);
-    if (!connexion) return erreur("Google Calendar n'est pas connecté.", 400);
+    if (!connexion) return erreur("Google Agenda n'est pas connecté.", 400);
 
     // La date/heure saisie est lue dans le fuseau de l'entreprise (Dakar par
     // défaut, UTC+0 toute l'année).

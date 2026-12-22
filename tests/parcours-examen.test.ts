@@ -17,7 +17,7 @@ describe("Parcours d'examen LinkedIn", () => {
     expect(pageAutorisee("linkedin", "/dashboard/publication/nouvelle")).toBe(true);
     expect(pageAutorisee("linkedin", "/dashboard/parametres")).toBe(true);
     for (const p of ["/dashboard", "/dashboard/messages", "/dashboard/campagnes", "/dashboard/credits", "/dashboard/publicationx"]) expect(pageAutorisee("linkedin", p)).toBe(false);
-    expect(liensVisibles(["publication"], "linkedin").map((l) => l.href)).toEqual(["/dashboard/publication", "/dashboard/publication/medias", "/dashboard/parametres"]);
+    expect(liensVisibles(["publication"], "linkedin").map((l) => l.href)).toEqual(["/dashboard/publication", "/dashboard/publication/medias", "/dashboard/parametres/compte", "/dashboard/parametres"]);
     expect(liensVisibles(["publication"]).length).toBeGreaterThan(3);
   });
 

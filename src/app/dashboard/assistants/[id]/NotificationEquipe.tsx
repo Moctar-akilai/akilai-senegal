@@ -70,7 +70,7 @@ export function NotificationEquipe({
   }
 
   return (
-    <section className="space-y-4 rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
+    <section id="notification-equipe" className="scroll-mt-20 space-y-4 rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-sm font-medium text-encre">Prévenir votre équipe sur WhatsApp</h2>

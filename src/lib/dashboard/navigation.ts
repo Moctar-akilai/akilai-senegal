@@ -22,10 +22,18 @@ export type RubriqueNavigation = {
   label: string;
   icone: string;
   module?: Module;
-  // Sous-pages ; le premier lien est la page d'arrivée de la rubrique.
+  // Sous-pages ; le premier lien est la page d'arrivée de la rubrique, sauf
+  // si `arrivee` en désigne une autre (Paramètres : Canaux et réseaux).
   // `horsParcours` : jamais proposé à un compte d'examen.
-  liens: { href: string; label: string; horsParcours?: boolean }[];
+  // `aussi` : autres chemins qui allument ce lien (onglets d'une même page).
+  liens: { href: string; label: string; horsParcours?: boolean; aussi?: string[] }[];
+  arrivee?: string;
 };
+
+// Page ouverte par un clic sur la rubrique.
+export function arriveeRubrique(r: Pick<RubriqueNavigation, "liens" | "arrivee">): string {
+  return (r.arrivee && r.liens.some((l) => l.href === r.arrivee) ? r.arrivee : r.liens[0]?.href) ?? "/dashboard";
+}
 
 export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
   { id: "accueil", label: "Accueil", icone: "House", liens: [{ href: "/dashboard", label: "Accueil" }] },
@@ -79,13 +87,18 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
     id: "parametres",
     label: "Paramètres",
     icone: "Settings",
+    // Les retours OAuth, les notifications et les examinateurs (« Paramètres
+    // → YouTube → Déconnecter ») arrivent sur /dashboard/parametres : la page
+    // Canaux et réseaux reste la page d'arrivée de la rubrique.
+    arrivee: "/dashboard/parametres",
     liens: [
-      { href: "/dashboard/parametres", label: "Compte et canaux" },
       { href: "/dashboard/parametres/entreprise", label: "Profil de l'entreprise", horsParcours: true },
+      { href: "/dashboard/parametres/compte", label: "Mon compte" },
+      { href: "/dashboard/parametres", label: "Canaux et réseaux" },
       { href: "/dashboard/parametres/reponses-rapides", label: "Réponses rapides", horsParcours: true },
       { href: "/dashboard/equipe", label: "Équipe" },
-      { href: "/dashboard/credits", label: "Crédits" },
-      { href: "/dashboard/factures", label: "Facturation" },
+      { href: "/dashboard/credits", label: "Crédits et facturation", aussi: ["/dashboard/factures"] },
+      { href: "/dashboard/parametres/notifications", label: "Notifications", horsParcours: true },
       { href: "/dashboard/tickets", label: "Support" },
     ],
   },
@@ -133,7 +146,9 @@ export function navigationActive(
   for (const rubrique of rubriques) {
     for (const lien of rubrique.liens) {
       const [chemin, requete] = lien.href.split("?");
-      const cheminOk = chemin === "/dashboard" ? pathname === chemin : pathname === chemin || pathname.startsWith(`${chemin}/`);
+      const cheminOk =
+        (chemin === "/dashboard" ? pathname === chemin : pathname === chemin || pathname.startsWith(`${chemin}/`)) ||
+        (lien.aussi ?? []).some((a) => pathname === a || pathname.startsWith(`${a}/`));
       if (!cheminOk) continue;
       const attendus = new URLSearchParams(requete ?? "");
       let ok = true;

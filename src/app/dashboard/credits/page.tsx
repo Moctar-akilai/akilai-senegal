@@ -4,17 +4,21 @@ import { LIBELLE_MODULE, LIBELLE_MOUVEMENT, libelleCredits, type ModuleCredits }
 import { ACTION_MESSAGE_MODELE, lireParametresCredits, lireTarifs } from "@/lib/credits/credits";
 import { LIBELLE_CATEGORIE, type Categorie } from "@/lib/whatsapp/modeles-commun";
 import { formaterDateHeure } from "@/lib/fuseau";
-import { SeuilAlerte } from "./SeuilAlerte";
+import { EnTeteCarte, EnTetePage, Carte, Onglets } from "@/components/ui";
+import { Repartition } from "../statistiques/Graphiques";
+import { LIBELLE_MODULE_STAT } from "@/lib/statistiques/statistiques-commun";
+import { lireConsommationCredits30Jours } from "@/lib/statistiques/statistiques";
 
 const LIBELLE_PAYS: Record<string, string> = { SN: "Sénégal", FR: "France", "*": "Autres pays" };
 
-// Crédits : solde, coût de chaque action payante et historique des
-// mouvements (migration 031).
+// Crédits et facturation : solde, consommation par type sur 30 jours, coût
+// de chaque action payante et historique des mouvements (migration 031).
+// Le seuil d'alerte se règle dans Paramètres → Notifications.
 export default async function CreditsPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: compte }, { data: mouvements }, parametres, tarifs, { data: profil }] = await Promise.all([
+  const [{ data: compte }, { data: mouvements }, parametres, tarifs, { data: profil }, consommation] = await Promise.all([
     supabase.from("comptes_credits").select("solde, seuil_alerte").eq("gestionnaire_id", user.id).maybeSingle(),
     supabase
       .from("mouvements_credits")
@@ -25,7 +29,12 @@ export default async function CreditsPage() {
     lireParametresCredits(supabase),
     lireTarifs(supabase, ACTION_MESSAGE_MODELE),
     supabase.from("parametres_compte").select("fuseau_horaire").eq("gestionnaire_id", user.id).maybeSingle(),
+    lireConsommationCredits30Jours(supabase, user.id, "Africa/Dakar"),
   ]);
+  const parType = Object.entries(consommation)
+    .map(([module, n]) => ({ libelle: LIBELLE_MODULE_STAT[module] ?? module, valeur: Number(n) }))
+    .filter((x) => x.valeur > 0)
+    .sort((a, b) => b.valeur - a.valeur);
   const fuseau = profil?.fuseau_horaire ?? "Africa/Dakar";
   const solde = Number(compte?.solde ?? 0);
   const seuil = compte?.seuil_alerte === null || compte?.seuil_alerte === undefined ? parametres.seuilAlerteDefaut : Number(compte.seuil_alerte);
@@ -33,18 +42,23 @@ export default async function CreditsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-encre">Crédits</h1>
-        <p className="mt-1 max-w-2xl text-sm text-texte-secondaire">
-          Les messages WhatsApp envoyés avec un modèle (boîte de réception, campagnes, rappels) consomment des crédits. Un message que Meta
-          ne livre pas vous est rendu.
-        </p>
-      </div>
+      <EnTetePage
+        titre="Crédits et facturation"
+        description="Les messages WhatsApp envoyés avec un modèle (boîte de réception, campagnes, rappels) et certaines fonctions de l'assistant consomment des crédits. Un message que Meta ne livre pas vous est rendu."
+      />
+      <Onglets
+        label="Crédits et facturation"
+        actif="credits"
+        onglets={[
+          { id: "credits", label: "Crédits", href: "/dashboard/credits" },
+          { id: "factures", label: "Factures", href: "/dashboard/factures" },
+        ]}
+      />
 
       <section className="grid gap-3 sm:grid-cols-3">
         <div className={`rounded-lg border p-4 ${solde <= seuil ? "border-attention bg-attention-pastel" : "border-bordure bg-carte"}`}>
           <p className="text-xs text-texte-secondaire">Solde</p>
-          <p className="text-2xl font-semibold text-encre">{libelleCredits(solde)}</p>
+          <p className="font-display text-2xl font-semibold text-encre">{libelleCredits(solde)}</p>
           {solde <= seuil && <p className="mt-1 text-xs text-attention-pastel-texte">Solde faible : contactez votre équipe AkilAI pour recharger.</p>}
         </div>
         <div className="rounded-lg border border-bordure bg-carte p-4 sm:col-span-2">
@@ -54,12 +68,28 @@ export default async function CreditsPage() {
               ? "Une action payante est refusée si votre solde ne suffit pas."
               : "Période de mesure : la consommation est enregistrée, sans jamais bloquer vos envois."}
           </p>
-          <SeuilAlerte seuilInitial={seuil} />
+          <p className="mt-2 text-xs text-texte-secondaire">
+            Alerte quand le solde passe sous {libelleCredits(seuil)}.{" "}
+            <a href="/dashboard/parametres/notifications" className="font-medium text-bleu-texte hover:underline">
+              Modifier le seuil
+            </a>
+          </p>
         </div>
       </section>
 
-      <section className="rounded-lg border border-bordure bg-carte p-4">
-        <h2 className="mb-3 text-base font-semibold text-encre">Coût d&apos;un message avec modèle</h2>
+      <Carte>
+        <EnTeteCarte titre="Consommation par type" description="30 derniers jours, remboursements déduits." />
+        {parType.length === 0 ? (
+          <p className="text-sm text-texte-secondaire">Pas encore de données : aucun crédit consommé ces 30 derniers jours.</p>
+        ) : (
+          <div className="max-w-2xl">
+            <Repartition elements={parType} unite="crédits" />
+          </div>
+        )}
+      </Carte>
+
+      <section className="rounded-lg border border-bordure bg-carte p-4 sm:p-6">
+        <h2 className="mb-3 font-display text-lg font-semibold text-encre">Coût d&apos;un message avec modèle</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -83,7 +113,7 @@ export default async function CreditsPage() {
       </section>
 
       <section className="rounded-lg border border-bordure bg-carte">
-        <h2 className="p-4 text-base font-semibold text-encre">Historique</h2>
+        <h2 className="p-4 font-display text-lg font-semibold text-encre sm:px-6">Historique</h2>
         {(mouvements ?? []).length === 0 ? (
           <p className="px-4 pb-4 text-sm text-texte-secondaire">Aucun mouvement pour l&apos;instant.</p>
         ) : (

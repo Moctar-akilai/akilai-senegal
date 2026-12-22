@@ -12,7 +12,8 @@ import { dechiffrerCleApi, apercuMasqueCleApi } from "@/lib/integrations/chiffre
 import { autorisationAgendaAncienne, type ConfigGoogleCalendar } from "@/lib/integrations/google-calendar";
 import { IntegrationCard } from "./IntegrationCard";
 import { CrmAkilaiCard } from "./CrmAkilaiCard";
-import { LogoAvecRepli } from "./LogoAvecRepli";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { BoutonLien, EnTetePage } from "@/components/ui";
 
 type LigneIntegration = {
   statut: StatutIntegration;
@@ -20,6 +21,7 @@ type LigneIntegration = {
   messageErreur: string | null;
   config: ConfigIntegration | null;
   reconnexionConseillee: boolean;
+  connecteLe: string | null;
 };
 
 export default async function IntegrationsPage({
@@ -33,12 +35,13 @@ export default async function IntegrationsPage({
   const user = await getGestionnaireActuel();
   const params = await searchParams;
 
-  const [{ data: integrations }, { data: parametresCompte }] = await Promise.all([
+  const [{ data: integrations }, { data: parametresCompte }, fuseau] = await Promise.all([
     supabase
       .from("integrations")
-      .select("fournisseur, statut, cle_api_chiffree, message_erreur, config")
+      .select("fournisseur, statut, cle_api_chiffree, message_erreur, config, connecte_le")
       .eq("gestionnaire_id", user.id),
     supabase.from("parametres_compte").select("crm_actif").eq("gestionnaire_id", user.id).maybeSingle(),
+    lireFuseau(supabase, user.id),
   ]);
 
   const crmActif = (parametresCompte?.crm_actif ?? "crm_akilai") as CrmActif;
@@ -73,52 +76,43 @@ export default async function IntegrationsPage({
       // Google Agenda connecté avec l'ancienne autorisation (accès complet).
       reconnexionConseillee:
         i.fournisseur === "google_calendar" && i.statut === "connecte" && autorisationAgendaAncienne(i.config as ConfigGoogleCalendar | null),
+      connecteLe: i.connecte_le
+        ? new Date(i.connecte_le).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: fuseau })
+        : null,
     });
   }
 
   return (
     <div className="space-y-8">
       {params.google_calendar === "succes" && (
-        <div className="rounded-lg border border-succes-pastel bg-succes-pastel/40 px-4 py-3 text-sm text-succes-pastel-texte">
-          Google Calendar connecté avec succès.
+        <div role="status" className="rounded-lg border border-succes-pastel bg-succes-pastel/40 px-4 py-3 text-sm text-succes-pastel-texte">
+          Google Agenda est connecté.
         </div>
       )}
       {params.google_calendar === "erreur" && (
-        <div className="rounded-lg border border-erreur-pastel bg-erreur-pastel/40 px-4 py-3 text-sm text-erreur-pastel-texte">
-          Échec de la connexion à Google Calendar{params.message ? ` : ${params.message}` : "."}
+        <div role="alert" className="rounded-lg border border-erreur-pastel bg-erreur-pastel/40 px-4 py-3 text-sm text-erreur-pastel-texte">
+          Échec de la connexion à Google Agenda{params.message ? ` : ${params.message}` : "."}
         </div>
       )}
 
-      <h1 className="font-display text-2xl font-semibold text-encre">Intégrations</h1>
+      <EnTetePage
+        titre="Intégrations"
+        description="Les outils que vous reliez à AkilAI. Vous pouvez déconnecter chacun à tout moment : AkilAI cesse alors d'y accéder."
+      />
 
-      <section>
-        <h2 className="mb-3 text-sm font-medium uppercase tracking-wide text-texte-secondaire">
-          Inclus
-        </h2>
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <LogoAvecRepli
-              src="/logos/whatsapp.png"
-              initiales="WA"
-              repliClassName="bg-succes-pastel text-succes-pastel-texte"
-            />
-            <div>
-              <p className="text-sm font-medium text-encre">WhatsApp</p>
-              <p className="text-xs text-texte-secondaire">Canal natif de la plateforme</p>
-            </div>
-          </div>
-          <span className="rounded-full bg-succes-pastel px-2 py-0.5 text-xs font-medium text-succes-pastel-texte">
-            Actif
-          </span>
-        </div>
-      </section>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-bordure bg-carte px-4 py-3">
+        <p className="text-sm text-texte-secondaire">
+          WhatsApp, Facebook, Instagram et vos réseaux de publication se connectent dans Paramètres, rubrique Canaux et réseaux.
+        </p>
+        <BoutonLien href="/dashboard/parametres" variante="secondaire" taille="petit">
+          Canaux et réseaux
+        </BoutonLien>
+      </div>
 
       {CATEGORIES_INTEGRATIONS.map((categorie) => (
         <section key={categorie.titre}>
-          <h2 className="mb-3 text-sm font-medium uppercase tracking-wide text-texte-secondaire">
-            {categorie.titre}
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <h2 className="mb-3 font-display text-base font-semibold text-encre">{categorie.titre}</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {categorie.fournisseurs.map((f) => {
               if (f.id === "crm_akilai") {
                 return <CrmAkilaiCard key={f.id} estActifInitial={crmActif === "crm_akilai"} />;
@@ -129,6 +123,9 @@ export default async function IntegrationsPage({
                   key={f.id}
                   fournisseur={f.id}
                   nom={f.nom}
+                  nomOfficiel={f.nomOfficiel}
+                  description={f.description}
+                  connecteLe={donnees?.connecteLe ?? null}
                   initiales={f.initiales}
                   logo={f.logo}
                   methode={f.methode}

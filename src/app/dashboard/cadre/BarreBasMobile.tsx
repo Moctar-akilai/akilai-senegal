@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Ellipsis, LogOut } from "lucide-react";
 import { Modale } from "@/components/ui";
-import { RUBRIQUES_BARRE_MOBILE } from "@/lib/dashboard/navigation";
+import { RUBRIQUES_BARRE_MOBILE, arriveeRubrique } from "@/lib/dashboard/navigation";
 import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { iconeRubrique } from "./icones";
 import { useNavigation } from "./useNavigation";
@@ -40,7 +40,7 @@ export function BarreBasMobile({ modules, parcours }: { modules: string[]; parco
             const actif = active?.id === r.id;
             return (
               <li key={r.id} className="flex flex-1">
-                <Link href={r.liens[0].href} aria-current={actif ? "page" : undefined} className={classeEntree(actif)}>
+                <Link href={arriveeRubrique(r)} aria-current={actif ? "page" : undefined} className={classeEntree(actif)}>
                   {actif && <span className="absolute inset-x-5 top-0 h-[3px] rounded-b-full bg-bleu" aria-hidden="true" />}
                   <Icone className="h-5 w-5" strokeWidth={actif ? 2 : 1.75} aria-hidden="true" />
                   <span className="line-clamp-2">{r.label}</span>

@@ -1,24 +1,35 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { MessageSquare, User } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { FUSEAU_PAR_DEFAUT, utcVersLocal } from "@/lib/fuseau";
-import type { EvenementAgenda } from "./CalendarGrid";
+import { Bouton, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
+import {
+  LIBELLE_ORIGINE,
+  LIBELLE_STATUT_RAPPEL,
+  LIBELLE_STATUT_RDV,
+  TON_STATUT_RDV,
+  dureeMinutes,
+  estJourneeEntiere,
+  libelleDuree,
+  type EvenementAgenda,
+} from "@/lib/agenda/agenda-commun";
 
 function formatDateHeure(iso: string, fuseau: string) {
-  return new Date(iso).toLocaleString("fr-FR", {
-    weekday: "long",
-    day: "2-digit",
-    month: "long",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: fuseau,
-  });
+  return new Date(iso).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: fuseau });
 }
 
-// Détail d'un rendez-vous de l'agenda : l'entreprise peut le déplacer ou
-// l'annuler. Google Agenda est mis à jour, ainsi que le rappel automatique
-// (action agenda.deplacer / agenda.annuler).
+function formatHeure(iso: string, fuseau: string) {
+  return new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: fuseau });
+}
+
+// Détail d'un rendez-vous de l'agenda : contact (fiche et conversation),
+// date, durée, origine, statut et rappels. L'entreprise peut le déplacer ou
+// l'annuler : Google Agenda est mis à jour, ainsi que le rappel automatique
+// (actions agenda.deplacer / agenda.annuler, inchangées). Un rendez-vous
+// déjà annulé n'est plus dans Google : il s'affiche en lecture seule.
 export function EvenementModal({
   evenement,
   onFermer,
@@ -35,6 +46,15 @@ export function EvenementModal({
   return <DetailEvenement key={evenement.id} evenement={evenement} onFermer={onFermer} onModifie={onModifie} fuseau={fuseau} />;
 }
 
+function Ligne({ libelle, children }: { libelle: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 py-2 text-sm">
+      <dt className="text-texte-secondaire">{libelle}</dt>
+      <dd className="min-w-0 break-words text-encre">{children}</dd>
+    </div>
+  );
+}
+
 function DetailEvenement({
   evenement,
   onFermer,
@@ -46,7 +66,8 @@ function DetailEvenement({
   onModifie?: () => void;
   fuseau: string;
 }) {
-  const journeeEntiere = !evenement.debut.includes("T");
+  const journeeEntiere = estJourneeEntiere(evenement);
+  const annule = evenement.statut === "annule";
   const debutLocal = journeeEntiere ? { date: evenement.debut.slice(0, 10), heure: "" } : utcVersLocal(evenement.debut, fuseau);
   const finLocal = journeeEntiere || !evenement.fin ? { date: "", heure: "" } : utcVersLocal(evenement.fin, fuseau);
   const [mode, setMode] = useState<"detail" | "deplacer" | "annuler">("detail");
@@ -56,8 +77,8 @@ function DetailEvenement({
   const [chargement, setChargement] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
 
-  async function deplacer(e: React.FormEvent) {
-    e.preventDefault();
+  async function deplacer(e?: React.FormEvent) {
+    e?.preventDefault();
     setChargement(true);
     setErreur(null);
     const r = await ecrireDashboard("agenda.deplacer", { evenementId: evenement.id, date, heureDebut, heureFin });
@@ -83,122 +104,139 @@ function DetailEvenement({
     onFermer();
   }
 
-  const champ = "w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu";
+  const duree = libelleDuree(dureeMinutes(evenement));
+  const statut = evenement.statut ?? "confirme";
+  const rappels = evenement.rappels ?? [];
+
+  const actions =
+    mode === "detail" ? (
+      <>
+        <Bouton variante="secondaire" onClick={onFermer}>
+          Fermer
+        </Bouton>
+        {!annule && (
+          <>
+            <Bouton variante="danger" onClick={() => setMode("annuler")}>
+              Annuler le RDV
+            </Bouton>
+            <span title={journeeEntiere ? "Un événement d'une journée entière se déplace dans Google Agenda." : undefined}>
+              <Bouton disabled={journeeEntiere} onClick={() => setMode("deplacer")}>
+                Déplacer
+              </Bouton>
+            </span>
+          </>
+        )}
+      </>
+    ) : mode === "deplacer" ? (
+      <>
+        <Bouton variante="secondaire" onClick={() => setMode("detail")}>
+          Retour
+        </Bouton>
+        <Bouton type="submit" form="form-deplacer-rdv" disabled={chargement}>
+          {chargement ? "Enregistrement…" : "Enregistrer"}
+        </Bouton>
+      </>
+    ) : (
+      <>
+        <Bouton variante="secondaire" onClick={() => setMode("detail")}>
+          Retour
+        </Bouton>
+        <Bouton variante="danger" disabled={chargement} onClick={annuler}>
+          {chargement ? "Annulation…" : "Confirmer l'annulation"}
+        </Bouton>
+      </>
+    );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={onFermer}>
-      <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-bordure bg-carte p-5 shadow-[var(--shadow-flottant)] sm:p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="mb-1 break-words text-base font-semibold text-encre">{evenement.titre}</h3>
-        <p className="mb-4 text-sm text-texte-secondaire">
-          {journeeEntiere
-            ? "Toute la journée"
-            : `${formatDateHeure(evenement.debut, fuseau)} → ${formatDateHeure(evenement.fin, fuseau)}`}
-        </p>
-
-        {evenement.lieu && (
-          <p className="mb-2 text-sm text-encre">
-            <span className="font-medium">Lieu : </span>
-            {evenement.lieu}
-          </p>
-        )}
-        {evenement.description && <p className="mb-4 whitespace-pre-line break-words text-sm text-encre">{evenement.description}</p>}
-
-        {erreur && (
-          <div className="mb-3 rounded-lg border border-erreur-pastel bg-erreur-pastel/40 px-3 py-2 text-sm text-erreur-pastel-texte">{erreur}</div>
-        )}
-
-        {mode === "detail" && (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={journeeEntiere}
-              onClick={() => setMode("deplacer")}
-              className="flex-1 rounded-lg border border-bordure py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
-            >
-              Déplacer
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("annuler")}
-              className="flex-1 rounded-lg border border-erreur-pastel py-2 text-sm font-medium text-erreur-pastel-texte hover:bg-erreur-pastel/40"
-            >
-              Annuler le RDV
-            </button>
-          </div>
-        )}
-
-        {mode === "deplacer" && (
-          <form onSubmit={deplacer} className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              <div className="col-span-2 sm:col-span-1">
-                <label className="mb-1 block text-sm font-medium text-encre">Date</label>
-                <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={champ} />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Début</label>
-                <input type="time" required value={heureDebut} onChange={(e) => setHeureDebut(e.target.value)} className={champ} />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-encre">Fin</label>
-                <input type="time" required value={heureFin} onChange={(e) => setHeureFin(e.target.value)} className={champ} />
-              </div>
-            </div>
-            <p className="text-xs text-texte-secondaire">Heure de votre entreprise ({fuseau}). Le rappel automatique suit le nouvel horaire.</p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setMode("detail")}
-                className="flex-1 rounded-lg border border-bordure py-2 text-sm font-medium text-texte-secondaire hover:bg-bordure/60"
-              >
-                Retour
-              </button>
-              <button
-                type="submit"
-                disabled={chargement}
-                className="flex-1 rounded-lg bg-encre py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50"
-              >
-                {chargement ? "Enregistrement…" : "Enregistrer"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {mode === "annuler" && (
-          <div className="space-y-3">
-            <p className="text-sm text-encre">
-              Le rendez-vous sera supprimé de Google Agenda et son rappel automatique annulé. Pensez à prévenir votre client.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setMode("detail")}
-                className="flex-1 rounded-lg border border-bordure py-2 text-sm font-medium text-texte-secondaire hover:bg-bordure/60"
-              >
-                Retour
-              </button>
-              <button
-                type="button"
-                disabled={chargement}
-                onClick={annuler}
-                className="flex-1 rounded-lg bg-erreur-pastel-texte py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-              >
-                {chargement ? "Annulation…" : "Confirmer l'annulation"}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={onFermer}
-          className="mt-3 w-full rounded-lg border border-bordure py-2 text-sm font-medium text-encre hover:bg-bordure/60"
-        >
-          Fermer
-        </button>
+    <Modale ouvert titre={evenement.titre} onFermer={onFermer} actions={actions}>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Pastille ton={TON_STATUT_RDV[statut]} point>
+          {LIBELLE_STATUT_RDV[statut]}
+          {statut === "deplace" && (evenement.nbDeplacements ?? 0) > 1 ? ` (${evenement.nbDeplacements} fois)` : ""}
+        </Pastille>
+        <Pastille ton="info">{LIBELLE_ORIGINE[evenement.origine ?? "google"]}</Pastille>
       </div>
-    </div>
+
+      {erreur && <div className="mb-3 rounded-lg border border-erreur-pastel bg-erreur-pastel/40 px-3 py-2 text-sm text-erreur-pastel-texte">{erreur}</div>}
+
+      {mode === "detail" && (
+        <dl className="divide-y divide-bordure">
+          <Ligne libelle="Date">
+            <span className="first-letter:uppercase">
+              {journeeEntiere ? "Toute la journée" : `${formatDateHeure(evenement.debut, fuseau)} → ${formatHeure(evenement.fin, fuseau)}`}
+            </span>
+          </Ligne>
+          {duree && <Ligne libelle="Durée">{duree}</Ligne>}
+          <Ligne libelle="Contact">
+            {evenement.contact ? (
+              <div className="flex flex-col gap-1">
+                <span>{evenement.contact.nom || evenement.contact.telephone || "Contact"}</span>
+                <span className="flex flex-wrap gap-x-4 gap-y-1">
+                  <Link href={`/dashboard/crm/${evenement.contact.id}`} className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
+                    <User className="h-3.5 w-3.5" aria-hidden="true" /> Fiche du contact
+                  </Link>
+                  {evenement.conversationId && (
+                    <Link href={`/dashboard/messages?c=${evenement.conversationId}`} className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
+                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" /> Conversation
+                    </Link>
+                  )}
+                </span>
+              </div>
+            ) : (
+              <span className="text-texte-secondaire">Aucun contact relié</span>
+            )}
+          </Ligne>
+          {evenement.lieu && <Ligne libelle="Lieu">{evenement.lieu}</Ligne>}
+          <Ligne libelle="Rappels">
+            {rappels.length === 0 ? (
+              <span className="text-texte-secondaire">Aucun rappel pour ce rendez-vous</span>
+            ) : (
+              <ul className="space-y-1">
+                {rappels.map((r, i) => (
+                  <li key={i}>
+                    {LIBELLE_STATUT_RAPPEL[r.statut] ?? r.statut}
+                    <span className="text-texte-secondaire">
+                      {" "}
+                      · {r.envoyeLe ? `le ${formatDateHeure(r.envoyeLe, fuseau)}` : `prévu le ${formatDateHeure(r.prevuLe, fuseau)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Ligne>
+          {evenement.description && (
+            <Ligne libelle="Note">
+              <span className="whitespace-pre-line">{evenement.description}</span>
+            </Ligne>
+          )}
+        </dl>
+      )}
+
+      {annule && mode === "detail" && <p className="mt-3 text-xs text-texte-secondaire">Ce rendez-vous a été annulé et retiré de Google Agenda.</p>}
+
+      {mode === "deplacer" && (
+        <form id="form-deplacer-rdv" onSubmit={deplacer} className="space-y-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <label className="col-span-2 block sm:col-span-1">
+              <span className="mb-1 block text-sm font-medium text-encre">Date</span>
+              <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={CLASSES_CHAMP} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-encre">Début</span>
+              <input type="time" required value={heureDebut} onChange={(e) => setHeureDebut(e.target.value)} className={CLASSES_CHAMP} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-encre">Fin</span>
+              <input type="time" required value={heureFin} onChange={(e) => setHeureFin(e.target.value)} className={CLASSES_CHAMP} />
+            </label>
+          </div>
+          <p className="text-xs text-texte-secondaire">Heure de votre entreprise ({fuseau}). Le rappel automatique suit le nouvel horaire.</p>
+        </form>
+      )}
+
+      {mode === "annuler" && (
+        <p className="text-sm text-encre">Le rendez-vous sera supprimé de Google Agenda et son rappel automatique annulé. Pensez à prévenir votre client.</p>
+      )}
+    </Modale>
   );
 }

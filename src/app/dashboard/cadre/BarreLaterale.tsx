@@ -8,7 +8,7 @@ import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { iconeRubrique } from "./icones";
 import { useNavigation } from "./useNavigation";
 
-import { COOKIE_MENU_DEPLIE } from "@/lib/dashboard/navigation";
+import { COOKIE_MENU_DEPLIE, arriveeRubrique } from "@/lib/dashboard/navigation";
 
 // ============================================================================
 // Barre latérale (ordinateur, 1024 px et plus).
@@ -49,7 +49,7 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
             return (
               <li key={r.id}>
                 <Link
-                  href={r.liens[0].href}
+                  href={arriveeRubrique(r)}
                   aria-current={estActive && r.liens.length === 1 ? "page" : undefined}
                   className={`group relative flex h-11 items-center rounded-lg text-sm font-medium transition-colors ${
                     deplie ? "gap-3 px-3" : "justify-center"

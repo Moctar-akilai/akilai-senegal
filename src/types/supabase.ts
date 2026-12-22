@@ -2782,14 +2782,17 @@ export type Database = {
       }
       rendez_vous: {
         Row: {
+          annule_le: string | null
           contact_id: string | null
           created_at: string
           debut: string
+          deplace_le: string | null
           evenement_id: string
           fin: string | null
           fournisseur: string
           gestionnaire_id: string
           id: string
+          nb_deplacements: number
           source: string
           statut: string
           titre: string | null
@@ -2798,14 +2801,17 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          annule_le?: string | null
           contact_id?: string | null
           created_at?: string
           debut: string
+          deplace_le?: string | null
           evenement_id: string
           fin?: string | null
           fournisseur?: string
           gestionnaire_id: string
           id?: string
+          nb_deplacements?: number
           source: string
           statut?: string
           titre?: string | null
@@ -2813,14 +2819,17 @@ export type Database = {
           verifie_le?: string | null
         }
         Update: {
+          annule_le?: string | null
           contact_id?: string | null
           created_at?: string
           debut?: string
+          deplace_le?: string | null
           evenement_id?: string
           fin?: string | null
           fournisseur?: string
           gestionnaire_id?: string
           id?: string
+          nb_deplacements?: number
           source?: string
           statut?: string
           titre?: string | null
@@ -3278,6 +3287,15 @@ export type Database = {
         }
       }
       statistiques_campagne: { Args: { p_campagne: string }; Returns: Json }
+      statistiques_tableau: {
+        Args: {
+          p_debut: string
+          p_fin: string
+          p_fuseau?: string
+          p_gestionnaire: string
+        }
+        Returns: Json
+      }
       travail_whatsapp_en_attente: {
         Args: Record<PropertyKey, never>
         Returns: boolean

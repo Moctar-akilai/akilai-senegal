@@ -26,7 +26,7 @@ export function FuseauForm({ fuseauInitial }: { fuseauInitial: Fuseau }) {
   }
 
   return (
-    <div className="max-w-md space-y-2 rounded-lg border border-bordure bg-carte p-4">
+    <div className="max-w-md space-y-2">
       <label className="block text-sm font-medium text-encre" htmlFor="fuseau">
         Fuseau horaire de votre entreprise
       </label>

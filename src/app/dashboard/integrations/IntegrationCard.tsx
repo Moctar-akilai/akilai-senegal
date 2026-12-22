@@ -7,6 +7,7 @@ import { ModaleAVenir } from "../ModaleAVenir";
 import { ConnexionCleApiModal } from "./ConnexionCleApiModal";
 import { ConfigurerBaseNotionModal } from "./ConfigurerBaseNotionModal";
 import { LogoAvecRepli } from "./LogoAvecRepli";
+import { Bouton, Pastille, classesBouton, type TonPastille } from "@/components/ui";
 import type {
   ConfigIntegration,
   Fournisseur,
@@ -14,16 +15,16 @@ import type {
   StatutIntegration,
 } from "@/lib/integrations/fournisseurs";
 
-const BADGE_STYLES: Record<StatutIntegration, string> = {
-  non_connecte: "bg-bordure text-texte-secondaire",
-  connecte: "bg-succes-pastel text-succes-pastel-texte",
-  erreur: "bg-erreur-pastel text-erreur-pastel-texte",
+const TON_STATUT: Record<StatutIntegration, TonPastille> = {
+  non_connecte: "neutre",
+  connecte: "succes",
+  erreur: "erreur",
 };
 
 const BADGE_LABELS: Record<StatutIntegration, string> = {
   non_connecte: "Non connecté",
   connecte: "Connecté",
-  erreur: "Erreur",
+  erreur: "À reconnecter",
 };
 
 const CYCLE_DEV: Record<StatutIntegration, StatutIntegration> = {
@@ -48,7 +49,14 @@ export function IntegrationCard({
   necessiteConfig = false,
   configInitiale = null,
   invitationReconnexion = null,
+  description,
+  nomOfficiel,
+  connecteLe = null,
 }: {
+  description: string;
+  nomOfficiel?: string;
+  // Date de connexion déjà mise en forme côté serveur (fuseau de l'entreprise).
+  connecteLe?: string | null;
   fournisseur: Fournisseur;
   nom: string;
   initiales: string;
@@ -120,109 +128,96 @@ export function IntegrationCard({
     setChargement(false);
   }
 
+  const explicationErreur =
+    messageErreur ||
+    (methode === "cle_api"
+      ? `${nom} n'a pas accepté la clé API. Vérifiez-la ou remplacez-la.`
+      : `L'accès à ${nom} a été retiré ou a expiré. Reconnectez-le pour le rétablir.`);
+
   return (
     <>
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex h-full flex-col gap-3 rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
+        <div className="flex items-start gap-3">
           <LogoAvecRepli src={logo} initiales={initiales} />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-encre">{nom}</p>
-            <span className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[statut]}`}>
-              {statut === "connecte" && estCrmActif ? "Actif" : BADGE_LABELS[statut]}
-            </span>
-            {statut === "connecte" && apercu && (
-              <p className="mt-0.5 font-mono text-xs text-texte-secondaire">{apercu}</p>
-            )}
-            {statut === "connecte" && invitationReconnexion && urlAutorisation && (
-              <p className="mt-1 text-xs text-texte-secondaire">
-                {invitationReconnexion}{" "}
-                <a href={urlAutorisation} className="underline hover:text-encre">
-                  Se reconnecter
-                </a>
-              </p>
-            )}
-            {statut === "erreur" && messageErreur && (
-              <p className="mt-0.5 max-w-[16rem] truncate text-xs text-erreur" title={messageErreur}>
-                {messageErreur}
-              </p>
-            )}
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold text-encre">{nom}</h3>
+            {nomOfficiel && <p className="text-xs text-texte-secondaire">{nomOfficiel}</p>}
           </div>
+          <Pastille ton={TON_STATUT[statut]} point className="shrink-0">
+            {statut === "connecte" && estCrmActif ? "Actif" : BADGE_LABELS[statut]}
+          </Pastille>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <p className="text-sm text-texte-secondaire">{description}</p>
+
+        {statut === "connecte" && (connecteLe || apercu) && (
+          <p className="text-xs text-texte-secondaire">
+            {connecteLe && <>Connecté le {connecteLe}</>}
+            {connecteLe && apercu && " · "}
+            {apercu && <span className="font-mono">{apercu}</span>}
+          </p>
+        )}
+        {statut === "connecte" && invitationReconnexion && urlAutorisation && (
+          <p className="rounded-lg bg-brume px-3 py-2 text-xs text-texte-secondaire">
+            {invitationReconnexion}{" "}
+            <a href={urlAutorisation} className="font-medium text-bleu-texte underline">
+              Se reconnecter
+            </a>
+          </p>
+        )}
+        {statut === "erreur" && (
+          <p role="status" className="rounded-lg bg-erreur-pastel/50 px-3 py-2 text-xs text-erreur-pastel-texte">
+            {explicationErreur}
+          </p>
+        )}
+
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
           {methode === "cle_api" ? (
             statut === "connecte" || statut === "erreur" ? (
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setModaleOuverte(true)}
-                  className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60"
-                >
+              <>
+                <Bouton variante="secondaire" taille="petit" onClick={() => setModaleOuverte(true)}>
                   Modifier la clé
-                </button>
-                <button
-                  type="button"
-                  disabled={chargement}
-                  onClick={deconnecter}
-                  className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
-                >
+                </Bouton>
+                <Bouton variante="secondaire" taille="petit" disabled={chargement} onClick={deconnecter}>
                   Déconnecter
-                </button>
-              </div>
+                </Bouton>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={() => setModaleOuverte(true)}
-                className="rounded-lg bg-encre px-3 py-1.5 text-xs font-medium text-white hover:bg-encre-survol"
-              >
+              <Bouton taille="petit" onClick={() => setModaleOuverte(true)}>
                 Connecter
-              </button>
+              </Bouton>
             )
           ) : statut === "connecte" ? (
-            <button
-              type="button"
-              disabled={chargement}
-              onClick={deconnecter}
-              className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
-            >
+            <Bouton variante="secondaire" taille="petit" disabled={chargement} onClick={deconnecter}>
               Déconnecter
-            </button>
+            </Bouton>
           ) : methode === "oauth" && urlAutorisation ? (
-            <a
-              href={urlAutorisation}
-              className="inline-block rounded-lg bg-encre px-3 py-1.5 text-center text-xs font-medium text-white hover:bg-encre-survol"
-            >
-              {statut === "erreur" ? "Réessayer" : "Connecter"}
-            </a>
+            <>
+              <a href={urlAutorisation} className={classesBouton("principal", "petit")}>
+                {statut === "erreur" ? "Reconnecter" : "Connecter"}
+              </a>
+              {statut === "erreur" && (
+                <Bouton variante="discret" taille="petit" disabled={chargement} onClick={deconnecter}>
+                  Déconnecter
+                </Bouton>
+              )}
+            </>
           ) : (
-            <button
-              type="button"
-              onClick={() => setModaleOuverte(true)}
-              className="rounded-lg bg-encre px-3 py-1.5 text-xs font-medium text-white hover:bg-encre-survol"
-            >
-              {statut === "erreur" ? "Réessayer" : "Connecter"}
-            </button>
+            <Bouton variante="secondaire" taille="petit" onClick={() => setModaleOuverte(true)}>
+              Bientôt disponible
+            </Bouton>
           )}
 
           {necessiteConfig && statut === "connecte" && (
-            <button
-              type="button"
-              onClick={() => setModaleConfigOuverte(true)}
-              className="text-[11px] text-texte-secondaire underline hover:text-encre"
-            >
+            <Bouton variante="discret" taille="petit" onClick={() => setModaleConfigOuverte(true)}>
               Configurer la base
-            </button>
+            </Bouton>
           )}
 
           {peutEtreCrm && statut === "connecte" && !estCrmActif && (
-            <button
-              type="button"
-              disabled={chargement}
-              onClick={utiliserCommeCrm}
-              className="text-[11px] text-texte-secondaire underline hover:text-encre disabled:opacity-50"
-            >
+            <Bouton variante="discret" taille="petit" disabled={chargement} onClick={utiliserCommeCrm}>
               Utiliser comme CRM actif
-            </button>
+            </Bouton>
           )}
 
           {process.env.NODE_ENV === "development" && (
@@ -230,7 +225,7 @@ export function IntegrationCard({
               type="button"
               disabled={chargement}
               onClick={basculerStatutDev}
-              className="text-[11px] text-texte-secondaire underline hover:text-texte-secondaire disabled:opacity-50"
+              className="text-[11px] text-texte-secondaire underline disabled:opacity-50"
             >
               Basculer (dev)
             </button>

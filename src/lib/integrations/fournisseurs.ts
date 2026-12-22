@@ -34,6 +34,10 @@ type DefinitionFournisseur = {
   // déposer le fichier au bon chemin.
   logo: string;
   methode: MethodeConnexion;
+  // Une ligne affichée sur la carte (refonte, étape 7).
+  description: string;
+  // Nom du produit chez le fournisseur quand il diffère du nom affiché.
+  nomOfficiel?: string;
   // Texte + lien affichés dans la modale de connexion par clé API, propres
   // à chaque fournisseur compatible.
   aide?: { texte: string; url: string };
@@ -49,11 +53,13 @@ type Categorie = {
 
 export const CATEGORIES_INTEGRATIONS: Categorie[] = [
   {
-    titre: "Agenda & RDV",
+    titre: "Agenda et rendez-vous",
     fournisseurs: [
       {
         id: "google_calendar",
-        nom: "Google Calendar",
+        description: "Votre assistant propose des créneaux libres et prend vos rendez-vous dans votre agenda.",
+        nom: "Google Agenda",
+        nomOfficiel: "Google Calendar",
         initiales: "GC",
         logo: "/logos/google-calendar.png",
         methode: "oauth",
@@ -61,6 +67,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "calendly",
+        description: "Rendez-vous Calendly, bientôt disponible.",
         nom: "Calendly",
         initiales: "CA",
         logo: "/logos/calendly.png",
@@ -69,10 +76,11 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
     ],
   },
   {
-    titre: "Données & CRM",
+    titre: "Données et CRM",
     fournisseurs: [
       {
         id: "crm_akilai",
+        description: "",
         nom: "CRM AkilAI",
         initiales: "AI",
         // Jamais lu : page.tsx rend crm_akilai via <CrmAkilaiCard>, qui a
@@ -86,6 +94,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "hubspot",
+        description: "Connexion par clé API, vérifiée à l'enregistrement. Synchronisation des contacts à venir.",
         nom: "HubSpot",
         initiales: "HS",
         logo: "/logos/hubspot.png",
@@ -97,6 +106,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "shopify",
+        description: "Connexion par clé API. Utilisation par l'assistant à venir.",
         nom: "Shopify",
         initiales: "SH",
         logo: "/logos/shopify.png",
@@ -108,6 +118,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "notion",
+        description: "Vos contacts dans une base Notion de votre choix, utilisée comme CRM.",
         nom: "Notion",
         initiales: "NO",
         logo: "/logos/notion.png",
@@ -119,6 +130,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "airtable",
+        description: "Connexion par clé API, vérifiée à l'enregistrement. Synchronisation des contacts à venir.",
         nom: "Airtable",
         initiales: "AT",
         logo: "/logos/airtable.png",
@@ -135,6 +147,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
     fournisseurs: [
       {
         id: "google_sheets",
+        description: "Connexion par clé de compte de service. Export des contacts à venir.",
         nom: "Google Sheets",
         initiales: "GS",
         logo: "/logos/google-sheet.png",
@@ -146,6 +159,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "excel",
+        description: "Export des contacts vers Excel, bientôt disponible.",
         nom: "Excel",
         initiales: "XL",
         logo: "/logos/excel.png",
@@ -158,6 +172,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
     fournisseurs: [
       {
         id: "slack",
+        description: "Alertes de transfert dans Slack, bientôt disponible.",
         nom: "Slack",
         initiales: "SL",
         logo: "/logos/slack.png",
@@ -165,6 +180,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "teams",
+        description: "Alertes de transfert dans Teams, bientôt disponible.",
         nom: "Teams",
         initiales: "TE",
         logo: "/logos/microsoft-teams.png",
@@ -172,6 +188,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "outlook",
+        description: "Agenda Outlook, bientôt disponible.",
         nom: "Outlook",
         initiales: "OU",
         logo: "/logos/outlook.png",
@@ -180,10 +197,11 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
     ],
   },
   {
-    titre: "Email Marketing",
+    titre: "E-mails",
     fournisseurs: [
       {
         id: "brevo",
+        description: "Connexion par clé API, vérifiée à l'enregistrement. Synchronisation des listes à venir.",
         nom: "Brevo",
         initiales: "BR",
         logo: "/logos/brevo.png",
@@ -195,6 +213,7 @@ export const CATEGORIES_INTEGRATIONS: Categorie[] = [
       },
       {
         id: "resend",
+        description: "Connexion par clé API. Envoi d'e-mails à venir.",
         nom: "Resend",
         initiales: "RE",
         logo: "/logos/resend.png",

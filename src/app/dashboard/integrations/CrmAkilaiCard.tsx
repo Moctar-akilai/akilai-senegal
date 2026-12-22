@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { Users } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { Bouton, BoutonLien, Pastille } from "@/components/ui";
 
 // CRM AkilAI est le CRM natif (/dashboard/crm), actif par défaut — pas une
 // intégration au sens des autres cartes (pas de clé API, jamais
@@ -26,36 +26,31 @@ export function CrmAkilaiCard({ estActifInitial }: { estActifInitial: boolean })
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-4">
-      <Link href="/dashboard/crm" className="flex min-w-0 flex-1 items-center gap-3">
-        {/* Pas un logo externe : même icône (Users, lucide-react) et même
-            style que la rubrique « Contacts » du menu, sur une tuile
-            Nuit plutôt qu'un fichier logo. */}
+    <div className="flex h-full flex-col gap-3 rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
+      <div className="flex items-start gap-3">
+        {/* Pas un logo externe : même icône (Users) que la rubrique « Contacts » du menu. */}
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-nuit">
           <Users className="h-4 w-4 text-white" strokeWidth={1.75} aria-hidden="true" />
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-encre">CRM AkilAI</p>
-          <span
-            className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-              estActif ? "bg-succes-pastel text-succes-pastel-texte" : "bg-bordure text-texte-secondaire"
-            }`}
-          >
-            {estActif ? "Actif" : "Disponible"}
-          </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold text-encre">CRM AkilAI</h3>
+          <p className="text-xs text-texte-secondaire">Inclus</p>
         </div>
-      </Link>
-
-      {!estActif && (
-        <button
-          type="button"
-          disabled={chargement}
-          onClick={reactiver}
-          className="shrink-0 rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-bordure/60 disabled:opacity-50"
-        >
-          {chargement ? "..." : "Réactiver comme CRM par défaut"}
-        </button>
-      )}
+        <Pastille ton={estActif ? "succes" : "neutre"} point className="shrink-0">
+          {estActif ? "Actif" : "Disponible"}
+        </Pastille>
+      </div>
+      <p className="text-sm text-texte-secondaire">Vos contacts, leurs conversations et leur historique, directement dans AkilAI.</p>
+      <div className="mt-auto flex flex-wrap gap-2 pt-1">
+        <BoutonLien href="/dashboard/crm" variante="secondaire" taille="petit">
+          Ouvrir les contacts
+        </BoutonLien>
+        {!estActif && (
+          <Bouton variante="discret" taille="petit" disabled={chargement} onClick={reactiver}>
+            {chargement ? "…" : "Réactiver comme CRM par défaut"}
+          </Bouton>
+        )}
+      </div>
     </div>
   );
 }
