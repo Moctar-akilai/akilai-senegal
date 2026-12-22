@@ -1,3 +1,4 @@
+import { MESSAGE_DOUBLE_COURSE_CAISSE } from "../commandes-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { urlApplication } from "@/lib/url-application";
@@ -156,6 +157,10 @@ export async function avecJetonUber<T>(supabase: SupabaseClient, compte: CompteU
 
 export async function connecterUber(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesUber = {}) {
   const etab = await exigerEtablissement(supabase, gestionnaireId, body.etablissement_id);
+  // Livraison gérée par la caisse (HubRise) : un prestataire connecté ici
+  // pourrait commander une seconde course pour la même commande.
+  const { data: reglage } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", etab.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  if ((reglage as { livraison?: { expedition?: unknown } | null } | null)?.livraison?.expedition === "caisse") throw new ErreurCompteUber(MESSAGE_DOUBLE_COURSE_CAISSE, 409);
   const saisie = validerIdentifiantsForme(body, normaliserTelephone);
   if (typeof saisie === "string") throw new ErreurCompteUber(saisie);
   const maintenant = deps.maintenant?.() ?? new Date();

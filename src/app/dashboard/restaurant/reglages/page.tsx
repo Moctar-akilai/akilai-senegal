@@ -61,7 +61,8 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "livraison") {
-      const [adresses, uber, stuart] = await Promise.all([lireAdresses(supabase, user.id), comptesUber(supabase, user.id), comptesStuart(supabase, user.id)]);
+      const [adresses, uber, stuart, connexions] = await Promise.all([lireAdresses(supabase, user.id), comptesUber(supabase, user.id), comptesStuart(supabase, user.id), connexionsHubrise(supabase, user.id)]);
+      const cx = connexions[etab.id] ?? null;
       const adresse = adresses.find((a) => a.id === etab.adresse_id);
       contenu = (
         <>
@@ -72,6 +73,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             coordonnees={adresse?.latitude != null && adresse.longitude != null}
             uber={{ compte: uber[etab.id] ?? null, urlWebhook: urlWebhookUber(etab.id) }}
             stuart={{ compte: stuart[etab.id] ?? null, urlWebhook: urlWebhookStuart(etab.id) }}
+            caisse={{ connectee: cx?.statut === "connecte", envoi: !!cx?.envoyer_commandes }}
           />
         </>
       );

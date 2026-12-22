@@ -108,12 +108,15 @@ export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId
   try {
     let resultat = tentative > 1 ? await chercherCommandeParRef(cx.jeton, c.id, deps) : null;
     if (!resultat) {
+      const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", c.etablissement_id).eq("gestionnaire_id", c.gestionnaire_id).maybeSingle();
+      const expedition = (etab as { livraison?: { expedition?: unknown } | null } | null)?.livraison?.expedition;
       const corps = corpsCommandeHubrise({
         commande: c,
         correspondances: await correspondancesCommande(supabase, c.gestionnaire_id, c),
         fuseau: cx.fuseau ?? FUSEAU_PAR_DEFAUT,
         maintenant,
         chargeLivraison: cx.charge_livraison_ref || cx.charge_livraison_nom ? { ref: cx.charge_livraison_ref, nom: cx.charge_livraison_nom ?? "Livraison" } : null,
+        expedition: typeof expedition === "string" ? expedition : undefined,
       });
       resultat = await creerCommandeHubrise(cx.jeton, corps, deps);
     }
@@ -226,15 +229,18 @@ export async function traiterMiseAJourCaisse(
   supabase: SupabaseClient,
   evenement: { order_id?: unknown; location_id?: unknown; new_state?: unknown },
   appliquer: AppliquerStatut,
-  deps: DependancesCaisse = {}
+  deps: DependancesCaisse = {},
+  // Livraison gérée par la caisse (migration 050) : champ delivery de la
+  // commande HubRise. Renvoie vrai si la commande a changé (relue ensuite).
+  livraison?: (c: CommandeEnvoi, delivery: Record<string, unknown>) => Promise<boolean>
 ) {
   if (typeof evenement.order_id !== "string" || typeof evenement.location_id !== "string") return "ignore";
   const { data } = await supabase.from("restaurant_commandes").select(COLONNES_ENVOI).eq("hubrise_order_id", evenement.order_id).maybeSingle();
   if (!data) return "inconnue";
-  const c = lire(data as Record<string, unknown>);
-  const cx: ConnexionAvecJeton | null = await connexionAvecJeton(supabase, { locationId: evenement.location_id, gestionnaireId: c.gestionnaire_id });
-  if (!cx || cx.etablissement_id !== c.etablissement_id) return "ignore";
-  let etat = (evenement.new_state ?? null) as { status?: string; confirmed_time?: string | null } | null;
+  const c0 = lire(data as Record<string, unknown>);
+  const cx: ConnexionAvecJeton | null = await connexionAvecJeton(supabase, { locationId: evenement.location_id, gestionnaireId: c0.gestionnaire_id });
+  if (!cx || cx.etablissement_id !== c0.etablissement_id) return "ignore";
+  let etat = (evenement.new_state ?? null) as { status?: string; confirmed_time?: string | null; delivery?: Record<string, unknown> | null } | null;
   if (!etat?.status) {
     // Sans état joint : relu chez HubRise.
     try {
@@ -244,8 +250,19 @@ export async function traiterMiseAJourCaisse(
       throw erreur;
     }
   }
+  let c = c0;
+  // Livraison d'abord : le lien de suivi est enregistré avant le message
+  // « en livraison » au client.
+  let livraisonTraitee = false;
+  if (livraison && c.mode === "livraison" && etat?.delivery && typeof etat.delivery === "object") {
+    if (await livraison(c, etat.delivery)) {
+      livraisonTraitee = true;
+      const { data: relue } = await supabase.from("restaurant_commandes").select(COLONNES_ENVOI).eq("id", c.id).maybeSingle();
+      if (relue) c = lire(relue as Record<string, unknown>);
+    }
+  }
   const statutCaisse = etat?.status ?? null;
-  if (!statutCaisse) return "ignore";
+  if (!statutCaisse) return livraisonTraitee ? "livraison" : "ignore";
   await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statutCaisse }).eq("id", c.id);
   const cible = statutDepuisCaisse(statutCaisse);
   if (cible === "rejetee") {
@@ -262,7 +279,7 @@ export async function traiterMiseAJourCaisse(
     }
     return "rejetee";
   }
-  if (!cible || !changementPossible(c.statut, cible)) return "inchange";
+  if (!cible || !changementPossible(c.statut, cible)) return livraisonTraitee ? "livraison" : "inchange";
   const confirmedTime = etat?.confirmed_time ? new Date(etat.confirmed_time) : null;
   await appliquer(c, cible, { confirmedTime: confirmedTime && !Number.isNaN(confirmedTime.getTime()) ? confirmedTime : null, motif: cible === "refusee" ? "la commande a été annulée par le restaurant" : null });
   await marquerHubriseFonctionnel(supabase, cx.id);

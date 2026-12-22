@@ -47,13 +47,27 @@ export type ReglagesLivraison = {
   // Taille du colis transmise à Stuart.
   stuart_colis: TailleColis;
 };
-export type Expedition = "livreurs" | "prestataire" | "uber_direct" | "stuart";
-const lireExpedition = (v: unknown): Expedition => (v === "prestataire" || v === "uber_direct" || v === "stuart" ? v : "livreurs");
+// « caisse » : la livraison est gérée par la caisse de l'établissement via
+// HubRise (migration 050) ; AkilAI ne commande aucune course, il transmet
+// l'adresse, les frais et les instructions dans la commande et suit les
+// statuts de livraison qui remontent par HubRise.
+export type Expedition = "livreurs" | "prestataire" | "uber_direct" | "stuart" | "caisse";
+const lireExpedition = (v: unknown): Expedition => (v === "prestataire" || v === "uber_direct" || v === "stuart" || v === "caisse" ? v : "livreurs");
+export const parCaisse = (l: Pick<ReglagesLivraison, "expedition">) => l.expedition === "caisse";
 // Expédition par un prestataire connecté (Uber Direct ou Stuart).
 export const parPrestataire = (l: Pick<ReglagesLivraison, "expedition">) => l.expedition === "uber_direct" || l.expedition === "stuart";
 // Frais au tarif du prestataire : actif seulement avec l'expédition par un
 // prestataire connecté.
 export const fraisAuTarifPrestataire = (l: Pick<ReglagesLivraison, "expedition" | "frais_mode">) => parPrestataire(l) && l.frais_mode === "uber";
+// Caisse (HubRise) et prestataire connecté dans AkilAI en même temps : deux
+// livreurs pourraient être commandés pour la même commande.
+export function messageDoubleCourse(prestataire: string) {
+  return `Risque de double course : ${prestataire} est connecté à cet établissement dans AkilAI. Si votre caisse gère aussi les livraisons via HubRise, deux livreurs pourraient être commandés et facturés pour la même commande. Déconnectez ${prestataire} dans AkilAI, ou choisissez un autre mode d'expédition.`;
+}
+export const MESSAGE_DOUBLE_COURSE_CAISSE =
+  "Risque de double course : les livraisons de cet établissement sont gérées par votre caisse (HubRise). Connecter aussi un prestataire dans AkilAI pourrait faire commander deux livreurs pour la même commande. Choisissez d'abord un autre mode d'expédition.";
+export const MESSAGE_CAISSE_NON_CONNECTEE = "Connectez d'abord HubRise (Réglages → Connexions) et activez l'envoi des commandes à la caisse.";
+
 export type ReglagesPaiement = {
   sur_place: boolean;
   a_la_livraison: boolean;
@@ -807,7 +821,10 @@ export type Commande = {
   hubrise_relais_erreur: string | null;
   // Course chez un prestataire (Uber Direct, Stuart ; migration 049) : null
   // sans prestataire.
-  livraison_prestataire: Prestataire | null;
+  // « caisse » : livraison gérée par la caisse via HubRise (migration 050).
+  livraison_prestataire: Prestataire | "caisse" | null;
+  // Transporteur annoncé par la caisse (champ carrier de HubRise).
+  livraison_transporteur?: string | null;
   livraison_statut: StatutLivraison | null;
   livraison_id: string | null;
   livraison_job_id: string | null;
@@ -831,7 +848,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 

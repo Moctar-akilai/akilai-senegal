@@ -264,6 +264,17 @@ export async function deconnecterHubrise(supabase: SupabaseClient, gestionnaireI
   // Le menu redevient géré dans AkilAI (plats importés gardés et modifiables).
   await supabase.from("restaurant_etablissements").update({ menu_source: "akilai", updated_at: new Date().toISOString() }).eq("id", etablissementId).eq("gestionnaire_id", gestionnaireId);
   await supabase.from("restaurant_produits").update({ geres_par_caisse: [], rupture_par_caisse: false }).eq("etablissement_id", etablissementId).eq("gestionnaire_id", gestionnaireId);
+  // Livraison gérée par la caisse : l'établissement repasse en course
+  // organisée par l'équipe (infos à copier sur la carte de la commande).
+  const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", etablissementId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const livraison = (etab as { livraison?: Record<string, unknown> | null } | null)?.livraison;
+  if (livraison?.expedition === "caisse") {
+    await supabase
+      .from("restaurant_etablissements")
+      .update({ livraison: { ...livraison, expedition: "prestataire", frais_mode: "zones" }, updated_at: new Date().toISOString() })
+      .eq("id", etablissementId)
+      .eq("gestionnaire_id", gestionnaireId);
+  }
   console.info("[hubrise] Connexion supprimée", { etablissement: etablissementId });
 }
 
@@ -292,6 +303,12 @@ export async function changerSourceMenu(supabase: SupabaseClient, gestionnaireId
 
 export async function changerEnvoiCommandes(supabase: SupabaseClient, gestionnaireId: string, etablissementId: unknown, actif: unknown) {
   if (typeof etablissementId !== "string" || typeof actif !== "boolean") throw new ErreurConnexionHubrise("Requête invalide.");
+  if (!actif) {
+    const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", etablissementId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+    if ((etab as { livraison?: { expedition?: unknown } | null } | null)?.livraison?.expedition === "caisse") {
+      throw new ErreurConnexionHubrise("Les livraisons de cet établissement sont gérées par votre caisse : choisissez d'abord un autre mode d'expédition (Réglages → Livraison).", 409);
+    }
+  }
   const { data } = await supabase
     .from("restaurant_hubrise")
     .update({ envoyer_commandes: actif, updated_at: new Date().toISOString() })

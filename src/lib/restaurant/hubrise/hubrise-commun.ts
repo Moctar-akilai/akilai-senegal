@@ -11,6 +11,7 @@
 
 import type { Allergene, Devise } from "../menu-commun";
 import type { ArticlePanier, Commande, ModeCommande, StatutCommande } from "../commandes-commun";
+import type { LivreurCourse, StatutCourseActive } from "../livraison/livraison-commun";
 
 export const URL_AUTORISATION_HUBRISE = "https://manager.hubrise.com/oauth2/v1/authorize";
 export const URL_JETON_HUBRISE = "https://manager.hubrise.com/oauth2/v1/token";
@@ -357,6 +358,70 @@ export function planDepuisCatalogue(catalogue: unknown, devise: Devise, inventai
   };
 }
 
+// --- Livraison gérée par la caisse (migration 050) --------------------------------
+// Champ delivery d'une commande HubRise (doc « Deliveries ») traduit vers les
+// statuts communs d'AkilAI. Le téléphone et la position du livreur ne sont
+// jamais gardés.
+
+export type LivraisonCaisse = {
+  statut: StatutCourseActive | null;
+  statutHubrise: string | null;
+  suivi_url: string | null;
+  livreur: LivreurCourse | null;
+  transporteur: string | null;
+  retrait_eta: string | null;
+  arrivee_eta: string | null;
+  frais: number | null;
+  devise: string | null;
+};
+
+export function statutLivraisonHubrise(s: unknown): StatutCourseActive | null {
+  switch (s) {
+    case "pending":
+      return "recherche";
+    case "pickup_enroute":
+    case "pickup_approaching":
+    case "pickup_waiting":
+      return "vers_restaurant";
+    case "dropoff_enroute":
+    case "dropoff_approaching":
+    case "dropoff_waiting":
+      return "vers_client";
+    case "delivered":
+      return "livree";
+    case "cancelled":
+      return "annulee";
+    default:
+      return null;
+  }
+}
+
+const dateIso = (v: unknown) => {
+  if (typeof v !== "string") return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+export function livraisonDepuisHubrise(delivery: unknown): LivraisonCaisse | null {
+  if (!delivery || typeof delivery !== "object") return null;
+  const d = delivery as Record<string, unknown>;
+  const url = typeof d.tracking_url === "string" && /^https:\/\/\S+$/.test(d.tracking_url) && d.tracking_url.length <= 500 ? d.tracking_url : null;
+  const nom = typeof d.driver_name === "string" && d.driver_name.trim() ? d.driver_name.trim().slice(0, 80) : null;
+  const transporteur = typeof d.carrier === "string" && d.carrier.trim() ? d.carrier.trim().slice(0, 120) : null;
+  const frais = lireMontant(d.fee);
+  return {
+    statut: statutLivraisonHubrise(d.status),
+    statutHubrise: typeof d.status === "string" ? d.status : null,
+    suivi_url: url,
+    livreur: nom ? { nom, vehicule: null, note: null } : null,
+    transporteur,
+    retrait_eta: dateIso(d.estimated_pickup_at),
+    arrivee_eta: dateIso(d.estimated_dropoff_at),
+    frais: frais ? frais.montant : null,
+    devise: frais && (frais.devise === "EUR" || frais.devise === "XOF") ? frais.devise : null,
+  };
+}
+
 // --- Commande AkilAI → commande HubRise ----------------------------------------
 
 export type CorrespondanceProduit = {
@@ -376,7 +441,20 @@ export type EntreeCorpsCommande = {
   fuseau: string;
   maintenant: Date;
   chargeLivraison: { ref: string | null; nom: string } | null;
+  // Mode d'expédition de l'établissement : « caisse » = la caisse organise la
+  // livraison (migration 050) ; uber_direct / stuart = le livreur est déjà
+  // commandé par AkilAI (la caisse ne doit pas en commander un second).
+  expedition?: string;
 };
+
+const NOMS_EXPEDITION: Record<string, string> = { uber_direct: "Uber Direct", stuart: "Stuart" };
+
+// Ligne des notes indiquant qui organise la course (évite une double course).
+export function noteExpedition(expedition: string | undefined): string | null {
+  if (expedition === "caisse") return "Livraison à organiser par votre caisse (aucun livreur commandé par AkilAI)";
+  if (expedition && NOMS_EXPEDITION[expedition]) return `Livreur ${NOMS_EXPEDITION[expedition]} déjà commandé par AkilAI : ne pas commander de course`;
+  return null;
+}
 
 const PAIEMENTS_LIBELLES: Record<string, string> = { sur_place: "à régler sur place", livraison: "à régler à la livraison", lien: "à régler par le lien du restaurant", en_ligne: "paiement en ligne" };
 
@@ -424,7 +502,9 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
   const creneau = c.creneau ? new Date(c.creneau) : null;
   const futur = creneau && creneau.getTime() > e.maintenant.getTime() ? creneau : null;
   const payee = c.paiement_statut === "payee";
-  const notes = [c.remarque, payee ? null : `Paiement : ${PAIEMENTS_LIBELLES[c.paiement_mode] ?? c.paiement_mode}`].filter(Boolean).join(" — ");
+  const livraison = c.mode === "livraison";
+  const parCaisse = livraison && e.expedition === "caisse";
+  const notes = [c.remarque, payee ? null : `Paiement : ${PAIEMENTS_LIBELLES[c.paiement_mode] ?? c.paiement_mode}`, livraison ? noteExpedition(e.expedition) : null].filter(Boolean).join(" — ");
   const corps: Record<string, unknown> = {
     private_ref: c.id,
     ref: String(c.numero),
@@ -438,8 +518,12 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
     ...(notes ? { customer_notes: notes.slice(0, 1000) } : {}),
     items: itemsHubrise(c.articles, e.correspondances, c.devise),
   };
-  if (c.mode === "livraison" && c.frais_livraison > 0) {
-    corps.charges = [{ name: e.chargeLivraison?.nom ?? "Livraison", ...(e.chargeLivraison?.ref ? { ref: e.chargeLivraison.ref } : {}), price: montantHubrise(c.frais_livraison, c.devise) }];
+  // Frais de livraison facturés au client ; quand la caisse organise la
+  // livraison, la ligne est aussi envoyée à 0 (livraison offerte) pour que
+  // la caisse voie le tarif appliqué.
+  if (livraison && (c.frais_livraison > 0 || parCaisse)) {
+    const nomCharge = c.frais_livraison > 0 ? (e.chargeLivraison?.nom ?? "Livraison") : "Livraison offerte";
+    corps.charges = [{ name: nomCharge, ...(e.chargeLivraison?.ref ? { ref: e.chargeLivraison.ref } : {}), price: montantHubrise(c.frais_livraison, c.devise) }];
   }
   // Sans paiement : la commande est à régler (doc HubRise, Order Payments).
   if (payee) {
@@ -465,6 +549,12 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
       client.latitude = String(c.adresse.latitude);
       client.longitude = String(c.adresse.longitude);
     }
+  }
+  // Instructions pour le livreur de la caisse (champ delivery_notes du client
+  // HubRise) : remarque du client et zone de livraison.
+  if (parCaisse) {
+    const instructions = [c.remarque, c.adresse?.zone ? `Zone : ${c.adresse.zone}` : null].filter(Boolean).join(" — ");
+    if (instructions) client.delivery_notes = instructions.slice(0, 500);
   }
   if (Object.keys(client).length) corps.customer = client;
   return corps;

@@ -157,7 +157,7 @@ export async function chercherCommandeParRef(jeton: string, privateRef: string, 
 
 export async function lireCommandeHubrise(jeton: string, orderId: string, deps: DependancesHubrise = {}) {
   const { corps } = await api(jeton, deps)("GET", `/location/orders/${encodeURIComponent(orderId)}`);
-  return (corps ?? {}) as { id?: string; status?: string; confirmed_time?: string | null; custom_fields?: Record<string, unknown> };
+  return (corps ?? {}) as { id?: string; status?: string; confirmed_time?: string | null; delivery?: Record<string, unknown> | null; custom_fields?: Record<string, unknown> };
 }
 
 export async function modifierStatutHubrise(jeton: string, orderId: string, statut: string, confirmedTime?: string | null, deps: DependancesHubrise = {}) {

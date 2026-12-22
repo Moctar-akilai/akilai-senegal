@@ -12,7 +12,7 @@ import { ConnexionStuart, type CompteStuartAffiche } from "./LivraisonStuart";
 import { LIBELLES_TAILLES, NOMS_COURTS, NOMS_PRESTATAIRES, TAILLES_COLIS, type Prestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { AVANCES_MINUTES, fraisClientUber, LIBELLES_AJUSTEMENT } from "@/lib/restaurant/uber/uber-commun";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
-import { MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
+import { MESSAGE_CAISSE_NON_CONNECTEE, messageDoubleCourse, MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
 
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
 // l'assistant, modes, retrait, cadence ; livraison ; paiement.
@@ -192,12 +192,15 @@ export function ReglagesLivraisonVue({
   coordonnees,
   uber,
   stuart,
+  caisse,
 }: {
   etablissement: { id: string; nom: string; devise: string };
   livraison: ReglagesLivraison;
   coordonnees: boolean;
   uber: { compte: CompteUberAffiche | null; urlWebhook: string };
   stuart: { compte: CompteStuartAffiche | null; urlWebhook: string };
+  // Connexion HubRise de l'établissement (mode « Géré par ma caisse »).
+  caisse: { connectee: boolean; envoi: boolean };
 }) {
   const [zones, setZones] = useState<ZoneSaisie[]>(
     livraison.zones.map((z) => ({ id: z.id, nom: z.nom, type: z.type, rayon_km: z.rayon_km == null ? "" : String(z.rayon_km).replace(".", ","), valeurs: z.valeurs.join(", "), frais: String(z.frais) }))
@@ -356,6 +359,18 @@ export function ReglagesLivraisonVue({
       <Carte>
         <EnTeteCarte titre="Expédition des courses" />
         <div className="grid gap-2 sm:grid-cols-3">
+          {(caisse.connectee || g.expedition === "caisse") && (
+            <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "caisse" ? "border-encre" : "border-bordure"}`}>
+              <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "caisse"} onChange={() => setG({ ...g, expedition: "caisse" })} />
+              <span>
+                <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-encre">
+                  Géré par ma caisse / HubRise
+                  {caisse.connectee && <Pastille ton="succes">Recommandé</Pastille>}
+                </span>
+                <span className="block text-xs text-texte-secondaire">Votre caisse organise la livraison. AkilAI ne commande aucune course et suit les statuts envoyés par HubRise.</span>
+              </span>
+            </label>
+          )}
           <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${g.expedition === "livreurs" ? "border-encre" : "border-bordure"}`}>
             <input type="radio" name="expedition" className="mt-0.5 accent-encre" checked={g.expedition === "livreurs"} onChange={() => setG({ ...g, expedition: "livreurs" })} />
             <span>
@@ -390,6 +405,11 @@ export function ReglagesLivraisonVue({
             {!connectes[prestataire] && (
               <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
                 Connectez le compte {NOMS_PRESTATAIRES[prestataire]} de {etablissement.nom} ci-dessous avant d&apos;enregistrer.
+              </p>
+            )}
+            {caisse.connectee && (
+              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+                Votre caisse est reliée à HubRise : vérifiez qu&apos;elle ne commande pas aussi un livreur (la commande envoyée à la caisse indique que la course est déjà commandée par AkilAI), sinon deux courses pourraient partir. Le mode « Géré par ma caisse / HubRise » évite ce risque.
               </p>
             )}
             {lesDeux && (
@@ -464,6 +484,24 @@ export function ReglagesLivraisonVue({
               Le livreur {lesDeux ? "" : `${nomCourt} `}n&apos;encaisse rien : le paiement « à la livraison » n&apos;est pas proposé au client. En cas d&apos;échec (aucun livreur, erreur), vous êtes prévenu
               {autre && connectes[autre] ? `, la course est commandée chez ${NOMS_PRESTATAIRES[autre]}` : ""} et, si rien n&apos;aboutit, la commande passe en livraison manuelle.
             </p>
+          </div>
+        ) : g.expedition === "caisse" ? (
+          <div className="mt-4 space-y-3">
+            {uber.compte && <p className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{messageDoubleCourse("Uber Direct")}</p>}
+            {stuart.compte && <p className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{messageDoubleCourse("Stuart")}</p>}
+            {(!caisse.connectee || !caisse.envoi) && (
+              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+                {MESSAGE_CAISSE_NON_CONNECTEE}{" "}
+                <a href={`/dashboard/restaurant/reglages?vue=connexions&e=${etablissement.id}`} className="font-medium underline">
+                  Ouvrir Connexions
+                </a>
+              </p>
+            )}
+            <ul className="list-disc space-y-1 pl-5 text-sm text-texte-secondaire">
+              <li>Aucune course n&apos;est commandée par AkilAI : ni Uber Direct, ni Stuart, ni vos livreurs sur WhatsApp.</li>
+              <li>La commande envoyée à HubRise contient l&apos;adresse du client, les frais de livraison de vos zones (ci-dessus) et ses instructions.</li>
+              <li>Les statuts de livraison remontés par HubRise (livreur en route, livrée) mettent la commande à jour et le client est prévenu, avec le lien de suivi quand la caisse le fournit.</li>
+            </ul>
           </div>
         ) : g.expedition === "prestataire" ? (
           <div className="mt-4 max-w-sm">

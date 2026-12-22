@@ -3449,6 +3449,7 @@ export type Database = {
           livraison_statut: string | null
           livraison_suivi_url: string | null
           livraison_tentatives: number
+          livraison_transporteur: string | null
           livreurs_prevenus_le: string | null
           mode: string
           motif_annulation: string | null
@@ -3536,6 +3537,7 @@ export type Database = {
           livraison_statut?: string | null
           livraison_suivi_url?: string | null
           livraison_tentatives?: number
+          livraison_transporteur?: string | null
           livreurs_prevenus_le?: string | null
           mode: string
           motif_annulation?: string | null
@@ -3622,6 +3624,7 @@ export type Database = {
           livraison_statut?: string | null
           livraison_suivi_url?: string | null
           livraison_tentatives?: number
+          livraison_transporteur?: string | null
           livreurs_prevenus_le?: string | null
           mode?: string
           motif_annulation?: string | null

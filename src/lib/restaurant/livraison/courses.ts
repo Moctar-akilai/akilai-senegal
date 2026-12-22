@@ -16,6 +16,7 @@ import {
   NOMS_PRESTATAIRES,
   ordrePrestataires,
   PREFIXES_SUIVI,
+  PRESTATAIRES,
   STATUTS_ANNULABLES,
   STATUTS_EN_COURS,
   STATUTS_FINAUX,
@@ -627,6 +628,7 @@ export async function traiterCourses(supabase: SupabaseClient, deps: Dependances
   const { data: enCours } = await supabase
     .from("restaurant_commandes")
     .select("id")
+    .in("livraison_prestataire", PRESTATAIRES) // jamais les livraisons gérées par la caisse
     .in("livraison_statut", STATUTS_EN_COURS)
     .or(`livraison_prochaine_verif_le.is.null,livraison_prochaine_verif_le.lte.${iso}`)
     .limit(30);

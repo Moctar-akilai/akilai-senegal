@@ -40,7 +40,7 @@ import {
   type Expedition,
   type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
-import { BlocLivraison } from "./BlocLivraison";
+import { BlocLivraison, BlocLivraisonCaisse } from "./BlocLivraison";
 import { useCommandesDirect } from "./useCommandesDirect";
 import { LIBELLES_STATUT_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
 
@@ -744,7 +744,9 @@ function CarteCommande({
         </div>
       )}
 
-      {c.mode === "livraison" && (c.livraison_statut || etablissement.expedition === "uber_direct" || etablissement.expedition === "stuart") ? (
+      {c.mode === "livraison" && (c.livraison_prestataire === "caisse" || (etablissement.expedition === "caisse" && !c.livraison_statut)) ? (
+        <BlocLivraisonCaisse c={c} fuseau={fuseau} etablissement={etablissement} />
+      ) : c.mode === "livraison" && (c.livraison_statut || etablissement.expedition === "uber_direct" || etablissement.expedition === "stuart") ? (
         <BlocLivraison
           c={c}
           fuseau={fuseau}

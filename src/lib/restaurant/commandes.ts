@@ -18,6 +18,8 @@ import { annulerLien, ErreurFournisseur, type DependancesFournisseurs } from "./
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
+import { changementPossible, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
+import { avanceStatutLivraison, estPrestataire } from "./livraison/livraison-commun";
 import { preparerEnvoiCaisse, relayerStatutCaisse, traiterEnvoisCaisse, traiterMiseAJourCaisse, type DependancesCaisse } from "./hubrise/commandes-caisse";
 import { synchronisationsDues } from "./hubrise/synchro";
 import {
@@ -26,6 +28,8 @@ import {
   COLONNES_REGLAGES,
   delaiMinimalMinutes,
   fraisAuTarifPrestataire,
+  MESSAGE_CAISSE_NON_CONNECTEE,
+  messageDoubleCourse,
   parPrestataire,
   paiementsPossibles,
   EXPIRATION_PANIER_MS,
@@ -133,6 +137,19 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
   } else if (section === "livraison") {
     const r = validerLivraison(body.valeurs, e.devise);
     if (typeof r === "string") throw new ErreurCommande(r);
+    if (r.expedition === "caisse") {
+      // La caisse gère la livraison : HubRise doit être connecté et recevoir
+      // les commandes, et aucun prestataire ne doit être connecté dans AkilAI.
+      const [{ data: cx }, { data: uber }, { data: stuart }] = await Promise.all([
+        supabase.from("restaurant_hubrise").select("statut, envoyer_commandes").eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+        supabase.from("restaurant_uber_direct").select("id").eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+        supabase.from("restaurant_stuart").select("id").eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+      ]);
+      const h = cx as { statut: string; envoyer_commandes: boolean } | null;
+      if (!h || h.statut !== "connecte" || !h.envoyer_commandes) throw new ErreurCommande(MESSAGE_CAISSE_NON_CONNECTEE, 409);
+      if (uber) throw new ErreurCommande(messageDoubleCourse("Uber Direct"), 409);
+      if (stuart) throw new ErreurCommande(messageDoubleCourse("Stuart"), 409);
+    }
     if (r.expedition === "uber_direct" || r.expedition === "stuart") {
       const table = r.expedition === "stuart" ? "restaurant_stuart" : "restaurant_uber_direct";
       const nom = r.expedition === "stuart" ? "Stuart" : "Uber Direct";
@@ -689,6 +706,8 @@ async function lancerCourse(supabase: SupabaseClient, gestionnaireId: string, c:
 }
 
 async function annulerCourseSiActive(supabase: SupabaseClient, gestionnaireId: string, c: Commande, deps: DependancesSuivi) {
+  // Course gérée par la caisse (HubRise) : rien à annuler dans AkilAI.
+  if (!estPrestataire(c.livraison_prestataire)) return;
   if (!c.livraison_statut || !["a_creer", "erreur", "recherche", "vers_restaurant"].includes(c.livraison_statut)) return;
   try {
     const { annulerCourse } = await import("./livraison/courses");
@@ -752,6 +771,12 @@ export async function appliquerStatutCaisse(
   if (cible === "terminee") {
     // Commande déjà terminée : seul un message d'acceptation manquant est utile.
     if (acceptation) await envoyerSuiviClient(supabase, apres, "acceptee", deps);
+    // Livraison gérée par la caisse : « Terminée » après « En livraison »
+    // vaut livraison effectuée (caisse sans suivi de course détaillé).
+    if (c.statut === "en_livraison" && apres.mode === "livraison" && !estPrestataire(apres.livraison_prestataire) && !apres.suivi_client?.livree) {
+      const e = await lireEtablissementCommande(supabase, g, apres.etablissement_id);
+      if (e.reglages.livraison.expedition === "caisse") await envoyerSuiviClient(supabase, apres, "livree", deps);
+    }
     return apres;
   }
   if (acceptation) await envoyerSuiviClient(supabase, apres, "acceptee", deps);
@@ -775,8 +800,73 @@ export async function traiterEvenementCaisse(supabase: SupabaseClient, evenement
     async (c, cible, details) => {
       await appliquerStatutCaisse(supabase, c, cible, details, deps);
     },
-    deps.caisse
+    deps.caisse,
+    (c, delivery) => appliquerLivraisonCaisse(supabase, c, delivery, deps)
   );
+}
+
+// --- Livraison gérée par la caisse (HubRise, migration 050) ------------------------
+
+// Champ delivery d'une commande HubRise : la course est commandée et suivie
+// par la caisse ; AkilAI garde son état (statut commun, lien de suivi, nom
+// du livreur, heures estimées), fait avancer la commande (« En livraison »,
+// « Terminée ») et prévient le client comme pour les autres livraisons.
+// Jamais pour une commande dont la course est commandée par AkilAI (Uber
+// Direct, Stuart). Renvoie vrai si la commande a changé.
+export async function appliquerLivraisonCaisse(
+  supabase: SupabaseClient,
+  c: Commande & { gestionnaire_id: string },
+  delivery: Record<string, unknown>,
+  deps: DependancesSuivi = {}
+): Promise<boolean> {
+  if (c.mode !== "livraison" || estPrestataire(c.livraison_prestataire)) return false;
+  const l = livraisonDepuisHubrise(delivery);
+  if (!l?.statut) return false;
+  const g = c.gestionnaire_id;
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const avance = avanceStatutLivraison(c.livraison_statut, l.statut);
+  const maj: Record<string, unknown> = {
+    livraison_prestataire: "caisse",
+    livraison_maj_le: maintenant.toISOString(),
+    ...(avance ? { livraison_statut: l.statut } : {}),
+    ...(l.suivi_url ? { livraison_suivi_url: l.suivi_url } : {}),
+    ...(l.livreur ? { livraison_livreur: l.livreur } : {}),
+    ...(l.transporteur ? { livraison_transporteur: l.transporteur } : {}),
+    ...(l.retrait_eta ? { livraison_retrait_eta: l.retrait_eta } : {}),
+    ...(l.arrivee_eta ? { livraison_arrivee_eta: l.arrivee_eta } : {}),
+    ...(l.frais != null && l.devise ? { livraison_frais: l.frais, livraison_devise: l.devise } : {}),
+  };
+  const { data: majData, error } = await supabase
+    .from("restaurant_commandes")
+    .update(maj)
+    .eq("id", c.id)
+    .eq("gestionnaire_id", g)
+    .or("livraison_prestataire.is.null,livraison_prestataire.eq.caisse")
+    .select(COLONNES_COMMANDE)
+    .maybeSingle();
+  if (error || !majData) return false;
+  let apres: Commande & { gestionnaire_id: string } = { ...lireCommande(majData as Record<string, unknown>), gestionnaire_id: g };
+  console.info("[restaurant] Livraison de la caisse", { commande: c.id, statut: l.statutHubrise });
+  if (!avance) return true;
+
+  const sansMotif = { confirmedTime: null, motif: null };
+  if ((l.statut === "recuperee" || l.statut === "vers_client") && changementPossible(apres.statut, "en_livraison")) {
+    apres = { ...(await appliquerStatutCaisse(supabase, apres, "en_livraison", sansMotif, deps)), gestionnaire_id: g };
+  }
+  if (l.statut === "livree") {
+    if (changementPossible(apres.statut, "terminee")) apres = { ...(await appliquerStatutCaisse(supabase, apres, "terminee", sansMotif, deps)), gestionnaire_id: g };
+    if (!apres.suivi_client?.livree) await envoyerSuiviClient(supabase, apres, "livree", deps);
+  }
+  if (l.statut === "annulee" && ["nouvelle", "acceptee", "en_preparation", "prete", "en_livraison"].includes(apres.statut)) {
+    await supabase.from("notifications").insert({
+      gestionnaire_id: g,
+      type: "livraison_erreur",
+      titre: `Commande ${numeroCourt(apres.numero)} : course annulée dans la caisse`,
+      message: "La course de cette commande a été annulée dans votre caisse. Organisez la livraison depuis votre caisse ou depuis l'écran Commandes.",
+      lien: `/dashboard/restaurant/commandes?e=${apres.etablissement_id}`,
+    });
+  }
+  return true;
 }
 
 export async function marquerPayee(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
