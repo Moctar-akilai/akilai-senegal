@@ -477,7 +477,9 @@ export async function appliquerEtat(
     const { envoyerSuiviClient } = await import("../commandes");
     await envoyerSuiviClient(supabase, apres, "en_livraison", deps);
   } else if (statut === "livree") {
-    await messageClient(supabase, apres, `${prefixe}_livree`, `Votre commande ${numeroCourt(apres.numero)} a été livrée. Bon appétit !`, deps);
+    // Dans la fenêtre de 24 h en texte ; sinon modèle « livraison_effectuee ».
+    const { envoyerSuiviClient } = await import("../commandes");
+    if (!apres.suivi_client?.livree) await envoyerSuiviClient(supabase, apres, "livree", deps);
   } else if ((statut === "annulee" || statut === "retournee") && !c.livraison_annulee_par_restaurant && !["terminee", "refusee", "annulee"].includes(apres.statut)) {
     const raison = etat.raison ? ` (${etat.raison.slice(0, 120)})` : "";
     // Annulée par le prestataire avant la récupération (pas de livreur, refus) :

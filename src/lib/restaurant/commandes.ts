@@ -33,7 +33,8 @@ import {
   lienMaps,
   lireReglages,
   messageSuivi,
-  MODELES_SUIVI,
+  modelesPourSuivi,
+  type TypeSuiviCommande,
   montantAEncaisser,
   numeroCourt,
   PAUSE_MANUELLE_JOURS,
@@ -886,7 +887,7 @@ export async function renvoyerCourse(supabase: SupabaseClient, gestionnaireId: s
 
 // --- Suivi du client ------------------------------------------------------------------
 
-type TypeSuivi = "acceptee" | "prete" | "en_livraison" | "refusee";
+type TypeSuivi = TypeSuiviCommande;
 
 // Valeurs des variables d'un modèle de suivi ; null si une variable est inconnue.
 export function valeursSuivi(corps: string, c: Commande, etablissement: string, contactNom: string | null, maintenant: Date, fuseau: string): Record<string, string> | null {
@@ -903,12 +904,13 @@ export function valeursSuivi(corps: string, c: Commande, etablissement: string, 
     heure,
     motif: c.motif_refus ?? "",
     total: formaterPrix(c.total, c.devise),
+    lien_suivi: c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url) ? c.livraison_suivi_url : "",
   };
   const valeurs: Record<string, string> = {};
   for (const v of variablesDuCorps(corps)) {
     const val = connues[v];
     if (!val) return null;
-    valeurs[v] = nettoyerValeurVariable(val, 120);
+    valeurs[v] = nettoyerValeurVariable(val, v === "lien_suivi" ? 500 : 120);
   }
   void maintenant;
   return valeurs;
@@ -916,7 +918,9 @@ export function valeursSuivi(corps: string, c: Commande, etablissement: string, 
 
 // Message au client : dans la fenêtre de 24 h en texte libre ; sinon, sur
 // WhatsApp, avec le modèle utilitaire approuvé correspondant (bibliothèque :
-// commande_acceptee, commande_prete, commande_en_livraison, commande_refusee).
+// commande_acceptee, commande_prete, commande_en_livraison ou
+// livraison_en_route avec le lien de suivi, livraison_effectuee,
+// commande_refusee).
 // Ne lève jamais : le résultat est gardé dans suivi_client.
 export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, type: TypeSuivi, deps: DependancesSuivi = {}) {
   const enregistrer = async (moyen: "session" | "modele" | "aucun", erreur: string | null) => {
@@ -945,15 +949,17 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     if (!tel || !conversation.channel_account_id) return await enregistrer("aucun", "Numéro introuvable");
     const { data: exclusion } = await supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", conversation.gestionnaire_id).eq("telephone", tel).maybeSingle();
     if (exclusion) return await enregistrer("aucun", "Contact désinscrit (STOP)");
+    const noms = modelesPourSuivi(type, c);
     const { data: modeles } = await supabase
       .from("modeles_whatsapp")
       .select(COLONNES_MODELE)
       .eq("gestionnaire_id", conversation.gestionnaire_id)
       .eq("channel_account_id", conversation.channel_account_id)
-      .in("nom", MODELES_SUIVI[type])
+      .in("nom", noms)
       .eq("statut", "approuve");
-    const modele = ((modeles ?? []) as Modele[]).find((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
-    if (!modele) return await enregistrer("aucun", `Fenêtre de 24 h fermée et aucun modèle « ${MODELES_SUIVI[type][0]} » approuvé`);
+    const utilisables = ((modeles ?? []) as Modele[]).filter((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
+    const modele = noms.map((n) => utilisables.find((m) => m.nom === n)).find(Boolean);
+    if (!modele) return await enregistrer("aucun", `Fenêtre de 24 h fermée et aucun modèle « ${noms[0]} » approuvé`);
     const valeurs = valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau);
     if (!valeurs) return await enregistrer("aucun", "Une variable du modèle n'a pas de valeur");
     const { data: compte } = await supabase.from("channel_accounts").select("id, numero_e164, twilio_sous_compte_sid, statut, canal, numero_interne, gestionnaire_id").eq("id", conversation.channel_account_id).maybeSingle();

@@ -863,7 +863,9 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
 }
 
 // Messages de suivi au client (dans la fenêtre de 24 h).
-export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande; livraison_suivi_url?: string | null; uber_tracking_url?: string | null }, etablissement: string, maintenant: Date, fuseau: string) {
+export type TypeSuiviCommande = "acceptee" | "prete" | "en_livraison" | "livree" | "refusee";
+
+export function messageSuivi(type: TypeSuiviCommande, c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande; livraison_suivi_url?: string | null; uber_tracking_url?: string | null }, etablissement: string, maintenant: Date, fuseau: string) {
   const n = numeroCourt(c.numero);
   // Lien de suivi du prestataire (uber_tracking_url : ancien nom, gardé).
   const suivi = c.livraison_suivi_url ?? c.uber_tracking_url ?? null;
@@ -875,18 +877,28 @@ export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refu
   }
   if (type === "prete") return c.mode === "sur_place" ? `Votre commande ${n} est prête, elle arrive à votre table.` : `Votre commande ${n} est prête : vous pouvez venir la récupérer chez ${etablissement}.`;
   if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.${suivi ? ` Suivez-le ici : ${suivi}` : ""}`;
+  if (type === "livree") return `Votre commande ${n} a été livrée. Bon appétit !`;
   const rembourse = c.paiement_statut === "a_rembourser" ? " Votre paiement va vous être remboursé : le remboursement est en cours." : "";
   return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}.${rembourse} Vous pouvez nous écrire pour commander autre chose.`;
 }
 
 // Noms des modèles utilitaires (bibliothèque, métier Restauration) utilisés
-// hors de la fenêtre de 24 h, par type de suivi.
-export const MODELES_SUIVI: Record<"acceptee" | "prete" | "en_livraison" | "refusee", string[]> = {
+// hors de la fenêtre de 24 h, par type de suivi, par ordre de préférence.
+export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
   acceptee: ["commande_acceptee"],
   prete: ["commande_prete", "commande_prete_restaurant"],
   en_livraison: ["commande_en_livraison"],
+  livree: ["livraison_effectuee"],
   refusee: ["commande_refusee"],
 };
+
+// Modèles possibles pour un suivi : en livraison avec un lien de suivi du
+// prestataire (Uber Direct, Stuart), « livraison_en_route » (lien en
+// variable) d'abord, sinon « commande_en_livraison ».
+export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_url?: string | null }): string[] {
+  if (type === "en_livraison" && c.livraison_suivi_url) return ["livraison_en_route", ...MODELES_SUIVI.en_livraison];
+  return MODELES_SUIVI[type];
+}
 
 // Résumé court des articles (notification de l'équipe).
 export function resumeArticles(articles: ArticlePanier[], max = 80) {
