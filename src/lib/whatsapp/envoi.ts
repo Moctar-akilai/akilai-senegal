@@ -111,6 +111,9 @@ export type ParametresEnvoiTwilio = {
   corps: string;
   // URL publique temporaire (URL signée du stockage) d'une pièce jointe.
   mediaUrl?: string;
+  // Contenu Twilio de session (ex. carte de localisation « twilio/location ») :
+  // envoyé à la place du texte.
+  contentSid?: string;
   statusCallback?: string;
 };
 
@@ -119,8 +122,8 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
   const message = await getClientTwilio(compte).messages.create({
     from: numeroAvecPrefixeWhatsApp(params.from),
     to: numeroAvecPrefixeWhatsApp(params.to),
-    ...(params.corps ? { body: params.corps } : {}),
-    ...(params.mediaUrl ? { mediaUrl: [params.mediaUrl] } : {}),
+    ...(params.contentSid ? { contentSid: params.contentSid } : params.corps ? { body: params.corps } : {}),
+    ...(params.mediaUrl && !params.contentSid ? { mediaUrl: [params.mediaUrl] } : {}),
     ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
   });
   return { sid: message.sid, statut: message.status as string };
@@ -162,6 +165,9 @@ export type DemandeEnvoiTexteLibre = {
   // Pièce jointe déjà stockée (bucket medias-messages) : chemin enregistré
   // dans le message, URL signée transmise à Twilio.
   media?: { chemin: string; url: string; type: "image" | "document"; typeMime: string; nomFichier?: string | null };
+  // Contenu Twilio de session (carte de localisation) : corps = texte gardé
+  // dans la conversation, non transmis à Twilio.
+  contentSid?: string;
   metadonnees?: Record<string, unknown>;
 };
 
@@ -233,6 +239,7 @@ export async function envoyerTexteLibreWhatsApp(demande: DemandeEnvoiTexteLibre,
       to: demande.to,
       corps: demande.corps,
       mediaUrl: demande.media?.url,
+      ...(demande.contentSid ? { contentSid: demande.contentSid } : {}),
       statusCallback: urlRappelStatut(),
     });
   } catch (erreur) {

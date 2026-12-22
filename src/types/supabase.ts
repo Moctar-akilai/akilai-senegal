@@ -59,6 +59,57 @@ export type Database = {
           },
         ]
       }
+      adresses_entreprise: {
+        Row: {
+          adresse: string
+          contenus_localisation: NonNullable<Json>
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          latitude: number | null
+          lien_maps: string
+          longitude: number | null
+          nom: string
+          position: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          adresse: string
+          contenus_localisation?: NonNullable<Json>
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          latitude?: number | null
+          lien_maps: string
+          longitude?: number | null
+          nom: string
+          position?: number
+          updated_at?: string
+        }
+        Update: {
+          adresse?: string
+          contenus_localisation?: NonNullable<Json>
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          latitude?: number | null
+          lien_maps?: string
+          longitude?: number | null
+          nom?: string
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "adresses_entreprise_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       automatisations: {
         Row: {
           created_at: string
@@ -73,8 +124,12 @@ export type Database = {
           nom: string
           notifier_transfert_whatsapp: boolean
           numero_whatsapp: string | null
+          outil_connaissances_actif: boolean
+          outil_demandes_actif: boolean
           outil_faq_actif: boolean
           outil_infos_pratiques_actif: boolean
+          outil_localisation_actif: boolean
+          outil_photos_actif: boolean
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           prompt: string
@@ -98,8 +153,12 @@ export type Database = {
           nom: string
           notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
+          outil_connaissances_actif?: boolean
+          outil_demandes_actif?: boolean
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
+          outil_localisation_actif?: boolean
+          outil_photos_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
@@ -122,8 +181,12 @@ export type Database = {
           nom?: string
           notifier_transfert_whatsapp?: boolean
           numero_whatsapp?: string | null
+          outil_connaissances_actif?: boolean
+          outil_demandes_actif?: boolean
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
+          outil_localisation_actif?: boolean
+          outil_photos_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           prompt?: string
@@ -648,6 +711,139 @@ export type Database = {
           },
         ]
       }
+      connaissances_morceaux: {
+        Row: {
+          contenu: string
+          created_at: string
+          embedding: string
+          gestionnaire_id: string
+          id: string
+          position: number
+          source_id: string
+          url_page: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          contenu: string
+          created_at?: string
+          embedding: string
+          gestionnaire_id: string
+          id?: string
+          position: number
+          source_id: string
+          url_page?: string | null
+        }
+        Update: {
+          contenu?: string
+          created_at?: string
+          embedding?: string
+          gestionnaire_id?: string
+          id?: string
+          position?: number
+          source_id?: string
+          url_page?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "connaissances_morceaux_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "connaissances_morceaux_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "connaissances_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      connaissances_sources: {
+        Row: {
+          chemin: string | null
+          created_at: string
+          credits: number
+          description: string | null
+          erreur: string | null
+          etiquettes: string[]
+          gestionnaire_id: string
+          hauteur: number | null
+          id: string
+          indexe_le: string | null
+          largeur: number | null
+          nb_caracteres: number
+          nb_morceaux: number
+          nom_fichier: string | null
+          pages: NonNullable<Json>
+          statut: string
+          taille_octets: number | null
+          titre: string
+          type: string
+          type_mime: string | null
+          updated_at: string
+          url_source: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          chemin?: string | null
+          created_at?: string
+          credits?: number
+          description?: string | null
+          erreur?: string | null
+          etiquettes?: string[]
+          gestionnaire_id: string
+          hauteur?: number | null
+          id?: string
+          indexe_le?: string | null
+          largeur?: number | null
+          nb_caracteres?: number
+          nb_morceaux?: number
+          nom_fichier?: string | null
+          pages?: NonNullable<Json>
+          statut?: string
+          taille_octets?: number | null
+          titre: string
+          type: string
+          type_mime?: string | null
+          updated_at?: string
+          url_source?: string | null
+        }
+        Update: {
+          chemin?: string | null
+          created_at?: string
+          credits?: number
+          description?: string | null
+          erreur?: string | null
+          etiquettes?: string[]
+          gestionnaire_id?: string
+          hauteur?: number | null
+          id?: string
+          indexe_le?: string | null
+          largeur?: number | null
+          nb_caracteres?: number
+          nb_morceaux?: number
+          nom_fichier?: string | null
+          pages?: NonNullable<Json>
+          statut?: string
+          taille_octets?: number | null
+          titre?: string
+          type?: string
+          type_mime?: string | null
+          updated_at?: string
+          url_source?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "connaissances_sources_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       connexions_publication_en_attente: {
         Row: {
           created_at: string
@@ -1065,6 +1261,143 @@ export type Database = {
             columns: ["updated_by"]
             isOneToOne: false
             referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      demandes: {
+        Row: {
+          automatisation_id: string | null
+          canal: string | null
+          contact_id: string | null
+          conversation_id: string | null
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          notes: string | null
+          reference: string | null
+          resume: string | null
+          statut: string
+          traitee_le: string | null
+          updated_at: string
+          valeurs: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          automatisation_id?: string | null
+          canal?: string | null
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          notes?: string | null
+          reference?: never
+          resume?: string | null
+          statut?: string
+          traitee_le?: string | null
+          updated_at?: string
+          valeurs?: NonNullable<Json>
+        }
+        Update: {
+          automatisation_id?: string | null
+          canal?: string | null
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          notes?: string | null
+          reference?: never
+          resume?: string | null
+          statut?: string
+          traitee_le?: string | null
+          updated_at?: string
+          valeurs?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "demandes_automatisation_id_fkey"
+            columns: ["automatisation_id"]
+            isOneToOne: false
+            referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "demandes_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "demandes_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "demandes_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      demandes_photos: {
+        Row: {
+          chemin: string
+          created_at: string
+          demande_id: string
+          description_ia: string | null
+          gestionnaire_id: string
+          id: string
+          message_id: string | null
+          type_mime: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          chemin: string
+          created_at?: string
+          demande_id: string
+          description_ia?: string | null
+          gestionnaire_id: string
+          id?: string
+          message_id?: string | null
+          type_mime?: string | null
+        }
+        Update: {
+          chemin?: string
+          created_at?: string
+          demande_id?: string
+          description_ia?: string | null
+          gestionnaire_id?: string
+          id?: string
+          message_id?: string | null
+          type_mime?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "demandes_photos_demande_id_fkey"
+            columns: ["demande_id"]
+            isOneToOne: false
+            referencedRelation: "demandes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "demandes_photos_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "demandes_photos_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
             referencedColumns: ["id"]
           },
         ]
@@ -1487,6 +1820,90 @@ export type Database = {
           },
         ]
       }
+      fermetures_entreprise: {
+        Row: {
+          created_at: string
+          date_debut: string
+          date_fin: string
+          gestionnaire_id: string
+          id: string
+          motif: string | null
+          type: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          date_debut: string
+          date_fin: string
+          gestionnaire_id: string
+          id?: string
+          motif?: string | null
+          type?: string
+        }
+        Update: {
+          created_at?: string
+          date_debut?: string
+          date_fin?: string
+          gestionnaire_id?: string
+          id?: string
+          motif?: string | null
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fermetures_entreprise_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      formulaires_demande: {
+        Row: {
+          champs: NonNullable<Json>
+          created_at: string
+          decrire_photos: boolean
+          gestionnaire_id: string
+          id: string
+          message_confirmation: string | null
+          metier_code: string | null
+          nom: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          champs?: NonNullable<Json>
+          created_at?: string
+          decrire_photos?: boolean
+          gestionnaire_id: string
+          id?: string
+          message_confirmation?: string | null
+          metier_code?: string | null
+          nom?: string
+          updated_at?: string
+        }
+        Update: {
+          champs?: NonNullable<Json>
+          created_at?: string
+          decrire_photos?: boolean
+          gestionnaire_id?: string
+          id?: string
+          message_confirmation?: string | null
+          metier_code?: string | null
+          nom?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "formulaires_demande_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: true
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       historique_consentement: {
         Row: {
           ancien: string | null
@@ -1531,6 +1948,42 @@ export type Database = {
             foreignKeyName: "historique_consentement_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      horaires_entreprise: {
+        Row: {
+          actif: boolean
+          gestionnaire_id: string
+          message_hors_horaires: string | null
+          mode_hors_horaires: string
+          plages: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          gestionnaire_id: string
+          message_hors_horaires?: string | null
+          mode_hors_horaires?: string
+          plages?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          actif?: boolean
+          gestionnaire_id?: string
+          message_hors_horaires?: string | null
+          mode_hors_horaires?: string
+          plages?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "horaires_entreprise_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: true
             referencedRelation: "profils"
             referencedColumns: ["id"]
           },
@@ -3262,6 +3715,22 @@ export type Database = {
       publications_a_traiter: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      rechercher_connaissances: {
+        Args: {
+          p_embedding: string
+          p_gestionnaire: string
+          p_nombre?: number
+          p_seuil?: number
+        }
+        Returns: {
+          contenu: string
+          morceau_id: string
+          similarite: number
+          source_id: string
+          titre: string
+          url_page: string
+        }[]
       }
       reserver_evenement_webhook: {
         Args: { p_id: string; p_max_tentatives?: number }

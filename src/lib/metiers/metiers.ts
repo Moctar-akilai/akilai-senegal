@@ -85,7 +85,26 @@ export type ConfigurationMetier = {
   outil_transfert_humain_actif: boolean;
   // Rendez-vous : seulement si le métier s'en sert ET si Google Agenda est connecté.
   outil_prise_rdv_actif: boolean;
+  // Module général (migration 043) : chaque outil ne sert que si
+  // l'entreprise a rempli ce qu'il faut (documents, photos, adresses,
+  // formulaire) ; sinon il reste sans effet.
+  outil_connaissances_actif: boolean;
+  outil_photos_actif: boolean;
+  outil_localisation_actif: boolean;
+  outil_demandes_actif: boolean;
 };
+
+const METIERS_PHOTOS = new Set(["commerce", "ecommerce", "restauration", "beaute_bien_etre", "immobilier", "hotellerie_tourisme", "artisanat_btp", "agence_marketing", "evenementiel"]);
+const METIERS_SANS_DEMANDES = new Set(["sante", "autre"]);
+
+export function outilsModuleDuMetier(code: string) {
+  return {
+    outil_connaissances_actif: true,
+    outil_photos_actif: METIERS_PHOTOS.has(code),
+    outil_localisation_actif: true,
+    outil_demandes_actif: !METIERS_SANS_DEMANDES.has(code),
+  };
+}
 
 export function configurationDepuisMetier(
   code: string | null | undefined,
@@ -105,6 +124,7 @@ export function configurationDepuisMetier(
     outil_infos_pratiques_actif: true,
     outil_transfert_humain_actif: true,
     outil_prise_rdv_actif: modele.rendezVous && options.googleAgendaConnecte,
+    ...outilsModuleDuMetier(modele.code),
   };
 }
 
@@ -183,16 +203,34 @@ export type EtatAssistant = {
   outil_infos_pratiques_actif: boolean;
   outil_transfert_humain_actif: boolean;
   outil_prise_rdv_actif: boolean;
+  outil_connaissances_actif?: boolean | null;
+  outil_photos_actif?: boolean | null;
+  outil_localisation_actif?: boolean | null;
+  outil_demandes_actif?: boolean | null;
 };
 
 export type PartiesModele = { consignes: boolean; questions: boolean; sujets: boolean; outils: boolean; ton: boolean };
 export const TOUTES_LES_PARTIES: PartiesModele = { consignes: true, questions: true, sujets: true, outils: true, ton: true };
 
-const LIBELLES_OUTILS: Record<"outil_faq_actif" | "outil_infos_pratiques_actif" | "outil_transfert_humain_actif" | "outil_prise_rdv_actif", string> = {
+const LIBELLES_OUTILS: Record<
+  | "outil_faq_actif"
+  | "outil_infos_pratiques_actif"
+  | "outil_transfert_humain_actif"
+  | "outil_prise_rdv_actif"
+  | "outil_connaissances_actif"
+  | "outil_photos_actif"
+  | "outil_localisation_actif"
+  | "outil_demandes_actif",
+  string
+> = {
   outil_faq_actif: "Questions fréquentes",
   outil_infos_pratiques_actif: "Infos pratiques",
   outil_transfert_humain_actif: "Transfert vers un humain",
   outil_prise_rdv_actif: "Prise de rendez-vous",
+  outil_connaissances_actif: "Base de connaissances",
+  outil_photos_actif: "Envoi de photos",
+  outil_localisation_actif: "Envoi de la localisation",
+  outil_demandes_actif: "Demandes qualifiées",
 };
 
 export type ChangementsModele = {

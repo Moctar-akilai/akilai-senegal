@@ -17,6 +17,10 @@ type ParametresAssistant = {
   outil_prise_rdv_actif: boolean;
   outil_transfert_humain_actif: boolean;
   outil_infos_pratiques_actif: boolean;
+  outil_connaissances_actif: boolean;
+  outil_photos_actif: boolean;
+  outil_localisation_actif: boolean;
+  outil_demandes_actif: boolean;
   sujets_sensibles: string[];
   questions_frequentes: QuestionFrequente[];
   delai_reprise_ia_minutes: number;

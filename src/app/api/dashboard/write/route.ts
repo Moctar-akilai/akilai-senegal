@@ -32,6 +32,10 @@ import {
 import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/actions-entreprise";
 import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashboard/actions-reponses-rapides";
 import { estActionContacts, traiterActionContacts } from "@/lib/dashboard/actions-contacts";
+import { estActionModule, traiterActionModule } from "@/lib/dashboard/actions-module";
+
+// Indexation de la base de connaissances lancée après la réponse (after()).
+export const maxDuration = 60;
 
 // ============================================================================
 // Route d'écriture générique du dashboard
@@ -72,6 +76,15 @@ function lireSujetsSensibles(v: unknown): string[] | null {
   return [...new Set(sujets)];
 }
 
+// Outils du module général (migration 043) : seuls ceux envoyés sont modifiés.
+function outilsModuleDepuis(c: Record<string, unknown>) {
+  const valeurs: Record<string, boolean> = {};
+  for (const cle of ["outil_connaissances_actif", "outil_photos_actif", "outil_localisation_actif", "outil_demandes_actif"]) {
+    if (c[cle] !== undefined) valeurs[cle] = c[cle] === true;
+  }
+  return valeurs;
+}
+
 function estString(v: unknown): v is string {
   return typeof v === "string";
 }
@@ -107,6 +120,7 @@ async function lireConfigurationAssistant(
       outil_infos_pratiques_actif: c.outil_infos_pratiques_actif === true,
       outil_transfert_humain_actif: c.outil_transfert_humain_actif === true,
       outil_prise_rdv_actif: agenda,
+      ...outilsModuleDepuis(c),
       ...(metier ? { metier_code: metier.code, metier_version: metier.version, metier_applique_le: new Date().toISOString() } : {}),
     },
   };
@@ -143,6 +157,8 @@ export async function POST(request: Request) {
   if (estActionReponseRapide(action)) return traiterActionReponseRapide(action, body, gestionnaire.id, supabase);
   // Contacts : coordonnées, étiquettes, actions groupées, export (migration 041).
   if (estActionContacts(action)) return traiterActionContacts(action, body, gestionnaire.id, supabase);
+  // Module général : connaissances, demandes, horaires, adresses (migration 043).
+  if (estActionModule(action)) return traiterActionModule(action, body, gestionnaire.id, supabase);
 
   switch (action) {
     case "compte.update": {
@@ -277,6 +293,7 @@ export async function POST(request: Request) {
           outil_prise_rdv_actif: Boolean(body.outil_prise_rdv_actif),
           outil_transfert_humain_actif: Boolean(body.outil_transfert_humain_actif),
           outil_infos_pratiques_actif: Boolean(body.outil_infos_pratiques_actif),
+          ...outilsModuleDepuis(body),
           ...passageDeMain,
         })
         .eq("id", body.id)
@@ -297,7 +314,7 @@ export async function POST(request: Request) {
       const [{ data: assistant }, agenda, { data: profilEntreprise }] = await Promise.all([
         supabase
           .from("automatisations")
-          .select("id, prompt, ton, questions_frequentes, sujets_sensibles, outil_faq_actif, outil_infos_pratiques_actif, outil_transfert_humain_actif, outil_prise_rdv_actif")
+          .select("id, prompt, ton, questions_frequentes, sujets_sensibles, outil_faq_actif, outil_infos_pratiques_actif, outil_transfert_humain_actif, outil_prise_rdv_actif, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif")
           .eq("id", body.id)
           .eq("gestionnaire_id", gestionnaire.id)
           .maybeSingle(),
@@ -598,40 +615,6 @@ export async function POST(request: Request) {
         .update({ statut: body.statut })
         .eq("id", body.id)
         .eq("gestionnaire_id", gestionnaire.id);
-      if (err) return erreur(err.message, 500);
-      return ok(undefined);
-    }
-
-    case "programmation.save": {
-      if (
-        !estString(body.automatisationId) ||
-        !Array.isArray(body.joursActifs) ||
-        !estString(body.heureDebut) ||
-        !estString(body.heureFin)
-      ) {
-        return erreur("Requête invalide.");
-      }
-      // L'automatisation ciblée doit appartenir au gestionnaire — table
-      // sans colonne gestionnaire_id directe, donc vérifiée via jointure.
-      const { data: automatisation } = await supabase
-        .from("automatisations")
-        .select("id")
-        .eq("id", body.automatisationId)
-        .eq("gestionnaire_id", gestionnaire.id)
-        .maybeSingle();
-      if (!automatisation) return erreur("Automatisation introuvable.", 404);
-
-      const { error: err } = await supabase.from("programmations").upsert(
-        {
-          automatisation_id: body.automatisationId,
-          jours_actifs: body.joursActifs,
-          heure_debut: body.heureDebut,
-          heure_fin: body.heureFin,
-          actif: Boolean(body.actif),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "automatisation_id" }
-      );
       if (err) return erreur(err.message, 500);
       return ok(undefined);
     }

@@ -194,6 +194,7 @@ export type MessageHistoriqueCommun = {
   type: string;
   contenu: string | null;
   metadonnees?: Record<string, unknown> | null;
+  created_at?: string;
 };
 
 // Derniers messages d'une conversation (sans les envois échoués), du plus

@@ -173,7 +173,19 @@ export type OutilsAssistant = {
   outil_infos_pratiques_actif: boolean;
   outil_transfert_humain_actif: boolean;
   outil_prise_rdv_actif: boolean;
+  outil_connaissances_actif: boolean;
+  outil_photos_actif: boolean;
+  outil_localisation_actif: boolean;
+  outil_demandes_actif: boolean;
 };
+
+function LienReglage({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link href={href} className="mt-1 inline-block text-xs font-medium text-bleu-texte underline">
+      {children}
+    </Link>
+  );
+}
 
 function CaseOutil({ coche, onChange, titre, aide, desactive = false, suite }: { coche: boolean; onChange: (v: boolean) => void; titre: string; aide: string; desactive?: boolean; suite?: React.ReactNode }) {
   return (
@@ -208,6 +220,34 @@ export function ChoixOutils({ outils, onChange, agendaConnecte, rendezVousConsei
             </Link>
           ) : null
         }
+      />
+      <CaseOutil
+        coche={outils.outil_connaissances_actif}
+        onChange={set("outil_connaissances_actif")}
+        titre="Base de connaissances"
+        aide="Cherche dans vos documents et votre site avant de répondre, sans rien inventer."
+        suite={<LienReglage href="/dashboard/assistants/connaissances">Gérer les documents</LienReglage>}
+      />
+      <CaseOutil
+        coche={outils.outil_photos_actif}
+        onChange={set("outil_photos_actif")}
+        titre="Envoi de photos"
+        aide="Envoie jusqu'à 3 photos de votre base (WhatsApp, Messenger, Instagram)."
+        suite={<LienReglage href="/dashboard/assistants/connaissances?vue=photos">Gérer les photos</LienReglage>}
+      />
+      <CaseOutil
+        coche={outils.outil_localisation_actif}
+        onChange={set("outil_localisation_actif")}
+        titre="Envoi de la localisation"
+        aide="Envoie le lien Google Maps de vos adresses, et la carte sur WhatsApp."
+        suite={<LienReglage href="/dashboard/parametres/entreprise#adresses">Gérer les adresses</LienReglage>}
+      />
+      <CaseOutil
+        coche={outils.outil_demandes_actif}
+        onChange={set("outil_demandes_actif")}
+        titre="Demandes qualifiées"
+        aide="Recueille les informations de votre formulaire puis enregistre la demande."
+        suite={<LienReglage href="/dashboard/assistants/formulaire">Configurer le formulaire</LienReglage>}
       />
     </div>
   );

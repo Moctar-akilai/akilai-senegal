@@ -1,3 +1,4 @@
+import { envoyerCarteLocalisation } from "@/lib/localisation/localisation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
@@ -544,6 +545,13 @@ async function traiterMessageEntrant(
         { supabase, conversationId, from: params.To ?? "", to: params.From ?? "", corps, auteur, metadonnees },
         { envoyer: deps.envoyer }
       ),
+    envoyerMedia: (media, legende, metadonnees) =>
+      envoyerTexteLibreWhatsApp(
+        { supabase, conversationId, from: params.To ?? "", to: params.From ?? "", corps: legende, auteur: "ia", media, metadonnees },
+        { envoyer: deps.envoyer }
+      ),
+    envoyerLocalisation: (adresse) =>
+      envoyerCarteLocalisation(supabase, { conversationId, from: params.To ?? "", to: params.From ?? "", adresse }, { envoyer: deps.envoyer }),
   });
 }
 

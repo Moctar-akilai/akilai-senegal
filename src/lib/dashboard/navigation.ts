@@ -38,6 +38,8 @@ export function arriveeRubrique(r: Pick<RubriqueNavigation, "liens" | "arrivee">
 export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
   { id: "accueil", label: "Accueil", icone: "House", liens: [{ href: "/dashboard", label: "Accueil" }] },
   { id: "messages", label: "Boîte de réception", icone: "MessageCircle", liens: [{ href: "/dashboard/messages", label: "Boîte de réception" }] },
+  // Demandes qualifiées enregistrées par l'assistant (migration 043).
+  { id: "demandes", label: "Demandes", icone: "ClipboardList", liens: [{ href: "/dashboard/demandes", label: "Demandes" }] },
   {
     id: "contacts",
     label: "Contacts",
@@ -74,8 +76,10 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
     icone: "Bot",
     liens: [
       { href: "/dashboard/assistants", label: "Assistants" },
+      { href: "/dashboard/assistants/connaissances", label: "Base de connaissances" },
+      { href: "/dashboard/assistants/formulaire", label: "Formulaire de demande" },
+      { href: "/dashboard/assistants/horaires", label: "Horaires", aussi: ["/dashboard/programmation"] },
       { href: "/dashboard/automatisations", label: "Automatisations" },
-      { href: "/dashboard/programmation", label: "Programmation" },
     ],
   },
   { id: "agenda", label: "Agenda", icone: "Calendar", liens: [{ href: "/dashboard/agenda", label: "Agenda" }] },

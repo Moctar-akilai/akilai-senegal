@@ -281,6 +281,13 @@ async function traiterMessaging(
         { requete: deps.requete } satisfies DependancesEnvoiSocial
       );
     },
+    envoyerMedia: async (media, legende, metadonnees) => {
+      if (await messageRetire(supabase, identifiant)) return null;
+      return envoyerMessageSocial(
+        { supabase, conversationId, destinataire: cible.identifiantContact, corps: legende, auteur: "ia", media, metadonnees },
+        { requete: deps.requete } satisfies DependancesEnvoiSocial
+      );
+    },
   });
   return "message_entrant";
 }

@@ -42,6 +42,10 @@ function champsDepuis(config: ConfigurationMetier): Champs {
       outil_infos_pratiques_actif: config.outil_infos_pratiques_actif,
       outil_transfert_humain_actif: config.outil_transfert_humain_actif,
       outil_prise_rdv_actif: config.outil_prise_rdv_actif,
+      outil_connaissances_actif: config.outil_connaissances_actif,
+      outil_photos_actif: config.outil_photos_actif,
+      outil_localisation_actif: config.outil_localisation_actif,
+      outil_demandes_actif: config.outil_demandes_actif,
     },
   };
 }

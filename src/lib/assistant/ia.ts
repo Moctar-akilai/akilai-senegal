@@ -6,6 +6,17 @@ import type { CapacitesCanal } from "@/lib/canaux/types";
 import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { contexteDateActuelle } from "./date-du-jour";
 import { contientCrochets, questionsPourAssistant, type QuestionFrequente } from "@/lib/metiers/metiers";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { messageConfirmation } from "@/lib/demandes/demandes-commun";
+import {
+  consignesModule,
+  definitionsOutilsModule,
+  executerOutilModule,
+  NOMS_OUTILS_MODULE,
+  piecesVides,
+  type ContexteModule,
+  type PiecesReponse,
+} from "./outils-module";
 
 // ============================================================================
 // Assistant IA, indépendant du canal : il reçoit l'historique d'une
@@ -42,6 +53,11 @@ export type ParametresAssistant = {
   // Questions fréquentes et leurs réponses (migration 039) ; seules les
   // réponses complètes (sans crochets à compléter) sont données à l'IA.
   questions_frequentes?: QuestionFrequente[];
+  // Outils du module général (migration 043).
+  outil_connaissances_actif?: boolean;
+  outil_photos_actif?: boolean;
+  outil_localisation_actif?: boolean;
+  outil_demandes_actif?: boolean;
 };
 
 export type MessageHistorique = {
@@ -72,6 +88,9 @@ export type ReponseAssistant = {
   texte: string;
   transfert?: { raison: RaisonTransfert; resume: string | null };
   outils?: TraceOutil[];
+  // Photos et localisation à envoyer après le texte, demande enregistrée,
+  // passages de la base de connaissances utilisés.
+  pieces?: PiecesReponse;
 };
 
 // Phrase envoyée quand un rendez-vous n'a pas pu être enregistré (ou que
@@ -166,6 +185,10 @@ export type ContexteAssistant = {
   // Échecs consécutifs de chaque outil dans les réponses précédentes de la
   // conversation (voir echecsOutilsDepuisHistorique).
   echecsOutils?: Record<string, number>;
+  // Module général : contexte chargé par repondre.ts (photos, adresses,
+  // formulaire, horaires) et client Supabase pour exécuter ses outils.
+  module?: ContexteModule;
+  supabase?: SupabaseClient;
 };
 
 // Message de l'historique tel que lu en base, pour compter les échecs
@@ -179,6 +202,7 @@ export type MessageAvecTraces = {
 // Met à jour les compteurs d'échecs consécutifs avec une trace : un succès
 // remet le compteur de l'outil à zéro, un créneau occupé ne compte pas.
 function compterTrace(compteurs: Record<string, number>, t: TraceOutil) {
+  if (NOMS_OUTILS_MODULE.has(t.outil)) return;
   if (t.succes) compteurs[t.outil] = 0;
   else if (!t.indisponible) compteurs[t.outil] = (compteurs[t.outil] ?? 0) + 1;
 }
@@ -199,7 +223,7 @@ export function echecsOutilsDepuisHistorique(messages: MessageAvecTraces[]): Rec
         if (t && typeof t === "object" && typeof (t as TraceOutil).outil === "string") compterTrace(compteurs, t as TraceOutil);
       }
     }
-    if (m.contenu === MESSAGE_TRANSFERT || m.contenu === MESSAGE_RDV_EQUIPE || m.contenu === MESSAGE_ECHEC_OUTIL) compteurs = {};
+    if ([MESSAGE_TRANSFERT, MESSAGE_RDV_EQUIPE, MESSAGE_ECHEC_OUTIL].some((t) => m.contenu?.startsWith(t))) compteurs = {};
   }
   return compteurs;
 }
@@ -208,6 +232,7 @@ export function echecsOutilsDepuisHistorique(messages: MessageAvecTraces[]): Rec
 export type DependancesAssistant = {
   creerCompletion?: (requete: Parameters<OpenAI["chat"]["completions"]["create"]>[0]) => Promise<OpenAI.Chat.Completions.ChatCompletion>;
   executerOutil?: typeof executerOutilRendezVous;
+  executerOutilModule?: typeof executerOutilModule;
 };
 
 // Réponse convenue quand l'assistant ne doit rien publier (commentaire
@@ -235,7 +260,8 @@ export function construireSystemPrompt(
   googleCalendarConnecte: boolean,
   capacites: CapacitesCanal,
   maintenant: Date = new Date(),
-  fuseau: string = FUSEAU_PAR_DEFAUT
+  fuseau: string = FUSEAU_PAR_DEFAUT,
+  module?: ContexteModule
 ) {
   const outils: string[] = [];
   const questions = parametres.outil_faq_actif ? questionsPourAssistant(parametres.questions_frequentes ?? []) : [];
@@ -270,6 +296,7 @@ export function construireSystemPrompt(
       "- Tu peux partager les horaires d'ouverture, la localisation ou d'autres informations pratiques si elles sont mentionnées dans tes instructions ci-dessous."
     );
   }
+  if (module) outils.push(...consignesModule(module, parametres.outil_transfert_humain_actif));
 
   return [
     `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
@@ -330,7 +357,8 @@ export async function genererReponseAssistant(
           contexte.googleCalendarConnecte && !contexte.commentairePublic,
           contexte.capacites,
           maintenant,
-          fuseau
+          fuseau,
+          contexte.commentairePublic ? undefined : contexte.module
         ) +
         (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : ""),
     },
@@ -340,9 +368,14 @@ export async function genererReponseAssistant(
   const outils: ChatCompletionTool[] = [
     ...(parametres.outil_prise_rdv_actif && contexte.googleCalendarConnecte && !contexte.commentairePublic ? OUTILS_RENDEZ_VOUS : []),
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
+    ...(contexte.module && !contexte.commentairePublic ? definitionsOutilsModule(contexte.module) : []),
   ];
+  const pieces = piecesVides();
+  const executerModule = deps.executerOutilModule ?? executerOutilModule;
   const outilsDisponibles = outils.length > 0 ? outils : undefined;
-  const avecTraces = (r: ReponseAssistant): ReponseAssistant => (traces.length > 0 ? { ...r, outils: traces } : r);
+  const avecPieces = (r: ReponseAssistant): ReponseAssistant =>
+    pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
+  const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecPieces(traces.length > 0 ? { ...r, outils: traces } : r);
   const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
   // Rendez-vous non enregistré : l'équipe confirme (transfert).
   const transfertRendezVous = (motif: string): ReponseAssistant =>
@@ -390,15 +423,29 @@ export async function genererReponseAssistant(
       let outilEnEchec: string | null = null;
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
-        const resultat = await executerOutil(appel.function.name, appel.function.arguments, {
-          gestionnaireId: contexte.gestionnaireId,
-          contactId: contexte.contactId,
-          maintenant,
-        });
+        const estModule = NOMS_OUTILS_MODULE.has(appel.function.name);
+        const resultat =
+          estModule && contexte.module && contexte.supabase
+            ? await executerModule(appel.function.name, appel.function.arguments, {
+                supabase: contexte.supabase,
+                gestionnaireId: contexte.gestionnaireId,
+                contactId: contexte.contactId,
+                module: contexte.module,
+                pieces,
+                maintenant,
+              })
+            : await executerOutil(appel.function.name, appel.function.arguments, {
+                gestionnaireId: contexte.gestionnaireId,
+                contactId: contexte.contactId,
+                maintenant,
+              });
         const trace = tracerOutil(appel.function.name, appel.function.arguments, resultat);
         traces.push(trace.trace);
         console.info("[assistant] Outil appelé", { contact: contexte.contactId, ...trace.trace });
         if (trace.technique) panneAgenda = true;
+        // Les outils du module (connaissances, photos, localisation,
+        // demandes) ne déclenchent pas le transfert pour échecs répétés : une
+        // information manquante n'est pas une panne.
         compterTrace(echecs, trace.trace);
         if ((echecs[trace.trace.outil] ?? 0) >= MAX_ECHECS_OUTIL) outilEnEchec = trace.trace.outil;
         messages.push({ role: "tool", tool_call_id: appel.id, content: resultat });
@@ -430,6 +477,11 @@ export async function genererReponseAssistant(
 
     const contenu = choix?.message?.content?.trim() ?? "";
     if (contexte.commentairePublic && (!contenu || contenu.includes(REPONSE_IGNORER))) return { texte: REPONSE_IGNORER };
+    // Demande enregistrée dans ce tour : message de confirmation fixe (avec
+    // la référence), choisi par l'entreprise.
+    if (pieces.demande) {
+      return repondre(messageConfirmation(contexte.module?.formulaire ?? null, pieces.demande.reference));
+    }
     // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
     // le succès d'un outil d'agenda dans CE tour. Sinon, l'équipe confirme.
     const actionReussie = traces.some((t) => OUTILS_ACTION_RDV.has(t.outil) && t.succes);

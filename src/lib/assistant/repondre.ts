@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
-import { estDansPlageAutorisee, MESSAGE_HORS_HORAIRES } from "@/lib/automatisations/programmation";
+import { etatOuverture, libelleProchaineOuverture, MESSAGE_HORS_HORAIRES_DEFAUT, phraseTransfertFerme } from "@/lib/horaires/horaires-commun";
+import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
+import { preparerPhotoPourEnvoi } from "@/lib/connaissances/connaissances";
+import type { Adresse } from "@/lib/localisation/adresses-commun";
+import { chargerContexteModule, type ContexteModule } from "./outils-module";
 import {
   historiqueConversation,
   mettreIaEnPause,
@@ -20,9 +24,14 @@ import { echecsOutilsDepuisHistorique, genererReponseAssistant, REPONSE_IGNORER,
 //   1. IA en pause (humain aux commandes) → aucune réponse, même hors
 //      horaires ; si la reprise prévue est passée, l'IA reprend d'abord ;
 //   2. assistant inactif → aucune réponse ;
-//   3. hors horaires (programmation) → message d'absence ;
-//   4. réponse GPT-4o (outils : rendez-vous, transfert à un humain) ;
-//   5. transfert → phrase fixe envoyée, IA en pause, notification dashboard
+//   3. hors horaires (horaires de l'entreprise, migration 043) → message
+//      automatique seul (une fois par période de 6 h), ou l'assistant
+//      continue en précisant que l'équipe reviendra (réglage) ;
+//   4. réponse GPT-4o (outils : rendez-vous, transfert, base de
+//      connaissances, photos, localisation, demandes) ; photos et
+//      localisation envoyées juste après le texte ;
+//   5. transfert → phrase fixe envoyée (avec le délai de reprise si
+//      l'entreprise est fermée), IA en pause, notification dashboard
 //      (+ WhatsApp à l'équipe si l'assistant le prévoit, migration 030).
 // ============================================================================
 
@@ -43,10 +52,20 @@ export type AutomatisationAssistant = {
   questions_frequentes?: unknown;
   delai_reprise_ia_minutes: number | null;
   notifier_transfert_whatsapp?: boolean | null;
+  outil_connaissances_actif?: boolean | null;
+  outil_photos_actif?: boolean | null;
+  outil_localisation_actif?: boolean | null;
+  outil_demandes_actif?: boolean | null;
 };
 
 export const COLONNES_AUTOMATISATION =
-  "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, questions_frequentes, delai_reprise_ia_minutes, notifier_transfert_whatsapp";
+  "id, gestionnaire_id, statut, nom, prompt, ton, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, questions_frequentes, delai_reprise_ia_minutes, notifier_transfert_whatsapp, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif";
+
+// Délai pendant lequel le message hors horaires n'est pas renvoyé dans une
+// même conversation.
+const DELAI_MESSAGE_HORS_HORAIRES_MS = 6 * 3600_000;
+
+export type MediaPourEnvoi = { chemin: string; url: string; type: "image"; typeMime: string; nomFichier?: string | null };
 
 export type ResultatReponse = "pause" | "inactif" | "hors_horaires" | "reponse" | "transfert" | "ignore";
 
@@ -59,6 +78,13 @@ export type DemandeReponse = {
   // Envoi par le connecteur du canal (fenêtre, traçage dans messages).
   // metadonnees : trace des outils de rendez-vous (messages.metadonnees.outils).
   envoyer: (corps: string, auteur: Exclude<AuteurMessage, "client">, metadonnees?: Record<string, unknown>) => Promise<unknown>;
+  // Photo de la base de connaissances (absent : canal sans envoi d'image).
+  envoyerMedia?: (media: MediaPourEnvoi, legende: string, metadonnees?: Record<string, unknown>) => Promise<unknown>;
+  // Carte de localisation native (WhatsApp, si latitude et longitude).
+  envoyerLocalisation?: (adresse: Adresse) => Promise<unknown>;
+  // Injectables (tests).
+  chargerModule?: typeof chargerContexteModule;
+  preparerPhoto?: typeof preparerPhotoPourEnvoi;
   genererReponse?: typeof genererReponseAssistant;
   googleCalendarConnecte: (supabase: SupabaseClient, gestionnaireId: string) => Promise<boolean>;
   maintenant?: Date;
@@ -82,6 +108,10 @@ export function parametresDepuisAutomatisation(a: AutomatisationAssistant): Para
     outil_infos_pratiques_actif: a.outil_infos_pratiques_actif,
     sujets_sensibles: a.sujets_sensibles ?? [],
     questions_frequentes: lireQuestionsFrequentes(a.questions_frequentes),
+    outil_connaissances_actif: a.outil_connaissances_actif === true,
+    outil_photos_actif: a.outil_photos_actif === true,
+    outil_localisation_actif: a.outil_localisation_actif === true,
+    outil_demandes_actif: a.outil_demandes_actif === true,
   };
 }
 
@@ -108,33 +138,57 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     return "inactif";
   }
 
-  // 3. Programmation horaire de CET assistant.
-  const { data: programmation, error: erreurProgrammation } = await supabase
-    .from("programmations")
-    .select("jours_actifs, heure_debut, heure_fin, actif")
-    .eq("automatisation_id", automatisation.id)
-    .maybeSingle();
-  if (erreurProgrammation) {
-    console.error("[assistant] Programmation illisible, réponse envoyée sans contrôle horaire", {
-      automatisation: automatisation.id,
-      code: erreurProgrammation.code,
-    });
-  }
-  if (programmation && !estDansPlageAutorisee(programmation, maintenant)) {
+  // 3. Horaires d'ouverture de l'entreprise (dans son fuseau).
+  const fuseau = await lireFuseau(supabase, automatisation.gestionnaire_id);
+  const { horaires, fermetures } = await lireHorairesEntreprise(supabase, automatisation.gestionnaire_id);
+  const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);
+  const prochaine = ouverture.ouvert ? null : libelleProchaineOuverture(ouverture.prochaine, maintenant, fuseau);
+  const historique = await historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE);
+  if (!ouverture.ouvert && horaires?.mode_hors_horaires !== "assistant") {
     if (demande.commentairePublic) return "hors_horaires";
-    await demande.envoyer(MESSAGE_HORS_HORAIRES, "systeme");
+    const dejaPrevenu = historique.some(
+      (m) =>
+        m.auteur === "systeme" &&
+        (m.metadonnees as Record<string, unknown> | null)?.hors_horaires === true &&
+        maintenant.getTime() - Date.parse(m.created_at ?? "") < DELAI_MESSAGE_HORS_HORAIRES_MS
+    );
+    if (dejaPrevenu) return "hors_horaires";
+    const message = horaires?.message_hors_horaires?.trim() || MESSAGE_HORS_HORAIRES_DEFAUT;
+    await demande.envoyer(message.replaceAll("{reouverture}", prochaine ?? "dès que possible"), "systeme", { hors_horaires: true });
     return "hors_horaires";
   }
 
   // 4. Réponse de l'IA.
-  const historique = await historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE);
   const googleCalendarConnecte = await demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id);
   // Prise de rendez-vous activée mais agenda absent ou en erreur : l'outil
   // n'est pas proposé au modèle et l'entreprise est prévenue (24 h au plus).
   if (automatisation.outil_prise_rdv_actif && !googleCalendarConnecte && !demande.commentairePublic) {
     await (demande.signalerAgenda ?? signalerGoogleAgendaDeconnecte)(supabase, automatisation.gestionnaire_id, maintenant);
   }
-  const fuseau = await lireFuseau(supabase, automatisation.gestionnaire_id);
+  const outilsModule = {
+    connaissances: automatisation.outil_connaissances_actif === true,
+    photos: automatisation.outil_photos_actif === true && !!demande.envoyerMedia,
+    localisation: automatisation.outil_localisation_actif === true,
+    demandes: automatisation.outil_demandes_actif === true,
+  };
+  let contexteModule: ContexteModule | undefined;
+  if (!demande.commentairePublic && (Object.values(outilsModule).some(Boolean) || !ouverture.ouvert)) {
+    try {
+      contexteModule = await (demande.chargerModule ?? chargerContexteModule)(supabase, {
+        gestionnaireId: automatisation.gestionnaire_id,
+        automatisationId: automatisation.id,
+        conversationId: conversation.id,
+        canal: conversation.canal,
+        contactNom: demande.contactNom,
+        outils: outilsModule,
+        imagesPossibles: demande.capacites.mediasSortants.some((m) => m.type === "image"),
+        fuseau,
+        maintenant,
+      });
+    } catch (erreur) {
+      console.error("[assistant] Contexte du module illisible : réponse sans ces outils", { erreur: (erreur as Error)?.name });
+    }
+  }
   const generer = demande.genererReponse ?? genererReponseAssistant;
   const reponse: ReponseAssistant = await generer(
     parametresDepuisAutomatisation(automatisation),
@@ -149,6 +203,8 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       fuseau,
       maintenant,
       echecsOutils: echecsOutilsDepuisHistorique(historique),
+      module: contexteModule,
+      supabase,
     }
   );
   const metadonnees = reponse.outils && reponse.outils.length > 0 ? { outils: reponse.outils } : undefined;
@@ -160,6 +216,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
 
   if (!reponse.transfert) {
     await demande.envoyer(reponse.texte, "ia", metadonnees);
+    await envoyerPieces(demande, reponse);
     return "reponse";
   }
 
@@ -183,8 +240,39 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     conversation: conversation.id,
     raison: reponse.transfert.raison,
   });
-  if (!demande.commentairePublic) await demande.envoyer(reponse.texte, "ia", metadonnees);
+  if (!demande.commentairePublic) {
+    // Entreprise fermée : le contact sait quand l'équipe reprendra.
+    const texte = ouverture.ouvert ? reponse.texte : `${reponse.texte} ${phraseTransfertFerme(prochaine)}`;
+    await demande.envoyer(texte, "ia", metadonnees);
+  }
   return "transfert";
+}
+
+// Photos (3 au plus) puis localisation, après le texte. Un échec n'empêche
+// pas les suivantes et n'annule pas la réponse déjà partie.
+async function envoyerPieces(demande: DemandeReponse, reponse: ReponseAssistant) {
+  const pieces = reponse.pieces;
+  if (!pieces) return;
+  const { supabase, conversation } = demande;
+  if (demande.envoyerMedia) {
+    for (const photo of pieces.photos.slice(0, 3)) {
+      try {
+        const media = await (demande.preparerPhoto ?? preparerPhotoPourEnvoi)(supabase, conversation.gestionnaire_id, conversation.id, photo);
+        await demande.envoyerMedia(media, photo.titre, { connaissance: { photo_id: photo.id, titre: photo.titre } });
+      } catch (erreur) {
+        console.error("[assistant] Photo non envoyée", { conversation: conversation.id, photo: photo.id, erreur: (erreur as Error)?.message?.slice(0, 80) });
+      }
+    }
+  }
+  const adresse = pieces.localisation;
+  if (adresse) {
+    try {
+      await demande.envoyer(`${adresse.nom} : ${adresse.adresse}\n${adresse.lien_maps}`, "ia", { localisation: { adresse_id: adresse.id } });
+      if (demande.envoyerLocalisation && adresse.latitude != null && adresse.longitude != null) await demande.envoyerLocalisation(adresse);
+    } catch (erreur) {
+      console.error("[assistant] Localisation non envoyée", { conversation: conversation.id, erreur: (erreur as Error)?.message?.slice(0, 80) });
+    }
+  }
 }
 
 const LIBELLES_RAISON: Record<NonNullable<ReponseAssistant["transfert"]>["raison"], string> = {

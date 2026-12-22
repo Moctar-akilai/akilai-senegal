@@ -22,7 +22,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
     supabase
       .from("automatisations")
       .select(
-        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp, questions_frequentes, metier_code, metier_applique_le"
+        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp, questions_frequentes, metier_code, metier_applique_le"
       )
       .eq("id", id)
       .eq("gestionnaire_id", user.id)
@@ -72,6 +72,10 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
             outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
             outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
             outil_prise_rdv_actif: automatisation.outil_prise_rdv_actif,
+            outil_connaissances_actif: automatisation.outil_connaissances_actif,
+            outil_photos_actif: automatisation.outil_photos_actif,
+            outil_localisation_actif: automatisation.outil_localisation_actif,
+            outil_demandes_actif: automatisation.outil_demandes_actif,
           }}
           metierInitial={metierPropose}
           tonInitial={tonMetierDepuis(automatisation.ton)}
@@ -95,6 +99,10 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
           outil_prise_rdv_actif: automatisation.outil_prise_rdv_actif,
           outil_transfert_humain_actif: automatisation.outil_transfert_humain_actif,
           outil_infos_pratiques_actif: automatisation.outil_infos_pratiques_actif,
+          outil_connaissances_actif: automatisation.outil_connaissances_actif,
+          outil_photos_actif: automatisation.outil_photos_actif,
+          outil_localisation_actif: automatisation.outil_localisation_actif,
+          outil_demandes_actif: automatisation.outil_demandes_actif,
           sujets_sensibles: automatisation.sujets_sensibles ?? [],
           questions_frequentes: questions,
           delai_reprise_ia_minutes: automatisation.delai_reprise_ia_minutes ?? 120,

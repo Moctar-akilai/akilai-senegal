@@ -296,6 +296,15 @@ async function appelContent(
   return json;
 }
 
+// Création d'un contenu Twilio quelconque (ex. « twilio/location » pour une
+// carte de localisation envoyée dans la fenêtre de 24 h, sans approbation).
+export async function creerContenuBrut(compte: CompteTwilio, corps: Record<string, unknown>, deps: DependancesContent = {}) {
+  const json = await appelContent(compte, "/Content", { method: "POST", corps }, deps);
+  const sid = typeof json.sid === "string" ? json.sid : "";
+  if (!/^HX[0-9a-f]{32}$/.test(sid)) throw new ErreurContentTwilio("Réponse Twilio sans identifiant de contenu.", 502);
+  return sid;
+}
+
 export async function creerContenuTwilio(compte: CompteTwilio, def: DefinitionModele, deps: DependancesContent = {}) {
   const json = await appelContent(compte, "/Content", { method: "POST", corps: contenuTwilio(def) }, deps);
   const sid = typeof json.sid === "string" ? json.sid : "";
