@@ -17,6 +17,7 @@ import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { sourceMenu } from "@/lib/restaurant/menu";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { ConnexionsCaisse } from "./ConnexionsCaisse";
+import { comptesUber, urlWebhookUber } from "@/lib/restaurant/uber/compte";
 
 const VUES = [
   { id: "etablissements", label: "Établissements" },
@@ -59,7 +60,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "livraison") {
-      const adresses = await lireAdresses(supabase, user.id);
+      const [adresses, uber] = await Promise.all([lireAdresses(supabase, user.id), comptesUber(supabase, user.id)]);
       const adresse = adresses.find((a) => a.id === etab.adresse_id);
       contenu = (
         <>
@@ -68,6 +69,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             etablissement={{ id: etab.id, nom: etab.nom, devise: etab.devise }}
             livraison={etab.reglages.livraison}
             coordonnees={adresse?.latitude != null && adresse.longitude != null}
+            uber={{ compte: uber[etab.id] ?? null, urlWebhook: urlWebhookUber(etab.id) }}
           />
         </>
       );

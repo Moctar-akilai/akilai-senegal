@@ -49,6 +49,8 @@ import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } fr
 import { changerEnvoiCommandes, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { synchroniserMaintenant } from "@/lib/restaurant/hubrise/synchro";
 import { renvoyerCommandeCaisse } from "@/lib/restaurant/hubrise/commandes-caisse";
+import { connecterUber, deconnecterUber, ErreurCompteUber, modifierUber } from "@/lib/restaurant/uber/compte";
+import { annulerCourseUber, creerCourseUber, ErreurCourse } from "@/lib/restaurant/uber/courses";
 
 // ============================================================================
 // Module Restaurant, étape R1-a (migration 044) : actions du menu. Refusées
@@ -76,7 +78,7 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
   try {
     return await traiter(action, body, gestionnaireId, supabase);
   } catch (e) {
-    if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurConnexionHubrise) return erreur(e.message, e.status);
+    if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurConnexionHubrise || e instanceof ErreurCompteUber || e instanceof ErreurCourse) return erreur(e.message, e.status);
     console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
     return erreur("Action impossible pour le moment.", 500);
   }
@@ -136,6 +138,23 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       const r = await renvoyerCommandeCaisse(supabase, g, body.id);
       return r.ok ? ok({ resultat: r.resultat }) : erreur(r.erreur, 409);
     }
+    // AkilAI Connect : livraison par Uber Direct (migration 048).
+    case "restaurant.uber.connecter":
+      return ok(await connecterUber(supabase, g, body));
+    case "restaurant.uber.modifier":
+      await modifierUber(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.uber.deconnecter":
+      await deconnecterUber(supabase, g, body);
+      return ok(undefined);
+    case "restaurant.commande.creerCourse": {
+      if (typeof body.id !== "string") return erreur("Commande invalide.");
+      const c = await creerCourseUber(supabase, g, body.id, {}, true);
+      return ok({ statut: c?.uber_statut ?? null });
+    }
+    case "restaurant.commande.annulerCourse":
+      await annulerCourseUber(supabase, g, body.id, "restaurant");
+      return ok(undefined);
     case "restaurant.commande.courseCommandee":
       await marquerCourseCommandee(supabase, g, body.id);
       return ok(undefined);

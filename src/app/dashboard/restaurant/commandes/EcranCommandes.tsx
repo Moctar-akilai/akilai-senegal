@@ -37,8 +37,10 @@ import {
   texteCourse,
   TRANSITIONS,
   type Commande,
+  type Expedition,
   type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
+import { BlocUber } from "./BlocUber";
 import { useCommandesDirect } from "./useCommandesDirect";
 import { LIBELLES_STATUT_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
 
@@ -46,7 +48,7 @@ type EtabVue = {
   id: string;
   nom: string;
   adresse: string | null;
-  expedition: "livreurs" | "prestataire";
+  expedition: Expedition;
   prestataire: string | null;
   livreurs: number;
   preparation: number;
@@ -186,6 +188,8 @@ export function EcranCommandes({
                           }),
     onRembourse: () => action("restaurant.commande.remboursee", { id: c.id }),
     onRenvoyerCaisse: () => action("restaurant.commande.renvoyerCaisse", { id: c.id }),
+    onCreerCourse: () => action("restaurant.commande.creerCourse", { id: c.id }),
+    onAnnulerCourse: () => action("restaurant.commande.annulerCourse", { id: c.id }),
   });
 
   useEffect(() => {
@@ -556,6 +560,8 @@ function CarteCommande({
   onLivreurs,
   onRembourse,
   onRenvoyerCaisse,
+  onCreerCourse,
+  onAnnulerCourse,
 }: {
   c: Commande;
   fuseau: string;
@@ -570,6 +576,8 @@ function CarteCommande({
   onLivreurs: () => void;
   onRembourse: () => void;
   onRenvoyerCaisse: () => void;
+  onCreerCourse: () => void;
+  onAnnulerCourse: () => void;
 }) {
   const [copie, setCopie] = useState(false);
   const Icone = ICONES_MODE[c.mode];
@@ -736,7 +744,17 @@ function CarteCommande({
         </div>
       )}
 
-      {c.mode === "livraison" &&
+      {c.mode === "livraison" && (c.uber_statut || etablissement.expedition === "uber_direct") ? (
+        <BlocUber
+          c={c}
+          fuseau={fuseau}
+          etablissement={etablissement}
+          occupe={occupe}
+          onCreer={onCreerCourse}
+          onAnnuler={onAnnulerCourse}
+          onCourseManuelle={onCourse}
+        />
+      ) : c.mode === "livraison" &&
         ["acceptee", "en_preparation", "prete", "en_livraison"].includes(
           c.statut,
         ) && (

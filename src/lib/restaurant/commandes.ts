@@ -25,6 +25,8 @@ import {
   COLONNES_COMMANDE,
   COLONNES_REGLAGES,
   delaiMinimalMinutes,
+  fraisAuTarifUber,
+  paiementsPossibles,
   EXPIRATION_PANIER_MS,
   LIMITES_COMMANDE,
   lienMaps,
@@ -45,6 +47,7 @@ import {
   validerReglagesCommande,
   type ArticlePanier,
   type Commande,
+  type DevisPanier,
   type ModeCommande,
   type ReglagesCommande,
   type StatutCommande,
@@ -121,13 +124,20 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
     if (r.channel_account_id && !(await numerosWhatsApp(supabase, gestionnaireId)).some((n) => n.id === r.channel_account_id)) {
       throw new ErreurCommande("Ce numéro WhatsApp n'est pas connecté à votre compte.");
     }
-    if (r.commandes_actives && r.modes.includes("livraison") && e.reglages.livraison.zones.length === 0) {
+    if (r.commandes_actives && r.modes.includes("livraison") && e.reglages.livraison.zones.length === 0 && !fraisAuTarifUber(e.reglages.livraison)) {
       throw new ErreurCommande("Ajoutez au moins une zone de livraison (onglet Livraison) avant d'activer la livraison.");
     }
     maj = { ...r };
   } else if (section === "livraison") {
     const r = validerLivraison(body.valeurs, e.devise);
     if (typeof r === "string") throw new ErreurCommande(r);
+    if (r.expedition === "uber_direct") {
+      const { data: compte } = await supabase.from("restaurant_uber_direct").select("id").eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+      if (!compte) throw new ErreurCommande("Connectez d'abord le compte Uber Direct de cet établissement (plus bas sur cette page).");
+      if (e.reglages.modes.includes("livraison") && paiementsPossibles("livraison", e.reglages.paiement, !!e.reglages.paiement_connecte, true).length === 0) {
+        throw new ErreurCommande("Le livreur Uber n'encaisse rien : proposez un autre paiement pour la livraison (onglet Paiement) avant de choisir Uber Direct.");
+      }
+    }
     maj = { livraison: r };
   } else if (section === "paiement") {
     const r = validerPaiement(body.valeurs);
@@ -313,6 +323,7 @@ export function lireCommande(l: Record<string, unknown>): Commande {
     sous_total: Number(l.sous_total),
     frais_livraison: Number(l.frais_livraison),
     total: Number(l.total),
+    uber_frais: l.uber_frais == null ? null : Number(l.uber_frais),
     articles: (l.articles as ArticlePanier[]) ?? [],
     suivi_client: (l.suivi_client as Commande["suivi_client"]) ?? {},
   };
@@ -375,6 +386,9 @@ export type EntreeCreation = {
   venteAdditionnelle?: Commande["vente_additionnelle"];
   interventionHumaine?: boolean | null;
   email?: string | null;
+  // Uber Direct : téléphone donné hors WhatsApp, devis du récapitulatif.
+  telephone?: string | null;
+  devisUber?: DevisPanier | null;
 };
 
 export type LienPaiementCommande = { url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
@@ -449,7 +463,10 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       articles: e.articles,
       remarque: e.remarque,
       nom_client: e.nom_client ?? e.contact.nom,
-      telephone_client: e.conversation.canal === "whatsapp" ? e.contact.telephone : null,
+      telephone_client: e.conversation.canal === "whatsapp" ? e.contact.telephone : (e.telephone ?? null),
+      ...(e.mode === "livraison" && e.devisUber
+        ? { uber_quote_id: e.devisUber.quote_id, uber_devis_expire_le: e.devisUber.expire_le, uber_frais: e.devisUber.tarif, uber_devise: e.devisUber.devise }
+        : {}),
       devise: e.etablissement.devise,
       sous_total: st,
       frais_livraison: frais,
@@ -576,6 +593,7 @@ export async function accepterCommande(supabase: SupabaseClient, gestionnaireId:
   });
   await envoyerSuiviClient(supabase, maj, "acceptee", deps);
   await relayer(supabase, maj, deps);
+  await planifierCourseUber(supabase, gestionnaireId, maj, maintenant);
   return maj;
 }
 
@@ -597,6 +615,7 @@ export async function refuserCommande(supabase: SupabaseClient, gestionnaireId: 
   else await abandonnerLienEnAttente(supabase, gestionnaireId, c.id);
   await envoyerSuiviClient(supabase, maj, "refusee", deps);
   await relayer(supabase, maj, deps);
+  await annulerCourseSiActive(supabase, gestionnaireId, c, deps);
   return maj;
 }
 
@@ -612,10 +631,50 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
   if (statut === "prete" && maj.mode === "livraison" && !maj.livreurs_prevenus_le) {
     const e = await lireEtablissementCommande(supabase, gestionnaireId, maj.etablissement_id);
     if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, gestionnaireId, maj, e, deps).catch(() => undefined);
+    if (e.reglages.livraison.expedition === "uber_direct") await lancerCourseUber(supabase, gestionnaireId, maj, deps);
   }
   if (statut === "en_livraison") await envoyerSuiviClient(supabase, maj, "en_livraison", deps);
   await relayer(supabase, maj, deps);
   return maj;
+}
+
+// --- Uber Direct (migration 048) ----------------------------------------------------
+// Chargé à la demande (évite une dépendance circulaire avec uber/courses.ts).
+
+async function planifierCourseUber(supabase: SupabaseClient, gestionnaireId: string, c: Commande, maintenant: Date) {
+  if (c.mode !== "livraison") return;
+  try {
+    const e = await lireEtablissementCommande(supabase, gestionnaireId, c.etablissement_id);
+    if (e.reglages.livraison.expedition !== "uber_direct") return;
+    const { planifierCourse } = await import("./uber/courses");
+    await planifierCourse(supabase, c, e.reglages.livraison, maintenant);
+  } catch (erreur) {
+    console.error("[restaurant] Course Uber non planifiée", { commande: c.id, erreur: (erreur as Error)?.name });
+  }
+}
+
+// Commande « Prête » : la course est créée tout de suite si elle ne l'est pas
+// encore (réglage « Prête », ou heure prévue pas encore atteinte). Jamais
+// bloquant : un échec bascule la commande en mode manuel avec une alerte.
+async function lancerCourseUber(supabase: SupabaseClient, gestionnaireId: string, c: Commande, deps: DependancesSuivi) {
+  if (c.uber_statut && !["a_creer", "erreur"].includes(c.uber_statut)) return;
+  try {
+    const { creerCourseUber } = await import("./uber/courses");
+    if (!c.uber_statut) await supabase.from("restaurant_commandes").update({ uber_statut: "a_creer" }).eq("id", c.id).is("uber_statut", null);
+    await creerCourseUber(supabase, gestionnaireId, c.id, deps);
+  } catch (erreur) {
+    console.error("[restaurant] Course Uber non lancée", { commande: c.id, erreur: (erreur as Error)?.name });
+  }
+}
+
+async function annulerCourseSiActive(supabase: SupabaseClient, gestionnaireId: string, c: Commande, deps: DependancesSuivi) {
+  if (!c.uber_statut || !["a_creer", "erreur", "pending", "pickup"].includes(c.uber_statut)) return;
+  try {
+    const { annulerCourseUber } = await import("./uber/courses");
+    await annulerCourseUber(supabase, gestionnaireId, c.id, "commande_annulee", deps);
+  } catch (erreur) {
+    console.error("[restaurant] Course Uber non annulée", { commande: c.id, erreur: (erreur as Error)?.name });
+  }
 }
 
 // --- Statuts venant de la caisse (HubRise) ----------------------------------------
@@ -646,6 +705,7 @@ export async function appliquerStatutCaisse(
     if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
     else await abandonnerLienEnAttente(supabase, g, c.id);
     await envoyerSuiviClient(supabase, maj, "refusee", deps);
+    await annulerCourseSiActive(supabase, g, c, deps);
     return maj;
   }
   const maj: Record<string, unknown> = { statut: cible };
@@ -674,11 +734,13 @@ export async function appliquerStatutCaisse(
     return apres;
   }
   if (acceptation) await envoyerSuiviClient(supabase, apres, "acceptee", deps);
+  if (acceptation || (cible === "acceptee" && details.confirmedTime)) await planifierCourseUber(supabase, g, apres, maintenant);
   if (franchit("prete")) {
     if (apres.mode !== "livraison" && cible === "prete") await envoyerSuiviClient(supabase, apres, "prete", deps);
     if (apres.mode === "livraison" && !apres.livreurs_prevenus_le) {
       const e = await lireEtablissementCommande(supabase, g, apres.etablissement_id);
       if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, g, apres, e, deps).catch(() => undefined);
+      if (e.reglages.livraison.expedition === "uber_direct" && cible === "prete") await lancerCourseUber(supabase, g, apres, deps);
     }
   }
   if (cible === "en_livraison" && apres.mode === "livraison") await envoyerSuiviClient(supabase, apres, "en_livraison", deps);
@@ -1005,7 +1067,16 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   } catch (erreur) {
     console.error("[restaurant] Tâches HubRise", { erreur: (erreur as Error)?.name });
   }
-  return { ...bilan, caisse };
+
+  // 4. Uber Direct : courses à créer, à réessayer, à relire.
+  let livraison = { creees: 0, verifiees: 0 };
+  try {
+    const { traiterCoursesUber } = await import("./uber/courses");
+    livraison = await traiterCoursesUber(supabase, deps);
+  } catch (erreur) {
+    console.error("[restaurant] Tâches Uber Direct", { erreur: (erreur as Error)?.name });
+  }
+  return { ...bilan, caisse, livraison };
 }
 
 // Adresse de l'établissement (pour la course et le rayon de livraison).

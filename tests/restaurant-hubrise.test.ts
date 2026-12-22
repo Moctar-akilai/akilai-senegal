@@ -184,6 +184,18 @@ const COMMANDE: Commande = {
   hubrise_statut_caisse: null,
   hubrise_envoyee_le: null,
   hubrise_relais_erreur: null,
+  uber_statut: null,
+  uber_delivery_id: null,
+  uber_tracking_url: null,
+  uber_frais: null,
+  uber_devise: null,
+  uber_mode_test: null,
+  uber_livreur: null,
+  uber_retrait_eta: null,
+  uber_livraison_eta: null,
+  uber_creation_prevue_le: null,
+  uber_erreur: null,
+  uber_tentatives: 0,
   created_at: "2026-12-22T18:00:00Z",
 };
 

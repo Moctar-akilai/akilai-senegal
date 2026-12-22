@@ -71,7 +71,7 @@ import {
 
 export const MAX_TENTATIVES = 3;
 
-export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta | ResultatSocial | "caisse";
+export type TypeEvenementFinal = "message_entrant" | "echo" | "statut" | "autre" | ResultatMeta | ResultatSocial | "caisse" | "livraison";
 
 type Params = Record<string, string>;
 
@@ -231,6 +231,13 @@ export async function traiterEvenementReserve(
     const { traiterEvenementHubrise } = await import("@/lib/restaurant/hubrise/traitement");
     await traiterEvenementHubrise(deps.supabase, { id: evenement.id, charge_utile: (evenement.charge_utile ?? null) as unknown as Record<string, unknown> | null });
     return "caisse";
+  }
+
+  // Statuts des courses Uber Direct (livraison du module Restaurant).
+  if (evenement.fournisseur === "uber_direct") {
+    const { traiterEvenementUber } = await import("@/lib/restaurant/uber/courses");
+    await traiterEvenementUber(deps.supabase, { compte_fournisseur: evenement.compte_fournisseur, charge_utile: (evenement.charge_utile ?? null) as unknown as Record<string, unknown> | null });
+    return "livraison";
   }
 
   const params = evenement.charge_utile ?? {};

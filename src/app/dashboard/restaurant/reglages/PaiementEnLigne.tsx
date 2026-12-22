@@ -24,7 +24,7 @@ export type CompteAffiche = {
   url_notification: string;
 };
 
-function BoutonCopier({ texte }: { texte: string }) {
+export function BoutonCopier({ texte }: { texte: string }) {
   const [copie, setCopie] = useState(false);
   return (
     <Bouton

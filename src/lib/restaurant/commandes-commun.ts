@@ -2,6 +2,7 @@ import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
 import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, FOURNISSEURS_PAIEMENT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
+import { AJUSTEMENT_DEFAUT, AVANCE_DEFAUT, AVANCES_MINUTES, validerAjustement, type AjustementUber, type CreationCourse, type FraisMode, type LivreurUber, type StatutCourse } from "./uber/uber-commun";
 
 // ============================================================================
 // Module Restaurant, étape R1-b : commande conversationnelle et réception des
@@ -28,10 +29,19 @@ export type ReglagesLivraison = {
   minimum: number;
   seuil_gratuit: number | null;
   delai_minutes: number;
-  expedition: "livreurs" | "prestataire";
+  expedition: Expedition;
   livreurs: Livreur[];
   prestataire: string | null;
+  // Uber Direct (migration 048) : frais par zone ou tarif Uber (devis au
+  // récapitulatif, ajusté par le restaurant), moment de création de la course.
+  frais_mode: FraisMode;
+  uber_ajustement: AjustementUber;
+  uber_creation: CreationCourse;
+  uber_avance_minutes: number;
 };
+export type Expedition = "livreurs" | "prestataire" | "uber_direct";
+// Frais au tarif Uber : actif seulement avec l'expédition Uber Direct.
+export const fraisAuTarifUber = (l: Pick<ReglagesLivraison, "expedition" | "frais_mode">) => l.expedition === "uber_direct" && l.frais_mode === "uber";
 export type ReglagesPaiement = {
   sur_place: boolean;
   a_la_livraison: boolean;
@@ -150,7 +160,7 @@ export const REGLAGES_DEFAUT: ReglagesCommande = {
   delai_acceptation_minutes: 10,
   cadence_max_par_creneau: null,
   pause_jusqu_au: null,
-  livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null },
+  livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null, frais_mode: "zones", uber_ajustement: { ...AJUSTEMENT_DEFAUT }, uber_creation: "prete", uber_avance_minutes: AVANCE_DEFAUT },
   paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null, en_ligne: { sur_place: "non", a_emporter: "non", livraison: "non" }, delai_lien_minutes: DELAI_LIEN_DEFAUT },
   paiement_connecte: null,
   channel_account_id: null,
@@ -178,10 +188,20 @@ export function lireReglagesLivraison(v: unknown): ReglagesLivraison {
     minimum: typeof o.minimum === "number" ? o.minimum : 0,
     seuil_gratuit: typeof o.seuil_gratuit === "number" ? o.seuil_gratuit : null,
     delai_minutes: typeof o.delai_minutes === "number" ? o.delai_minutes : d.delai_minutes,
-    expedition: o.expedition === "prestataire" ? "prestataire" : "livreurs",
+    expedition: o.expedition === "prestataire" || o.expedition === "uber_direct" ? o.expedition : "livreurs",
     livreurs: Array.isArray(o.livreurs) ? (o.livreurs as Livreur[]) : [],
     prestataire: typeof o.prestataire === "string" && o.prestataire ? o.prestataire : null,
+    frais_mode: o.frais_mode === "uber" ? "uber" : "zones",
+    uber_ajustement: lireAjustement(o.uber_ajustement),
+    uber_creation: o.uber_creation === "avance" ? "avance" : "prete",
+    uber_avance_minutes: (AVANCES_MINUTES as readonly number[]).includes(Number(o.uber_avance_minutes)) ? Number(o.uber_avance_minutes) : AVANCE_DEFAUT,
   };
+}
+
+function lireAjustement(v: unknown): AjustementUber {
+  const o = objet(v);
+  if (o.mode !== "marge" && o.mode !== "prise_en_charge") return { ...AJUSTEMENT_DEFAUT };
+  return { mode: o.mode, pourcentage: typeof o.pourcentage === "number" ? o.pourcentage : 0, fixe: typeof o.fixe === "number" ? o.fixe : 0 };
 }
 
 export function lireReglagesPaiement(v: unknown): ReglagesPaiement {
@@ -286,7 +306,13 @@ export function validerLivraison(v: unknown, devise: Devise): ReglagesLivraison 
   if (seuil === null && !(o.seuil_gratuit === "" || o.seuil_gratuit === undefined || o.seuil_gratuit === null)) return "Seuil de livraison offerte invalide.";
   const delai = entier(o.delai_minutes ?? 30, 0, 240);
   if (delai === null) return "Délai de livraison invalide (0 à 240 minutes).";
-  const expedition = o.expedition === "prestataire" ? "prestataire" : "livreurs";
+  const expedition: Expedition = o.expedition === "prestataire" || o.expedition === "uber_direct" ? o.expedition : "livreurs";
+  const fraisMode: FraisMode = o.frais_mode === "uber" ? "uber" : "zones";
+  if (fraisMode === "uber" && expedition !== "uber_direct") return "Le tarif Uber demande l'expédition des courses par Uber Direct.";
+  const ajustement = validerAjustement(o.uber_ajustement, (x) => lirePrix(x, devise));
+  if (typeof ajustement === "string") return ajustement;
+  const avance = entier(o.uber_avance_minutes ?? AVANCE_DEFAUT, 0, 120);
+  if (avance === null || !(AVANCES_MINUTES as readonly number[]).includes(avance)) return "Avance de création de la course invalide.";
   const livreursBruts = Array.isArray(o.livreurs) ? o.livreurs : [];
   if (livreursBruts.length > LIMITES_COMMANDE.livreurs) return `${LIMITES_COMMANDE.livreurs} livreurs au plus.`;
   const livreurs: Livreur[] = [];
@@ -300,7 +326,19 @@ export function validerLivraison(v: unknown, devise: Devise): ReglagesLivraison 
     const accord = l.accord === true || (typeof l.accord_le === "string" && l.accord_le) ? (typeof l.accord_le === "string" && l.accord_le ? l.accord_le : new Date().toISOString()) : null;
     livreurs.push({ id: typeof l.id === "string" && /^[a-z0-9]{4,12}$/.test(l.id) ? l.id : idCourt(), nom, telephone, accord_le: accord });
   }
-  return { zones, minimum, seuil_gratuit: seuil, delai_minutes: delai, expedition, livreurs, prestataire: texte(o.prestataire, 60) || null };
+  return {
+    zones,
+    minimum,
+    seuil_gratuit: seuil,
+    delai_minutes: delai,
+    expedition,
+    livreurs,
+    prestataire: texte(o.prestataire, 60) || null,
+    frais_mode: fraisMode,
+    uber_ajustement: ajustement,
+    uber_creation: o.uber_creation === "avance" ? "avance" : "prete",
+    uber_avance_minutes: avance,
+  };
 }
 
 export function validerPaiement(v: unknown): ReglagesPaiement | string {
@@ -330,12 +368,14 @@ export function validerNomTable(v: unknown): string | null {
 // Paiements possibles pour un mode.
 // Paiement en ligne (R1-c) : seulement si un compte est connecté ;
 // « obligatoire » ne laisse que le paiement en ligne pour ce mode.
-export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiement, connecte = false): ModePaiement[] {
+// Uber Direct : le livreur n'encaisse rien, le paiement « à la livraison »
+// n'est pas proposé (livraisonUber).
+export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiement, connecte = false, livraisonUber = false): ModePaiement[] {
   const enLigne = connecte && mode ? p.en_ligne[mode] : "non";
   if (enLigne === "obligatoire") return ["en_ligne"];
   const liste: ModePaiement[] = [];
   if (p.sur_place && mode !== "livraison") liste.push("sur_place");
-  if (p.a_la_livraison && mode === "livraison") liste.push("livraison");
+  if (p.a_la_livraison && mode === "livraison" && !livraisonUber) liste.push("livraison");
   if (p.lien_actif && p.lien_texte) liste.push("lien");
   if (enLigne === "choix") liste.push("en_ligne");
   return liste;
@@ -398,7 +438,12 @@ export type Panier = {
   vente_detail?: VenteDetail | null;
   recap_empreinte: string | null;
   recap_le: string | null;
+  // Uber Direct : devis du récapitulatif, téléphone du client (hors WhatsApp).
+  uber_devis?: DevisPanier | null;
+  telephone_client?: string | null;
 };
+
+export type DevisPanier = { quote_id: string; tarif: number; frais_client: number; devise: string; expire_le: string; adresse: string; livraison_eta: string | null; demande_le: string };
 
 export function panierVide(etablissementId: string): Panier {
   return { etablissement_id: etablissementId, articles: [], mode: null, table_nom: null, creneau: null, adresse: null, paiement: null, nom_client: null, remarque: null, vente_additionnelle: null, recap_empreinte: null, recap_le: null };
@@ -728,11 +773,24 @@ export type Commande = {
   hubrise_statut_caisse: string | null;
   hubrise_envoyee_le: string | null;
   hubrise_relais_erreur: string | null;
+  // Course Uber Direct (migration 048) : null sans Uber Direct.
+  uber_statut: StatutCourse | null;
+  uber_delivery_id: string | null;
+  uber_tracking_url: string | null;
+  uber_frais: number | null;
+  uber_devise: string | null;
+  uber_mode_test: boolean | null;
+  uber_livreur: LivreurUber | null;
+  uber_retrait_eta: string | null;
+  uber_livraison_eta: string | null;
+  uber_creation_prevue_le: string | null;
+  uber_erreur: string | null;
+  uber_tentatives: number;
   created_at: string;
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, uber_statut, uber_delivery_id, uber_tracking_url, uber_frais, uber_devise, uber_mode_test, uber_livreur, uber_retrait_eta, uber_livraison_eta, uber_creation_prevue_le, uber_erreur, uber_tentatives, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -764,7 +822,7 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
 }
 
 // Messages de suivi au client (dans la fenêtre de 24 h).
-export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande }, etablissement: string, maintenant: Date, fuseau: string) {
+export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refusee", c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande; uber_tracking_url?: string | null }, etablissement: string, maintenant: Date, fuseau: string) {
   const n = numeroCourt(c.numero);
   if (type === "acceptee") {
     const vers = c.pret_estime_le ? libelleCreneau(c.pret_estime_le, maintenant, fuseau) : null;
@@ -773,7 +831,7 @@ export function messageSuivi(type: "acceptee" | "prete" | "en_livraison" | "refu
     return `${etablissement} a accepté votre commande ${n}. Elle sera ${verbe}${vers ? ` vers ${vers}` : " bientôt"}${delai}. Merci !`;
   }
   if (type === "prete") return c.mode === "sur_place" ? `Votre commande ${n} est prête, elle arrive à votre table.` : `Votre commande ${n} est prête : vous pouvez venir la récupérer chez ${etablissement}.`;
-  if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.`;
+  if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.${c.uber_tracking_url ? ` Suivez-le ici : ${c.uber_tracking_url}` : ""}`;
   const rembourse = c.paiement_statut === "a_rembourser" ? " Votre paiement va vous être remboursé : le remboursement est en cours." : "";
   return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}.${rembourse} Vous pouvez nous écrire pour commander autre chose.`;
 }
