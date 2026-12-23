@@ -289,6 +289,7 @@ export function validerReglagesCommande(v: unknown): SaisieReglagesCommande | st
   if (actives && modes.length === 0) return "Choisissez au moins un mode de commande pour que l'assistant prenne les commandes.";
   const compte = o.channel_account_id === null || o.channel_account_id === "" || o.channel_account_id === undefined ? null : o.channel_account_id;
   if (compte !== null && !estUuid(compte)) return "Numéro WhatsApp invalide.";
+  if (actives && compte === null) return MESSAGE_NUMERO_REQUIS;
   return {
     commandes_actives: actives,
     modes,
@@ -299,6 +300,10 @@ export function validerReglagesCommande(v: unknown): SaisieReglagesCommande | st
     channel_account_id: compte,
   };
 }
+
+// La prise de commande se fait sur un numéro WhatsApp choisi : sans lui,
+// aucun assistant ne reçoit les outils de commande.
+export const MESSAGE_NUMERO_REQUIS = "Choisissez le numéro WhatsApp sur lequel l'assistant prend les commandes de cet établissement.";
 
 export function validerLivraison(v: unknown, devise: Devise): ReglagesLivraison | string {
   const o = objet(v);

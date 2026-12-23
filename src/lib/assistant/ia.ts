@@ -19,7 +19,13 @@ import {
 } from "./outils-module";
 import {
   annonceCommande,
+  annoncesSansAction,
+  boutonsApresAjout,
   consignesRestaurant,
+  faireRecapitulatif,
+  questionPourManquant,
+  ressembleRecapitulatif,
+  texteIntroListe,
   contenuAvecChoix,
   definitionsOutilsRestaurant,
   executerOutilRestaurant,
@@ -113,6 +119,7 @@ export type ReponseAssistant = {
 // enregistrée par valider_commande.
 export const MESSAGE_COMMANDE_NON_ENREGISTREE =
   "Votre commande n'est pas encore enregistrée : je vous envoie le récapitulatif à confirmer avant de la transmettre au restaurant.";
+export const MESSAGE_COMMANDE_NON_ENREGISTREE_COURT = "Votre commande n'est pas encore enregistrée.";
 
 // Phrase envoyée quand un rendez-vous n'a pas pu être enregistré (ou que
 // l'assistant allait l'annoncer sans succès de l'outil) : l'équipe confirme.
@@ -401,7 +408,17 @@ export async function genererReponseAssistant(
   ];
   const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
   const piecesResto = piecesRestaurantVides();
+  // Choix de liste ou de bouton déjà appliqué par le serveur (plat ajouté,
+  // mode choisi) : l'IA peut l'annoncer, les boutons suivants partent.
+  if (restaurant?.choixApplique?.succes) {
+    piecesResto.actions.push(restaurant.choixApplique.type === "article" ? "ajouter" : "mode");
+    if (restaurant.choixApplique.type === "article" && restaurant.interactifs) piecesResto.interactif = boutonsApresAjout(piecesResto.langue);
+  }
   const executerResto = deps.executerOutilRestaurant ?? executerOutilRestaurant;
+  // Relance unique de l'IA avec gerer_panier imposé quand elle annonce un
+  // changement du panier sans l'avoir fait.
+  let relanceFaite = false;
+  let outilImpose: string | null = null;
   const pieces = piecesVides();
   const executerModule = deps.executerOutilModule ?? executerOutilModule;
   const outilsDisponibles = outils.length > 0 ? outils : undefined;
@@ -418,7 +435,7 @@ export async function genererReponseAssistant(
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
   // texte finale (ou MAX_TOURS_OUTILS atteint, garde-fou contre une boucle).
-  const maxTours = restaurant ? MAX_TOURS_OUTILS + 2 : MAX_TOURS_OUTILS;
+  const maxTours = restaurant ? MAX_TOURS_OUTILS + 4 : MAX_TOURS_OUTILS;
   for (let tour = 0; tour < maxTours; tour++) {
     let completion;
     try {
@@ -427,7 +444,9 @@ export async function genererReponseAssistant(
         max_tokens: 500,
         messages,
         ...(outilsDisponibles ? { tools: outilsDisponibles } : {}),
+        ...(outilsDisponibles && outilImpose ? { tool_choice: { type: "function" as const, function: { name: outilImpose } } } : {}),
       });
+      outilImpose = null;
     } catch (erreur) {
       console.error("[assistant] Échec de l'appel OpenAI", {
         modele: MODEL,
@@ -522,11 +541,55 @@ export async function genererReponseAssistant(
     }
     // Récapitulatif de commande : texte écrit par le serveur, envoyé tel quel.
     if (restaurant && piecesResto.recap) return avecTraces({ texte: piecesResto.recap });
-    // Garde-fou : une commande annoncée comme enregistrée exige le succès de
-    // valider_commande dans CE tour.
-    if (restaurant && !piecesResto.validee && annonceCommande(contenu)) {
-      console.warn("[assistant] Commande annoncée sans succès de valider_commande : réponse remplacée", { contact: contexte.contactId });
-      return avecTraces({ texte: MESSAGE_COMMANDE_NON_ENREGISTREE });
+    if (restaurant && !piecesResto.validee) {
+      // Récapitulatif envoyé par le serveur à la place d'une annonce de
+      // commande enregistrée ou d'un récapitulatif écrit par l'IA ; panier
+      // incomplet : question neutre sur l'information manquante.
+      const recapServeur = async (motif: string): Promise<ReponseAssistant> => {
+        console.warn(`[assistant] ${motif} : récapitulatif du serveur à la place`, { contact: contexte.contactId });
+        if (contexte.supabase) {
+          const r = await faireRecapitulatif({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant }, true);
+          if (r.succes && piecesResto.recap) return avecTraces({ texte: piecesResto.recap });
+        }
+        const q = questionPourManquant(restaurant, maintenant);
+        piecesResto.interactif = q.interactif;
+        return avecTraces({ texte: q.texte });
+      };
+      // Garde-fou : une commande annoncée comme enregistrée exige le succès
+      // de valider_commande dans CE tour.
+      if (annonceCommande(contenu)) {
+        const r = await recapServeur("Commande annoncée sans succès de valider_commande");
+        return piecesResto.recap ? r : avecTraces({ texte: `${MESSAGE_COMMANDE_NON_ENREGISTREE_COURT} ${r.texte}` });
+      }
+      // Ajout, modification, mode, adresse ou frais annoncés sans succès de
+      // gerer_panier dans ce tour : nouvel essai avec l'outil imposé, puis
+      // réponse neutre qui redemande l'information.
+      const sansAction = annoncesSansAction(contenu, piecesResto);
+      if (sansAction.length > 0) {
+        console.warn("[assistant] Changement du panier annoncé sans succès de gerer_panier", { contact: contexte.contactId, annonces: sansAction, relance: !relanceFaite });
+        if (!relanceFaite) {
+          relanceFaite = true;
+          outilImpose = "gerer_panier";
+          messages.push({
+            role: "system",
+            content: `Ta réponse annonçait (${sansAction.join(", ")}) sans appel réussi de gerer_panier : rien n'a été enregistré. Appelle maintenant gerer_panier (action ajouter avec les références P…/F… et les quantités, ou action preciser avec le mode, l'adresse, le code postal ou le quartier donnés par le client), puis réponds au client d'après le résultat de l'outil. N'invente aucun frais.`,
+          });
+          continue;
+        }
+        if (ressembleRecapitulatif(contenu)) return recapServeur("Récapitulatif écrit par l'IA");
+        const q = questionPourManquant(restaurant, maintenant);
+        piecesResto.interactif = q.interactif;
+        return avecTraces({
+          texte: sansAction.includes("panier") ? `Je n'ai pas pu mettre à jour votre panier. ${restaurant.panier.articles.length ? "Pouvez-vous me redire ce que vous souhaitez changer ?" : q.texte}` : q.texte,
+        });
+      }
+      // L'IA ne rédige jamais de récapitulatif elle-même (après
+      // l'enregistrement de ce que le client a donné).
+      if (ressembleRecapitulatif(contenu)) return recapServeur("Récapitulatif écrit par l'IA");
+      // Liste du menu : une phrase courte seulement (jamais le menu recopié).
+      if (piecesResto.listeMenu && piecesResto.interactif?.type === "liste") {
+        return avecTraces({ texte: texteIntroListe(contenu, piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue) });
+      }
     }
     // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
     // le succès d'un outil d'agenda dans CE tour. Sinon, l'équipe confirme.

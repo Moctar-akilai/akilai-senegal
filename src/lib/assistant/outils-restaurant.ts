@@ -45,6 +45,7 @@ import {
   type ModePaiement,
   type OptionChoisie,
   type Panier,
+  type ReglagesCommande,
   type ZoneLivraison,
 } from "@/lib/restaurant/commandes-commun";
 import type { Interactif } from "@/lib/restaurant/interactifs";
@@ -89,6 +90,8 @@ export type ContexteRestaurant = {
   adresseRestaurant: string | null;
   positionClient: { latitude: number; longitude: number; adresse: string | null } | null;
   interactifs: boolean;
+  // Choix de liste ou de bouton déjà appliqué par le serveur pour ce message.
+  choixApplique?: { type: "article" | "mode"; succes: boolean; texte: string } | null;
 };
 
 export type PiecesRestaurant = {
@@ -100,10 +103,16 @@ export type PiecesRestaurant = {
   validee: boolean;
   // Lien de paiement en ligne (R1-c) : paragraphe fixe ajouté par le serveur.
   lienPaiement: string | null;
+  // Actions réussies dans ce tour (ajouter, modifier, retirer, vider, mode,
+  // table, creneau, adresse, paiement, frais, recapitulatif) : seules elles
+  // autorisent l'IA à annoncer un changement du panier.
+  actions: string[];
+  // Liste du menu envoyée dans ce tour (accueil = menu complet).
+  listeMenu: "accueil" | "plats" | null;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {
-  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false, lienPaiement: null };
+  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false, lienPaiement: null, actions: [], listeMenu: null };
 }
 
 type MessageHisto = { direction: string; contenu: string | null; metadonnees?: Record<string, unknown> | null; created_at?: string | null };
@@ -120,9 +129,12 @@ export async function chargerContexteRestaurant(
     maintenant: Date;
   }
 ): Promise<ContexteRestaurant | null> {
-  if (!["whatsapp", "messenger", "instagram"].includes(entree.conversation.canal)) return null;
+  // Seules les conversations WhatsApp reçues sur le numéro choisi pour un
+  // établissement reçoivent les outils de commande (jamais Facebook,
+  // Instagram, un autre numéro, ni un établissement sans numéro).
+  if (entree.conversation.canal !== "whatsapp" || !entree.conversation.channel_account_id) return null;
   if (!(await modulesActifs(supabase, entree.gestionnaireId)).includes("restaurant")) return null;
-  const actifs = (await etablissementsCommande(supabase, entree.gestionnaireId)).filter((e) => e.reglages.commandes_actives && e.reglages.modes.length > 0);
+  const actifs = etablissementsPourConversation(await etablissementsCommande(supabase, entree.gestionnaireId), entree.conversation);
   if (actifs.length === 0) return null;
   const { maintenant } = entree;
 
@@ -139,10 +151,7 @@ export async function chargerContexteRestaurant(
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id);
     existant = null;
   }
-  const etablissement =
-    actifs.find((e) => e.id === existant?.etablissement_id) ??
-    actifs.find((e) => e.reglages.channel_account_id && e.reglages.channel_account_id === entree.conversation.channel_account_id) ??
-    actifs[0];
+  const etablissement = actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
   const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
 
   const [creneaux, donnees, tables, adresse] = await Promise.all([
@@ -165,6 +174,14 @@ export async function chargerContexteRestaurant(
     panier.adresse = null;
     if (panier.paiement === "livraison") panier.paiement = null;
   }
+
+  // Choix fait dans une liste ou par un bouton WhatsApp (plat P…, formule F…,
+  // mode) : appliqué par le serveur avant l'IA, une seule fois par message
+  // (le message doit être plus récent que la dernière activité du panier).
+  const choix = choixInteractif(dernier?.metadonnees);
+  const dejaTraite = !!existant && !!dernier?.created_at && Date.parse(dernier.created_at) <= Date.parse(existant.derniere_activite_le);
+  let choixApplique: ContexteRestaurant["choixApplique"] = null;
+  if (choix && !dejaTraite && !tableDetectee) choixApplique = appliquerChoix(choix, panier, etablissement, menu);
 
   // Dernière position partagée par le client (WhatsApp), 2 h au plus.
   let positionClient: ContexteRestaurant["positionClient"] = null;
@@ -195,9 +212,57 @@ export async function chargerContexteRestaurant(
     adresseRestaurant: adresse ? `${adresse.nom}, ${adresse.adresse}` : null,
     positionClient,
     interactifs: entree.conversation.canal === "whatsapp",
+    choixApplique,
   };
-  if (tableDetectee) await sauverPanier(supabase, ctx, maintenant);
+  if (tableDetectee || choixApplique?.succes) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
+}
+
+// Établissements qui prennent les commandes sur le numéro de la conversation.
+export function etablissementsPourConversation(
+  etablissements: EtablissementCommande[],
+  conversation: { canal: string; channel_account_id: string | null }
+): EtablissementCommande[] {
+  if (conversation.canal !== "whatsapp" || !conversation.channel_account_id) return [];
+  return etablissements.filter((e) => e.reglages.commandes_actives && e.reglages.modes.length > 0 && !!e.reglages.channel_account_id && e.reglages.channel_account_id === conversation.channel_account_id);
+}
+
+// Identifiant d'un choix WhatsApp (« Burger Royal (P2) » → « P2 »).
+export function choixInteractif(metadonnees: Record<string, unknown> | null | undefined): string | null {
+  const v = typeof metadonnees?.interactif_choix === "string" ? metadonnees.interactif_choix : null;
+  const id = v ? /\(([^()]+)\)\s*$/.exec(v)?.[1]?.trim() : null;
+  return id || null;
+}
+
+// Applique un choix de liste ou de bouton au panier : plat ou formule
+// ajouté (quantité 1, sans option obligatoire à choisir), ou mode.
+export function appliquerChoix(id: string, panier: Panier, etablissement: EtablissementCommande, menu: MenuCompact): ContexteRestaurant["choixApplique"] {
+  const m = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(id);
+  if (m) {
+    const r = construireArticle(menu, { ref: m[1] });
+    if ("erreur" in r) return { type: "article", succes: false, texte: r.erreur };
+    if (panier.articles.length >= LIMITES_COMMANDE.articles) return { type: "article", succes: false, texte: "Panier plein (30 lignes)." };
+    panier.articles.push(r.article);
+    panier.recap_empreinte = null;
+    panier.recap_le = null;
+    return { type: "article", succes: true, texte: `1 × ${r.article.nom} (ligne ${panier.articles.length})` };
+  }
+  const mode = /^MODE:(sur_place|a_emporter|livraison)$/i.exec(id)?.[1]?.toLowerCase() as ModeCommande | undefined;
+  if (mode) {
+    const r = etablissement.reglages;
+    if (!r.modes.includes(mode)) return { type: "mode", succes: false, texte: "Mode non proposé." };
+    if (panier.mode !== mode) {
+      panier.mode = mode;
+      panier.creneau = null;
+      if (mode !== "livraison") panier.adresse = null;
+      if (mode !== "sur_place") panier.table_nom = null;
+      if (panier.paiement && !paiementsPossibles(mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison)).includes(panier.paiement)) panier.paiement = null;
+      panier.recap_empreinte = null;
+      panier.recap_le = null;
+    }
+    return { type: "mode", succes: true, texte: libelleMode(mode) };
+  }
+  return null;
 }
 
 export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestaurant, maintenant: Date, statut: "actif" | "valide" = "actif") {
@@ -260,14 +325,25 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
   const devis = tarifUber ? devisValable(p) : null;
   if (p.mode === "sur_place" && !ctx.evaluation.ouvert) manquant.push("commande sur place impossible pour l'instant (restaurant fermé ou en pause)");
   if (p.mode === "livraison") {
-    if (!p.adresse?.texte) manquant.push("l'adresse de livraison");
+    if (!p.adresse?.texte) manquant.push(`l'adresse de livraison (${questionAdresse(r.livraison, ctx.canal).consigne})`);
     else if (tarifUber) {
       // Tarif du prestataire : la livraison est vérifiée par le devis du
       // récapitulatif.
     } else {
       const res = zonePour(p.adresse, r.livraison.zones, ctx.origine);
       if ("zone" in res) zone = res.zone;
-      else manquant.push(res.erreur === "position_requise" ? "la position du client (lui demander de partager sa localisation WhatsApp) ou un quartier couvert" : "une adresse dans une zone de livraison couverte");
+      else {
+        const info = res.erreur === "hors_zone" ? infoZoneManquante(p.adresse, r.livraison.zones) : null;
+        manquant.push(
+          res.erreur === "position_requise"
+            ? "la position du client (lui demander de partager sa localisation WhatsApp)"
+            : info === "code_postal"
+              ? "le code postal de l'adresse de livraison"
+              : info === "quartier"
+                ? "le quartier de livraison"
+                : `une adresse dans une zone de livraison couverte (${questionAdresse(r.livraison, ctx.canal).consigne})`
+        );
+      }
     }
     if (parPrestataire(r.livraison) && ctx.canal !== "whatsapp" && !p.telephone_client) manquant.push(`le numéro de téléphone du client (le livreur ${nomLivreur(r.livraison.expedition)} en a besoin)`);
     if (r.livraison.minimum > 0 && st < r.livraison.minimum) manquant.push(`le minimum de commande en livraison (${formaterPrix(r.livraison.minimum, devise)}, il manque ${formaterPrix(r.livraison.minimum - st, devise)})`);
@@ -349,12 +425,29 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
       function: {
         name: "gerer_panier",
         description:
-          "Panier de la commande en cours : ajouter, modifier, retirer, vider, voir, preciser (mode, table, créneau, adresse, paiement, nom), recapitulatif (récapitulatif complet envoyé au client pour confirmation, après la vente additionnelle).",
+          "Panier de la commande en cours (seule source de vérité) : ajouter (un article avec ref, ou plusieurs avec articles), modifier, retirer, vider, voir, preciser (mode, table, créneau, adresse, quartier, code postal, paiement, nom : à appeler dès que le client donne l'une de ces informations), recapitulatif (récapitulatif complet envoyé au client pour confirmation, après la vente additionnelle).",
         parameters: {
           type: "object",
           properties: {
             action: { type: "string", enum: ["ajouter", "modifier", "retirer", "vider", "voir", "preciser", "recapitulatif"] },
-            ref: { type: "string", description: "ajouter : référence P… ou F…" },
+            ref: { type: "string", description: "ajouter (un seul article) : référence P… ou F…" },
+            articles: {
+              type: "array",
+              maxItems: 10,
+              description: "ajouter plusieurs articles en un seul appel (« 2 Burger Royal et 1 Coca »).",
+              items: {
+                type: "object",
+                properties: {
+                  ref: { type: "string" },
+                  quantite: { type: "integer", minimum: 1, maximum: LIMITES_COMMANDE.quantite },
+                  options: { type: "array", items: { type: "string" } },
+                  choix: { type: "array", items: { type: "string" } },
+                  remarque: { type: "string" },
+                },
+                required: ["ref"],
+                additionalProperties: false,
+              },
+            },
             quantite: { type: "integer", minimum: 1, maximum: LIMITES_COMMANDE.quantite },
             options: { type: "array", items: { type: "string" }, description: "Noms exacts des options choisies (ex. « Poulet », « Sauce piquante »)." },
             choix: { type: "array", items: { type: "string" }, description: "Formule : références des plats choisis, étape par étape." },
@@ -413,11 +506,14 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
     : `les commandes sont fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau disponible : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
   lignes.push(
     `- Prise de commande pour le restaurant « ${e.nom} » : ${etat}. Modes acceptés : ${r.modes.map(libelleMode).join(", ")}. Tu prends et transmets la commande ; tu n'encaisses rien.`,
-    "- Commence par consulter_menu pour connaître les plats, leurs prix et leurs références : n'invente jamais un plat, un prix, une option ou une disponibilité. Ajoute avec gerer_panier (références P…/F…, options obligatoires demandées au client, remarques). Un plat absent du menu ou indiqué « plus disponible » ne peut pas être commandé.",
+    "- Commence par consulter_menu pour connaître les plats, leurs prix et leurs références : n'invente jamais un plat, un prix, une option ou une disponibilité. Ajoute avec gerer_panier action ajouter (références P…/F…, options obligatoires demandées au client, remarques). Plusieurs plats dans un même message (« 2 Burger Royal et 1 Coca ») : UN seul appel avec articles: [{ref, quantite}, …]. Un plat absent du menu ou indiqué « plus disponible » ne peut pas être commandé.",
+    "- RÈGLE ABSOLUE : le panier n'existe que dans gerer_panier. N'écris jamais qu'un plat est ajouté, retiré ou modifié, ni qu'un mode, une table, un créneau, une adresse ou un paiement est noté, sans le succès de gerer_panier dans ce même tour.",
+    "- Dès que le client donne le mode (sur place, à emporter, livraison), sa table, un créneau, son adresse (ou quartier, code postal), le paiement ou son nom : appelle IMMÉDIATEMENT gerer_panier action preciser avec ces informations, avant de répondre.",
+    "- Frais de livraison, gratuité et zone : uniquement ceux renvoyés par gerer_panier (calculés par le serveur). Ne calcule et n'annonce jamais toi-même des frais, une livraison gratuite ou une zone.",
     "- Fermé, en pause ou créneau plein : dis-le simplement et propose le prochain créneau disponible (indiqué ci-dessus ou par les outils).",
     "- Allergènes : réponds UNIQUEMENT à partir des allergènes indiqués pour le plat. Si l'information manque, si le client signale une allergie grave ou en cas de doute, ne garantis rien" + (transfertActif ? " et passe la main à l'équipe avec l'outil de transfert." : " et dis que l'équipe confirmera."),
     "- Avant le récapitulatif : appelle proposer_vente_additionnelle UNE fois, fais la proposition en une phrase et attends la réponse du client (une seule proposition par commande). Si l'outil ne renvoie rien, passe directement au récapitulatif.",
-    "- Quand le panier est complet (mode, créneau ou table, adresse en livraison, paiement), appelle gerer_panier action recapitulatif : le récapitulatif complet est envoyé tel quel au client, n'en écris pas un autre. Attends sa confirmation explicite dans son message suivant, puis appelle valider_commande avec confirmation_client: true. N'annonce jamais qu'une commande est enregistrée sans le succès de valider_commande ; donne alors son numéro.",
+    "- Quand le panier est complet (mode, créneau ou table, adresse en livraison, paiement), appelle gerer_panier action recapitulatif : le récapitulatif complet est envoyé tel quel au client. Ne rédige JAMAIS de récapitulatif toi-même (liste des plats avec prix, total, adresse). Quand le client confirme (« oui », « je confirme », « tout est correct », bouton), appelle valider_commande avec confirmation_client: true : si aucun récapitulatif valide n'a été envoyé, le serveur l'envoie lui-même et attend la confirmation. N'annonce jamais qu'une commande est enregistrée sans le succès de valider_commande ; donne alors son numéro.",
     `- Créneaux : à emporter, prêt au plus tôt ${r.preparation_minutes} min après la commande (créneaux de ${r.intervalle_retrait_minutes} min)${r.modes.includes("livraison") ? ` ; livraison en ${r.preparation_minutes + r.livraison.delai_minutes} min environ` : ""}.`
   );
   if (r.modes.includes("livraison") && fraisAuTarifPrestataire(r.livraison)) {
@@ -426,8 +522,9 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
     );
   } else if (r.modes.includes("livraison")) {
     const z = r.livraison.zones.map((x) => `${x.nom} (${x.type === "rayon" ? `${x.rayon_km} km autour du restaurant` : x.valeurs.slice(0, 15).join(", ")} : ${x.frais > 0 ? formaterPrix(x.frais, devise) : "gratuit"})`).join(" ; ");
+    const qa = questionAdresse(r.livraison, ctx.canal);
     lignes.push(
-      `- Livraison : zones ${z || "non renseignées"}${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Demande l'adresse complète et le quartier${r.livraison.zones.some((x) => x.type === "rayon") ? " ; pour vérifier la distance, demande au client de partager sa localisation WhatsApp" : ""}.`
+      `- Livraison : zones ${z || "non renseignées"}${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Pour la livraison, demande ${qa.consigne} (par exemple : « ${qa.question} »)${r.livraison.zones.some((x) => x.type === "quartiers") ? "" : " ; ne demande pas de quartier"}. Enregistre-la avec gerer_panier action preciser (adresse${r.livraison.zones.some((x) => x.type === "codes_postaux") ? ", code_postal" : ""}${r.livraison.zones.some((x) => x.type === "quartiers") ? ", quartier" : ""}) : le serveur vérifie la zone et calcule les frais.`
     );
   }
   const paiements = [r.paiement.sur_place && "sur place", r.paiement.a_la_livraison && "à la livraison", r.paiement.lien_actif && r.paiement.lien_texte && `par ${r.paiement.lien_texte}`].filter(Boolean).join(", ");
@@ -445,7 +542,10 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   if (ctx.tableDetectee) lignes.push(`- Le client est à la table ${ctx.tableDetectee} (QR code) : commande sur place pour cette table, ne demande ni mode ni adresse.`);
   if (ctx.positionClient) lignes.push("- Le client a partagé sa position WhatsApp : elle sert à vérifier la zone de livraison.");
   if (!ctx.interactifs) lignes.push("- Sur ce canal, pas de boutons : présente les catégories et les plats en liste courte numérotée.");
-  else lignes.push("- Sur WhatsApp, les listes et boutons partent avec ton message : écris une phrase courte d'introduction, sans recopier la liste.");
+  else lignes.push("- Sur WhatsApp, les listes et boutons partent avec ton message : écris UNE phrase courte d'introduction, ne recopie jamais les plats ni les prix. Un choix fait dans une liste ou par un bouton arrive sous la forme [choix WhatsApp : Nom (P2)].");
+  if (ctx.choixApplique?.succes && ctx.choixApplique.type === "article") lignes.push(`- Le client vient de choisir ${ctx.choixApplique.texte} dans la liste : le serveur l'a DÉJÀ ajouté au panier. Ne l'ajoute pas une seconde fois ; confirme l'ajout en une phrase et demande s'il veut autre chose.`);
+  else if (ctx.choixApplique?.succes && ctx.choixApplique.type === "mode") lignes.push(`- Le client vient de choisir le mode « ${ctx.choixApplique.texte} » : le serveur l'a DÉJÀ enregistré. Passe à l'information suivante.`);
+  else if (ctx.choixApplique && !ctx.choixApplique.succes) lignes.push(`- Le choix du client n'a pas pu être ajouté automatiquement : ${ctx.choixApplique.texte} Demande-lui ce qui manque puis utilise gerer_panier.`);
   const st = sousTotal(ctx.panier.articles);
   if (ctx.panier.articles.length > 0) lignes.push(`- Panier en cours : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
   return lignes;
@@ -472,9 +572,16 @@ function trouverProduit(menu: MenuCompact, ref: string): ProduitMenu | null {
 }
 
 const BOUTONS: Record<Langue, Record<string, string>> = {
-  fr: { ajouter: "Ajouter", panier: "Voir le panier", valider: "Valider", menu: "Voir le menu", confirmer: "Valider la commande", modifier: "Modifier", plats: "Voir les plats", categories: "Voir le menu" },
-  en: { ajouter: "Add", panier: "View cart", valider: "Checkout", menu: "See the menu", confirmer: "Confirm order", modifier: "Change", plats: "See dishes", categories: "See the menu" },
+  fr: { ajouter: "Ajouter", autre: "Ajouter autre chose", panier: "Voir le panier", valider: "Valider la commande", menu: "Voir le menu", confirmer: "Je confirme", modifier: "Modifier", plats: "Voir les plats", categories: "Voir le menu" },
+  en: { ajouter: "Add", autre: "Add something else", panier: "View cart", valider: "Place order", menu: "See the menu", confirmer: "I confirm", modifier: "Change", plats: "See dishes", categories: "See the menu" },
 };
+
+// Boutons envoyés après chaque ajout ou changement du panier : les listes
+// WhatsApp ne permettent qu'un choix à la fois.
+export function boutonsApresAjout(langue: Langue): Interactif {
+  const b = BOUTONS[langue];
+  return { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "PANIER", titre: b.panier }, { id: "VALIDER", titre: b.valider }] };
+}
 
 function choisirOptions(p: ProduitMenu, demandees: string[]): { options: OptionChoisie[] } | { erreur: string } {
   const choisies: OptionChoisie[] = [];
@@ -521,6 +628,27 @@ function construireFormule(menu: MenuCompact, ref: string, choix: string[]): { a
   return { article: { type: "formule", ref_id: f.id, nom: f.nom, prix_unitaire: f.prix + supplements, options: [], choix: retenus } };
 }
 
+type DemandeArticle = { ref?: unknown; quantite?: unknown; options?: unknown; choix?: unknown; remarque?: unknown };
+
+// Article du menu prêt à mettre au panier (plat avec ses options, ou formule
+// avec ses choix), ou l'erreur à dire au client.
+export function construireArticle(menu: MenuCompact, d: DemandeArticle): { article: ArticlePanier } | { erreur: string } {
+  const ref = texte(d.ref, 10);
+  const quantite = Math.min(LIMITES_COMMANDE.quantite, Math.max(1, Number(d.quantite) || 1));
+  const remarque = texte(d.remarque, LIMITES_COMMANDE.remarque) || null;
+  const liste = (v: unknown) => (Array.isArray(v) ? v.filter((c): c is string => typeof c === "string") : []);
+  if (/^F\d+$/i.test(ref)) {
+    const r = construireFormule(menu, ref, liste(d.choix));
+    if ("erreur" in r) return { erreur: r.erreur };
+    return { article: { id: idCourt(), quantite, remarque, ...r.article } };
+  }
+  const prod = trouverProduit(menu, ref);
+  if (!prod) return { erreur: `${ref || "Ce plat"} est introuvable ou n'est pas disponible maintenant. Consulte le menu.` };
+  const o = choisirOptions(prod, liste(d.options));
+  if ("erreur" in o) return { erreur: o.erreur };
+  return { article: { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque } };
+}
+
 export type ContexteExecutionRestaurant = {
   supabase: SupabaseClient;
   ctx: ContexteRestaurant;
@@ -561,6 +689,73 @@ function resoudreCreneau(ctx: ContexteRestaurant, valeur: string, mode: ModeComm
   return { creneau: instant.toISOString() };
 }
 
+// Récapitulatif complet écrit par le serveur et envoyé tel quel au client.
+// auto : envoyé par le serveur quand le client confirme (ou que l'IA allait
+// écrire son propre récapitulatif) sans récapitulatif valide ; la vente
+// additionnelle non faite est alors passée.
+export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: boolean): Promise<Record<string, unknown>> {
+  const { ctx, pieces, maintenant, supabase } = x;
+  const p = ctx.panier;
+  const devise = ctx.etablissement.devise;
+  const b = BOUTONS[pieces.langue];
+  if (auto && p.vente_additionnelle === null && p.articles.length > 0) {
+    p.vente_additionnelle = "aucune";
+    p.vente_detail = { type: "aucune", ref_id: null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((a) => a.id) };
+  }
+  let a = analyserPanier(ctx, maintenant);
+  if (a.manquant.length) return { succes: false, erreur: "Panier incomplet : demande au client ce qui manque.", a_completer: a.manquant };
+  if (p.vente_additionnelle === null) return { succes: false, erreur: "Appelle d'abord proposer_vente_additionnelle (une fois)." };
+  if (!auto && pieces.venteCeTour && p.vente_additionnelle !== "aucune") return { succes: false, erreur: "Fais d'abord la proposition au client et attends sa réponse avant le récapitulatif." };
+  // Tarif du prestataire : devis demandé à chaque récapitulatif
+  // (adresse du restaurant → adresse du client), au prestataire
+  // prioritaire ou aux deux (« le moins cher »). Échec : la livraison
+  // n'est pas proposée, l'assistant propose le retrait.
+  if (p.mode === "livraison" && fraisAuTarifPrestataire(ctx.etablissement.reglages.livraison) && p.adresse) {
+    try {
+      p.livraison_devis = await (x.deps?.devisLivraison ?? devisPourPanier)(supabase, {
+        gestionnaireId: ctx.gestionnaireId,
+        etablissement: ctx.etablissement,
+        livraison: ctx.etablissement.reglages.livraison,
+        adresse: p.adresse,
+        telephone: ctx.canal === "whatsapp" ? ctx.contact.telephone : (p.telephone_client ?? null),
+        sousTotal: a.sousTotal,
+        pretLe: a.creneau,
+        maintenant,
+      });
+    } catch (erreur) {
+      p.livraison_devis = null;
+      await sauverPanier(supabase, ctx, maintenant);
+      const retrait = ctx.etablissement.reglages.modes.includes("a_emporter");
+      const adresseRefusee = erreur instanceof ErreurLivraison && erreur.livraisonImpossible;
+      console.error("[restaurant] Devis de livraison impossible", { etablissement: ctx.etablissement.id, code: erreur instanceof ErreurLivraison ? erreur.code : erreur instanceof ErreurCourse ? "configuration" : null });
+      return {
+        succes: false,
+        erreur:
+          (adresseRefusee ? `La livraison n'est pas possible à cette adresse pour le moment (${(erreur as Error).message.replace(/[.\s]+$/, "")}).` : "Le tarif de livraison n'a pas pu être calculé.") +
+          (retrait ? " Dis-le simplement au client et propose-lui de venir chercher sa commande (vente à emporter), ou une autre adresse." : " Dis-le simplement au client, propose une autre adresse ou de réessayer un peu plus tard."),
+      };
+    }
+    a = analyserPanier(ctx, maintenant);
+  }
+  const recap = texteRecapitulatif(p, {
+    devise,
+    frais: a.frais,
+    zoneOfferte: a.frais === 0,
+    creneau: a.creneau,
+    paiementTexte: ctx.etablissement.reglages.paiement.lien_texte,
+    maintenant,
+    fuseau: ctx.creneaux.fuseau,
+    langue: pieces.langue,
+  });
+  p.recap_empreinte = empreintePanier(p);
+  p.recap_le = maintenant.toISOString();
+  await sauverPanier(supabase, ctx, maintenant);
+  pieces.recap = recap;
+  pieces.actions.push("recapitulatif");
+  pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: "CONFIRMER", titre: b.confirmer }, { id: "MODIFIER", titre: b.modifier }] } : null;
+  return { succes: true, consigne: "Le récapitulatif complet part tel quel avec des boutons : n'écris rien d'autre, attends la confirmation du client." };
+}
+
 export async function executerOutilRestaurant(nom: string, argumentsJson: string, x: ContexteExecutionRestaurant): Promise<string> {
   const args = lireArgs(argumentsJson);
   const { ctx, pieces, maintenant, supabase } = x;
@@ -591,12 +786,16 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           c.produits.filter((pr) => (categorie ? normaliser(c.nom).includes(n) || n.includes(normaliser(c.nom)) : normaliser(`${pr.nom} ${pr.description ?? ""}`).includes(n)))
         );
         if (plats.length === 0) return sortie({ succes: false, erreur: "Rien ne correspond.", categories: menu.categories.map((c) => c.nom) });
-        if (ctx.interactifs) pieces.interactif = { type: "liste", bouton: b.plats, items: plats.slice(0, 10).map((pr) => ({ id: pr.ref, titre: pr.nom, description: couper([prix(pr.prix), pr.description].filter(Boolean).join(" · "), 72) })) };
+        if (ctx.interactifs) {
+          pieces.interactif = { type: "liste", bouton: b.plats, items: plats.slice(0, 10).map((pr) => ({ id: pr.ref, titre: pr.nom, description: couper([prix(pr.prix), pr.description].filter(Boolean).join(" · "), 72) })) };
+          pieces.listeMenu = "plats";
+        }
         return sortie({ succes: true, avertissement, plats, ...(plats.length > 10 ? { note: "Seuls les 10 premiers sont dans la liste WhatsApp : cite les autres en texte." } : {}) });
       }
       if (ctx.interactifs) {
         if (menu.categories.length > 1) pieces.interactif = { type: "liste", bouton: b.categories, items: menu.categories.slice(0, 10).map((c, i) => ({ id: `CAT:${i + 1}`, titre: c.nom, description: `${c.produits.length} ${pieces.langue === "en" ? "items" : c.produits.length > 1 ? "plats" : "plat"}` })) };
         else if (menu.categories.length === 1) pieces.interactif = { type: "liste", bouton: b.plats, items: menu.categories[0].produits.slice(0, 10).map((pr) => ({ id: pr.ref, titre: pr.nom, description: prix(pr.prix) })) };
+        if (pieces.interactif) pieces.listeMenu = "accueil";
       }
       const textMenu = texteMenuCompact(menu);
       return sortie({ succes: true, avertissement, ...(textMenu.length <= 6000 ? { menu: textMenu } : { categories: menu.categories.map((c) => ({ nom: c.nom, plats: c.produits.length })), formules: menu.formules.map((f) => `${f.ref} ${f.nom} ${prix(f.prix)}`) }) });
@@ -609,31 +808,34 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         p.recap_le = null;
       };
       if (action === "voir") {
-        if (ctx.interactifs && p.articles.length) pieces.interactif = { type: "boutons", boutons: [{ id: "VALIDER", titre: b.valider }, { id: "MENU", titre: b.menu }] };
+        noterAction(pieces, ctx, maintenant, "voir");
+        if (ctx.interactifs && p.articles.length) pieces.interactif = { type: "boutons", boutons: [{ id: "VALIDER", titre: b.valider }, { id: "MENU", titre: b.autre }] };
         return sortie({ succes: true, panier: etatPanier(ctx, maintenant) });
       }
       if (action === "ajouter") {
-        if (p.articles.length >= LIMITES_COMMANDE.articles) return sortie({ succes: false, erreur: "Panier plein (30 lignes)." });
-        const ref = texte(args.ref, 10);
-        const quantite = Math.min(LIMITES_COMMANDE.quantite, Math.max(1, Number(args.quantite) || 1));
-        const remarque = texte(args.remarque, LIMITES_COMMANDE.remarque) || null;
-        let article: ArticlePanier;
-        if (/^F\d+$/i.test(ref)) {
-          const r = construireFormule(ctx.menu, ref, Array.isArray(args.choix) ? args.choix.filter((c): c is string => typeof c === "string") : []);
-          if ("erreur" in r) return sortie({ succes: false, erreur: r.erreur });
-          article = { id: idCourt(), quantite, remarque, ...r.article };
-        } else {
-          const prod = trouverProduit(ctx.menu, ref);
-          if (!prod) return sortie({ succes: false, erreur: `${ref || "Ce plat"} est introuvable ou n'est pas disponible maintenant. Consulte le menu.`, plus_disponible: ctx.menu.ruptures });
-          const o = choisirOptions(prod, Array.isArray(args.options) ? args.options.filter((c): c is string => typeof c === "string") : []);
-          if ("erreur" in o) return sortie({ succes: false, erreur: o.erreur });
-          article = { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque };
+        // Un ou plusieurs articles en un seul appel (« 2 Burger Royal et 1
+        // Coca ») : les articles valides sont ajoutés, les autres expliqués.
+        const demandes: DemandeArticle[] = Array.isArray(args.articles) && args.articles.length > 0 ? (args.articles as unknown[]).slice(0, 10).map((v) => (v && typeof v === "object" ? (v as DemandeArticle) : {})) : [args];
+        const ajoutes: string[] = [];
+        const erreurs: string[] = [];
+        for (const d of demandes) {
+          if (p.articles.length >= LIMITES_COMMANDE.articles) {
+            erreurs.push("Panier plein (30 lignes).");
+            break;
+          }
+          const r = construireArticle(ctx.menu, d);
+          if ("erreur" in r) erreurs.push(r.erreur);
+          else {
+            p.articles.push(r.article);
+            ajoutes.push(ligneArticle(r.article, devise));
+          }
         }
-        p.articles.push(article);
+        if (ajoutes.length === 0) return sortie({ succes: false, erreur: erreurs.join(" "), plus_disponible: ctx.menu.ruptures });
         changer();
         await sauverPanier(supabase, ctx, maintenant);
-        if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: "PANIER", titre: b.panier }, { id: "VALIDER", titre: b.valider }, { id: "MENU", titre: b.menu }] };
-        return sortie({ succes: true, ajoute: ligneArticle(article, devise), panier: etatPanier(ctx, maintenant) });
+        noterAction(pieces, ctx, maintenant, "ajouter");
+        if (ctx.interactifs) pieces.interactif = boutonsApresAjout(pieces.langue);
+        return sortie({ succes: true, ajoutes, ...(erreurs.length ? { non_ajoutes: erreurs } : {}), panier: etatPanier(ctx, maintenant) });
       }
       if (action === "modifier" || action === "retirer") {
         const i = Number(args.ligne) - 1;
@@ -654,7 +856,8 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         }
         changer();
         await sauverPanier(supabase, ctx, maintenant);
-        if (ctx.interactifs && p.articles.length) pieces.interactif = { type: "boutons", boutons: [{ id: "PANIER", titre: b.panier }, { id: "VALIDER", titre: b.valider }, { id: "MENU", titre: b.menu }] };
+        noterAction(pieces, ctx, maintenant, action);
+        if (ctx.interactifs && p.articles.length) pieces.interactif = boutonsApresAjout(pieces.langue);
         return sortie({ succes: true, panier: etatPanier(ctx, maintenant) });
       }
       if (action === "vider") {
@@ -662,6 +865,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         p.vente_additionnelle = null;
         changer();
         await sauverPanier(supabase, ctx, maintenant);
+        noterAction(pieces, ctx, maintenant, "vider");
         return sortie({ succes: true, panier: etatPanier(ctx, maintenant) });
       }
       if (action === "preciser") {
@@ -717,7 +921,17 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         } else if (p.adresse && p.mode === "livraison") {
           const z = zonePour(p.adresse, r.livraison.zones, ctx.origine);
           p.adresse.zone = "zone" in z ? z.zone.nom : null;
-          if (!("zone" in z)) erreurs.push(z.erreur === "position_requise" ? "Pour vérifier la distance, demande au client de partager sa localisation WhatsApp (ou son quartier s'il est dans une zone)." : "Cette adresse est hors de nos zones de livraison : propose la vente à emporter si elle est proposée.");
+          const info = !("zone" in z) && z.erreur === "hors_zone" ? infoZoneManquante(p.adresse, r.livraison.zones) : null;
+          if (!("zone" in z))
+            erreurs.push(
+              z.erreur === "position_requise"
+                ? "Adresse enregistrée. Pour vérifier la distance, demande au client de partager sa localisation WhatsApp."
+                : info === "code_postal"
+                  ? "Adresse enregistrée, mais sans code postal : demande le code postal, puis appelle preciser avec code_postal (le serveur vérifiera la zone et les frais)."
+                  : info === "quartier"
+                    ? "Adresse enregistrée, mais sans quartier : demande le quartier, puis appelle preciser avec quartier."
+                    : "Cette adresse est hors de nos zones de livraison : propose la vente à emporter si elle est proposée."
+            );
         }
         if (typeof args.paiement === "string") {
           const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison));
@@ -731,61 +945,16 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (typeof args.remarque_commande === "string") p.remarque = texte(args.remarque_commande, 300) || null;
         changer();
         await sauverPanier(supabase, ctx, maintenant);
+        // Ce qui a été réellement enregistré autorise l'annonce correspondante.
+        if (p.mode && typeof args.mode === "string" && p.mode === args.mode) noterAction(pieces, ctx, maintenant, "mode");
+        if (table && p.table_nom) noterAction(pieces, ctx, maintenant, "table", "mode");
+        if (typeof args.creneau === "string" && p.creneau) noterAction(pieces, ctx, maintenant, "creneau");
+        if ((adresse || quartier || code) && p.adresse) noterAction(pieces, ctx, maintenant, "adresse");
+        if (p.paiement && typeof args.paiement === "string" && p.paiement === args.paiement) noterAction(pieces, ctx, maintenant, "paiement");
+        noterAction(pieces, ctx, maintenant);
         return sortie({ succes: erreurs.length === 0, ...(erreurs.length ? { erreurs } : {}), panier: etatPanier(ctx, maintenant), ...(p.paiement === "lien" ? { paiement: r.paiement.lien_texte } : {}) });
       }
-      if (action === "recapitulatif") {
-        let a = analyserPanier(ctx, maintenant);
-        if (a.manquant.length) return sortie({ succes: false, erreur: "Panier incomplet : demande au client ce qui manque.", a_completer: a.manquant });
-        if (p.vente_additionnelle === null) return sortie({ succes: false, erreur: "Appelle d'abord proposer_vente_additionnelle (une fois)." });
-        if (pieces.venteCeTour && p.vente_additionnelle !== "aucune") return sortie({ succes: false, erreur: "Fais d'abord la proposition au client et attends sa réponse avant le récapitulatif." });
-        // Tarif du prestataire : devis demandé à chaque récapitulatif
-        // (adresse du restaurant → adresse du client), au prestataire
-        // prioritaire ou aux deux (« le moins cher »). Échec : la livraison
-        // n'est pas proposée, l'assistant propose le retrait.
-        if (p.mode === "livraison" && fraisAuTarifPrestataire(ctx.etablissement.reglages.livraison) && p.adresse) {
-          try {
-            p.livraison_devis = await (x.deps?.devisLivraison ?? devisPourPanier)(supabase, {
-              gestionnaireId: ctx.gestionnaireId,
-              etablissement: ctx.etablissement,
-              livraison: ctx.etablissement.reglages.livraison,
-              adresse: p.adresse,
-              telephone: ctx.canal === "whatsapp" ? ctx.contact.telephone : (p.telephone_client ?? null),
-              sousTotal: a.sousTotal,
-              pretLe: a.creneau,
-              maintenant,
-            });
-          } catch (erreur) {
-            p.livraison_devis = null;
-            await sauverPanier(supabase, ctx, maintenant);
-            const retrait = ctx.etablissement.reglages.modes.includes("a_emporter");
-            const adresseRefusee = erreur instanceof ErreurLivraison && erreur.livraisonImpossible;
-            console.error("[restaurant] Devis de livraison impossible", { etablissement: ctx.etablissement.id, code: erreur instanceof ErreurLivraison ? erreur.code : erreur instanceof ErreurCourse ? "configuration" : null });
-            return sortie({
-              succes: false,
-              erreur:
-                (adresseRefusee ? `La livraison n'est pas possible à cette adresse pour le moment (${(erreur as Error).message.replace(/[.\s]+$/, "")}).` : "Le tarif de livraison n'a pas pu être calculé.") +
-                (retrait ? " Dis-le simplement au client et propose-lui de venir chercher sa commande (vente à emporter), ou une autre adresse." : " Dis-le simplement au client, propose une autre adresse ou de réessayer un peu plus tard."),
-            });
-          }
-          a = analyserPanier(ctx, maintenant);
-        }
-        const recap = texteRecapitulatif(p, {
-          devise,
-          frais: a.frais,
-          zoneOfferte: a.frais === 0,
-          creneau: a.creneau,
-          paiementTexte: ctx.etablissement.reglages.paiement.lien_texte,
-          maintenant,
-          fuseau: ctx.creneaux.fuseau,
-          langue: pieces.langue,
-        });
-        p.recap_empreinte = empreintePanier(p);
-        p.recap_le = maintenant.toISOString();
-        await sauverPanier(supabase, ctx, maintenant);
-        pieces.recap = recap;
-        pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: "CONFIRMER", titre: b.confirmer }, { id: "MODIFIER", titre: b.modifier }] } : null;
-        return sortie({ succes: true, consigne: "Le récapitulatif complet part tel quel avec des boutons : n'écris rien d'autre, attends la confirmation du client." });
-      }
+      if (action === "recapitulatif") return sortie(await faireRecapitulatif(x, false));
       return sortie({ succes: false, erreur: "Action inconnue." });
     }
 
@@ -805,7 +974,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       if (args.confirmation_client !== true) return sortie({ succes: false, erreur: "Envoie d'abord le récapitulatif et attends la confirmation explicite du client." });
       if (pieces.validee) return sortie({ succes: true, numero: pieces.commande?.numero });
       if (!p.recap_le || !p.recap_empreinte || p.recap_empreinte !== empreintePanier(p)) {
-        return sortie({ succes: false, erreur: "Le récapitulatif n'a pas été envoyé ou le panier a changé depuis : appelle gerer_panier action recapitulatif, puis attends la confirmation." });
+        // Le client confirme sans récapitulatif valide : le serveur l'envoie
+        // lui-même et attend la confirmation (rien n'est enregistré).
+        const r = await faireRecapitulatif(x, true);
+        if (r.succes) return sortie({ succes: false, recap_envoye: true, consigne: "Le serveur vient d'envoyer le récapitulatif complet au client : n'écris rien d'autre, attends sa confirmation." });
+        return sortie({ ...r, succes: false, erreur: "Récapitulatif impossible : il manque des informations. Demande-les au client (une question à la fois), sans écrire de récapitulatif." });
       }
       if (!ctx.dernierEntrantLe || new Date(ctx.dernierEntrantLe).getTime() <= new Date(p.recap_le).getTime()) {
         return sortie({ succes: false, erreur: "Le client n'a pas encore répondu au récapitulatif : attends sa confirmation." });
@@ -883,6 +1056,184 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
     default:
       return sortie({ succes: false, erreur: "Outil inconnu." });
   }
+}
+
+// --- Garde-fous sur le texte de l'IA ----------------------------------------------
+
+// Note une action réussie du panier (et les frais quand ils sont connus).
+function noterAction(pieces: PiecesRestaurant, ctx: ContexteRestaurant, maintenant: Date, ...actions: string[]) {
+  for (const a of actions) if (!pieces.actions.includes(a)) pieces.actions.push(a);
+  if (ctx.panier.mode === "livraison" && !pieces.actions.includes("frais")) {
+    const an = analyserPanier(ctx, maintenant);
+    if (an.zone || an.devis) pieces.actions.push("frais");
+  }
+}
+
+// Zones par code postal ou par quartier : l'adresse ne les nomme pas
+// (information manquante, pas une adresse hors zone).
+export function infoZoneManquante(adresse: { texte: string | null; quartier: string | null; code_postal: string | null }, zones: ZoneLivraison[]): "code_postal" | "quartier" | null {
+  const types = new Set(zones.map((z) => z.type));
+  if (types.has("rayon")) return null;
+  const code = adresse.code_postal?.trim() || /\b\d{5}\b/.exec(adresse.texte ?? "")?.[0];
+  if (types.has("codes_postaux") && !code) return "code_postal";
+  if (types.has("quartiers") && !types.has("codes_postaux") && !adresse.quartier?.trim()) return "quartier";
+  return null;
+}
+
+// Question d'adresse adaptée aux zones de livraison réglées : code postal,
+// quartier ou adresse complète (rayon : position WhatsApp).
+export function questionAdresse(livraison: ReglagesCommande["livraison"], canal: string): { consigne: string; question: string } {
+  if (fraisAuTarifPrestataire(livraison)) {
+    return { consigne: "adresse complète : numéro, rue, code postal et ville", question: "Quelle est l'adresse de livraison complète (numéro, rue, code postal et ville) ?" };
+  }
+  const types = new Set(livraison.zones.map((z) => z.type));
+  const parties: string[] = [];
+  if (types.has("codes_postaux")) parties.push("l'adresse complète avec le code postal");
+  if (types.has("quartiers")) parties.push("le quartier et l'adresse précise");
+  if (types.has("rayon")) parties.push(canal === "whatsapp" ? "l'adresse complète et le partage de sa localisation WhatsApp (pour vérifier la distance)" : "l'adresse complète");
+  if (parties.length === 0) parties.push("l'adresse complète");
+  const consigne = parties.join(", ou ");
+  const question =
+    types.size === 1 && types.has("codes_postaux")
+      ? "Quelle est votre adresse de livraison complète, avec le code postal ?"
+      : types.size === 1 && types.has("quartiers")
+        ? "Dans quel quartier faut-il livrer, et à quelle adresse précise ?"
+        : types.size === 1 && types.has("rayon")
+          ? canal === "whatsapp"
+            ? "Quelle est votre adresse de livraison complète ? Vous pouvez aussi partager votre localisation WhatsApp."
+            : "Quelle est votre adresse de livraison complète ?"
+          : `Pour la livraison, pouvez-vous m'indiquer ${consigne} ?`;
+  return { consigne, question };
+}
+
+// Réponse neutre qui redemande la première information manquante du panier.
+export function questionPourManquant(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
+  const p = ctx.panier;
+  const r = ctx.etablissement.reglages;
+  const a = analyserPanier(ctx, maintenant);
+  if (p.articles.length === 0) {
+    return { texte: `Que souhaitez-vous commander ? Vous pouvez écrire votre commande en une phrase, par exemple « ${exempleCommande(ctx.menu)} ».`, interactif: null };
+  }
+  if (!p.mode) {
+    const modes = r.modes.map((m) => libelleMode(m).toLowerCase());
+    return {
+      texte: `Souhaitez-vous votre commande ${modes.length > 1 ? `${modes.slice(0, -1).join(", ")} ou ${modes[modes.length - 1]}` : modes[0]} ?`,
+      interactif: ctx.interactifs ? { type: "boutons", boutons: r.modes.slice(0, 3).map((m) => ({ id: `MODE:${m}`, titre: libelleMode(m) })) } : null,
+    };
+  }
+  if (p.mode === "livraison") {
+    if (a.manquant.includes("le code postal de l'adresse de livraison")) return { texte: "Quel est le code postal de l'adresse de livraison ?", interactif: null };
+    if (a.manquant.includes("le quartier de livraison")) return { texte: "Dans quel quartier faut-il livrer ?", interactif: null };
+    if (!p.adresse?.texte || a.manquant.some((m) => m.startsWith("une adresse dans une zone"))) {
+      const q = questionAdresse(r.livraison, ctx.canal).question;
+      return { texte: p.adresse?.texte ? `Nous ne livrons pas encore à cette adresse. ${q}${r.modes.includes("a_emporter") ? " Vous pouvez aussi venir chercher votre commande." : ""}` : q, interactif: null };
+    }
+    if (a.manquant.some((m) => m.startsWith("la position du client"))) return { texte: "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que nous livrons chez vous ?", interactif: null };
+    if (a.manquant.some((m) => m.startsWith("le numéro de téléphone"))) return { texte: "Quel numéro de téléphone pouvons-nous donner au livreur ?", interactif: null };
+    if (a.manquant.some((m) => m.startsWith("le minimum de commande"))) {
+      return { texte: `Le minimum de commande en livraison est de ${formaterPrix(r.livraison.minimum, ctx.etablissement.devise)} : souhaitez-vous ajouter quelque chose ?`, interactif: null };
+    }
+  }
+  const creneau = a.manquant.find((m) => m.startsWith("un créneau"));
+  if (creneau) return { texte: `Pour quelle heure souhaitez-vous votre commande ? ${creneau.replace(/^un créneau \(?/, "").replace(/\)$/, "").replace(/^le plus tôt : /, "Le plus tôt possible : ")}.`, interactif: null };
+  if (a.manquant.some((m) => m.startsWith("commande sur place impossible"))) {
+    return { texte: "Nous ne prenons pas de commande sur place pour le moment. Souhaitez-vous la vente à emporter ou la livraison ?", interactif: null };
+  }
+  if (a.manquant.some((m) => m.startsWith("le paiement") || m.startsWith("un paiement"))) {
+    const liste = a.paiements.map((m) => libellePaiement(m).toLowerCase());
+    return { texte: `Comment souhaitez-vous payer : ${liste.join(", ")} ?`, interactif: null };
+  }
+  return { texte: "Pouvez-vous me préciser votre commande ?", interactif: null };
+}
+
+// Exemple de commande en une phrase, avec les plats du menu.
+export function exempleCommande(menu: MenuCompact) {
+  const plats = menu.categories.flatMap((c) => c.produits);
+  if (plats.length >= 2) return `2 ${plats[0].nom} et 1 ${plats[plats.length - 1].nom}`;
+  if (plats.length === 1) return `2 ${plats[0].nom}`;
+  return "2 plats du jour";
+}
+
+// Texte d'accompagnement de la liste du menu : une phrase courte (jamais le
+// menu recopié), avec le rappel qu'une commande peut s'écrire en une phrase.
+export function texteIntroListe(contenu: string, interactif: Interactif, listeMenu: "accueil" | "plats", menu: MenuCompact, langue: Langue): string {
+  const titres = interactif.type === "liste" ? interactif.items.map((i) => normaliser(i.titre)).filter((t) => t.length >= 3) : [];
+  const n = normaliser(contenu);
+  const recopie = titres.filter((t) => n.includes(t)).length >= 2 || contenu.split("\n").filter((l) => l.trim()).length > 3 || contenu.length > 300;
+  const exemple = exempleCommande(menu);
+  const rappel = langue === "en" ? `You can also type your order in one sentence, e.g. "${exemple}".` : `Vous pouvez aussi écrire votre commande en une phrase, par exemple « ${exemple} ».`;
+  const base = recopie || !contenu.trim() ? (langue === "en" ? (listeMenu === "accueil" ? "Here is our menu: choose from the list below." : "Choose from the list below.") : listeMenu === "accueil" ? "Voici notre menu : choisissez dans la liste ci-dessous." : "Choisissez dans la liste ci-dessous.") : contenu.trim();
+  if (listeMenu !== "accueil" || /une phrase|one sentence/i.test(base)) return base;
+  return `${base}\n${rappel}`;
+}
+
+// Annonces de changements du panier dans le texte de l'IA.
+export type AnnonceRestaurant = "panier" | "mode" | "adresse" | "frais";
+const ACTIONS_ANNONCE: Record<AnnonceRestaurant, string[]> = {
+  panier: ["ajouter", "modifier", "retirer", "vider"],
+  mode: ["mode", "table"],
+  adresse: ["adresse"],
+  frais: ["frais", "recapitulatif"],
+};
+
+export function annoncesRestaurant(t: string): AnnonceRestaurant[] {
+  const x = t.replace(/[’']/g, "'");
+  const annonces: AnnonceRestaurant[] = [];
+  const action = String.raw`(?:ajout[ée]e?s?|rajout[ée]e?s?|retir[ée]e?s?|supprim[ée]e?s?|enlev[ée]e?s?|modifi[ée]e?s?|mis(?:es)?|plac[ée]e?s?|added|removed|updated|put)`;
+  if (
+    rx(String.raw`\b${action}\b[^.!?\n]{0,60}\b(?:panier|commande|cart|basket|order)\b`).test(x) ||
+    rx(String.raw`\b(?:panier|cart|basket)\b[^.!?\n]{0,40}\b(?:a été|est|sont|ont été|has been|is)\s+(?:bien\s+)?(?:mis à jour|modifié|updated)\b`).test(x) ||
+    rx(String.raw`\bj'ai\s+(?:bien\s+)?(?:ajouté|rajouté|retiré|supprimé|enlevé|modifié)\s+(?:\d+|un|une|le|la|les|vos?|votre)\b`).test(x)
+  ) {
+    annonces.push("panier");
+  }
+  const mode = String.raw`(?:livraison|livr[ée]e?|à emporter|a emporter|sur place|retrait|delivery|takeaway|pick-?up|dine-in)`;
+  if (
+    rx(String.raw`\b(?:not[ée]e?|enregistr[ée]e?|choisi|retenu|c'est parti pour|va pour|parfait pour|noted|selected)\b[^.!?\n]{0,40}\b${mode}\b`).test(x) ||
+    rx(String.raw`\b${mode}\b[^.!?\n]{0,30}\b(?:not[ée]e?|enregistr[ée]e?|confirm[ée]e?|noted|confirmed)\b`).test(x)
+  ) {
+    annonces.push("mode");
+  }
+  if (
+    rx(String.raw`\bmerci (?:pour|de) (?:votre |l'|cette )?adresse\b`).test(x) ||
+    rx(String.raw`\badresse\b[^.!?\n]{0,30}\b(?:not[ée]e|enregistr[ée]e|bien reçue|prise en compte|confirm[ée]e)\b`).test(x) ||
+    rx(String.raw`\b(?:not[ée]|enregistr[ée])\s+(?:votre |l')\s*adresse\b`).test(x) ||
+    rx(String.raw`\b(?:thanks for (?:your|the) address|address (?:noted|saved|recorded))\b`).test(x)
+  ) {
+    annonces.push("adresse");
+  }
+  if (
+    rx(String.raw`\blivraison\s+(?:est\s+|sera\s+|vous est\s+)?(?:gratuite|offerte)\b`).test(x) ||
+    rx(String.raw`\b(?:zone de livraison|zone)\s+(?:gratuite|couverte)\b`).test(x) ||
+    rx(String.raw`\bdans (?:la|notre|une) zone de livraison\b`).test(x) ||
+    rx(String.raw`\bfrais de livraison\b[^.!?\n]{0,30}(?:\d|gratuit|offert|aucun)`).test(x) ||
+    rx(String.raw`\d+(?:[.,]\d+)?\s*(?:€|eur\b|euros?\b|f\s?cfa\b|xof\b)[^.!?\n]{0,25}\blivraison\b`).test(x) ||
+    rx(String.raw`\b(?:free delivery|delivery (?:fee|is free|costs?))\b`).test(x)
+  ) {
+    annonces.push("frais");
+  }
+  return annonces;
+}
+
+// Expression insensible à la casse où \b tient compte des lettres accentuées.
+function rx(source: string) {
+  const lettre = String.raw`[\p{L}\p{N}_]`;
+  return new RegExp(source.replace(/\\b/g, `(?:(?<!${lettre})(?=${lettre})|(?<=${lettre})(?!${lettre}))`), "iu");
+}
+
+// Annonces sans l'action réussie correspondante dans ce tour.
+export function annoncesSansAction(t: string, pieces: PiecesRestaurant): AnnonceRestaurant[] {
+  return annoncesRestaurant(t).filter((a) => !ACTIONS_ANNONCE[a].some((x) => pieces.actions.includes(x)));
+}
+
+// L'IA a-t-elle rédigé elle-même un récapitulatif de commande ?
+export function ressembleRecapitulatif(t: string): boolean {
+  const x = t.replace(/[’']/g, "'");
+  const mot = rx(String.raw`\b(?:r[ée]capitul\p{L}*|r[ée]cap|summary)\b`).test(x);
+  const confirmer = rx(String.raw`\b(?:confirm\p{L}*|tout est (?:correct|bon|ok)|valider? (?:la|votre) commande|is everything correct)\b`).test(x);
+  const lignesPrix = (x.match(/\d+\s*[×x]\s*[^\n:]{2,60}[:\-–—]?\s*\d+(?:[.,]\d{1,2})?\s*(?:€|eur|f\s?cfa|xof)/giu) ?? []).length;
+  const montant = rx(String.raw`\b(?:total|montant|amount)\s*:?\s*\d`).test(x);
+  return (mot && (confirmer || lignesPrix > 0 || montant)) || (confirmer && (lignesPrix > 0 || montant));
 }
 
 // La réponse annonce-t-elle une commande enregistrée ?

@@ -12,7 +12,7 @@ import { ConnexionStuart, type CompteStuartAffiche } from "./LivraisonStuart";
 import { LIBELLES_TAILLES, NOMS_COURTS, NOMS_PRESTATAIRES, TAILLES_COLIS, type Prestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { AVANCES_MINUTES, fraisClientUber, LIBELLES_AJUSTEMENT } from "@/lib/restaurant/uber/uber-commun";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
-import { MESSAGE_CAISSE_NON_CONNECTEE, messageDoubleCourse, MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
+import { MESSAGE_CAISSE_NON_CONNECTEE, MESSAGE_NUMERO_REQUIS, messageDoubleCourse, MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
 
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
 // l'assistant, modes, retrait, cadence ; livraison ; paiement.
@@ -122,10 +122,15 @@ export function ReglagesCommandes({
             ))}
           </div>
         </fieldset>
-        {numeros.length > 1 && (
-          <div className="mt-5 max-w-sm">
-            <ListeDeroulante label="Numéro WhatsApp de l'établissement" aide="Utilisé pour les QR codes des tables et pour reconnaître l'établissement." value={v.channel_account_id} onChange={(e) => setV({ ...v, channel_account_id: e.target.value })}>
-              <option value="">Le premier numéro en ligne</option>
+        <div className="mt-5 max-w-sm">
+          {numeros.length > 0 ? (
+            <ListeDeroulante
+              label="Numéro WhatsApp des commandes"
+              aide="L'assistant prend les commandes uniquement sur ce numéro (jamais sur Facebook, Instagram ou un autre numéro). Il sert aussi aux QR codes des tables."
+              value={v.channel_account_id}
+              onChange={(e) => setV({ ...v, channel_account_id: e.target.value })}
+            >
+              <option value="">Choisissez un numéro</option>
               {numeros.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.nom ? `${n.nom} · ` : ""}
@@ -133,8 +138,17 @@ export function ReglagesCommandes({
                 </option>
               ))}
             </ListeDeroulante>
-          </div>
-        )}
+          ) : (
+            <p className="text-sm text-texte-secondaire">
+              Aucun numéro WhatsApp connecté.{" "}
+              <a href="/dashboard/parametres#whatsapp" className="text-bleu-texte underline">
+                Connectez un numéro
+              </a>{" "}
+              pour que l&apos;assistant prenne les commandes.
+            </p>
+          )}
+          {v.commandes_actives && !v.channel_account_id && <p className="mt-2 text-sm text-erreur">{MESSAGE_NUMERO_REQUIS}</p>}
+        </div>
       </Carte>
 
       <Carte>

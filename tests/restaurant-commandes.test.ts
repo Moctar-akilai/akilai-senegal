@@ -247,7 +247,13 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(empreinte).toBe(empreintePanier(ctx.panier));
     await appeler(b, ctx, pieces, "gerer_panier", { action: "modifier", ligne: 1, quantite: 3 });
     ctx.dernierEntrantLe = new Date(MAINTENANT.getTime() + 60_000).toISOString();
-    expect((await appeler(b, ctx, pieces, "valider_commande", { confirmation_client: true })).erreur).toMatch(/panier a changé/);
+    // Le client confirme un panier qui a changé : le serveur renvoie le
+    // récapitulatif à jour (rien n'est enregistré) et attend la confirmation.
+    const p2 = piecesRestaurantVides();
+    const r = await appeler(b, ctx, p2, "valider_commande", { confirmation_client: true }, new Date(MAINTENANT.getTime() + 61_000));
+    expect(r).toMatchObject({ succes: false, recap_envoye: true });
+    expect(p2.recap).toContain("3 ×");
+    expect(p2.validee).toBe(false);
   });
 
   it("livraison : hors zone refusée, minimum exigé ; plat inconnu ou indisponible refusé", async () => {
