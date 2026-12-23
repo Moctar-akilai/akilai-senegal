@@ -13,6 +13,7 @@ import { numeroCourt, type Commande } from "./commandes-commun";
 import { envoyerTexteConversation, ErreurHorsFenetre, signalerARembourser } from "./commandes";
 import { lireReponseReception } from "./fidelisation";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { fuseauDe } from "./fuseau-etablissement";
 import { signaleProbleme } from "./fidelisation-commun";
 import type { Devise } from "./menu-commun";
 import {
@@ -206,7 +207,7 @@ export async function traiterReclamation(
 
   const [{ data: commandeLue }, { data: etabLu }] = await Promise.all([
     supabase.from("restaurant_commandes").select("id, numero, articles, total, frais_livraison, devise, paiement_statut, paiement_mode, etablissement_id, contact_id").eq("id", ligne.commande_id).eq("gestionnaire_id", e.gestionnaireId).maybeSingle(),
-    supabase.from("restaurant_etablissements").select("experience, devise").eq("id", ligne.etablissement_id).maybeSingle(),
+    supabase.from("restaurant_etablissements").select("experience, devise, fuseau_horaire").eq("id", ligne.etablissement_id).maybeSingle(),
   ]);
   const commande = commandeLue as CommandeReclamation | null;
   if (!commande) return null;
@@ -235,7 +236,7 @@ export async function traiterReclamation(
           .order("created_at", { ascending: false })
           .limit(20)
       : Promise.resolve({ data: [] }),
-    lireFuseau(supabase, e.gestionnaireId).catch(() => "Africa/Dakar") as Promise<string>,
+    lireFuseau(supabase, e.gestionnaireId).catch(() => "Africa/Dakar").then((f) => fuseauDe(etabLu as { fuseau_horaire?: unknown } | null, f)) as Promise<string>,
   ]);
   const gestesAccordes = (gestesPeriode ?? []) as { geste: GesteAccorde | null; created_at: string; valide_le: string | null }[];
   const recents = gestesAccordes.length;

@@ -3,6 +3,9 @@ import { envoyerInteractifWhatsApp, type Interactif } from "./interactifs";
 import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { estFuseauIana } from "@/lib/fuseaux-iana";
+import { fuseauDe, lireFuseauEtablissement } from "./fuseau-etablissement";
 import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
 import type { Fermeture, Horaires } from "@/lib/horaires/horaires-commun";
 import { lireAdresses } from "@/lib/assistant/outils-module";
@@ -100,7 +103,7 @@ export async function lireEtablissementCommande(supabase: SupabaseClient, gestio
 export async function etablissementsCommande(supabase: SupabaseClient, gestionnaireId: string): Promise<EtablissementCommande[]> {
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, position, ${COLONNES_REGLAGES}`)
+    .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, ${COLONNES_REGLAGES}`)
     .eq("gestionnaire_id", gestionnaireId)
     .order("position")
     .order("created_at")
@@ -113,6 +116,7 @@ export async function etablissementsCommande(supabase: SupabaseClient, gestionna
     horaires_mode: l.horaires_mode === "specifiques" ? "specifiques" : "ouverture",
     horaires_commande: (l.horaires_commande as Etablissement["horaires_commande"]) ?? {},
     debut_service_soir: (l.debut_service_soir as string) ?? "16:00",
+    fuseau_horaire: estFuseauIana(l.fuseau_horaire) ? l.fuseau_horaire : FUSEAU_PAR_DEFAUT,
     position: Number(l.position) || 0,
     reglages: lireReglages(l),
   }));
@@ -265,7 +269,7 @@ export type ContexteCreneaux = { fuseau: string; horaires: Horaires | null; ferm
 
 export async function chargerContexteCreneaux(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, maintenant: Date): Promise<ContexteCreneaux> {
   const [fuseau, { horaires, fermetures }, { data }] = await Promise.all([
-    lireFuseau(supabase, gestionnaireId),
+    lireFuseauEtablissement(supabase, gestionnaireId, etablissementId),
     lireHorairesEntreprise(supabase, gestionnaireId),
     supabase
       .from("restaurant_commandes")
@@ -1201,12 +1205,13 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     if (!c.conversation_id) return await enregistrer("aucun", "Conversation introuvable");
     const conversation = await lireConversation(supabase, c.conversation_id);
     const maintenant = deps.maintenant?.() ?? new Date();
-    const [{ data: etab }, fuseau, { data: contact }] = await Promise.all([
-      supabase.from("restaurant_etablissements").select("nom, experience, livraison").eq("id", c.etablissement_id).maybeSingle(),
+    const [{ data: etab }, fuseauCompte, { data: contact }] = await Promise.all([
+      supabase.from("restaurant_etablissements").select("nom, experience, livraison, fuseau_horaire").eq("id", c.etablissement_id).maybeSingle(),
       lireFuseau(supabase, conversation.gestionnaire_id),
       supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle(),
     ]);
-    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown } | null;
+    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown; fuseau_horaire?: unknown } | null;
+    const fuseau = fuseauDe(ligneEtab, fuseauCompte);
     const nomEtab = ligneEtab?.nom ?? "Le restaurant";
     const options = optionsSuivi(ligneEtab);
     const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, options);

@@ -11,6 +11,7 @@ import { lireStatistiquesFidelisation, lireStatistiquesRestaurant } from "@/lib/
 import { aDesCommandes } from "@/lib/restaurant/statistiques-restaurant";
 import { IndicateursFidelisation, IndicateursRestaurant } from "../statistiques/SectionRestaurant";
 import { exigerModuleRestaurant } from "./donnees";
+import { fuseauCommun } from "@/lib/restaurant/fuseau-etablissement";
 
 // Arrivée de la rubrique Restaurant (R1-c) : résumé des 7 derniers jours,
 // commandes à traiter et à rembourser, état des réglages.
@@ -18,7 +19,8 @@ export default async function RestaurantApercu() {
   const user = await getGestionnaireActuel();
   const supabase = createServiceClient();
   await exigerModuleRestaurant(supabase, user.id);
-  const fuseau = await lireFuseau(supabase, user.id);
+  // Fuseau des établissements (le premier s'ils diffèrent), sinon du compte.
+  const fuseau = fuseauCommun(await etablissementsCommande(supabase, user.id), await lireFuseau(supabase, user.id));
   const periodes = calculerPeriodes("7j", new Date(), fuseau);
   const [stats, etablissements, comptes, { count: nouvelles }, { count: aRembourser }, fidelisation] = await Promise.all([
     lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau),

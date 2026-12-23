@@ -35,7 +35,7 @@ const P3 = "00000000-0000-4000-8000-0000000000a3";
 // Mardi 22 décembre 2026, 12 h 30 à Dakar (UTC).
 const MAINTENANT = new Date("2026-12-22T12:30:00Z");
 
-const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", position: 0 };
+const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", fuseau_horaire: "Africa/Dakar", position: 0 };
 
 function produit(id: string, nom: string, p: Partial<Produit> = {}): Produit {
   return { id, categorie_id: C1, nom, description: null, photo_chemin: null, prix: 3000, taux_tva: null, position: 0, mentions: [], allergenes: [], service: "journee", jours: [1, 2, 3, 4, 5, 6, 7], statut: "en_vente", groupes_options: [], suggestions: [], ...p };

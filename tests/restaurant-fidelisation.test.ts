@@ -330,7 +330,7 @@ describe("4. « Recommander pareil » : la dernière commande aux prix actuels",
   const P1 = "00000000-0000-4000-8000-0000000000a1";
   const P2 = "00000000-0000-4000-8000-0000000000a2";
   const P3 = "00000000-0000-4000-8000-0000000000a3";
-  const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", position: 0 };
+  const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", fuseau_horaire: "Africa/Dakar", position: 0 };
   const produit = (id: string, nom: string, p: Partial<Produit> = {}): Produit => ({
     id,
     categorie_id: "c1",

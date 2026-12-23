@@ -25,6 +25,7 @@ import {
 import type { AuteurMessage, CapacitesCanal } from "@/lib/canaux/types";
 import { notifierEquipeWhatsApp } from "./notification-equipe";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { fuseauConversation } from "@/lib/restaurant/fuseau-etablissement";
 import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
 import { echecsOutilsDepuisHistorique, genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
@@ -212,8 +213,10 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
 
   // 3. Horaires d'ouverture de l'entreprise (dans son fuseau). Lectures
   // indépendantes lancées ensemble (un seul aller-retour au lieu de cinq).
+  // Fuseau : celui de l'établissement Restaurant qui prend les commandes sur
+  // ce numéro (migration 066), sinon celui du compte.
   const [fuseau, { horaires, fermetures }, historique, googleCalendarConnecte, contactLu] = await Promise.all([
-    lireFuseau(supabase, automatisation.gestionnaire_id),
+    lireFuseau(supabase, automatisation.gestionnaire_id).then((f) => fuseauConversation(supabase, automatisation.gestionnaire_id, conversation, f)),
     lireHorairesEntreprise(supabase, automatisation.gestionnaire_id),
     historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE),
     demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id),

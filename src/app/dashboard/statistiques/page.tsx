@@ -6,6 +6,9 @@ import { Carte, EnTeteCarte, EnTetePage } from "@/components/ui";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { lireReglagesPublication, modulesActifs } from "@/lib/publication/modules";
 import { lireStatistiquesFidelisation, lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
+import { fuseauCommun } from "@/lib/restaurant/fuseau-etablissement";
+import { calculerPeriodes } from "@/lib/statistiques/statistiques-commun";
+import { etablissementsCommande } from "@/lib/restaurant/commandes";
 import { lireStatistiques } from "@/lib/statistiques/statistiques";
 import {
   LIBELLE_CANAL_STAT,
@@ -61,8 +64,11 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
   const [fuseau, reglages, modules] = await Promise.all([lireFuseau(supabase, user.id), lireReglagesPublication(supabase, user.id), modulesActifs(supabase, user.id)]);
   const { periodes, actuelles: a, precedentes: b } = await lireStatistiques(supabase, user.id, periode, fuseau);
   // Module Restaurant (R1-c) : section affichée seulement s'il est actif.
+  // Jours comptés dans le fuseau des établissements (migration 066).
+  const fuseauResto = modules.includes("restaurant") ? fuseauCommun(await etablissementsCommande(supabase, user.id), fuseau) : fuseau;
+  const periodesResto = fuseauResto === fuseau ? periodes : calculerPeriodes(periode, new Date(), fuseauResto);
   const [resto, fidelisation, reclamations] = modules.includes("restaurant")
-    ? await Promise.all([lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau), lireStatistiquesFidelisation(supabase, user.id, periodes.courante), lireStatistiquesReclamations(supabase, user.id, periodes.courante)])
+    ? await Promise.all([lireStatistiquesRestaurant(supabase, user.id, periodesResto, fuseauResto), lireStatistiquesFidelisation(supabase, user.id, periodesResto.courante), lireStatistiquesReclamations(supabase, user.id, periodesResto.courante)])
     : [null, null, null];
   const v = (f: (s: StatistiquesBrutes) => number | null) => (b ? variation(f(a), f(b)) : null);
 

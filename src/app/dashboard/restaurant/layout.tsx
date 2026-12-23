@@ -17,7 +17,7 @@ export default async function RestaurantLayout({ children }: { children: ReactNo
     <>
       <BarrePause
         fuseau={fuseau}
-        etablissements={etablissements.map((e) => ({ id: e.id, nom: e.nom, actives: e.reglages.commandes_actives && e.reglages.modes.length > 0, pauseJusqua: e.reglages.pause_jusqu_au }))}
+        etablissements={etablissements.map((e) => ({ id: e.id, nom: e.nom, fuseau: e.fuseau_horaire, actives: e.reglages.commandes_actives && e.reglages.modes.length > 0, pauseJusqua: e.reglages.pause_jusqu_au }))}
       />
       {children}
     </>

@@ -1,4 +1,5 @@
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { estFuseauIana } from "@/lib/fuseaux-iana";
 import { etatOuverture, fermetureDuJour, JOURS, type Fermeture, type Horaires } from "@/lib/horaires/horaires-commun";
 import { decouperCsv } from "@/lib/crm/import";
 
@@ -83,6 +84,8 @@ export type Etablissement = {
   horaires_mode: "ouverture" | "specifiques";
   horaires_commande: HorairesCommande;
   debut_service_soir: string;
+  // Fuseau IANA de l'établissement (migration 066) : toutes ses heures.
+  fuseau_horaire: string;
   position: number;
 };
 
@@ -367,7 +370,7 @@ export const HORAIRES_COMMANDE_DEFAUT: HorairesCommande = Object.fromEntries(
   JOURS.map((j) => [String(j.valeur), { midi: { debut: "11:30", fin: "14:30" }, soir: j.valeur === 7 ? null : { debut: "18:30", fin: "22:30" } }])
 );
 
-export type EtablissementSaisi = Omit<Etablissement, "id" | "position">;
+export type EtablissementSaisi = Omit<Etablissement, "id" | "position" | "fuseau_horaire"> & { fuseau_horaire?: string };
 
 export function validerEtablissement(v: unknown): EtablissementSaisi | string {
   if (!v || typeof v !== "object") return "Établissement invalide.";
@@ -380,6 +383,8 @@ export function validerEtablissement(v: unknown): EtablissementSaisi | string {
   const horaires = e.horaires_commande === undefined ? {} : validerHorairesCommande(e.horaires_commande);
   if (typeof horaires === "string") return horaires;
   const soir = typeof e.debut_service_soir === "string" && HEURE.test(e.debut_service_soir) ? e.debut_service_soir : "16:00";
+  const fuseau = e.fuseau_horaire === undefined || e.fuseau_horaire === null || e.fuseau_horaire === "" ? null : e.fuseau_horaire;
+  if (fuseau !== null && !estFuseauIana(fuseau)) return "Fuseau horaire inconnu : choisissez-le dans la liste.";
   return {
     nom,
     adresse_id: estUuid(e.adresse_id) ? e.adresse_id : null,
@@ -387,7 +392,8 @@ export function validerEtablissement(v: unknown): EtablissementSaisi | string {
     horaires_mode: mode,
     horaires_commande: horaires,
     debut_service_soir: soir,
-  };
+    ...(fuseau ? { fuseau_horaire: fuseau } : {}),
+  } as EtablissementSaisi;
 }
 
 // --- Disponibilité à un instant ---------------------------------------------------

@@ -5,6 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { debiterCredits, lireTarifs, rembourserCredits, tarifPour } from "@/lib/credits/credits";
 import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { estFuseauIana, fuseauPropose } from "@/lib/fuseaux-iana";
 import {
   analyserCsvMenu,
   construireMenuDisponible,
@@ -96,6 +98,7 @@ function lireEtablissement(l: Record<string, unknown>): Etablissement {
     horaires_mode: l.horaires_mode === "specifiques" ? "specifiques" : "ouverture",
     horaires_commande: (l.horaires_commande as Etablissement["horaires_commande"]) ?? {},
     debut_service_soir: (l.debut_service_soir as string) ?? "16:00",
+    fuseau_horaire: estFuseauIana(l.fuseau_horaire) ? l.fuseau_horaire : FUSEAU_PAR_DEFAUT,
     position: Number(l.position) || 0,
   };
 }
@@ -134,7 +137,7 @@ function lireGroupe(l: Record<string, unknown>): GroupeOptions {
 export async function lireEtablissements(supabase: SupabaseClient, gestionnaireId: string): Promise<Etablissement[]> {
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, position")
+    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position")
     .eq("gestionnaire_id", gestionnaireId)
     .order("position")
     .order("created_at")
@@ -146,7 +149,7 @@ export async function exigerEtablissement(supabase: SupabaseClient, gestionnaire
   if (!estUuid(id)) throw new ErreurMenu("Établissement invalide.");
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, position")
+    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position")
     .eq("id", id)
     .eq("gestionnaire_id", gestionnaireId)
     .maybeSingle();
@@ -243,7 +246,7 @@ export async function etablissementParDefaut(supabase: SupabaseClient, gestionna
   if (existants.length) return existants;
   const [{ data: profil }, { data: adresse }, fuseau] = await Promise.all([
     supabase.from("profils").select("nom").eq("id", gestionnaireId).maybeSingle(),
-    supabase.from("adresses_entreprise").select("id").eq("gestionnaire_id", gestionnaireId).order("position").limit(1).maybeSingle(),
+    supabase.from("adresses_entreprise").select("id, adresse, latitude, longitude").eq("gestionnaire_id", gestionnaireId).order("position").limit(1).maybeSingle(),
     lireFuseau(supabase, gestionnaireId),
   ]);
   const nom = ((profil as { nom?: string } | null)?.nom ?? "").trim().slice(0, 80) || "Mon restaurant";
@@ -252,6 +255,7 @@ export async function etablissementParDefaut(supabase: SupabaseClient, gestionna
     nom,
     adresse_id: (adresse as { id: string } | null)?.id ?? null,
     devise: devisePourFuseau(fuseau),
+    fuseau_horaire: adresse ? fuseauPropose({ ...(adresse as { adresse: string; latitude: number | null; longitude: number | null }), devise: devisePourFuseau(fuseau) }) : fuseau,
   });
   return lireEtablissements(supabase, gestionnaireId);
 }
@@ -871,11 +875,11 @@ export async function abandonnerImport(supabase: SupabaseClient, gestionnaireId:
 // compact de construireMenuDisponible. Toujours filtré par compte.
 export async function menuDisponible(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, instant: Date = new Date()): Promise<MenuCompact> {
   const e = await exigerEtablissement(supabase, gestionnaireId, etablissementId);
-  const [donnees, { horaires, fermetures }, fuseau] = await Promise.all([
+  const [donnees, { horaires, fermetures }] = await Promise.all([
     lireMenu(supabase, gestionnaireId, e),
     lireHorairesEntreprise(supabase, gestionnaireId),
-    lireFuseau(supabase, gestionnaireId),
   ]);
+  const fuseau = e.fuseau_horaire;
   // Menu géré par la caisse : les formules d'AkilAI ne sont pas proposées
   // (les formules de la caisse ne sont pas encore importées).
   if ((await sourceMenu(supabase, gestionnaireId, e.id)) === "hubrise") donnees.formules = [];

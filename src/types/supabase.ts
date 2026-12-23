@@ -3999,6 +3999,7 @@ export type Database = {
           devise: string
           experience: NonNullable<Json>
           fidelisation: NonNullable<Json>
+          fuseau_horaire: string
           gestionnaire_id: string
           horaires_commande: NonNullable<Json>
           horaires_mode: string
@@ -4028,6 +4029,7 @@ export type Database = {
           devise?: string
           experience?: NonNullable<Json>
           fidelisation?: NonNullable<Json>
+          fuseau_horaire?: string
           gestionnaire_id: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
@@ -4056,6 +4058,7 @@ export type Database = {
           devise?: string
           experience?: NonNullable<Json>
           fidelisation?: NonNullable<Json>
+          fuseau_horaire?: string
           gestionnaire_id?: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string

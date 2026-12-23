@@ -18,7 +18,6 @@ import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paieme
 import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { lireElementsSansReference } from "@/lib/restaurant/hubrise/synchro";
 import { sourceMenu } from "@/lib/restaurant/menu";
-import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { ConnexionsCaisse } from "./ConnexionsCaisse";
 import { comptesUber, urlWebhookUber } from "@/lib/restaurant/uber/compte";
 import { comptesStuart, urlWebhookStuart } from "@/lib/restaurant/stuart/compte";
@@ -49,7 +48,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
     contenu = (
       <ReglagesRestaurant
         etablissements={etablissements}
-        adresses={adresses.map((a) => ({ id: a.id, nom: a.nom, adresse: a.adresse }))}
+        adresses={adresses.map((a) => ({ id: a.id, nom: a.nom, adresse: a.adresse, latitude: a.latitude ?? null, longitude: a.longitude ?? null }))}
         horairesOuverture={horaires?.actif ? resumeHoraires(horaires) : null}
       />
     );
@@ -82,7 +81,8 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "connexions") {
-      const [connexions, source, fuseau] = await Promise.all([connexionsHubrise(supabase, user.id), sourceMenu(supabase, user.id, etab.id), lireFuseau(supabase, user.id)]);
+      const [connexions, source] = await Promise.all([connexionsHubrise(supabase, user.id), sourceMenu(supabase, user.id, etab.id)]);
+      const fuseau = etab.fuseau_horaire;
       const sansReference = source === "akilai" && connexions[etab.id] ? await lireElementsSansReference(supabase, user.id, etab.id) : [];
       contenu = (
         <>

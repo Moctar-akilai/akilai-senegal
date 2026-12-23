@@ -1,7 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { EnTetePage, Onglets } from "@/components/ui";
-import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { utcVersLocal } from "@/lib/fuseau";
 import { adresseEtablissement, lireEtablissementCommande, listerCommandes } from "@/lib/restaurant/commandes";
 import { chargerEtablissement } from "../donnees";
@@ -17,7 +16,9 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
   const user = await getGestionnaireActuel();
   const supabase = createServiceClient();
   const { etablissements, courant } = await chargerEtablissement(supabase, user.id, sp.e);
-  const [etab, fuseau] = await Promise.all([lireEtablissementCommande(supabase, user.id, courant.id), lireFuseau(supabase, user.id)]);
+  // Heures de l'écran dans le fuseau de l'établissement (migration 066).
+  const etab = await lireEtablissementCommande(supabase, user.id, courant.id);
+  const fuseau = etab.fuseau_horaire;
   const vue = sp.vue === "historique" ? "historique" : "cuisine";
   const suffixe = etablissements.length > 1 ? `&e=${etab.id}` : "";
   const maintenant = new Date();

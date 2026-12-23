@@ -15,7 +15,7 @@ import type { devisPourPanier } from "@/lib/restaurant/livraison/courses";
 const G = "11111111-1111-4111-8111-111111111111";
 const E = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const T = new Date("2026-12-22T11:30:00Z");
-const etab: Etablissement = { id: E, nom: "Chez Awa — Bastille", adresse_id: null, devise: "EUR", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", position: 0 };
+const etab: Etablissement = { id: E, nom: "Chez Awa — Bastille", adresse_id: null, devise: "EUR", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", fuseau_horaire: "Europe/Paris", position: 0 };
 const cat = (i: number) => `c${i}c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1`;
 let n = 0;
 const P = (c: number, nom: string, prix: number): Produit => ({ id: `00000000-0000-4000-8000-0000000000${String(++n).padStart(2, "0")}`, categorie_id: cat(c), nom, description: null, photo_chemin: null, prix, taux_tva: null, position: n, mentions: [], allergenes: [], service: "journee", jours: [1, 2, 3, 4, 5, 6, 7], statut: "en_vente", groupes_options: [], suggestions: [] });

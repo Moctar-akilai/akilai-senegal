@@ -8,7 +8,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Modale, Pastille } from "@/components/ui";
 import { DUREES_PAUSE, PAUSE_MANUELLE_JOURS } from "@/lib/restaurant/commandes-commun";
 
-type EtabPause = { id: string; nom: string; actives: boolean; pauseJusqua: string | null };
+type EtabPause = { fuseau?: string; id: string; nom: string; actives: boolean; pauseJusqua: string | null };
 
 function libellePause(iso: string, fuseau: string, maintenant: number) {
   const fin = new Date(iso).getTime();
@@ -65,7 +65,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
                 {actifs.length > 1 && <span className="font-medium text-encre">{e.nom}</span>}
                 {enPause ? (
                   <Pastille ton="attention" point>
-                    Commandes en pause {libellePause(e.pauseJusqua!, fuseau, maintenant)}
+                    Commandes en pause {libellePause(e.pauseJusqua!, e.fuseau ?? fuseau, maintenant)}
                   </Pastille>
                 ) : (
                   <Pastille ton="succes" point>

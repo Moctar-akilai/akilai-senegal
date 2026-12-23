@@ -21,7 +21,7 @@ beforeAll(() => {
   process.env.ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
 });
 
-const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", position: 0 };
+const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", fuseau_horaire: "Africa/Dakar", position: 0 };
 
 function reglages(enLigne: ReglagesCommande["paiement"]["en_ligne"]): ReglagesCommande {
   return { ...REGLAGES_DEFAUT, commandes_actives: true, modes: ["sur_place", "a_emporter", "livraison"], paiement: { ...REGLAGES_DEFAUT.paiement, sur_place: true, en_ligne: enLigne }, paiement_connecte: "paydunya" };

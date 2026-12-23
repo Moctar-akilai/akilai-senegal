@@ -16,6 +16,8 @@ import {
 } from "./hubrise-commun";
 import { COLONNES_COMMANDE, numeroCourt, type Commande, type StatutCommande } from "../commandes-commun";
 import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
+import { estFuseauIana } from "@/lib/fuseaux-iana";
+import { fuseauDe, lireFuseauEtablissement } from "../fuseau-etablissement";
 
 // ============================================================================
 // Commandes vers la caisse (HubRise) et statuts de la caisse vers AkilAI.
@@ -145,7 +147,7 @@ export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId
   try {
     let resultat = tentative > 1 ? await chercherCommandeParRef(cx.jeton, c.id, deps) : null;
     if (!resultat) {
-      const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", c.etablissement_id).eq("gestionnaire_id", c.gestionnaire_id).maybeSingle();
+      const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison, fuseau_horaire").eq("id", c.etablissement_id).eq("gestionnaire_id", c.gestionnaire_id).maybeSingle();
       const expedition = (etab as { livraison?: { expedition?: unknown } | null } | null)?.livraison?.expedition;
       const exp = typeof expedition === "string" ? expedition : undefined;
       // Client HubRise créé ou mis à jour juste avant la commande (guide).
@@ -153,7 +155,8 @@ export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId
       const corps = corpsCommandeHubrise({
         commande: c,
         correspondances: await correspondancesCommande(supabase, c.gestionnaire_id, c),
-        fuseau: cx.fuseau ?? FUSEAU_PAR_DEFAUT,
+        // Fuseau du point de vente HubRise, sinon celui de l'établissement.
+        fuseau: estFuseauIana(cx.fuseau) ? cx.fuseau : fuseauDe(etab as { fuseau_horaire?: unknown } | null, FUSEAU_PAR_DEFAUT),
         maintenant,
         chargeLivraison: cx.charge_livraison_ref || cx.charge_livraison_nom ? { ref: cx.charge_livraison_ref, nom: cx.charge_livraison_nom ?? "Livraison" } : null,
         chargeService: cx.charge_service_ref || cx.charge_service_nom ? { ref: cx.charge_service_ref, nom: cx.charge_service_nom ?? "Frais de service" } : null,
@@ -276,7 +279,8 @@ export async function relayerStatutCaisse(supabase: SupabaseClient, c: Pick<Comm
   const cx = await connexionAvecJeton(supabase, { etablissementId: c.etablissement_id });
   if (!cx) return;
   try {
-    const confirmed = c.statut === "acceptee" && c.pret_estime_le ? isoAvecDecalage(new Date(c.pret_estime_le), cx.fuseau ?? FUSEAU_PAR_DEFAUT) : null;
+    const fuseau = estFuseauIana(cx.fuseau) ? cx.fuseau : await lireFuseauEtablissement(supabase, cx.gestionnaire_id, c.etablissement_id);
+    const confirmed = c.statut === "acceptee" && c.pret_estime_le ? isoAvecDecalage(new Date(c.pret_estime_le), fuseau) : null;
     await modifierStatutHubrise(cx.jeton, c.hubrise_order_id, statut, confirmed, deps);
     await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statut, hubrise_relais_erreur: null }).eq("id", c.id);
   } catch (erreur) {

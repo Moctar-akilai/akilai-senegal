@@ -16,7 +16,8 @@ import { lireConversation } from "@/lib/canaux/conversations";
 import { estDansFenetre24h } from "@/lib/whatsapp/envoi";
 import { variablesDuCorps } from "@/lib/whatsapp/modeles-commun";
 import { urlApplication } from "@/lib/url-application";
-import { enregistrerBrouillon, ErreurCampagne, lireFuseau } from "@/lib/campagnes/campagnes";
+import { enregistrerBrouillon, ErreurCampagne } from "@/lib/campagnes/campagnes";
+import { lireFuseauEtablissement } from "./fuseau-etablissement";
 import { utcVersLocal } from "@/lib/fuseau";
 import { lireExperience, codeExpire, LIMITES_EXPERIENCE, type CodePromo, type TypeMontant } from "./experience-commun";
 import { envoyerModeleRestaurant, envoyerTexteConversation, type DependancesSuivi } from "./commandes";
@@ -499,7 +500,7 @@ export async function preparerRelance(supabase: SupabaseClient, gestionnaireId: 
     const jours = Number(offre.jours ?? 14);
     if (!Number.isFinite(valeur) || valeur <= 0 || (type === "pourcentage" && valeur > LIMITES_EXPERIENCE.pourcentage)) throw new ErreurFidelisation("Offre : remise invalide.");
     if (!Number.isInteger(jours) || jours < 1 || jours > 60) throw new ErreurFidelisation("Offre : durée entre 1 et 60 jours.");
-    const fuseau = await lireFuseau(supabase, gestionnaireId);
+    const fuseau = await lireFuseauEtablissement(supabase, gestionnaireId, e.id);
     const fin = new Date(maintenant.getTime() + jours * 86_400_000);
     const codes = exp.offres.codes.filter((c) => !(c.relance && codeExpire(c, maintenant)));
     if (codes.length >= LIMITES_EXPERIENCE.codes) throw new ErreurFidelisation(`${LIMITES_EXPERIENCE.codes} codes promo au plus : supprimez-en un dans Réglages → Expérience.`, 409);

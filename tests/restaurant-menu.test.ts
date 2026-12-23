@@ -41,7 +41,7 @@ const IMP1 = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
 const IMP2 = "dddddddd-dddd-4ddd-8ddd-ddddddddddd2";
 const GR = "99999999-9999-4999-8999-999999999999";
 
-const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", position: 0 };
+const etab: Etablissement = { id: E, nom: "Chez Awa", adresse_id: null, devise: "XOF", horaires_mode: "ouverture", horaires_commande: {}, debut_service_soir: "16:00", fuseau_horaire: "Africa/Dakar", position: 0 };
 
 function produit(id: string, nom: string, p: Partial<Produit> = {}): Produit {
   return { id, categorie_id: C1, nom, description: null, photo_chemin: null, prix: 3000, taux_tva: null, position: 0, mentions: [], allergenes: [], service: "journee", jours: [1, 2, 3, 4, 5, 6, 7], statut: "en_vente", groupes_options: [], suggestions: [], ...p };

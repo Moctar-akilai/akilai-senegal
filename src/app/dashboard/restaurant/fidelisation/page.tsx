@@ -2,7 +2,6 @@ import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { Carte, EnTeteCarte, EnTetePage, Pastille } from "@/components/ui";
-import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { evaluerSegment } from "@/lib/campagnes/segments";
 import { calculerPeriodes } from "@/lib/statistiques/statistiques-commun";
 import { assurerSegmentsRestaurant } from "@/lib/restaurant/fidelisation";
@@ -32,10 +31,10 @@ export default async function FidelisationPage({ searchParams }: { searchParams:
   const user = await getGestionnaireActuel();
   const supabase = createServiceClient();
   const { etablissements, courant } = await chargerEtablissement(supabase, user.id, e);
-  const [{ data: ligne }, ids, fuseau] = await Promise.all([
+  const fuseau = courant.fuseau_horaire;
+  const [{ data: ligne }, ids] = await Promise.all([
     supabase.from("restaurant_etablissements").select("fidelisation, experience, channel_account_id").eq("id", courant.id).eq("gestionnaire_id", user.id).maybeSingle(),
     assurerSegmentsRestaurant(supabase, user.id),
-    lireFuseau(supabase, user.id),
   ]);
   const l = (ligne ?? {}) as { fidelisation?: unknown; experience?: unknown; channel_account_id?: string | null };
   const devise: Devise = courant.devise === "EUR" ? "EUR" : "XOF";

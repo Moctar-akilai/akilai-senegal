@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireConversation } from "@/lib/canaux/conversations";
-import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { lireFuseauEtablissement } from "../fuseau-etablissement";
 import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
 import { formaterPrix } from "../menu-commun";
 import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, numeroCourt, type Commande } from "../commandes-commun";
@@ -308,7 +308,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
         if (!c || !STATUTS_RAPPEL_PAIEMENT.includes(c.statut) || c.paiement_statut === "payee") continue;
         const { data: marque } = await supabase.from("restaurant_paiements").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id).is("rappel_envoye_le", null).select("id");
         if (!marque?.length) continue;
-        const fuseau = await lireFuseau(supabase, p.gestionnaire_id);
+        const fuseau = await lireFuseauEtablissement(supabase, p.gestionnaire_id, p.etablissement_id);
         const texte = texteRappelPaiement({
           numero: numeroCourt(c.numero),
           montant: formaterPrix(p.montant, p.devise),

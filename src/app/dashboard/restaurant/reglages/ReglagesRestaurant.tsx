@@ -7,9 +7,11 @@ import { MapPin, Pencil, Plus, Store, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
+import { fuseauPropose, libelleFuseauIana } from "@/lib/fuseaux-iana";
+import { SelecteurFuseau } from "./SelecteurFuseau";
 import { DEVISES, HORAIRES_COMMANDE_DEFAUT, type Etablissement, type HorairesCommande, type PlageService } from "@/lib/restaurant/menu-commun";
 
-type AdresseVue = { id: string; nom: string; adresse: string };
+type AdresseVue = { id: string; nom: string; adresse: string; latitude?: number | null; longitude?: number | null };
 type Saisie = Omit<Etablissement, "id" | "position"> & { id?: string };
 
 const CHAMP = `${CLASSES_CHAMP} h-11 lg:h-10`;
@@ -36,7 +38,11 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
     setSaisie(
       e
         ? { ...e, horaires_commande: horairesComplets(Object.keys(e.horaires_commande).length ? e.horaires_commande : HORAIRES_COMMANDE_DEFAUT) }
-        : { nom: "", adresse_id: adresses[0]?.id ?? null, devise: etablissements[0]?.devise ?? "XOF", horaires_mode: "ouverture", horaires_commande: horairesComplets(HORAIRES_COMMANDE_DEFAUT), debut_service_soir: "16:00" }
+        : (() => {
+            const a = adresses[0];
+            const devise = etablissements[0]?.devise ?? "XOF";
+            return { nom: "", adresse_id: a?.id ?? null, devise, horaires_mode: "ouverture" as const, horaires_commande: horairesComplets(HORAIRES_COMMANDE_DEFAUT), debut_service_soir: "16:00", fuseau_horaire: fuseauPropose({ ...a, devise }) };
+          })()
     );
   }
 
@@ -88,6 +94,7 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <Pastille>{e.devise === "XOF" ? "F CFA" : "Euro"}</Pastille>
+                    <Pastille>{libelleFuseauIana(e.fuseau_horaire)}</Pastille>
                     <Pastille ton="info">{e.horaires_mode === "specifiques" ? "Horaires de commande spécifiques" : "Horaires d'ouverture"}</Pastille>
                   </div>
                 </div>
@@ -158,7 +165,12 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
               </label>
               <label className="block text-sm font-medium text-encre">
                 Adresse
-                <select value={saisie.adresse_id ?? ""} onChange={(ev) => setSaisie({ ...saisie, adresse_id: ev.target.value || null })} className={`${CHAMP} mt-1.5`}>
+                <select value={saisie.adresse_id ?? ""} onChange={(ev) => {
+                    const id = ev.target.value || null;
+                    const a = adresses.find((x) => x.id === id);
+                    // Nouvel établissement : fuseau proposé d'après la nouvelle adresse.
+                    setSaisie({ ...saisie, adresse_id: id, ...(!saisie.id && a ? { fuseau_horaire: fuseauPropose({ ...a, devise: saisie.devise }) } : {}) });
+                  }} className={`${CHAMP} mt-1.5`}>
                   <option value="">Aucune</option>
                   {adresses.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -181,6 +193,19 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
                 </select>
                 <span className="mt-1 block text-xs font-normal text-texte-secondaire">Ne change plus une fois des plats ajoutés.</span>
               </label>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-sm font-medium text-encre">Fuseau horaire</p>
+              <SelecteurFuseau
+                valeur={saisie.fuseau_horaire}
+                propose={(() => {
+                  const a = adresses.find((x) => x.id === saisie.adresse_id);
+                  return a ? fuseauPropose({ ...a, devise: saisie.devise }) : null;
+                })()}
+                onChange={(f) => setSaisie({ ...saisie, fuseau_horaire: f })}
+              />
+              <p className="mt-1 text-xs text-texte-secondaire">Toutes les heures de l&apos;établissement (messages aux clients, créneaux, écran Commandes, caisse, livraison) sont calculées dans ce fuseau, heure d&apos;été comprise.</p>
             </div>
 
             <fieldset>
