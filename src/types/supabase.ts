@@ -4874,6 +4874,10 @@ export type Database = {
       }
       restaurant_reclamations: {
         Row: {
+          absent_signale: boolean
+          absents: string[]
+          articles: NonNullable<Json>
+          client_prevenu: boolean | null
           commande_id: string
           contact_id: string | null
           conversation_id: string | null
@@ -4882,22 +4886,32 @@ export type Database = {
           etablissement_id: string
           etape: string | null
           geste: Json | null
+          geste_annule_le: string | null
           gestionnaire_id: string
+          historique: NonNullable<Json>
           id: string
           maj_le: string
           mode: string
           motif_transfert: string | null
           photos: string[]
           plats: string[]
+          rappel_validation_le: string | null
+          refuse_le: string | null
           relances: number
           remboursement_demande: boolean
           resume: string
           statut: string
           traitee_sans_equipe: boolean
           type: string | null
+          valide_le: string | null
+          verifie: boolean
         }
         ComputedFields: never
         Insert: {
+          absent_signale?: boolean
+          absents?: string[]
+          articles?: NonNullable<Json>
+          client_prevenu?: boolean | null
           commande_id: string
           contact_id?: string | null
           conversation_id?: string | null
@@ -4906,21 +4920,31 @@ export type Database = {
           etablissement_id: string
           etape?: string | null
           geste?: Json | null
+          geste_annule_le?: string | null
           gestionnaire_id: string
+          historique?: NonNullable<Json>
           id?: string
           maj_le?: string
           mode: string
           motif_transfert?: string | null
           photos?: string[]
           plats?: string[]
+          rappel_validation_le?: string | null
+          refuse_le?: string | null
           relances?: number
           remboursement_demande?: boolean
           resume?: string
           statut?: string
           traitee_sans_equipe?: boolean
           type?: string | null
+          valide_le?: string | null
+          verifie?: boolean
         }
         Update: {
+          absent_signale?: boolean
+          absents?: string[]
+          articles?: NonNullable<Json>
+          client_prevenu?: boolean | null
           commande_id?: string
           contact_id?: string | null
           conversation_id?: string | null
@@ -4929,19 +4953,25 @@ export type Database = {
           etablissement_id?: string
           etape?: string | null
           geste?: Json | null
+          geste_annule_le?: string | null
           gestionnaire_id?: string
+          historique?: NonNullable<Json>
           id?: string
           maj_le?: string
           mode?: string
           motif_transfert?: string | null
           photos?: string[]
           plats?: string[]
+          rappel_validation_le?: string | null
+          refuse_le?: string | null
           relances?: number
           remboursement_demande?: boolean
           resume?: string
           statut?: string
           traitee_sans_equipe?: boolean
           type?: string | null
+          valide_le?: string | null
+          verifie?: boolean
         }
         Relationships: [
           {

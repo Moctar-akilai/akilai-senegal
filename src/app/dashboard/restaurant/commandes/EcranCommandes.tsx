@@ -667,7 +667,17 @@ function CarteCommande({
         <div className="mt-2 rounded-md bg-attention-pastel px-2 py-1.5 text-xs text-attention-pastel-texte">
           <p className="text-sm font-semibold">Réclamation</p>
           <p>{c.reclamation_resume}</p>
-          {c.reclamation_geste ? <p className="mt-0.5 font-semibold">Geste accordé par l&apos;assistant : {c.reclamation_geste}</p> : <p className="mt-0.5">Transférée à votre équipe : répondez dans la boîte de réception.</p>}
+          {!c.reclamation_geste ? (
+            <p className="mt-0.5">Transférée à votre équipe : répondez dans la boîte de réception.</p>
+          ) : c.reclamation_geste.startsWith("À valider") ? (
+            <p className="mt-0.5 font-semibold">
+              Geste à valider : {c.reclamation_geste.replace(/^À valider : /, "")} · <a href="#reclamations" className="underline">voir le dossier</a>
+            </p>
+          ) : c.reclamation_geste.startsWith("Geste refusé") ? (
+            <p className="mt-0.5 font-semibold">{c.reclamation_geste}</p>
+          ) : (
+            <p className="mt-0.5 font-semibold">Geste accordé : {c.reclamation_geste}</p>
+          )}
         </div>
       )}
       <p className="mt-2 text-sm font-semibold text-encre">{lieu}</p>

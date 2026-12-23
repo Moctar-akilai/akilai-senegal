@@ -17,7 +17,8 @@ export type TypeGeste = "aucun" | "code" | "plat_offert" | "livraison_offerte";
 export type GesteReglage =
   | { type: "aucun" }
   | { type: "code"; montant_type: "montant" | "pourcentage"; valeur: number }
-  | { type: "plat_offert"; produit_id: string }
+  // Plat offert : l'article concerné par la réclamation (une unité), jamais un autre.
+  | { type: "plat_offert" }
   | { type: "livraison_offerte" };
 export type ReglagesReclamations = {
   mode: ModeReclamation;
@@ -29,6 +30,13 @@ export type ReglagesReclamations = {
   periode_jours: number;
   // Durée de validité du code remis au client (jours).
   validite_jours: number;
+  // Migration 061 : geste validé par l'équipe avant d'être remis au client
+  // (activé par défaut), rappel à l'équipe sans validation après N minutes.
+  valider_gestes: boolean;
+  delai_validation_minutes: number;
+  // Au-delà de N réclamations sur J jours pour un même client : équipe.
+  frequence_max: number;
+  frequence_jours: number;
 };
 
 export const MODES_RECLAMATION: { code: ModeReclamation; libelle: string; aide: string }[] = [
@@ -39,7 +47,8 @@ export const MODES_RECLAMATION: { code: ModeReclamation; libelle: string; aide: 
 export const TYPES_PROBLEME: TypeProbleme[] = ["manquant", "erreur", "retard", "qualite"];
 export const LIBELLES_PROBLEME: Record<TypeProbleme, string> = { manquant: "Article manquant", erreur: "Erreur de commande", retard: "Retard", qualite: "Qualité" };
 export const LIBELLES_GESTE: Record<TypeGeste, string> = { aucun: "Aucun geste (transfert à l'équipe)", code: "Code de réduction", plat_offert: "Plat offert à la prochaine commande", livraison_offerte: "Livraison offerte à la prochaine commande" };
-export const LIMITES_RECLAMATION = { periodeMin: 1, periodeMax: 365, validiteMin: 7, validiteMax: 90, pourcentageMax: 50 };
+export const LIMITES_RECLAMATION = { periodeMin: 1, periodeMax: 365, validiteMin: 7, validiteMax: 90, pourcentageMax: 50, delaiValidationMin: 5, delaiValidationMax: 1440, frequenceMaxMin: 1, frequenceMaxMax: 10, frequenceJoursMin: 7, frequenceJoursMax: 365 };
+export const DELAIS_VALIDATION = [15, 30, 60, 120, 240];
 
 const AUCUN: GesteReglage = { type: "aucun" };
 export const RECLAMATIONS_DEFAUT: ReglagesReclamations = {
@@ -48,6 +57,10 @@ export const RECLAMATIONS_DEFAUT: ReglagesReclamations = {
   plafond: 0,
   periode_jours: 30,
   validite_jours: 30,
+  valider_gestes: true,
+  delai_validation_minutes: 30,
+  frequence_max: 2,
+  frequence_jours: 90,
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -55,12 +68,10 @@ const entier = (v: unknown, d: number, min: number, max: number) => {
   const n = Number(v);
   return Number.isInteger(n) && n >= min && n <= max ? n : d;
 };
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function lireGeste(v: unknown): GesteReglage {
   const g = objet(v);
   if (g.type === "code" && Number(g.valeur) > 0) return { type: "code", montant_type: g.montant_type === "pourcentage" ? "pourcentage" : "montant", valeur: Number(g.valeur) };
-  if (g.type === "plat_offert" && typeof g.produit_id === "string" && UUID.test(g.produit_id)) return { type: "plat_offert", produit_id: g.produit_id };
+  if (g.type === "plat_offert") return { type: "plat_offert" };
   if (g.type === "livraison_offerte") return { type: "livraison_offerte" };
   return AUCUN;
 }
@@ -74,11 +85,15 @@ export function lireReclamations(v: unknown): ReglagesReclamations {
     plafond: Number(o.plafond) > 0 ? Number(o.plafond) : 0,
     periode_jours: entier(o.periode_jours, 30, LIMITES_RECLAMATION.periodeMin, LIMITES_RECLAMATION.periodeMax),
     validite_jours: entier(o.validite_jours, 30, LIMITES_RECLAMATION.validiteMin, LIMITES_RECLAMATION.validiteMax),
+    valider_gestes: o.valider_gestes !== false,
+    delai_validation_minutes: entier(o.delai_validation_minutes, 30, LIMITES_RECLAMATION.delaiValidationMin, LIMITES_RECLAMATION.delaiValidationMax),
+    frequence_max: entier(o.frequence_max, 2, LIMITES_RECLAMATION.frequenceMaxMin, LIMITES_RECLAMATION.frequenceMaxMax),
+    frequence_jours: entier(o.frequence_jours, 90, LIMITES_RECLAMATION.frequenceJoursMin, LIMITES_RECLAMATION.frequenceJoursMax),
   };
 }
 
 // Validation des réglages saisis (produits = plats du menu de l'établissement).
-export function validerReclamations(v: unknown, devise: Devise, produits: { id: string; prix: number }[] | null = null): ReglagesReclamations | string {
+export function validerReclamations(v: unknown, devise: Devise): ReglagesReclamations | string {
   const o = objet(v);
   const mode = o.mode === "mixte" || o.mode === "assistant" ? o.mode : o.mode === "equipe" || o.mode === undefined ? "equipe" : null;
   if (!mode) return "Réclamations : mode inconnu.";
@@ -109,17 +124,24 @@ export function validerReclamations(v: unknown, devise: Devise, produits: { id: 
         gestes[t] = { type: "code", montant_type: "montant", valeur: p };
       }
     } else if (x.type === "plat_offert") {
-      if (typeof x.produit_id !== "string" || !UUID.test(x.produit_id)) return `${quoi} : choisissez le plat offert.`;
-      const p = produits?.find((y) => y.id === x.produit_id);
-      if (produits && !p) return `${quoi} : ce plat n'est plus au menu.`;
-      if (p && plafond > 0 && p.prix > plafond) return `${quoi} : le plat offert dépasse le plafond d'un geste.`;
-      gestes[t] = { type: "plat_offert", produit_id: x.produit_id };
+      if (t === "retard") return `${quoi} : un plat offert concerne un article précis ; choisissez un code ou la livraison offerte.`;
+      gestes[t] = { type: "plat_offert" };
     } else if (x.type === "livraison_offerte") {
       gestes[t] = { type: "livraison_offerte" };
     } else return `${quoi} : geste inconnu.`;
   }
   if (mode === "assistant" && TYPES_PROBLEME.some((t) => gestes[t].type !== "aucun") && plafond <= 0) return "Réclamations : indiquez le plafond d'un geste (montant maximal accordé par l'assistant).";
-  return { mode, gestes, plafond, periode_jours: periode, validite_jours: validite };
+  const entre = (val: unknown, d: number, min: number, max: number) => {
+    const n = val === undefined || val === null || val === "" ? d : Number(val);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  const delai = entre(o.delai_validation_minutes, 30, LIMITES_RECLAMATION.delaiValidationMin, LIMITES_RECLAMATION.delaiValidationMax);
+  if (delai === null) return `Réclamations : le rappel de validation se règle de ${LIMITES_RECLAMATION.delaiValidationMin} à ${LIMITES_RECLAMATION.delaiValidationMax} minutes.`;
+  const frequenceMax = entre(o.frequence_max, 2, LIMITES_RECLAMATION.frequenceMaxMin, LIMITES_RECLAMATION.frequenceMaxMax);
+  if (frequenceMax === null) return `Réclamations : nombre de réclamations par client invalide (${LIMITES_RECLAMATION.frequenceMaxMin} à ${LIMITES_RECLAMATION.frequenceMaxMax}).`;
+  const frequenceJours = entre(o.frequence_jours, 90, LIMITES_RECLAMATION.frequenceJoursMin, LIMITES_RECLAMATION.frequenceJoursMax);
+  if (frequenceJours === null) return `Réclamations : la fréquence se compte sur ${LIMITES_RECLAMATION.frequenceJoursMin} à ${LIMITES_RECLAMATION.frequenceJoursMax} jours.`;
+  return { mode, gestes, plafond, periode_jours: periode, validite_jours: validite, valider_gestes: o.valider_gestes !== false, delai_validation_minutes: delai, frequence_max: frequenceMax, frequence_jours: frequenceJours };
 }
 
 // --- Lecture du message du client -------------------------------------------------------
@@ -143,7 +165,7 @@ export function classerProbleme(texte: string | null | undefined): TypeProbleme 
 }
 
 export type MotifTransfertImmediat = "sante" | "colere" | "insulte" | "menace" | "remboursement";
-export const LIBELLES_MOTIF_TRANSFERT: Record<MotifTransfertImmediat | "plafond" | "limite" | "refus" | "sans_geste" | "mode_equipe" | "mode_mixte" | "incompris", string> = {
+export const LIBELLES_MOTIF_TRANSFERT: Record<MotifTransfertImmediat | "plafond" | "limite" | "refus" | "sans_geste" | "mode_equipe" | "mode_mixte" | "incompris" | "article_absent" | "sans_photo" | "frequence", string> = {
   sante: "réaction allergique, malaise ou intoxication",
   colere: "client très mécontent",
   insulte: "insultes",
@@ -156,6 +178,9 @@ export const LIBELLES_MOTIF_TRANSFERT: Record<MotifTransfertImmediat | "plafond"
   mode_equipe: "réclamations traitées par l'équipe",
   mode_mixte: "détails recueillis par l'assistant",
   incompris: "réponse du client non comprise",
+  article_absent: "le client cite un article absent de la commande",
+  sans_photo: "pas de photo pour un problème de qualité ou une erreur",
+  frequence: "réclamations fréquentes de ce client",
 };
 
 // Cas qui partent TOUJOURS à l'équipe, quel que soit le mode.
@@ -202,18 +227,106 @@ export function platsDepuisTexte(texte: string | null | undefined, noms: string[
   return m ? [m[1].trim()] : [];
 }
 
+// --- Vérification d'après la commande (migration 061) ----------------------------------
+// Comme les applications de livraison : le client choisit les articles de SA
+// commande ; un article cité qui n'y est pas ne donne lieu à aucun geste.
+
+export type ArticleCommande = {
+  nom: string;
+  quantite: number;
+  // Montant de la ligne (prix unitaire options comprises × quantité).
+  montant: number;
+  ref_id: string | null;
+  type: "produit" | "formule";
+  // Nom de la catégorie du menu (« Boissons ») : sert à reconnaître « la boisson ».
+  categorie?: string | null;
+};
+export type ArticleConcerne = ArticleCommande & { index: number };
+
+// Familles reconnues dans les mots du client et dans le menu.
+const FAMILLES: { nom: string; re: RegExp }[] = [
+  { nom: "boisson", re: /\b(boissons?|drinks?|coca\w*|cola|fanta|sprite|pepsi|orangina|schweppes|jus|eaux?|bissap|bouye|gingembre|sodas?|the|cafe|bieres?|vins?|limonades?|ice ?tea|cocktails?|smoothies?|milk ?shakes?)\b/ },
+  { nom: "dessert", re: /\b(desserts?|glaces?|gateaux?|tartes?|thiakry|degue|fondants?|tiramisu|cookies?|brownies?|mousses?|crepes?|patisseries?|cheesecakes?|flans?)\b/ },
+  { nom: "frites", re: /\b(frites?|potatoes|chips)\b/ },
+  { nom: "sauce", re: /\b(sauces?|ketchup|mayo\w*|moutarde|piment)\b/ },
+  { nom: "pain", re: /\b(pains?)\b/ },
+  { nom: "salade", re: /\b(salades?)\b/ },
+];
+// Ce qui n'est pas un article (couverts, ticket…) : jamais « absent ».
+const HORS_ARTICLES = /\b(couverts?|fourchettes?|cuilleres?|couteaux?|serviettes?|pailles?|baguettes|ticket|facture|recu|monnaie|sac|livreur|commande|reponse|nouvelles?)\b/;
+const DETERMINANTS = /^(?:(?:les|le|la|une|un|des|du|de|mes|mon|ma|tes|ton|ta|votre|vos|notre|nos)\s+|l'|d')/;
+const singulier = (m: string) => (m.length > 3 ? m.replace(/(s|x)$/, "") : m);
+const motsSignificatifs = (t: string, min = 3) =>
+  normaliser(t)
+    .replace(/\(.*?\)/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter((m) => m.length >= min && !/^(avec|sans|pour|menu|formule|petit|grand|moyen|maxi|mini|offert|une|des|les)$/.test(m))
+    .map(singulier);
+const familles = (t: string) => FAMILLES.filter((f) => f.re.test(normaliser(t))).map((f) => f.nom);
+
+function motsArticle(a: ArticleCommande) {
+  return { mots: new Set([...motsSignificatifs(a.nom), ...motsSignificatifs(a.categorie ?? "")]), familles: new Set([...familles(a.nom), ...familles(a.categorie ?? "")]) };
+}
+
+// Un objet cité (« une boisson », « le yassa ») correspond-il à cet article ?
+function correspond(objet: string, a: ArticleCommande) {
+  const { mots, familles: f } = motsArticle(a);
+  const motsObjet = motsSignificatifs(objet.replace(DETERMINANTS, ""));
+  return motsObjet.some((m) => mots.has(m)) || familles(objet).some((x) => f.has(x));
+}
+
+// Objets cités après « il manquait », « pas reçu », « au lieu de », ou noms
+// de famille (« la boisson ») et plats du menu nommés dans le message.
+function objetsCites(texte: string, menu: string[]): string[] {
+  const t = normaliser(texte);
+  const objets: string[] = [];
+  const re = /\b(?:manqu\w*|oubli\w*|pas (?:eu|recu)|au lieu (?:de|du|des|d'))\s+(?:pas\s+)?((?:le|la|les|l'|un|une|des|du|de|d'|mon|ma|mes)?\s*[a-z0-9' -]{2,40}?)(?=[.,!?;]|\s+(?:et|mais|alors|donc|svp|stp|merci|dans|a|au|non)\b|$)/g;
+  for (const m of t.matchAll(re)) objets.push(m[1].trim());
+  for (const f of FAMILLES) {
+    const m = t.match(f.re);
+    if (m && !objets.some((o) => f.re.test(o))) objets.push(m[0]);
+  }
+  for (const nom of menu) {
+    const n = normaliser(nom).trim();
+    const mots = motsSignificatifs(nom, 4);
+    if (n && (t.includes(n) || (mots.length > 0 && mots.every((m) => new RegExp(`\\b${m}s?\\b`).test(t)))) && !objets.some((o) => o.includes(n))) objets.push(nom);
+  }
+  return objets.filter((o) => o.replace(DETERMINANTS, "").trim().length >= 2 && !HORS_ARTICLES.test(normaliser(o)));
+}
+
+// Articles de la commande cités dans le message et objets cités qui n'y
+// figurent pas. Un numéro seul (« 1 », « 1 et 3 ») désigne la ligne de la liste.
+export function analyserCitation(texte: string | null | undefined, articles: ArticleCommande[], menu: string[] = []): { trouves: number[]; absents: string[] } {
+  const brut = (texte ?? "").trim();
+  if (!brut) return { trouves: [], absents: [] };
+  const t = normaliser(brut);
+  if (/^[\d\s,;&+-]+$|^\d+(\s*(,|et)\s*\d+)*$/.test(t) && /\d/.test(t)) {
+    const trouves = [...new Set((t.match(/\d+/g) ?? []).map((n) => Number(n) - 1).filter((i) => i >= 0 && i < articles.length))];
+    return { trouves, absents: [] };
+  }
+  const trouves = new Set<number>();
+  articles.forEach((a, i) => {
+    const mots = motsSignificatifs(a.nom, 4);
+    if (mots.some((m) => new RegExp(`\\b${m}s?\\b`).test(t))) trouves.add(i);
+  });
+  const absents: string[] = [];
+  for (const o of objetsCites(brut, menu)) {
+    const idx = articles.map((a, i) => (correspond(o, a) ? i : -1)).filter((i) => i >= 0);
+    if (idx.length) idx.forEach((i) => trouves.add(i));
+    else absents.push(o.replace(DETERMINANTS, "").trim());
+  }
+  return { trouves: [...trouves].sort((a, b) => a - b), absents: [...new Set(absents)].slice(0, 3) };
+}
+
+export const libelleArticle = (a: Pick<ArticleCommande, "nom" | "quantite">) => `${a.quantite} × ${a.nom}`;
+export const listeArticles = (articles: Pick<ArticleCommande, "nom" | "quantite">[]) => articles.map(libelleArticle).join(", ");
+const deNom = (n: string) => (/^[aeiouyh]/i.test(normaliser(n)) ? `d'${n}` : `de ${n}`);
+const arrondi = (n: number, devise: Devise) => (devise === "XOF" ? Math.floor(n) : Math.floor(n * 100 + 1e-6) / 100);
+
 // --- Gestes : coût, texte, code ------------------------------------------------------------
 
 export function gesteDuType(r: ReglagesReclamations, type: TypeProbleme | null): GesteReglage {
   return type ? r.gestes[type] : AUCUN;
-}
-
-// Coût estimé du geste (null = plat offert qui n'est plus au menu).
-export function coutGeste(g: GesteReglage, e: { totalCommande: number; fraisLivraison: number; prixProduit: number | null; plafond: number }): number | null {
-  if (g.type === "code") return g.montant_type === "montant" ? g.valeur : Math.min(Math.round(e.totalCommande * g.valeur) / 100, e.plafond > 0 ? e.plafond : Infinity);
-  if (g.type === "plat_offert") return e.prixProduit;
-  if (g.type === "livraison_offerte") return e.fraisLivraison;
-  return 0;
 }
 
 export type GesteAccorde = {
@@ -247,9 +360,9 @@ export function genererCodeGeste(aleatoire: () => number = Math.random): string 
   return `MERCI${s}`;
 }
 
-export function resumeReclamation(e: { type: TypeProbleme | null; plats: string[]; description: string; photos: number; remboursement?: boolean }): string {
+export function resumeReclamation(e: { type: TypeProbleme | null; plats: string[]; description: string; photos: number; remboursement?: boolean; absents?: string[] }): string {
   const quoi = e.type ? LIBELLES_PROBLEME[e.type] : "Problème signalé";
-  const plats = e.plats.length ? ` : ${e.plats.join(", ")}` : "";
+  const plats = `${e.plats.length ? ` : ${e.plats.join(", ")}` : ""}${e.absents?.length ? ` · cité mais absent de la commande : ${e.absents.join(", ")}` : ""}`;
   const citation = e.description.trim() ? ` · « ${e.description.trim().replace(/\s+/g, " ").slice(0, 160)} »` : "";
   return `${quoi}${plats}${e.photos ? ` · ${e.photos} photo${e.photos > 1 ? "s" : ""}` : ""}${e.remboursement ? " · demande de remboursement" : ""}${citation}`.slice(0, 400);
 }
@@ -285,6 +398,40 @@ export function texteGesteAccepte(e: { geste: string; code: string; jusquau: str
     `C'est noté : ${e.geste}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}). Il sera appliqué automatiquement à votre prochaine commande ici. L'équipe est prévenue. Merci pour votre patience !`
   );
 }
+export function texteArticleAbsent(absents: string[], numero: string, articles: ArticleCommande[], tu: boolean) {
+  const quoi = absents.length > 1 ? `${absents.slice(0, -1).map(deNom).join(", ")} ni ${deNom(absents[absents.length - 1])}` : deNom(absents[0] ?? "cet article");
+  return v(
+    tu,
+    `Je ne vois pas ${quoi} dans ta commande ${numero} : ${listeArticles(articles)}. Si un article de ta commande posait problème, choisis-le dans la liste.`,
+    `Je ne vois pas ${quoi} dans votre commande ${numero} : ${listeArticles(articles)}. Si un article de votre commande posait problème, choisissez-le dans la liste.`
+  );
+}
+export function texteChoixArticles(type: TypeProbleme, numero: string, articles: ArticleCommande[], tu: boolean) {
+  const question = type === "manquant" ? "Quel article manquait ?" : type === "erreur" ? "Quel article n'était pas le bon ?" : "Quel article posait problème ?";
+  return v(tu, `Désolé ! Voici ta commande ${numero} : ${listeArticles(articles)}. ${question} Choisis-le dans la liste.`, `Désolé ! Voici votre commande ${numero} : ${listeArticles(articles)}. ${question} Choisissez-le dans la liste.`);
+}
+export function texteAutreArticle(tu: boolean) {
+  return v(tu, "C'est noté. Un autre article était concerné ? Sinon, touche « C'est tout ».", "C'est noté. Un autre article était concerné ? Sinon, touchez « C'est tout ».");
+}
+export function texteTransmisValidation(resume: string, tu: boolean) {
+  return v(tu, `Merci, j'ai tout noté (${resume}). Ta demande est transmise à l'équipe : tu auras une réponse ici rapidement.`, `Merci, j'ai tout noté (${resume}). Votre demande est transmise à l'équipe : vous aurez une réponse ici rapidement.`);
+}
+export function texteGesteValide(e: { numero: string; geste: string; code: string; jusquau: string }, tu: boolean) {
+  const g = e.geste.replace(/^./, (x) => x.toUpperCase());
+  return v(
+    tu,
+    `Bonne nouvelle : l'équipe a validé ta demande pour la commande ${e.numero}. ${g}. Ton code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à ta prochaine commande ici. Merci pour ta patience !`,
+    `Bonne nouvelle : l'équipe a validé votre demande pour la commande ${e.numero}. ${g}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à votre prochaine commande ici. Merci pour votre patience !`
+  );
+}
+export function texteGesteRefuse(numero: string, tu: boolean) {
+  return v(
+    tu,
+    `L'équipe a examiné ta demande pour la commande ${numero} et ne peut pas accorder de geste cette fois-ci. Elle reste disponible ici si tu veux en parler.`,
+    `L'équipe a examiné votre demande pour la commande ${numero} et ne peut pas accorder de geste cette fois-ci. Elle reste disponible ici si vous souhaitez en parler.`
+  );
+}
+export const jusquauGeste = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" }).format(new Date(iso));
 export function texteTransfertImmediat(motif: string, numero: string, tu: boolean) {
   if (motif === "sante")
     return v(
@@ -300,7 +447,7 @@ export function texteTransfertImmediat(motif: string, numero: string, tu: boolea
 
 // --- Statistiques -----------------------------------------------------------------------------
 
-export type LigneReclamationStat = { type: string | null; statut: string; traitee_sans_equipe: boolean | null; geste: { cout?: number; devise?: string; type?: string } | null };
+export type LigneReclamationStat = { type: string | null; statut: string; traitee_sans_equipe: boolean | null; geste: { cout?: number; devise?: string; type?: string } | null; geste_annule_le?: string | null };
 export type StatistiquesReclamations = {
   total: number;
   parType: Record<TypeProbleme | "autre", number>;
@@ -318,7 +465,7 @@ export function calculerReclamations(lignes: LigneReclamationStat[]): Statistiqu
   for (const l of lignes) {
     const t = (TYPES_PROBLEME as string[]).includes(l.type ?? "") ? (l.type as TypeProbleme) : "autre";
     parType[t] += 1;
-    if (l.statut === "acceptee" && l.geste) {
+    if (l.statut === "acceptee" && l.geste && !l.geste_annule_le) {
       gestes += 1;
       const d = l.geste.devise ?? "XOF";
       couts.set(d, (couts.get(d) ?? 0) + (Number(l.geste.cout) || 0));
@@ -337,36 +484,50 @@ export function calculerReclamations(lignes: LigneReclamationStat[]): Statistiqu
 
 // --- Déroulé d'une réclamation (décidé par le serveur, sans IA) ------------------------------
 
-export type StatutReclamation = "collecte" | "proposee" | "acceptee" | "transferee";
-export type EtapeReclamation = "type" | "plats" | "photo" | "geste" | null;
+// collecte : détails demandés ; a_valider : geste proposé à l'équipe (migration
+// 061) ; proposee : geste proposé au client ; acceptee : code remis ;
+// refusee : geste refusé par l'équipe ; transferee : équipe.
+export type StatutReclamation = "collecte" | "a_valider" | "proposee" | "acceptee" | "refusee" | "transferee";
+export type EtapeReclamation = "type" | "plats" | "plats_suite" | "photo" | "geste" | null;
 export type EtatReclamation = {
   mode: ModeReclamation;
   statut: StatutReclamation;
   etape: EtapeReclamation;
   type: TypeProbleme | null;
+  // Noms des articles concernés (affichage) et lignes de la commande choisies.
   plats: string[];
+  articles: ArticleConcerne[];
+  // Articles cités par le client qui ne sont pas dans la commande.
+  absents: string[];
+  absent_signale: boolean;
+  verifie: boolean;
+  // Chemins des photos reçues (medias-messages) ou heure de réception.
   photos: string[];
   description: string;
   remboursement_demande: boolean;
   geste: GesteAccorde | null;
   relances: number;
 };
-export type MessageReclamation = { texte: string | null; choix: string | null; image: boolean; le: string };
+export const ETAT_INITIAL: Omit<EtatReclamation, "mode"> = { statut: "collecte", etape: null, type: null, plats: [], articles: [], absents: [], absent_signale: false, verifie: false, photos: [], description: "", remboursement_demande: false, geste: null, relances: 0 };
+export type MessageReclamation = { texte: string | null; choix: string | null; image: boolean; le: string; media?: string | null };
 export type InteractifReclamation = { type: "boutons"; boutons: { id: string; titre: string }[] } | { type: "liste"; bouton: string; items: { id: string; titre: string; description?: string }[] };
 export type ContexteDecision = {
   reglages: ReglagesReclamations;
   numero: string;
-  articles: string[];
+  // Lignes de la commande (sans les plats offerts).
+  articles: ArticleCommande[];
+  // Plats du menu qui ne sont pas dans la commande (pour « je n'ai pas eu le thiakry »).
+  menu?: string[];
   totalCommande: number;
   fraisLivraison: number;
   devise: Devise;
   tutoiement: boolean;
-  // Plat offert prévu pour ce type (lu au menu), null s'il n'y est plus.
-  produit: (type: TypeProbleme) => { nom: string; prix: number } | null;
   // Gestes déjà accordés à ce client sur la période.
   gestesRecents: number;
+  // Réclamations précédentes de ce client sur la période de fréquence.
+  reclamationsRecentes?: number;
 };
-export type Issue = "continuer" | "transfert" | "proposee" | "acceptee";
+export type Issue = "continuer" | "transfert" | "proposee" | "acceptee" | "a_valider" | "ignorer";
 export type Decision = {
   etat: EtatReclamation;
   texte: string;
@@ -381,108 +542,214 @@ const tronquer = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}
 function interactifTypes(): InteractifReclamation {
   return { type: "liste", bouton: "Choisir", items: TYPES_PROBLEME.map((t) => ({ id: `RECL_TYPE:${t}`, titre: LIBELLES_PROBLEME[t] })) };
 }
-function interactifPlats(articles: string[]): InteractifReclamation | undefined {
-  const items = [...new Set(articles)].slice(0, 9).map((n, i) => ({ id: `RECL_PLAT:${i}`, titre: tronquer(n, 24) }));
-  return items.length ? { type: "liste", bouton: "Choisir", items } : undefined;
+// Liste des lignes de la commande (écrite par le serveur) ; « C'est tout »
+// en tête une fois qu'un article est choisi. Plusieurs choix possibles, un
+// par message (WhatsApp n'a pas de liste à choix multiple).
+function interactifArticles(articles: ArticleCommande[], dejaChoisis: number[], avecFin: boolean): InteractifReclamation | undefined {
+  const items = articles
+    .map((a, i) => ({ id: `RECL_PLAT:${i}`, titre: tronquer(a.nom, 24), description: tronquer(`Quantité : ${a.quantite}`, 72), i }))
+    .filter((x) => !dejaChoisis.includes(x.i))
+    .slice(0, avecFin ? 9 : 10)
+    .map(({ id, titre, description }) => ({ id, titre, description }));
+  if (!items.length) return undefined;
+  return { type: "liste", bouton: "Choisir", items: avecFin ? [{ id: "RECL_PLATS_OK", titre: "C'est tout" }, ...items] : items };
+}
+const BOUTONS_GESTE: InteractifReclamation = { type: "boutons", boutons: [{ id: "RECL_OUI", titre: "Oui, merci" }, { id: "RECL_NON", titre: "Non" }] };
+const finChoix = (t: string | null | undefined) => /^(non|c'est tout|cest tout|rien|rien d'autre|c'est bon|ca ira|non merci|aucun|pas d'autre|que (ca|celui-la|celui la))\b/.test(normaliser(t ?? "").trim());
+
+// Valeur des articles concernés : plafond naturel d'un geste (un retard
+// concerne toute la commande).
+export function valeurConcernee(etat: Pick<EtatReclamation, "type" | "articles">, articles: ArticleCommande[]) {
+  const lignes = etat.type === "retard" || !etat.articles.length ? articles : etat.articles;
+  return lignes.reduce((s, a) => s + (Number(a.montant) || 0), 0);
+}
+
+// Geste proposé d'après les réglages du restaurant, plafonné au prix des
+// articles concernés et au plafond. null + motif : à l'équipe.
+export function gestePropose(etat: EtatReclamation, c: ContexteDecision): { geste: GesteAccorde } | { motif: "sans_geste" | "plafond" | "limite" } {
+  const g = gesteDuType(c.reglages, etat.type);
+  if (g.type === "aucun") return { motif: "sans_geste" };
+  if (c.gestesRecents > 0) return { motif: "limite" };
+  if (c.reglages.plafond <= 0) return { motif: "plafond" };
+  const limite = Math.min(c.reglages.plafond, valeurConcernee(etat, c.articles));
+  if (limite <= 0) return { motif: "plafond" };
+  const base = { code: "", devise: c.devise, expire_le: "" };
+  if (g.type === "code") {
+    if (g.montant_type === "montant") {
+      const valeur = arrondi(Math.min(g.valeur, limite), c.devise);
+      if (valeur <= 0) return { motif: "plafond" };
+      return { geste: { ...base, type: "code", montant_type: "montant", valeur, cout: valeur } };
+    }
+    const plafond = arrondi(limite, c.devise);
+    const cout = arrondi(Math.min((c.totalCommande * g.valeur) / 100, plafond), c.devise);
+    return { geste: { ...base, type: "code", montant_type: "pourcentage", valeur: g.valeur, plafond, cout } };
+  }
+  if (g.type === "plat_offert") {
+    // L'article concerné (le plus cher s'il y en a plusieurs), une unité.
+    const candidat = [...etat.articles].filter((a) => a.type === "produit" && a.ref_id).sort((a, b) => b.montant / b.quantite - a.montant / a.quantite)[0];
+    if (!candidat) return { motif: "sans_geste" };
+    const cout = Math.round((candidat.montant / Math.max(1, candidat.quantite)) * 100) / 100;
+    if (cout > c.reglages.plafond) return { motif: "plafond" };
+    return { geste: { ...base, type: "plat_offert", produit_id: candidat.ref_id!, produit_nom: candidat.nom, cout } };
+  }
+  const frais = Number(c.fraisLivraison) || 0;
+  if (frais <= 0) return { motif: "sans_geste" };
+  if (frais > limite) return { motif: "plafond" };
+  return { geste: { ...base, type: "livraison_offerte", cout: frais } };
 }
 
 // Une étape : le message du client est lu, l'état mis à jour, et la suite
 // (question, proposition, transfert) écrite par le serveur. Le geste vient
-// uniquement des réglages du restaurant.
+// uniquement des réglages du restaurant et des articles de la commande.
 export function deciderReclamation(precedent: EtatReclamation, m: MessageReclamation, c: ContexteDecision, maintenant: Date, code: () => string = genererCodeGeste): Decision {
-  const etat: EtatReclamation = { ...precedent, plats: [...precedent.plats], photos: [...precedent.photos] };
+  const etat: EtatReclamation = { ...ETAT_INITIAL, ...precedent, plats: [...(precedent.plats ?? [])], articles: [...(precedent.articles ?? [])], absents: [...(precedent.absents ?? [])], photos: [...(precedent.photos ?? [])] };
   const tu = c.tutoiement;
+  const ouverture = !precedent.etape && !precedent.description && precedent.statut === "collecte";
   const choix = m.choix && m.choix.startsWith(PREFIXE_CHOIX_RECLAMATION) ? m.choix : null;
   if (m.texte && !choix) etat.description = `${etat.description}${etat.description ? " / " : ""}${m.texte.trim()}`.slice(0, 1000);
-  if (m.image) etat.photos.push(m.le);
-  // Résumé court relu au client (le résumé complet, avec ses mots, va à l'équipe).
+  if (m.image) etat.photos.push(m.media || m.le);
   const resume = () => `${etat.type ? LIBELLES_PROBLEME[etat.type].toLowerCase() : "problème signalé"}${etat.plats.length ? ` : ${etat.plats.join(", ")}` : ""}${etat.photos.length ? `, ${etat.photos.length} photo${etat.photos.length > 1 ? "s" : ""}` : ""}`;
   const transfert = (motif: keyof typeof LIBELLES_MOTIF_TRANSFERT, texte: string): Decision => ({ etat: { ...etat, statut: "transferee", etape: null }, texte, issue: "transfert", motif });
+  const ajouter = (i: number) => {
+    const a = c.articles[i];
+    if (!a || etat.articles.some((x) => x.index === i)) return;
+    etat.articles.push({ ...a, index: i });
+    etat.plats = etat.articles.map((x) => x.nom);
+  };
 
   // Garde-fous : toujours à l'équipe, quel que soit le mode.
   const grave = choix ? null : motifTransfertImmediat(m.texte);
   if (grave) {
     if (grave === "remboursement") etat.remboursement_demande = true;
+    if (!etat.type) etat.type = classerProbleme(m.texte);
     return transfert(grave, texteTransfertImmediat(grave, c.numero, tu));
   }
+  // Geste en attente de l'équipe : les autres messages vont à l'assistant.
+  if (etat.statut === "a_valider") return { etat: precedent, texte: "", issue: "ignorer" };
+  const cit = choix ? { trouves: [], absents: [] } : analyserCitation(m.texte, c.articles, c.menu ?? []);
   if (etat.mode === "equipe") {
     etat.type = etat.type ?? classerProbleme(m.texte);
-    etat.plats = etat.plats.length ? etat.plats : platsDepuisTexte(m.texte, c.articles);
+    cit.trouves.forEach(ajouter);
+    etat.absents = [...new Set([...etat.absents, ...cit.absents])];
+    if (!etat.plats.length) etat.plats = cit.absents;
     return transfert("mode_equipe", texteExcusesEquipe(c.numero, tu));
   }
+  // Réclamations fréquentes de ce client : l'équipe, avec l'historique.
+  if (ouverture && (c.reclamationsRecentes ?? 0) >= c.reglages.frequence_max) {
+    etat.type = classerProbleme(m.texte);
+    return transfert("frequence", texteExcusesEquipe(c.numero, tu));
+  }
 
-  // Réponse à la proposition de geste.
+  // Réponse à la proposition de geste (validation par l'équipe désactivée).
   if (etat.statut === "proposee") {
     if (choix === "RECL_NON" || (!choix && refuseGeste(m.texte))) return transfert("refus", texteTransfertImmediat("refus", c.numero, tu));
     if (choix === "RECL_OUI" || (!choix && accepteGeste(m.texte))) {
       if (!etat.geste) return transfert("incompris", texteExcusesEquipe(c.numero, tu));
       const expire = new Date(maintenant.getTime() + c.reglages.validite_jours * 86_400_000);
       const geste: GesteAccorde = { ...etat.geste, code: code(), expire_le: expire.toISOString() };
-      const jusquau = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" }).format(expire);
       return {
         etat: { ...etat, statut: "acceptee", etape: null, geste },
-        texte: texteGesteAccepte({ geste: texteGeste(geste, tu), code: geste.code, jusquau }, tu),
+        texte: texteGesteAccepte({ geste: texteGeste(geste, tu), code: geste.code, jusquau: jusquauGeste(geste.expire_le) }, tu),
         issue: "acceptee",
       };
     }
     if (etat.relances >= 1) return transfert("incompris", texteTransfertImmediat("refus", c.numero, tu));
-    return {
-      etat: { ...etat, relances: etat.relances + 1 },
-      texte: tu ? "Tu acceptes ce geste ? Réponds « Oui » ou « Non »." : "Acceptez-vous ce geste ? Répondez « Oui » ou « Non ».",
-      interactif: { type: "boutons", boutons: [{ id: "RECL_OUI", titre: "Oui, merci" }, { id: "RECL_NON", titre: "Non" }] },
-      issue: "continuer",
-    };
+    return { etat: { ...etat, relances: etat.relances + 1 }, texte: tu ? "Tu acceptes ce geste ? Réponds « Oui » ou « Non »." : "Acceptez-vous ce geste ? Répondez « Oui » ou « Non ».", interactif: BOUTONS_GESTE, issue: "continuer" };
   }
 
-  // Recueil des détails.
+  // 1. Type de problème.
   const etapeAvant = etat.etape;
   if (choix?.startsWith("RECL_TYPE:")) {
     const t = choix.slice("RECL_TYPE:".length) as TypeProbleme;
     if (TYPES_PROBLEME.includes(t)) etat.type = t;
   } else if (!etat.type) etat.type = classerProbleme(m.texte);
-  if (choix?.startsWith("RECL_PLAT:")) {
-    const nom = [...new Set(c.articles)][Number(choix.slice("RECL_PLAT:".length))];
-    if (nom && !etat.plats.includes(nom)) etat.plats.push(nom);
-  } else if (!choix) {
-    for (const p of platsDepuisTexte(m.texte, c.articles)) if (!etat.plats.includes(p)) etat.plats.push(p);
-    // Réponse libre à « Qu'est-ce qui manquait ? » : gardée telle quelle.
-    if (etapeAvant === "plats" && !etat.plats.length && m.texte?.trim()) etat.plats.push(tronquer(m.texte.trim(), 60));
-  }
-  const photoTraitee = etapeAvant === "photo" || etat.photos.length > 0;
-
   if (!etat.type) {
+    etat.absents = [...new Set([...etat.absents, ...cit.absents])];
     if (etapeAvant === "type" && etat.relances >= 1) return transfert("incompris", texteConfirmationMixte(resume(), tu));
-    return { etat: { ...etat, etape: "type", relances: etapeAvant === "type" ? etat.relances + 1 : etat.relances }, texte: texteQuestionType(c.numero, tu), interactif: interactifTypes(), issue: "continuer" };
-  }
-  if (etat.type !== "retard" && !etat.plats.length) {
-    if (etapeAvant === "plats" && etat.relances >= 1) return transfert("incompris", texteConfirmationMixte(resume(), tu));
-    return { etat: { ...etat, etape: "plats", relances: etapeAvant === "plats" ? etat.relances + 1 : 0 }, texte: texteQuestionPlats(etat.type, tu), interactif: interactifPlats(c.articles), issue: "continuer" };
-  }
-  if ((etat.type === "qualite" || etat.type === "erreur") && !photoTraitee) {
-    return { etat: { ...etat, etape: "photo", relances: 0 }, texte: texteQuestionPhoto(tu), interactif: { type: "boutons", boutons: [{ id: "RECL_PHOTO_NON", titre: "Pas de photo" }] }, issue: "continuer" };
+    return { etat: { ...etat, etape: "type", relances: etapeAvant === "type" ? etat.relances + 1 : 0 }, texte: texteQuestionType(c.numero, tu), interactif: interactifTypes(), issue: "continuer" };
   }
 
-  // Détails complets.
+  // 2. Vérification des articles d'après la commande (sauf retard).
+  if (etat.type !== "retard" && !etat.verifie) {
+    const choisis = () => etat.articles.map((a) => a.index);
+    const demanderSuite = (): Decision | null => {
+      const liste = interactifArticles(c.articles, choisis(), true);
+      if (!liste || liste.type !== "liste" || liste.items.length <= 1) return null;
+      return { etat: { ...etat, etape: "plats_suite", relances: 0 }, texte: texteAutreArticle(tu), interactif: liste, issue: "continuer" };
+    };
+    if (choix?.startsWith("RECL_PLAT:")) {
+      ajouter(Number(choix.slice("RECL_PLAT:".length)));
+      const suite = etat.articles.length ? demanderSuite() : null;
+      if (suite) return suite;
+      etat.verifie = etat.articles.length > 0;
+    } else if (choix === "RECL_PLATS_OK" && etat.articles.length) {
+      etat.verifie = true;
+    } else if (!choix && (etapeAvant === "plats" || etapeAvant === "plats_suite") && cit.trouves.length) {
+      cit.trouves.forEach(ajouter);
+      etat.absents = [...new Set([...etat.absents, ...cit.absents])];
+      etat.verifie = true;
+    } else if (!choix && etapeAvant === "plats_suite" && etat.articles.length && finChoix(m.texte)) {
+      etat.verifie = true;
+    } else if (!choix && cit.absents.length && !cit.trouves.length) {
+      // Article cité absent de la commande : signalé poliment, aucun geste ;
+      // s'il insiste, l'équipe.
+      etat.absents = [...new Set([...etat.absents, ...cit.absents])];
+      if (etat.absent_signale) return transfert("article_absent", texteConfirmationMixte(resume(), tu));
+      return {
+        etat: { ...etat, etape: "plats", absent_signale: true, relances: 0 },
+        texte: texteArticleAbsent(cit.absents, c.numero, c.articles, tu),
+        interactif: interactifArticles(c.articles, choisis(), false),
+        issue: "continuer",
+      };
+    } else if (etapeAvant === "plats" || etapeAvant === "plats_suite") {
+      // Réponse qui ne désigne aucun article de la commande.
+      if (etat.absent_signale) return transfert("article_absent", texteConfirmationMixte(resume(), tu));
+      if (etat.relances >= 1 || choix) return transfert("incompris", texteConfirmationMixte(resume(), tu));
+      return {
+        etat: { ...etat, relances: etat.relances + 1 },
+        texte: tu ? `Choisis dans la liste l'article concerné de ta commande ${c.numero} : ${listeArticles(c.articles)}.` : `Choisissez dans la liste l'article concerné de votre commande ${c.numero} : ${listeArticles(c.articles)}.`,
+        interactif: interactifArticles(c.articles, choisis(), etapeAvant === "plats_suite" && etat.articles.length > 0),
+        issue: "continuer",
+      };
+    }
+    if (!etat.verifie) {
+      if (!c.articles.length) return transfert("incompris", texteConfirmationMixte(resume(), tu));
+      etat.absents = [...new Set([...etat.absents, ...cit.absents])];
+      return { etat: { ...etat, etape: "plats", relances: 0 }, texte: texteChoixArticles(etat.type, c.numero, c.articles, tu), interactif: interactifArticles(c.articles, choisis(), false), issue: "continuer" };
+    }
+  }
+
+  // 3. Photo obligatoire pour la qualité et une erreur de commande.
+  if ((etat.type === "qualite" || etat.type === "erreur") && !etat.photos.length) {
+    const refusePhoto = choix === "RECL_PHOTO_NON" || (!choix && etapeAvant === "photo" && (sansPhoto(m.texte) || etat.relances >= 1));
+    if (refusePhoto) {
+      if (etat.mode === "mixte") return transfert("mode_mixte", texteConfirmationMixte(`${resume()}, sans photo`, tu));
+      return transfert("sans_photo", texteConfirmationMixte(`${resume()}, sans photo`, tu));
+    }
+    return {
+      etat: { ...etat, etape: "photo", relances: etapeAvant === "photo" ? etat.relances + 1 : 0 },
+      texte: texteQuestionPhoto(tu),
+      interactif: { type: "boutons", boutons: [{ id: "RECL_PHOTO_NON", titre: "Pas de photo" }] },
+      issue: "continuer",
+    };
+  }
+
+  // 4. Détails complets.
   if (etat.mode === "mixte") return transfert("mode_mixte", texteConfirmationMixte(resume(), tu));
-  const g = gesteDuType(c.reglages, etat.type);
-  if (g.type === "aucun") return transfert("sans_geste", texteConfirmationMixte(resume(), tu));
-  if (c.gestesRecents > 0) return transfert("limite", texteConfirmationMixte(resume(), tu));
-  const produit = g.type === "plat_offert" ? c.produit(etat.type) : null;
-  const cout = coutGeste(g, { totalCommande: c.totalCommande, fraisLivraison: c.fraisLivraison, prixProduit: produit?.prix ?? null, plafond: c.reglages.plafond });
-  if (cout === null || c.reglages.plafond <= 0 || cout > c.reglages.plafond || (g.type === "livraison_offerte" && cout <= 0)) return transfert("plafond", texteConfirmationMixte(resume(), tu));
-  const geste: GesteAccorde = {
-    type: g.type,
-    code: "",
-    ...(g.type === "code" ? { montant_type: g.montant_type, valeur: g.valeur, ...(g.montant_type === "pourcentage" ? { plafond: c.reglages.plafond } : {}) } : {}),
-    ...(g.type === "plat_offert" && produit ? { produit_id: g.produit_id, produit_nom: produit.nom } : {}),
-    cout,
-    devise: c.devise,
-    expire_le: "",
-  };
+  const propose = gestePropose(etat, c);
+  if ("motif" in propose) return transfert(propose.motif, texteConfirmationMixte(resume(), tu));
+  if (c.reglages.valider_gestes) {
+    return { etat: { ...etat, statut: "a_valider", etape: "geste", geste: propose.geste, relances: 0 }, texte: texteTransmisValidation(resume(), tu), issue: "a_valider" };
+  }
   return {
-    etat: { ...etat, statut: "proposee", etape: "geste", geste, relances: 0 },
-    texte: texteProposition(texteGeste(geste, tu), tu),
-    interactif: { type: "boutons", boutons: [{ id: "RECL_OUI", titre: "Oui, merci" }, { id: "RECL_NON", titre: "Non" }] },
+    etat: { ...etat, statut: "proposee", etape: "geste", geste: propose.geste, relances: 0 },
+    texte: texteProposition(texteGeste(propose.geste, tu), tu),
+    interactif: BOUTONS_GESTE,
     issue: "proposee",
   };
+}
+
+// Geste validé par l'équipe : code personnel et date de fin.
+export function accorderGeste(geste: GesteAccorde, validiteJours: number, maintenant: Date, code: () => string = genererCodeGeste): GesteAccorde {
+  return { ...geste, code: code(), expire_le: new Date(maintenant.getTime() + validiteJours * 86_400_000).toISOString() };
 }

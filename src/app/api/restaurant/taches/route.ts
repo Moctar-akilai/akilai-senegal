@@ -5,6 +5,7 @@ import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
 import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
 import { diagnostiquerFlow } from "@/lib/restaurant/flows/flows";
 import { traiterAvis } from "@/lib/restaurant/fidelisation";
+import { rappelerValidations } from "@/lib/restaurant/reclamations";
 
 // Tâches automatiques du module Restaurant (pg_cron « akilai-restaurant »,
 // chaque minute, seulement si restaurant_a_traiter()) : refus automatique des
@@ -58,7 +59,13 @@ async function traiter(request: NextRequest) {
       return { envoyes: 0, ignores: 0, echecs: 0 };
     });
     if (avis.envoyes || avis.ignores || avis.echecs) console.info("[restaurant] Demandes d'avis traitées", avis);
-    return NextResponse.json({ ok: true, data: { ...bilan, paiements, avis } });
+    // Migration 061 : rappel unique pour les gestes de réclamation non validés.
+    const validations = await rappelerValidations(supabase).catch((erreur) => {
+      console.error("[restaurant] Rappels de validation impossibles", { erreur: (erreur as Error)?.name });
+      return { rappels: 0 };
+    });
+    if (validations.rappels) console.info("[restaurant] Gestes à valider rappelés", validations);
+    return NextResponse.json({ ok: true, data: { ...bilan, paiements, avis, validations } });
   } catch (erreur) {
     console.error("[restaurant] Tâches impossibles", { erreur: (erreur as Error)?.name });
     return NextResponse.json({ ok: false, error: "Erreur" }, { status: 500 });

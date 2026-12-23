@@ -7,6 +7,8 @@ import { adresseEtablissement, lireEtablissementCommande, listerCommandes } from
 import { chargerEtablissement } from "../donnees";
 import { EcranCommandes } from "./EcranCommandes";
 import { HistoriqueCommandes } from "./HistoriqueCommandes";
+import { DossiersReclamation } from "./DossiersReclamation";
+import { listerDossiersReclamation } from "@/lib/restaurant/reclamations";
 
 // Restaurant → Commandes : écran de cuisine (tablette) en colonnes par statut,
 // avec alerte sonore, et historique avec recherche et filtres (?vue=historique).
@@ -19,6 +21,7 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
   const vue = sp.vue === "historique" ? "historique" : "cuisine";
   const suffixe = etablissements.length > 1 ? `&e=${etab.id}` : "";
   const maintenant = new Date();
+  const dossiers = await listerDossiersReclamation(supabase, user.id, etab.id, maintenant).catch(() => []);
 
   const onglets = (
     <div className="mb-4">
@@ -40,6 +43,7 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
       <div className="mx-auto max-w-6xl">
         <EnTetePage titre="Commandes" description="Toutes les commandes prises par votre assistant." />
         {onglets}
+        <DossiersReclamation dossiers={dossiers} fuseau={fuseau} />
         <HistoriqueCommandes commandes={commandes} filtres={filtres} fuseau={fuseau} etablissementId={etablissements.length > 1 ? etab.id : null} />
       </div>
     );
@@ -56,6 +60,7 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
   return (
     <div className="mx-auto max-w-[1600px]" data-ecran-commandes>
       {onglets}
+      <DossiersReclamation dossiers={dossiers} fuseau={fuseau} />
       <EcranCommandes
         gestionnaireId={user.id}
         commandes={commandes}

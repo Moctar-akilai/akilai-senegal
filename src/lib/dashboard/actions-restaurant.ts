@@ -2,6 +2,7 @@ import { lireEtablissementCommande } from "@/lib/restaurant/commandes";
 import { assurerModelesSuivi } from "@/lib/restaurant/modeles-suivi";
 import { enregistrerFidelisation, ErreurFidelisation, preparerRelance, signalerReclamation } from "@/lib/restaurant/fidelisation";
 import { MESSAGE_NUMERO_REQUIS } from "@/lib/restaurant/commandes-commun";
+import { annulerGesteReclamation, ErreurReclamation, refuserGesteReclamation, validerGesteReclamation } from "@/lib/restaurant/reclamations";
 import { configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { after, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -128,6 +129,18 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
     case "restaurant.commande.reclamation":
       await signalerReclamation(supabase, g, body);
       return ok(undefined);
+    // Migration 061 : décision de l'équipe sur un geste de réclamation.
+    case "restaurant.reclamation.valider":
+    case "restaurant.reclamation.refuser":
+    case "restaurant.reclamation.annulerGeste":
+      try {
+        if (action === "restaurant.reclamation.valider") return ok(await validerGesteReclamation(supabase, g, body.id));
+        if (action === "restaurant.reclamation.refuser") return ok(await refuserGesteReclamation(supabase, g, body.id));
+        return ok(await annulerGesteReclamation(supabase, g, body.id));
+      } catch (x) {
+        if (x instanceof ErreurReclamation) return erreur(x.message, x.statut);
+        throw x;
+      }
     // R1-d : menu WhatsApp (Flow) et suggestions de départ du numéro de
     // l'établissement.
     case "restaurant.flow.configurer": {

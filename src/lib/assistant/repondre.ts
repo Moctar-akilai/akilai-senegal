@@ -245,7 +245,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       gestionnaireId: automatisation.gestionnaire_id,
       conversationId: conversation.id,
       contactId: conversation.contact_id,
-      message: { texte: dernierEntrant.contenu, choix, image: dernierEntrant.type === "image", le: dernierEntrant.created_at ?? maintenant.toISOString() },
+      message: { texte: dernierEntrant.contenu, choix, image: dernierEntrant.type === "image", le: dernierEntrant.created_at ?? maintenant.toISOString(), media: dernierEntrant.media_url ?? null },
       maintenant,
     }).catch((erreur) => {
       console.error("[assistant] Réclamation non traitée", { conversation: conversation.id, erreur: (erreur as Error)?.name });
