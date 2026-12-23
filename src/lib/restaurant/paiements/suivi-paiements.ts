@@ -7,7 +7,11 @@ import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, numeroCourt, type Comm
 import { annoncerCommande, envoyerTexteConversation, ErreurHorsFenetre, lireCommande, optionsSuivi, signalerARembourser, type DependancesSuivi } from "../commandes";
 import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
-import { nomFournisseur, type Fournisseur } from "./paiements-commun";
+import { instantRappelPaiement, nomFournisseur, STATUTS_RAPPEL_PAIEMENT, texteRappelPaiement, type Fournisseur } from "./paiements-commun";
+import { lireReglagesPaiement } from "../commandes-commun";
+import { lireExperience } from "../experience-commun";
+import type { Interactif } from "../interactifs";
+import { urlApplication } from "@/lib/url-application";
 
 // ============================================================================
 // Module Restaurant, R1-c : suivi des paiements en ligne. Notification du
@@ -44,7 +48,7 @@ const lirePaiement = (l: Record<string, unknown>): PaiementLigne => ({ ...(l as 
 
 export type DependancesPaiements = DependancesSuivi & { fournisseurs?: DependancesFournisseurs; notifierEquipe?: typeof notifierEquipeCommande };
 
-async function prevenirClient(supabase: SupabaseClient, c: Commande, cle: string, texte: string, deps: DependancesPaiements) {
+async function prevenirClient(supabase: SupabaseClient, c: Commande, cle: string, texte: string, deps: DependancesPaiements, interactif: Interactif | null = null) {
   const enregistrer = async (moyen: "session" | "aucun", erreur: string | null) => {
     const suivi = { ...c.suivi_client, [cle]: { le: new Date().toISOString(), moyen, erreur } };
     c.suivi_client = suivi;
@@ -53,12 +57,23 @@ async function prevenirClient(supabase: SupabaseClient, c: Commande, cle: string
   try {
     if (!c.conversation_id) return await enregistrer("aucun", "Conversation introuvable");
     const conversation = await lireConversation(supabase, c.conversation_id);
-    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: cle } }, deps);
+    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: cle } }, deps, interactif);
     await enregistrer("session", null);
   } catch (erreur) {
     if (!(erreur instanceof ErreurHorsFenetre)) console.error("[restaurant] Message de paiement non envoyé", { commande: c.id, cle, erreur: (erreur as Error)?.name });
     await enregistrer("aucun", erreur instanceof ErreurHorsFenetre ? "Le client n'a pas écrit depuis plus de 24 h" : "Envoi impossible").catch(() => undefined);
   }
+}
+
+type ReglagesRappel = { rappel_minutes: number; tutoiement: boolean };
+async function reglagesPaiementEtab(supabase: SupabaseClient, id: string, cache: Map<string, ReglagesRappel>): Promise<ReglagesRappel> {
+  const deja = cache.get(id);
+  if (deja) return deja;
+  const { data } = await supabase.from("restaurant_etablissements").select("paiement, experience").eq("id", id).maybeSingle();
+  const e = data as { paiement?: unknown; experience?: unknown } | null;
+  const r = { rappel_minutes: lireReglagesPaiement(e?.paiement).rappel_minutes, tutoiement: lireExperience(e?.experience).ton !== "vouvoiement" };
+  cache.set(id, r);
+  return r;
 }
 
 async function lireCommandeParId(supabase: SupabaseClient, id: string) {
@@ -223,6 +238,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
   const bilan = { verifies: 0, payes: 0, rappels: 0, expires: 0 };
   const { data } = await supabase.from("restaurant_paiements").select(COLONNES_PAIEMENT).eq("statut", "en_attente").order("expire_le").limit(40);
   const comptes = new Map<string, CompteAvecCles | null>();
+  const cacheReglages = new Map<string, ReglagesRappel>();
   for (const brut of (data ?? []) as Record<string, unknown>[]) {
     const p = lirePaiement(brut);
     if (p.compte_id && !comptes.has(p.compte_id)) comptes.set(p.compte_id, await compteAvecCles(supabase, { id: p.compte_id }));
@@ -272,21 +288,30 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
       continue;
     }
 
-    // Rappel unique à mi-délai, seulement quand le paiement conditionne la commande.
-    const milieu = Date.parse(p.created_at) + (Date.parse(p.expire_le) - Date.parse(p.created_at)) / 2;
-    if (p.obligatoire && !p.rappel_envoye_le && maintenant.getTime() >= milieu) {
-      const { data: marque } = await supabase.from("restaurant_paiements").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id).is("rappel_envoye_le", null).select("id");
-      if (!marque?.length) continue;
-      const c = await lireCommandeParId(supabase, p.commande_id);
-      if (c?.statut === "attente_paiement") {
+    // Relance unique (migration 059) : rappel_minutes après la validation
+    // (Réglages → Paiement, 10 min par défaut), avec le bouton « Payer »,
+    // pour tout paiement en ligne encore en attente.
+    if (!p.rappel_envoye_le) {
+      const reglages = await reglagesPaiementEtab(supabase, p.etablissement_id, cacheReglages);
+      if (maintenant.getTime() >= instantRappelPaiement(p.created_at, p.expire_le, reglages.rappel_minutes)) {
+        const c = await lireCommandeParId(supabase, p.commande_id);
+        if (!c || !STATUTS_RAPPEL_PAIEMENT.includes(c.statut) || c.paiement_statut === "payee") continue;
+        const { data: marque } = await supabase.from("restaurant_paiements").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id).is("rappel_envoye_le", null).select("id");
+        if (!marque?.length) continue;
         const fuseau = await lireFuseau(supabase, p.gestionnaire_id);
-        await prevenirClient(
-          supabase,
-          c,
-          "rappel_paiement",
-          `Votre commande ${numeroCourt(c.numero)} attend son paiement (${formaterPrix(p.montant, p.devise)}) pour partir en cuisine : ${p.url}\nLe lien est valable jusqu'à ${libelleCreneau(p.expire_le, maintenant, fuseau)}.`,
-          deps
-        );
+        const texte = texteRappelPaiement({
+          numero: numeroCourt(c.numero),
+          montant: formaterPrix(p.montant, p.devise),
+          jusqua: libelleCreneau(p.expire_le, maintenant, fuseau),
+          obligatoire: p.obligatoire,
+          tutoiement: reglages.tutoiement,
+        });
+        await prevenirClient(supabase, c, "rappel_paiement", texte, deps, {
+          type: "cta",
+          bouton: "Payer",
+          chemin: p.id,
+          url: `${urlApplication()}/api/restaurant/payer/${p.id}`,
+        });
         bilan.rappels++;
       }
     }

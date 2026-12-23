@@ -1,4 +1,5 @@
 import { lireExperience, validerExperience } from "./experience-commun";
+import { envoyerInteractifWhatsApp, type Interactif } from "./interactifs";
 import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
@@ -330,10 +331,13 @@ export async function envoyerTexteConversation(
   conversation: Pick<Conversation, "id" | "gestionnaire_id" | "canal" | "channel_account_id" | "contact_id" | "dernier_entrant_le">,
   texte: string,
   metadonnees: Record<string, unknown>,
-  deps: DependancesEnvoi = {}
+  deps: DependancesEnvoi = {},
+  // Bouton interactif (WhatsApp seulement, ex. « Payer ») ; repli en texte.
+  interactif?: Interactif | null
 ) {
   const maintenant = deps.maintenant?.() ?? new Date();
   if (!estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) throw new ErreurHorsFenetre();
+  const texteSeul = interactif?.type === "cta" ? `${texte}\n${interactif.url}` : texte;
   const { data: contact } = await supabase.from("contacts").select("telephone, identifiant_externe").eq("id", conversation.contact_id).eq("gestionnaire_id", conversation.gestionnaire_id).maybeSingle();
   const c = contact as { telephone: string | null; identifiant_externe: string | null } | null;
   if (conversation.canal === "whatsapp") {
@@ -342,14 +346,25 @@ export async function envoyerTexteConversation(
       : { data: null };
     const numero = (compte as { numero_e164: string | null } | null)?.numero_e164;
     if (!numero || !c?.telephone) throw new Error("Numéro de la conversation introuvable");
+    if (interactif) {
+      try {
+        return await envoyerInteractifWhatsApp(
+          supabase,
+          { gestionnaireId: conversation.gestionnaire_id, conversationId: conversation.id, from: `whatsapp:${numero}`, to: `whatsapp:${c.telephone}`, corps: texte, interactif, metadonnees },
+          deps
+        );
+      } catch (erreur) {
+        console.warn("[restaurant] Message interactif refusé : repli en texte", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+      }
+    }
     return envoyerTexteLibreWhatsApp(
-      { supabase, conversationId: conversation.id, from: `whatsapp:${numero}`, to: `whatsapp:${c.telephone}`, corps: texte, auteur: "systeme", metadonnees },
+      { supabase, conversationId: conversation.id, from: `whatsapp:${numero}`, to: `whatsapp:${c.telephone}`, corps: texteSeul, auteur: "systeme", metadonnees },
       deps
     );
   }
   if (conversation.canal === "messenger" || conversation.canal === "instagram") {
     if (!c?.identifiant_externe) throw new Error("Destinataire introuvable");
-    return envoyerMessageSocial({ supabase, conversationId: conversation.id, destinataire: c.identifiant_externe, corps: texte, auteur: "systeme", metadonnees }, { maintenant: deps.maintenant });
+    return envoyerMessageSocial({ supabase, conversationId: conversation.id, destinataire: c.identifiant_externe, corps: texteSeul, auteur: "systeme", metadonnees }, { maintenant: deps.maintenant });
   }
   throw new Error("Canal non pris en charge");
 }

@@ -16,8 +16,12 @@ import type { Devise } from "./menu-commun";
 import type { StatutCommande } from "./commandes-commun";
 
 export type ReglagesAvis = { actif: boolean; lien: string | null; delai_minutes: number };
+// Message de bonne réception (migration 059) : remplace la demande d'avis
+// seule quand il est activé ; le lien d'avis y est ajouté s'il est configuré.
+export type ReglagesReception = { actif: boolean; delai_minutes: number };
 export type ReglagesFidelisation = {
   avis: ReglagesAvis;
+  reception: ReglagesReception;
   // Segment « clients inactifs » : aucune commande depuis N jours.
   inactif_jours: number;
   // Segment « gros paniers » : panier moyen d'au moins ce montant (0 = valeur
@@ -26,6 +30,10 @@ export type ReglagesFidelisation = {
 };
 
 export const DELAI_AVIS_DEFAUT = 60;
+export const DELAI_RECEPTION_DEFAUT = 20;
+export const LIMITES_RECEPTION = { delaiMin: 10, delaiMax: 24 * 60 };
+// Réponse au message de bonne réception lue pendant 48 h.
+export const FENETRE_REPONSE_RECEPTION_MS = 48 * 3600_000;
 export const LIMITES_FIDELISATION = { delaiMin: 15, delaiMax: 24 * 60, inactifMin: 14, inactifMax: 365 };
 export const JOURS_ENTRE_AVIS = 30;
 export const JOURS_HABITUES = 60;
@@ -35,6 +43,7 @@ export const GROS_PANIER_DEFAUT: Record<Devise, number> = { XOF: 15000, EUR: 40 
 
 export const FIDELISATION_DEFAUT: ReglagesFidelisation = {
   avis: { actif: false, lien: null, delai_minutes: DELAI_AVIS_DEFAUT },
+  reception: { actif: false, delai_minutes: DELAI_RECEPTION_DEFAUT },
   inactif_jours: 45,
   gros_panier: 0,
 };
@@ -68,11 +77,17 @@ export function lireFidelisation(v: unknown): ReglagesFidelisation {
   const inactif = Number(o.inactif_jours);
   const gros = Number(o.gros_panier);
   const lien = lienAvisValide(a.lien);
+  const rc = objet(o.reception);
+  const delaiR = Number(rc.delai_minutes);
   return {
     avis: {
       actif: a.actif === true && !!lien,
       lien,
       delai_minutes: Number.isInteger(delai) && delai >= LIMITES_FIDELISATION.delaiMin && delai <= LIMITES_FIDELISATION.delaiMax ? delai : DELAI_AVIS_DEFAUT,
+    },
+    reception: {
+      actif: rc.actif === true,
+      delai_minutes: Number.isInteger(delaiR) && delaiR >= LIMITES_RECEPTION.delaiMin && delaiR <= LIMITES_RECEPTION.delaiMax ? delaiR : DELAI_RECEPTION_DEFAUT,
     },
     inactif_jours: Number.isInteger(inactif) && inactif >= LIMITES_FIDELISATION.inactifMin && inactif <= LIMITES_FIDELISATION.inactifMax ? inactif : FIDELISATION_DEFAUT.inactif_jours,
     gros_panier: Number.isFinite(gros) && gros > 0 ? gros : 0,
@@ -92,12 +107,15 @@ export function validerFidelisation(v: unknown, devise: Devise): ReglagesFidelis
   if (actif && !lien) return "Pour demander des avis, collez d'abord le lien d'avis Google de l'établissement.";
   const delai = Number(a.delai_minutes ?? DELAI_AVIS_DEFAUT);
   if (!Number.isInteger(delai) || delai < LIMITES_FIDELISATION.delaiMin || delai > LIMITES_FIDELISATION.delaiMax) return "Délai de la demande d'avis : entre 15 minutes et 24 heures.";
+  const rc = objet(o.reception);
+  const delaiR = Number(rc.delai_minutes ?? DELAI_RECEPTION_DEFAUT);
+  if (!Number.isInteger(delaiR) || delaiR < LIMITES_RECEPTION.delaiMin || delaiR > LIMITES_RECEPTION.delaiMax) return "Délai du message de bonne réception : entre 10 minutes et 24 heures.";
   const inactif = Number(o.inactif_jours ?? FIDELISATION_DEFAUT.inactif_jours);
   if (!Number.isInteger(inactif) || inactif < LIMITES_FIDELISATION.inactifMin || inactif > LIMITES_FIDELISATION.inactifMax) return "Clients inactifs : entre 14 et 365 jours sans commande.";
   const grosBrut = o.gros_panier === "" || o.gros_panier === null || o.gros_panier === undefined ? 0 : Number(String(o.gros_panier).replace(",", "."));
   if (!Number.isFinite(grosBrut) || grosBrut < 0 || grosBrut > 10_000_000) return "Gros paniers : montant invalide.";
   const gros = devise === "XOF" ? Math.round(grosBrut) : Math.round(grosBrut * 100) / 100;
-  return { avis: { actif, lien, delai_minutes: delai }, inactif_jours: inactif, gros_panier: gros };
+  return { avis: { actif, lien, delai_minutes: delai }, reception: { actif: rc.actif === true, delai_minutes: delaiR }, inactif_jours: inactif, gros_panier: gros };
 }
 
 // --- Segments automatiques -----------------------------------------------------------
@@ -196,6 +214,71 @@ export function avisDu(c: { terminee_le: string | null }, reglages: ReglagesAvis
   if (!c.terminee_le) return false;
   const t = new Date(c.terminee_le).getTime();
   return t <= maintenant.getTime() - reglages.delai_minutes * 60_000 && t > maintenant.getTime() - 3 * 86_400_000;
+}
+
+// --- Message de bonne réception (migration 059) ---------------------------------------
+
+export type CommandeReception = CommandeAvis & {
+  mode: string;
+  created_at: string;
+  pret_estime_le: string | null;
+  livraison_arrivee_eta: string | null;
+};
+
+export const STATUTS_RECEPTION_SANS_TERMINEE = ["acceptee", "en_preparation", "prete", "en_livraison"];
+
+// Instant du message : délai après « terminée » (livrée) ; si la commande n'a
+// jamais été passée en terminée, délai après l'heure d'arrivée estimée
+// (prestataire, ou prête + délai de livraison). null : pas encore dû ou
+// jamais (commande de plus de 3 jours, sans heure estimée).
+export function instantReception(c: CommandeReception, reglages: ReglagesReception, delaiLivraisonMinutes: number): number | null {
+  const delai = reglages.delai_minutes * 60_000;
+  if (c.statut === "terminee" && c.terminee_le) return Date.parse(c.terminee_le) + delai;
+  if (!STATUTS_RECEPTION_SANS_TERMINEE.includes(c.statut)) return null;
+  const arrivee = c.livraison_arrivee_eta
+    ? Date.parse(c.livraison_arrivee_eta)
+    : c.pret_estime_le
+      ? Date.parse(c.pret_estime_le) + (c.mode === "livraison" ? delaiLivraisonMinutes * 60_000 : 0)
+      : null;
+  return arrivee === null ? null : arrivee + delai;
+}
+
+export function receptionDue(c: CommandeReception, reglages: ReglagesReception, delaiLivraisonMinutes: number, maintenant: Date): boolean {
+  if (!reglages.actif) return false;
+  if (Date.parse(c.created_at) < maintenant.getTime() - 3 * 86_400_000) return false;
+  const t = instantReception(c, reglages, delaiLivraisonMinutes);
+  return t !== null && t <= maintenant.getTime();
+}
+
+// Aucun message de bonne réception pour cette commande (mêmes règles que
+// la R4, sauf le délai de 30 jours, qui ne retire que le lien d'avis).
+export function motifSansReception(c: CommandeAvis, e: { transfertApresCommande: boolean }): string | null {
+  if (c.statut === "refusee" || c.statut === "annulee") return "Commande refusée ou annulée";
+  if (c.reclamation_le) return "Réclamation signalée sur la commande";
+  if (c.paiement_statut === "a_rembourser" || c.paiement_statut === "rembourse") return "Commande remboursée";
+  if (e.transfertApresCommande) return "Conversation transférée à l'équipe après la commande";
+  if (!c.contact_id) return "Client inconnu";
+  return null;
+}
+
+// Le lien d'avis peut-il accompagner le message ? (configuré, et aucun avis
+// demandé à ce client depuis 30 jours)
+export function lienAvisPermis(avis: ReglagesAvis, dernierAvisContact: string | null, maintenant: Date): boolean {
+  if (!avis.lien) return false;
+  return !dernierAvisContact || new Date(dernierAvisContact).getTime() <= maintenant.getTime() - JOURS_ENTRE_AVIS * 86_400_000;
+}
+
+const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+// La réponse du client signale-t-elle un problème ? (« il manque la
+// boisson », « c'était froid », « pas reçu »…). « Pas de souci », « aucun
+// problème », « tout est parfait » ne sont pas des problèmes.
+export function signaleProbleme(texte: string | null | undefined): boolean {
+  if (!texte) return false;
+  const t = sansAccents(texte.toLowerCase()).replace(/[’']/g, "'");
+  const neutre = t.replace(/\b(pas de|aucun|sans|zero|0|y a pas de|il n'y a pas de|pas le moindre|no)\s+(souci|soucis|probleme|problemes|probleme|plainte|reclamation|problem|issue)s?\b/g, " ");
+  if (/\b(tout (est|etait) (bon|parfait|nickel|top)|parfait|delicieux|super bon|tres bon|un regal|regale)\b/.test(neutre) && !/\b(mais|sauf|par contre|cependant)\b/.test(neutre)) return false;
+  return /\b(souci|soucis|probleme|problemes|plainte|reclamation|manque|manquait|manquant|oubli|oublie|oubliee|pas (recu|eu|arrive|arrivee|livre|livree|bon|cuit|chaud)|jamais (recu|arrive|arrivee|eu)|toujours pas|froid|froide|tiede|brule|brulee|cru|crue|renverse|renversee|casse|cassee|abime|abimee|erreur|mauvais|mauvaise|pas la bonne|pas le bon|retard|en retard|decu|decue|degueu|immangeable|malade|cheveu|insecte|rembours|wrong|missing|cold|late|never (arrived|received)|not (received|arrived))\b/.test(neutre);
 }
 
 // Texte identique pour tous les clients, sans contrepartie.
@@ -312,4 +395,42 @@ export function calculerFidelisation(lignes: LigneFidelite[], avis: AvisStat[], 
     avisDemandes: avisPeriode.length,
     avisClics: avisPeriode.filter((a) => !!a.clic_le).length,
   };
+}
+
+// « Une de tes dernières commandes ? » : identifiant de ligne de la liste
+// (RECOMMANDER:<id de la commande>).
+export const PREFIXE_RECOMMANDER = "RECOMMANDER:";
+export const commandeDuChoixRecommander = (choix: string | null | undefined): string | null => {
+  const m = /^RECOMMANDER:([0-9a-f-]{36})$/i.exec((choix ?? "").trim());
+  return m ? m[1].toLowerCase() : null;
+};
+
+type ArticleSignature = { ref_id: string; type?: string; quantite: number; nom?: string; prix_unitaire?: number; options?: { nom: string }[]; choix?: { produit_id: string }[] };
+
+// Signature du contenu d'une commande (plats, quantités, options, choix de
+// formule ; plats offerts ignorés) : deux commandes identiques n'en font
+// qu'une dans la liste.
+export function signatureCommande(articles: unknown): string {
+  const lignes = (Array.isArray(articles) ? (articles as ArticleSignature[]) : [])
+    .filter((a) => !(a.prix_unitaire === 0 && / \(offert\)$/.test(a.nom ?? "")))
+    .map((a) => `${a.type ?? "produit"}:${a.ref_id}:${(a.options ?? []).map((o) => o.nom).sort().join("+")}:${(a.choix ?? []).map((c) => c.produit_id).sort().join("+")}`);
+  const quantites = new Map<string, number>();
+  (Array.isArray(articles) ? (articles as ArticleSignature[]) : [])
+    .filter((a) => !(a.prix_unitaire === 0 && / \(offert\)$/.test(a.nom ?? "")))
+    .forEach((a, i) => quantites.set(lignes[i], (quantites.get(lignes[i]) ?? 0) + (a.quantite || 1)));
+  return [...quantites.entries()].map(([l, q]) => `${q}x${l}`).sort().join("|");
+}
+
+// Commandes différentes, de la plus récente à la plus ancienne (n au plus).
+export function commandesDistinctes<T extends { articles: unknown }>(commandes: T[], n = 3): T[] {
+  const vues = new Set<string>();
+  const res: T[] = [];
+  for (const c of commandes) {
+    const s = signatureCommande(c.articles);
+    if (!s || vues.has(s)) continue;
+    vues.add(s);
+    res.push(c);
+    if (res.length >= n) break;
+  }
+  return res;
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   Bike,
@@ -619,7 +620,7 @@ function CarteCommande({
 
   return (
     <article
-      className={`rounded-lg border bg-carte p-3 shadow-[var(--shadow-carte)] ${nouvelle ? "border-2 border-attention" : "border-bordure"}`}
+      className={`rounded-lg border bg-carte p-3 shadow-[var(--shadow-carte)] ${(c.alertes_allergie ?? []).length ? "border-2 border-erreur" : nouvelle ? "border-2 border-attention" : "border-bordure"}`}
       aria-label={`Commande ${numeroCourt(c.numero)}`}
     >
       <header className="flex items-start justify-between gap-2">
@@ -644,6 +645,24 @@ function CarteCommande({
         </div>
       </header>
 
+      {(c.alertes_allergie ?? []).length > 0 && (
+        <div role="alert" className="mt-2 rounded-md bg-erreur-pastel px-2 py-1.5 text-erreur-pastel-texte">
+          <p className="flex items-center gap-1 text-sm font-bold">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ALLERGIE signalée après la commande
+          </p>
+          {(c.alertes_allergie ?? []).map((a) => (
+            <div key={a.le} className="mt-0.5 text-xs">
+              <p className="font-semibold">
+                {a.texte} · {heure(a.le, fuseau)}
+              </p>
+              {a.plats.length > 0 && <p>Contient l&apos;allergène d&apos;après sa fiche : {a.plats.join(", ")}</p>}
+              {a.caisse === "deja_transmise" && <p>Déjà transmise à la caisse : prévenez-la.</p>}
+            </div>
+          ))}
+          <p className="mt-0.5 text-xs">Aucune garantie d&apos;absence de traces : vérifiez la préparation.</p>
+        </div>
+      )}
       <p className="mt-2 text-sm font-semibold text-encre">{lieu}</p>
       {c.pret_estime_le && !["terminee", "en_livraison"].includes(c.statut) && (
         <p className="text-xs text-texte-secondaire">

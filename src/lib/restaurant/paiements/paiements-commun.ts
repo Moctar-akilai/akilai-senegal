@@ -175,6 +175,10 @@ export const CHOIX_EN_LIGNE: { code: ChoixEnLigne; libelle: string; aide: string
 
 export const DELAIS_LIEN = [15, 30, 45, 60, 90, 120];
 export const DELAI_LIEN_DEFAUT = 30;
+// Relance d'un lien de paiement non payé (migration 059) : minutes après la
+// validation de la commande, une seule fois, avant l'expiration du lien.
+export const DELAIS_RAPPEL_PAIEMENT = [5, 10, 15, 20, 30, 45, 60];
+export const RAPPEL_PAIEMENT_DEFAUT = 10;
 
 // Moyen de paiement lisible depuis le code renvoyé par le fournisseur.
 export function libelleMoyen(code: string | null | undefined): string | null {
@@ -212,4 +216,25 @@ export function texteLienPaiement(e: { url: string; montant: string; minutes: nu
     e.obligatoire ? `Le lien est valable ${e.minutes} minutes. Votre commande part en cuisine dès que le paiement est confirmé.` : `Le lien est valable ${e.minutes} minutes.`,
     ...(e.test ? ["(Mode test : aucun vrai paiement.)"] : []),
   ].join("\n");
+}
+
+// Commandes encore concernées par la relance du paiement.
+export const STATUTS_RAPPEL_PAIEMENT = ["attente_paiement", "nouvelle", "acceptee", "en_preparation", "prete", "en_livraison"];
+
+// Instant de la relance : rappel_minutes après la création du lien, et
+// toujours avant son expiration (au plus tard 2 minutes avant).
+export function instantRappelPaiement(creeLe: string, expireLe: string, rappelMinutes: number): number {
+  const debut = Date.parse(creeLe);
+  const fin = Date.parse(expireLe);
+  return Math.min(debut + rappelMinutes * 60_000, fin - 2 * 60_000);
+}
+
+// Texte de la relance (le bouton « Payer » l'accompagne sur WhatsApp ; le
+// lien n'est pas recopié dans le texte).
+export function texteRappelPaiement(v: { numero: string; montant: string; jusqua: string; obligatoire: boolean; tutoiement: boolean }): string {
+  const tu = v.tutoiement;
+  const attente = v.obligatoire
+    ? `${tu ? "Ta" : "Votre"} commande ${v.numero} attend ${tu ? "ton" : "votre"} paiement (${v.montant}) pour partir en cuisine.`
+    : `Le paiement en ligne de ${tu ? "ta" : "votre"} commande ${v.numero} (${v.montant}) n'est pas encore fait.`;
+  return `${attente} ${tu ? "Touche" : "Touchez"} « Payer » ci-dessous : le lien est valable jusqu'à ${v.jusqua}.`;
 }

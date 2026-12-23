@@ -7,11 +7,11 @@
 // Réglages → Expérience ; les textes ci-dessous servent par défaut.
 // ============================================================================
 
-export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee";
+export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception";
 export type MessagesSuiviPerso = Partial<Record<TypeMessageSuivi, string>>;
 type Mode = "sur_place" | "a_emporter" | "livraison";
 
-export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee"];
+export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee", "reception"];
 
 export const LIBELLES_MESSAGES_SUIVI: Record<TypeMessageSuivi, { titre: string; aide: string }> = {
   envoyee: { titre: "Commande envoyée", aide: "Juste après la confirmation du client." },
@@ -21,10 +21,14 @@ export const LIBELLES_MESSAGES_SUIVI: Record<TypeMessageSuivi, { titre: string; 
   en_livraison: { titre: "En route", aide: "Quand la commande part en livraison ({heure} = arrivée estimée, {livreur}, {lien_suivi})." },
   livree: { titre: "Livrée", aide: "Quand la livraison est terminée." },
   annulee: { titre: "Annulée", aide: "Commande annulée (par exemple délai de paiement dépassé)." },
+  reception: {
+    titre: "Bonne réception",
+    aide: "Après la livraison ou le retrait, si le message est activé dans Restaurant → Fidélisation ({lien_avis} = lien d'avis Google ; sans lien, la phrase qui le contient est retirée).",
+  },
 };
 
 // Variables possibles dans les textes personnalisés.
-export const VARIABLES_MESSAGES_SUIVI = ["numero", "heure", "motif", "livreur", "lien_suivi"] as const;
+export const VARIABLES_MESSAGES_SUIVI = ["numero", "heure", "motif", "livreur", "lien_suivi", "lien_avis"] as const;
 export const LONGUEUR_MAX_MESSAGE_SUIVI = 400;
 
 export type DonneesSuivi = {
@@ -38,6 +42,8 @@ export type DonneesSuivi = {
   livreur?: string | null;
   lienSuivi?: string | null;
   rembourse?: boolean;
+  // Message de bonne réception : lien d'avis suivi (null = pas de lien).
+  lienAvis?: string | null;
 };
 
 // Texte par défaut, avec variables entre accolades.
@@ -67,7 +73,25 @@ export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: bo
       return t("Ta commande a été livrée. Bon appétit ! 😋", "Votre commande a été livrée. Bon appétit ! 😋");
     case "annulee":
       return t("Ta commande {numero} a été annulée.", "Votre commande {numero} a été annulée.");
+    case "reception": {
+      const debut =
+        mode === "livraison"
+          ? t("Ta commande est bien arrivée ? 😊", "Votre commande est bien arrivée ? 😊")
+          : t("Tout s'est bien passé avec ta commande ? 😊", "Tout s'est bien passé avec votre commande ? 😊");
+      return `${debut} ${t(
+        "S'il y a le moindre souci, réponds-moi ici et on s'en occupe. Et si tu t'es régalé, ton avis nous aide beaucoup : {lien_avis}",
+        "S'il y a le moindre souci, répondez-moi ici et nous nous en occupons. Et si vous vous êtes régalé, votre avis nous aide beaucoup : {lien_avis}"
+      )}`;
+    }
   }
+}
+
+// Sans lien d'avis : la phrase qui contient {lien_avis} est retirée.
+export function sansPhraseLienAvis(texte: string): string {
+  return texte
+    .replace(/[^.!?\n]*\{lien_avis\}[^.!?\n]*[.!?]?/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
 }
 
 const remplacer = (texte: string, valeurs: Record<string, string | null | undefined>) => {
@@ -92,12 +116,20 @@ const phrase = (s: string) => s.trim().replace(/[.\s]+$/, "");
 // ajoutés quand le texte ne les place pas lui-même.
 export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts: { tutoiement: boolean; perso?: MessagesSuiviPerso | null }): string {
   const tu = opts.tutoiement;
-  const valeurs = { numero: d.numero, heure: d.heure, motif: d.motif ? phrase(d.motif) : null, livreur: d.livreur ?? null, lien_suivi: d.lienSuivi && /^https:\/\//.test(d.lienSuivi) ? d.lienSuivi : null };
-  const perso = opts.perso?.[type]?.trim();
-  let modele = perso || messageSuiviParDefaut(type, d.mode, tu, !!d.heure);
+  const valeurs = {
+    numero: d.numero,
+    heure: d.heure,
+    motif: d.motif ? phrase(d.motif) : null,
+    livreur: d.livreur ?? null,
+    lien_suivi: d.lienSuivi && /^https:\/\//.test(d.lienSuivi) ? d.lienSuivi : null,
+    lien_avis: d.lienAvis && /^https:\/\//.test(d.lienAvis) ? d.lienAvis : null,
+  };
+  const sansLien = (m: string) => (type === "reception" && !valeurs.lien_avis ? sansPhraseLienAvis(m) : m);
+  const perso = opts.perso?.[type]?.trim() ? sansLien(opts.perso[type]!.trim()) : undefined;
+  let modele = perso || sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure));
   let r = remplacer(modele, valeurs);
   if (r.manque && perso) {
-    modele = messageSuiviParDefaut(type, d.mode, tu, !!d.heure);
+    modele = sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure));
     r = remplacer(modele, valeurs);
   }
   let texte = r.texte.replace(/[ \t]{2,}/g, " ").trim();

@@ -1,5 +1,9 @@
 import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/contacts/memoire";
-import { allergiesDepuisMessage, intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
+import { intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
+import { contraintesDepuisMessage, contraintesPourCommandesEnCours, texteAllergieClient } from "@/lib/restaurant/allergie-commande-commun";
+import { signalerAllergieCommandes } from "@/lib/restaurant/allergie-commande";
+import { lireReponseReception } from "@/lib/restaurant/fidelisation";
+import { lireExperience } from "@/lib/restaurant/experience-commun";
 import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
@@ -95,6 +99,8 @@ export type DemandeReponse = {
   envoyerPosition?: (p: { latitude: number; longitude: number; label: string; adresse: string }) => Promise<unknown>;
   chargerRestaurant?: typeof chargerContexteRestaurant;
   oublierContact?: typeof oublierInformationsContact;
+  signalerAllergie?: typeof signalerAllergieCommandes;
+  lireReponseReception?: typeof lireReponseReception;
   // Injectables (tests).
   chargerModule?: typeof chargerContexteModule;
   preparerPhoto?: typeof preparerPhotoPourEnvoi;
@@ -140,6 +146,26 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
         conversation: conversation.id,
         raison: conversation.ia_pause_raison,
       });
+      // Sécurité (migration 059) : une allergie signalée pendant la pause
+      // alerte quand même la cuisine pour la commande en cours (sans réponse
+      // au client : l'équipe a la main).
+      if (!demande.commentairePublic) {
+        const { data: dernier } = await supabase
+          .from("messages")
+          .select("contenu")
+          .eq("conversation_id", conversation.id)
+          .eq("direction", "entrant")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const texteDernier = (dernier as { contenu: string | null } | null)?.contenu;
+        const contraintes = contraintesPourCommandesEnCours(contraintesDepuisMessage(texteDernier), texteDernier);
+        if (contraintes.length) {
+          await (demande.signalerAllergie ?? signalerAllergieCommandes)(supabase, { gestionnaireId: automatisation.gestionnaire_id, contactId: conversation.contact_id, contraintes, maintenant }).catch((erreur) =>
+            console.error("[assistant] Alerte allergie impossible", { conversation: conversation.id, erreur: (erreur as Error)?.name })
+          );
+        }
+      }
       return "pause";
     }
     await reprendreIa(supabase, conversation.id);
@@ -173,11 +199,71 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     return "reponse";
   }
   let memoireContact = lireMemoire(contactLu?.memoire);
-  // Allergie écrite par le client (« je suis allergique aux arachides ») :
-  // gardée dans sa mémoire et rappelée aux réponses suivantes (tous modules).
-  const allergies = demande.commentairePublic ? [] : allergiesDepuisMessage(dernierEntrant?.contenu);
-  if (allergies.length) {
-    memoireContact = await ajouterPreferencesContact(supabase, automatisation.gestionnaire_id, conversation.contact_id, allergies.map((texte) => ({ texte, type: "allergie" as const })), maintenant).catch(() => memoireContact);
+  // Allergie ou contrainte alimentaire écrite par le client (« je suis
+  // allergique aux arachides », « sans gluten ») : gardée dans sa mémoire et
+  // rappelée aux réponses suivantes (tous modules).
+  const contraintes = demande.commentairePublic ? [] : contraintesDepuisMessage(dernierEntrant?.contenu);
+  if (contraintes.length) {
+    memoireContact = await ajouterPreferencesContact(
+      supabase,
+      automatisation.gestionnaire_id,
+      conversation.contact_id,
+      contraintes.map((c) => ({ texte: c.texte, type: c.type === "allergie" ? ("allergie" as const) : ("preference" as const) })),
+      maintenant
+    ).catch(() => memoireContact);
+    // Sécurité (migration 059) : une commande du client est en cours →
+    // remarque ajoutée, cuisine et équipe alertées, réponse du serveur
+    // (même hors horaires, sans OpenAI).
+    // « Une pizza sans gluten » dans une NOUVELLE commande ne concerne pas
+    // la commande précédente : seules les allergies alertent toujours.
+    const pourCommandes = contraintesPourCommandesEnCours(contraintes, dernierEntrant?.contenu);
+    const alertees = !pourCommandes.length ? [] : await (demande.signalerAllergie ?? signalerAllergieCommandes)(supabase, { gestionnaireId: automatisation.gestionnaire_id, contactId: conversation.contact_id, contraintes: pourCommandes, maintenant }).catch((erreur) => {
+      console.error("[assistant] Alerte allergie impossible", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+      return [];
+    });
+    if (alertees.length) {
+      const { data: etab } = await supabase.from("restaurant_etablissements").select("experience").eq("id", alertees[0].etablissementId).maybeSingle();
+      const tutoiement = lireExperience((etab as { experience?: unknown } | null)?.experience).ton !== "vouvoiement";
+      const en = /\b(allergic|i'm|i am|no )\b/i.test(dernierEntrant?.contenu ?? "") && !/\b(je|suis|sans)\b/i.test(dernierEntrant?.contenu ?? "");
+      await demande.envoyer(
+        texteAllergieClient(alertees.map((a) => a.numero), pourCommandes, [...new Set(alertees.flatMap((a) => a.plats))], tutoiement, en ? "en" : "fr"),
+        "ia",
+        { restaurant: { allergie_signalee: alertees.map((a) => a.id) } }
+      );
+      return "reponse";
+    }
+  }
+
+  // Réponse au message de bonne réception (migration 059) : un problème
+  // signalé → commande « Réclamation », conversation transférée à l'équipe.
+  if (!demande.commentairePublic && dernierEntrant?.contenu) {
+    const reclamation = await (demande.lireReponseReception ?? lireReponseReception)(supabase, {
+      gestionnaireId: automatisation.gestionnaire_id,
+      conversationId: conversation.id,
+      texte: dernierEntrant.contenu,
+      maintenant,
+    }).catch((erreur) => {
+      console.error("[assistant] Réponse à la bonne réception non lue", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+      return null;
+    });
+    if (reclamation) {
+      await mettreIaEnPause(supabase, conversation, "transfert_outil", automatisation.delai_reprise_ia_minutes ?? 120, maintenant);
+      const transfert = { raison: "sujet_sensible" as const, resume: `Réclamation sur la commande ${reclamation.numero} : ${dernierEntrant.contenu.slice(0, 160)}` };
+      await Promise.all([
+        (async () => {
+          await notifierTransfert(supabase, conversation, demande.contactNom, transfert);
+          await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, { automatisation, conversation, extrait: transfert.resume });
+        })().catch((erreur) => console.error("[assistant] Notification de réclamation impossible", { conversation: conversation.id, erreur: (erreur as Error)?.name })),
+        demande.envoyer(
+          reclamation.tutoiement
+            ? `Je suis désolé pour ce souci avec ta commande ${reclamation.numero}. Je préviens tout de suite l'équipe, qui revient vers toi ici très vite.`
+            : `Je suis désolé pour ce souci avec votre commande ${reclamation.numero}. Je préviens tout de suite l'équipe, qui revient vers vous ici très vite.`,
+          "ia",
+          { restaurant: { reclamation: reclamation.commandeId } }
+        ),
+      ]);
+      return "transfert";
+    }
   }
   const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);
   const prochaine = ouverture.ouvert ? null : libelleProchaineOuverture(ouverture.prochaine, maintenant, fuseau);

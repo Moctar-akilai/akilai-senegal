@@ -2,7 +2,7 @@ import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPTE_PRINCIPAL } from "@/lib/whatsapp/twilio";
 import { envoyerModeleTwilio, urlRappelStatut } from "@/lib/whatsapp/envoi";
-import { lireModeleInterne, MODELE_NOTIFICATION_EQUIPE, MODELE_NOUVELLE_COMMANDE, MODELE_PUBLICATION_A_CONFIRMER, nettoyerValeurVariable, variablesTwilio, type DefinitionModele } from "@/lib/whatsapp/modeles";
+import { lireModeleInterne, MODELE_ALERTE_ALLERGIE, MODELE_NOTIFICATION_EQUIPE, MODELE_NOUVELLE_COMMANDE, MODELE_PUBLICATION_A_CONFIRMER, nettoyerValeurVariable, variablesTwilio, type DefinitionModele } from "@/lib/whatsapp/modeles";
 import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { normaliserTelephone } from "@/lib/crm/import";
 
@@ -233,6 +233,32 @@ export async function notifierEquipePublication(
 
 // Nouvelle commande (module Restaurant) : mêmes numéros que la notification
 // de transfert. Ne lève jamais : la notification du dashboard est déjà créée.
+// Allergie signalée après une commande (migration 059) : mêmes numéros que
+// la nouvelle commande, modèle dédié.
+export async function notifierEquipeAllergie(
+  supabase: SupabaseClient,
+  demande: { gestionnaireId: string; numero: string; restaurant: string; allergie: string; lien: string },
+  deps: DependancesNotificationEquipe = {}
+) {
+  try {
+    const numeros = await numerosEquipeDuCompte(supabase, demande.gestionnaireId);
+    if (!numeros) return { envoyes: 0, raison: "desactive" as const };
+    if (numeros.length === 0) return { envoyes: 0, raison: "aucun_numero" as const };
+    return await envoyerAuxNumeros(
+      supabase,
+      demande.gestionnaireId,
+      numeros,
+      { numero: demande.numero, restaurant: demande.restaurant, allergie: demande.allergie, lien: demande.lien },
+      "dernier_envoi_le",
+      deps,
+      MODELE_ALERTE_ALLERGIE
+    );
+  } catch (erreur) {
+    console.error("[notification-equipe] Alerte allergie impossible", { erreur: (erreur as Error)?.name });
+    return { envoyes: 0, raison: "erreur" as const };
+  }
+}
+
 export async function notifierEquipeCommande(
   supabase: SupabaseClient,
   demande: { gestionnaireId: string; numero: string; restaurant: string; articles: string; total: string; lien: string },

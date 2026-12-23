@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
-import { DELAI_AVIS_DEFAUT, type ReglagesFidelisation } from "@/lib/restaurant/fidelisation-commun";
+import { DELAI_AVIS_DEFAUT, DELAI_RECEPTION_DEFAUT, type ReglagesFidelisation } from "@/lib/restaurant/fidelisation-commun";
 
 // Restaurant → Fidélisation (R4) : éléments interactifs de la page.
 
@@ -33,6 +33,15 @@ const DELAIS = [
   { v: 1440, l: "24 heures" },
 ];
 
+const DELAIS_RECEPTION = [
+  { v: 10, l: "10 minutes" },
+  { v: 20, l: "20 minutes" },
+  { v: 30, l: "30 minutes" },
+  { v: 45, l: "45 minutes" },
+  { v: 60, l: "1 heure" },
+  { v: 120, l: "2 heures" },
+];
+
 export function ReglagesFidelisationVue({
   etablissement,
   fidelisation,
@@ -52,6 +61,8 @@ export function ReglagesFidelisationVue({
   const [actif, setActif] = useState(fidelisation.avis.actif);
   const [lien, setLien] = useState(fidelisation.avis.lien ?? "");
   const [delai, setDelai] = useState(fidelisation.avis.delai_minutes || DELAI_AVIS_DEFAUT);
+  const [reception, setReception] = useState(fidelisation.reception.actif);
+  const [delaiReception, setDelaiReception] = useState(fidelisation.reception.delai_minutes || DELAI_RECEPTION_DEFAUT);
   const [inactif, setInactif] = useState(String(fidelisation.inactif_jours));
   const [gros, setGros] = useState(fidelisation.gros_panier ? String(fidelisation.gros_panier) : "");
   const [occupe, setOccupe] = useState(false);
@@ -63,7 +74,7 @@ export function ReglagesFidelisationVue({
     setMessage(null);
     const r = await ecrireDashboard("restaurant.fidelisation.enregistrer", {
       etablissement_id: etablissement.id,
-      fidelisation: { avis: { actif, lien, delai_minutes: delai }, inactif_jours: Number(inactif), gros_panier: gros },
+      fidelisation: { avis: { actif, lien, delai_minutes: delai }, reception: { actif: reception, delai_minutes: delaiReception }, inactif_jours: Number(inactif), gros_panier: gros },
     });
     setOccupe(false);
     setMessage(r.ok ? { ok: true, texte: "Réglages enregistrés." } : { ok: false, texte: r.error });
@@ -72,12 +83,36 @@ export function ReglagesFidelisationVue({
 
   return (
     <Carte>
-      <EnTeteCarte titre="Avis Google après la commande" description="Un message par commande livrée ou terminée, au plus une fois tous les 30 jours par client." />
+      <EnTeteCarte titre="Après la commande" description="Un seul message par commande, identique pour tous vos clients." />
       <div className="space-y-4">
+        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3 hover:border-bordure-forte">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-encre" checked={reception} onChange={(e) => setReception(e.target.checked)} />
+          <span className="min-w-0 text-sm text-encre">
+            Message de bonne réception
+            <span className="mt-0.5 block text-xs text-texte-secondaire">
+              « Ta commande est bien arrivée ? S&apos;il y a le moindre souci, réponds-moi ici… » avec le lien d&apos;avis Google s&apos;il est renseigné ci-dessous (au plus une fois tous les 30 jours par client). Remplace la demande d&apos;avis seule.
+              Si le client signale un problème, la commande passe en « Réclamation » et la conversation est transférée à votre équipe. Texte modifiable dans Réglages → Expérience → Messages de suivi.
+            </span>
+          </span>
+        </label>
+        {reception && (
+          <ListeDeroulante
+            label="Délai après « livrée » ou « terminée »"
+            aide="Commande jamais passée en « Terminée » : même délai après l'heure d'arrivée estimée."
+            value={String(delaiReception)}
+            onChange={(e) => setDelaiReception(Number(e.target.value))}
+          >
+            {DELAIS_RECEPTION.map((d) => (
+              <option key={d.v} value={d.v}>
+                {d.l}
+              </option>
+            ))}
+          </ListeDeroulante>
+        )}
         <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3 hover:border-bordure-forte">
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-encre" checked={actif} onChange={(e) => setActif(e.target.checked)} />
           <span className="min-w-0 text-sm text-encre">
-            Demander un avis Google à vos clients
+            {reception ? "Ajouter le lien d'avis Google au message" : "Demander un avis Google à vos clients"}
             <span className="mt-0.5 block text-xs text-texte-secondaire">
               Jamais après une commande refusée, annulée, remboursée ou ayant fait l&apos;objet d&apos;une réclamation (bouton « Réclamation » sur la commande, ou conversation transférée à votre équipe).
             </span>
@@ -91,13 +126,15 @@ export function ReglagesFidelisationVue({
           value={lien}
           onChange={(e) => setLien(e.target.value)}
         />
-        <ListeDeroulante label="Délai après « livrée » ou « terminée »" value={String(delai)} onChange={(e) => setDelai(Number(e.target.value))}>
-          {DELAIS.map((d) => (
-            <option key={d.v} value={d.v}>
-              {d.l}
-            </option>
-          ))}
-        </ListeDeroulante>
+        {!reception && (
+          <ListeDeroulante label="Délai après « livrée » ou « terminée »" value={String(delai)} onChange={(e) => setDelai(Number(e.target.value))}>
+            {DELAIS.map((d) => (
+              <option key={d.v} value={d.v}>
+                {d.l}
+              </option>
+            ))}
+          </ListeDeroulante>
+        )}
         <p className="rounded-lg border border-bordure bg-brume px-3 py-2 text-xs text-texte-secondaire">
           Règles de Google : le même message est envoyé à tous les clients, sans filtrer selon leur satisfaction et sans aucune contrepartie (ni remise, ni cadeau). Dans la fenêtre de 24 h, le message part en texte ; sinon par un modèle
           utilitaire approuvé par Meta, créé automatiquement à l&apos;activation.

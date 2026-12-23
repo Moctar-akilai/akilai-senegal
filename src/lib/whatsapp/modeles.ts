@@ -844,7 +844,27 @@ export const MODELE_COURSE_LIVRAISON: DefinitionModele = {
   boutons: [],
 };
 
-export const MODELES_INTERNES = [MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER, MODELE_NOUVELLE_COMMANDE, MODELE_COURSE_LIVRAISON];
+// Module Restaurant (migration 059) : allergie ou contrainte alimentaire
+// signalée par le client après sa commande, même destinataires que la
+// nouvelle commande.
+export const MODELE_ALERTE_ALLERGIE: DefinitionModele = {
+  nom: "akilai_alerte_allergie",
+  langue: "fr",
+  categorie: "utilitaire",
+  corps:
+    "ALLERGIE signalée après la commande {{numero}} chez {{restaurant}} : {{allergie}}. Vérifiez la préparation avant l'envoi : {{lien}} (message automatique AkilAI).",
+  variables: [
+    { nom: "numero", exemple: "#004" },
+    { nom: "restaurant", exemple: "Chez Awa" },
+    { nom: "allergie", exemple: "arachides (Pad thaï en contient d'après sa fiche)" },
+    { nom: "lien", exemple: "https://app.akilai.sn/dashboard/restaurant/commandes" },
+  ],
+  entete: null,
+  pied: null,
+  boutons: [],
+};
+
+export const MODELES_INTERNES = [MODELE_NOTIFICATION_EQUIPE, MODELE_PUBLICATION_A_CONFIRMER, MODELE_NOUVELLE_COMMANDE, MODELE_COURSE_LIVRAISON, MODELE_ALERTE_ALLERGIE];
 
 const INTERVALLE_ESSAI_INTERNE_MS = 30 * 60 * 1000;
 

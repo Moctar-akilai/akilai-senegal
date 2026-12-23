@@ -20,11 +20,18 @@ import { enregistrerBrouillon, ErreurCampagne, lireFuseau } from "@/lib/campagne
 import { utcVersLocal } from "@/lib/fuseau";
 import { lireExperience, codeExpire, LIMITES_EXPERIENCE, type CodePromo, type TypeMontant } from "./experience-commun";
 import { envoyerModeleRestaurant, envoyerTexteConversation, type DependancesSuivi } from "./commandes";
-import { numeroCourt } from "./commandes-commun";
+import { lireReglagesLivraison, numeroCourt } from "./commandes-commun";
+import { texteMessageSuivi } from "./suivi-messages-commun";
 import { assurerModeles, definitionFidelisation } from "./modeles-suivi";
 import {
   avisDu,
   codeRelance,
+  FENETRE_REPONSE_RECEPTION_MS,
+  lienAvisPermis,
+  motifSansReception,
+  receptionDue,
+  signaleProbleme,
+  STATUTS_RECEPTION_SANS_TERMINEE,
   codeSegmentAutomatique,
   CRITERES_RESTAURANT,
   filtresAutomatiques,
@@ -51,8 +58,8 @@ export class ErreurFidelisation extends Error {
   }
 }
 
-type EtabFidelite = { id: string; gestionnaire_id: string; nom: string; devise: Devise; experience: unknown; fidelisation: unknown; channel_account_id: string | null };
-const COLONNES_ETAB = "id, gestionnaire_id, nom, devise, experience, fidelisation, channel_account_id";
+type EtabFidelite = { id: string; gestionnaire_id: string; nom: string; devise: Devise; experience: unknown; fidelisation: unknown; channel_account_id: string | null; livraison?: unknown };
+const COLONNES_ETAB = "id, gestionnaire_id, nom, devise, experience, fidelisation, channel_account_id, livraison";
 
 async function lireEtab(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<EtabFidelite> {
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ErreurFidelisation("Établissement introuvable.", 404);
@@ -136,24 +143,44 @@ type CommandeATraiter = {
   conversation_id: string | null;
   contact_id: string | null;
   statut: string;
+  mode: string;
   created_at: string;
   terminee_le: string | null;
   reclamation_le: string | null;
   paiement_statut: string | null;
+  pret_estime_le: string | null;
+  livraison_arrivee_eta: string | null;
 };
 
+const COLONNES_COMMANDE_AVIS =
+  "id, gestionnaire_id, etablissement_id, numero, conversation_id, contact_id, statut, mode, created_at, terminee_le, reclamation_le, paiement_statut, pret_estime_le, livraison_arrivee_eta";
+
+// Job /api/restaurant/taches : message de bonne réception (s'il est activé)
+// ou, sinon, demande d'avis seule (R4).
 export async function traiterAvis(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
-  const bilan = { envoyes: 0, ignores: 0, echecs: 0 };
-  const { data } = await supabase
-    .from("restaurant_commandes")
-    .select("id, gestionnaire_id, etablissement_id, numero, conversation_id, contact_id, statut, created_at, terminee_le, reclamation_le, paiement_statut")
-    .eq("statut", "terminee")
-    .gte("terminee_le", new Date(maintenant.getTime() - 3 * 86_400_000).toISOString())
-    .lte("terminee_le", new Date(maintenant.getTime() - 15 * 60_000).toISOString())
-    .order("terminee_le")
-    .limit(100);
-  const commandes = (data ?? []) as CommandeATraiter[];
+  const bilan = { envoyes: 0, ignores: 0, echecs: 0, receptions: 0 };
+  const depuis = new Date(maintenant.getTime() - 3 * 86_400_000).toISOString();
+  const [{ data: terminees }, { data: enCours }] = await Promise.all([
+    supabase
+      .from("restaurant_commandes")
+      .select(COLONNES_COMMANDE_AVIS)
+      .eq("statut", "terminee")
+      .gte("terminee_le", depuis)
+      .lte("terminee_le", new Date(maintenant.getTime() - 10 * 60_000).toISOString())
+      .order("terminee_le")
+      .limit(100),
+    // Commandes jamais passées en terminée : message après l'heure d'arrivée
+    // estimée (bonne réception seulement).
+    supabase
+      .from("restaurant_commandes")
+      .select(COLONNES_COMMANDE_AVIS)
+      .in("statut", STATUTS_RECEPTION_SANS_TERMINEE)
+      .gte("created_at", depuis)
+      .order("created_at")
+      .limit(100),
+  ]);
+  const commandes = [...((terminees ?? []) as CommandeATraiter[]), ...((enCours ?? []) as CommandeATraiter[])];
   if (!commandes.length) return bilan;
   const { data: deja } = await supabase.from("restaurant_avis").select("commande_id").in("commande_id", commandes.map((c) => c.id));
   const traitees = new Set(((deja ?? []) as { commande_id: string }[]).map((a) => a.commande_id));
@@ -166,12 +193,153 @@ export async function traiterAvis(supabase: SupabaseClient, deps: DependancesSui
     }
     const etab = etabs.get(c.etablissement_id);
     if (!etab) continue;
-    const reglages = lireFidelisation(etab.fidelisation).avis;
-    if (!reglages.actif || !avisDu(c, reglages, maintenant)) continue;
+    const fid = lireFidelisation(etab.fidelisation);
+    if (fid.reception.actif) {
+      if (!receptionDue(c, fid.reception, lireReglagesLivraison(etab.livraison).delai_minutes, maintenant)) continue;
+      const r = await envoyerReception(supabase, c, etab, maintenant, deps);
+      if (r === "envoye") bilan.receptions++;
+      else if (r !== "deja") bilan[r === "ignore" ? "ignores" : "echecs"]++;
+      continue;
+    }
+    if (c.statut !== "terminee" || !fid.avis.actif || !avisDu(c, fid.avis, maintenant)) continue;
     const r = await demanderAvis(supabase, c, etab, maintenant, deps);
     bilan[r === "envoye" ? "envoyes" : r === "ignore" ? "ignores" : "echecs"]++;
   }
   return bilan;
+}
+
+async function dernierAvisContact(supabase: SupabaseClient, c: CommandeATraiter) {
+  if (!c.contact_id) return null;
+  const { data } = await supabase
+    .from("restaurant_avis")
+    .select("envoye_le")
+    .eq("gestionnaire_id", c.gestionnaire_id)
+    .eq("contact_id", c.contact_id)
+    .eq("statut", "envoye")
+    .not("jeton", "is", null)
+    .order("envoye_le", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (data as { envoye_le: string | null } | null)?.envoye_le ?? null;
+}
+
+// Message de bonne réception : un seul par commande (ligne réservée avant
+// l'envoi), identique pour tous, au ton de l'établissement, avec le lien
+// d'avis suivi s'il est configuré et qu'aucun avis n'a été demandé à ce
+// client depuis 30 jours. Hors fenêtre de 24 h : le modèle d'avis R4 s'il
+// est permis, sinon rien (aucun modèle sans lien).
+export async function envoyerReception(supabase: SupabaseClient, c: CommandeATraiter, etab: EtabFidelite, maintenant: Date, deps: DependancesSuivi = {}): Promise<"envoye" | "ignore" | "echec" | "deja"> {
+  const fid = lireFidelisation(etab.fidelisation);
+  const base = { gestionnaire_id: c.gestionnaire_id, etablissement_id: c.etablissement_id, commande_id: c.id, contact_id: c.contact_id, nature: "reception", conversation_id: c.conversation_id };
+  const ignorer = async (motif: string) => {
+    const { error } = await supabase.from("restaurant_avis").insert({ ...base, statut: "ignore", motif });
+    return error ? "deja" : "ignore";
+  };
+  const motif = motifSansReception(c, { transfertApresCommande: await transfertApres(supabase, c) });
+  if (motif) return ignorer(motif);
+  if (!c.conversation_id) return ignorer("Conversation introuvable");
+  const avecLien = fid.avis.actif && lienAvisPermis(fid.avis, await dernierAvisContact(supabase, c), maintenant);
+  const jeton = avecLien ? randomBytes(18).toString("base64url") : null;
+  const { data: reserve, error } = await supabase.from("restaurant_avis").insert({ ...base, statut: "echec", motif: "Envoi en cours", jeton }).select("id").single();
+  if (error || !reserve) return "deja";
+  const id = (reserve as { id: string }).id;
+  const terminer = async (statut: "envoye" | "echec" | "ignore", motifFinal: string | null, moyen: "session" | "modele" | null, garderJeton = true) => {
+    await supabase
+      .from("restaurant_avis")
+      .update({ statut, motif: motifFinal, moyen, envoye_le: statut === "envoye" ? maintenant.toISOString() : null, ...(garderJeton ? {} : { jeton: null }) })
+      .eq("id", id);
+    return statut;
+  };
+  try {
+    const conversation = await lireConversation(supabase, c.conversation_id);
+    const experience = lireExperience(etab.experience);
+    const tutoiement = experience.ton !== "vouvoiement";
+    const lien = jeton ? lienAvisSuivi(jeton) : null;
+    const metadonnees = { restaurant: { commande_id: c.id, reception: true, avis: !!lien } };
+    if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
+      const texte = texteMessageSuivi(
+        "reception",
+        { numero: numeroCourt(c.numero), mode: (c.mode as "sur_place" | "a_emporter" | "livraison") ?? "a_emporter", heure: null, lienAvis: lien },
+        { tutoiement, perso: experience.messages }
+      );
+      await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps);
+      return terminer("envoye", null, "session");
+    }
+    if (!lien) return terminer("ignore", "Client hors de la fenêtre de 24 h (pas de modèle sans lien d'avis)", null, false);
+    const { data: contact } = await supabase.from("contacts").select("telephone").eq("id", conversation.contact_id).maybeSingle();
+    const valeursAvis: Record<string, string> = { numero: numeroCourt(c.numero), restaurant: etab.nom, lien_avis: lien };
+    const r = await envoyerModeleRestaurant(
+      supabase,
+      {
+        conversation,
+        telephone: (contact as { telephone: string | null } | null)?.telephone ?? null,
+        noms: [modeleAvis(tutoiement).nom],
+        valeurs: (modele) => {
+          const v: Record<string, string> = {};
+          for (const n of variablesDuCorps(modele.corps)) {
+            if (!valeursAvis[n]) return null;
+            v[n] = valeursAvis[n];
+          }
+          return v;
+        },
+        reference: `${c.id}:avis`,
+        motif: `Demande d'avis ${numeroCourt(c.numero)}`,
+        motifRemboursement: "Demande d'avis non envoyée : crédits rendus",
+        metadonnees,
+      },
+      deps
+    );
+    return r.ok ? terminer("envoye", null, "modele") : terminer("echec", r.raison.slice(0, 200), null);
+  } catch (erreur) {
+    console.error("[restaurant] Message de bonne réception non envoyé", { commande: c.id, erreur: (erreur as Error)?.name });
+    return terminer("echec", "Envoi impossible", null);
+  }
+}
+
+// Réponse du client au message de bonne réception (48 h) : un problème
+// signalé marque la commande « Réclamation » et transfère la conversation à
+// l'équipe. Renvoie le numéro de la commande si c'est le cas.
+export async function lireReponseReception(
+  supabase: SupabaseClient,
+  entree: { gestionnaireId: string; conversationId: string; texte: string | null; maintenant: Date }
+): Promise<{ commandeId: string; numero: string; tutoiement: boolean } | null> {
+  const { data } = await supabase
+    .from("restaurant_avis")
+    .select("id, commande_id")
+    .eq("gestionnaire_id", entree.gestionnaireId)
+    .eq("conversation_id", entree.conversationId)
+    .eq("nature", "reception")
+    .eq("statut", "envoye")
+    .is("reponse_le", null)
+    .gte("envoye_le", new Date(entree.maintenant.getTime() - FENETRE_REPONSE_RECEPTION_MS).toISOString())
+    .order("envoye_le", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const a = data as { id: string; commande_id: string } | null;
+  if (!a) return null;
+  const probleme = signaleProbleme(entree.texte);
+  await supabase.from("restaurant_avis").update({ reponse_le: entree.maintenant.toISOString(), probleme_signale: probleme }).eq("id", a.id);
+  if (!probleme) return null;
+  const { data: commande } = await supabase
+    .from("restaurant_commandes")
+    .update({ reclamation_le: entree.maintenant.toISOString() })
+    .eq("id", a.commande_id)
+    .eq("gestionnaire_id", entree.gestionnaireId)
+    .is("reclamation_le", null)
+    .select("numero, etablissement_id")
+    .maybeSingle();
+  const c = commande as { numero: number; etablissement_id: string } | null;
+  if (!c) return null;
+  await supabase.from("notifications").insert({
+    gestionnaire_id: entree.gestionnaireId,
+    type: "reclamation_commande",
+    titre: `Réclamation sur la commande ${numeroCourt(c.numero)}`,
+    message: `Le client signale un problème après la commande ${numeroCourt(c.numero)}. La conversation vous est transférée.`,
+    lien: `/dashboard/messages?c=${entree.conversationId}`,
+  });
+  console.info("[restaurant] Réclamation après le message de bonne réception", { commande: a.commande_id });
+  const { data: e } = await supabase.from("restaurant_etablissements").select("experience").eq("id", c.etablissement_id).maybeSingle();
+  return { commandeId: a.commande_id, numero: numeroCourt(c.numero), tutoiement: lireExperience((e as { experience?: unknown } | null)?.experience).ton !== "vouvoiement" };
 }
 
 async function transfertApres(supabase: SupabaseClient, c: CommandeATraiter) {
@@ -439,4 +607,20 @@ export async function derniereCommandeValide(supabase: SupabaseClient, gestionna
   if (depuis) q = q.gt("created_at", depuis);
   const { data } = await q.order("created_at", { ascending: false }).limit(1).maybeSingle();
   return (data as DerniereCommande | null) ?? null;
+}
+
+// Dernières commandes valides du contact (10 au plus), pour la liste « Une de
+// tes dernières commandes ? » (les doublons sont fusionnés ensuite par
+// commandesDistinctes).
+export async function dernieresCommandesValides(supabase: SupabaseClient, gestionnaireId: string, contactId: string, etablissementId: string, depuis?: string | null): Promise<DerniereCommande[]> {
+  let q = supabase
+    .from("restaurant_commandes")
+    .select("id, numero, articles, mode, adresse, table_nom")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("contact_id", contactId)
+    .eq("etablissement_id", etablissementId)
+    .in("statut", ["acceptee", "en_preparation", "prete", "en_livraison", "terminee"]);
+  if (depuis) q = q.gt("created_at", depuis);
+  const { data } = await q.order("created_at", { ascending: false }).limit(10);
+  return (data ?? []) as DerniereCommande[];
 }

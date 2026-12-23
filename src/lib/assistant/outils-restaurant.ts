@@ -70,8 +70,8 @@ import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
 import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
-import { estChoixRecommander, ID_BOUTON_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
-import { attribuerRelance, derniereCommandeValide, type DerniereCommande } from "@/lib/restaurant/fidelisation";
+import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
+import { attribuerRelance, derniereCommandeValide, dernieresCommandesValides, type DerniereCommande } from "@/lib/restaurant/fidelisation";
 import { ajouterPreferencesContact, enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
 import { lireMemoire, memeAdresse, nomDepuisReponse, remarqueAvecAllergies, type MemoireContact } from "@/lib/contacts/memoire-commun";
 
@@ -126,6 +126,8 @@ export type ContexteRestaurant = {
   // Dernière commande valide du contact dans l'établissement depuis sa
   // dernière demande d'oubli (commande habituelle, « Recommander pareil »).
   derniereCommande?: DerniereCommande | null;
+  // Dernières commandes différentes (3 au plus, la plus récente d'abord).
+  dernieresCommandes?: DerniereCommande[];
   // Codes promo déjà utilisés par le contact (codes à usage unique, R4).
   codesUtilises?: string[];
   // Plusieurs établissements sur ce numéro : candidats et choix du client.
@@ -340,7 +342,7 @@ export async function chargerContexteRestaurant(
   if (actifs.length === 1) panier.etablissement_choisi = true;
   else if (choisi) panier.etablissement_choisi = true;
   const memoireContact = lireMemoire(entree.contact.memoire);
-  const [candidats, creneaux, donnees, tables, adresse, derniereCommande] = await Promise.all([
+  const [candidats, creneaux, donnees, tables, adresse, recentes] = await Promise.all([
     actifs.length > 1 ? candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : Promise.resolve(undefined),
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
     lireMenu(supabase, entree.gestionnaireId, etablissement),
@@ -348,9 +350,11 @@ export async function chargerContexteRestaurant(
     adresseEtablissement(supabase, entree.gestionnaireId, etablissement),
     // Commande habituelle (mémoire client) : seulement pour un panier vide.
     panier.articles.length === 0
-      ? derniereCommandeValide(supabase, entree.gestionnaireId, entree.conversation.contact_id, etablissement.id, memoireContact.oubli_le).catch(() => null)
-      : Promise.resolve(null),
+      ? dernieresCommandesValides(supabase, entree.gestionnaireId, entree.conversation.contact_id, etablissement.id, memoireContact.oubli_le).catch(() => [] as DerniereCommande[])
+      : Promise.resolve([] as DerniereCommande[]),
   ]);
+  const dernieresCommandes = commandesDistinctes(recentes, 3);
+  const derniereCommande = recentes[0] ?? null;
   const evaluation = evaluerCreneaux(etablissement, creneaux, maintenant, null);
   const instantMenu = evaluation.ouvert ? maintenant : evaluation.premier ?? maintenant;
   const menu = construireMenuDisponible(donnees, etatCommande(etablissement, creneaux.horaires, creneaux.fermetures, instantMenu, creneaux.fuseau));
@@ -414,6 +418,7 @@ export async function chargerContexteRestaurant(
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
     premiereCommande: (passees ?? []).length === 0,
     derniereCommande,
+    dernieresCommandes,
     codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => r.type === "code" && r.code).map((r) => r.code as string)),
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
@@ -1695,7 +1700,11 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
           `La dernière fois, vous avez été livré au ${adr}. Touchez « Oui, livrer ici » pour la même adresse, ou « Autre adresse » pour en donner une nouvelle.`,
           `Last time we delivered to ${adr}. Tap "Yes, deliver here" for the same address, or "Other address".`
         ),
-        boutons([{ id: "ADRESSE_HABITUELLE", titre: en ? "Yes, deliver here" : "Oui, livrer ici" }, { id: "ADRESSE_AUTRE", titre: en ? "Other address" : "Autre adresse" }])
+        boutons([
+          { id: "ADRESSE_HABITUELLE", titre: en ? "Yes, deliver here" : "Oui, livrer ici" },
+          { id: "ADRESSE_AUTRE", titre: en ? "Other address" : "Autre adresse" },
+          ...((r.modes as string[]).includes("a_emporter") ? [{ id: "MODE:a_emporter", titre: en ? "Takeaway" : "À emporter" }] : []),
+        ])
       );
     }
     if (!p.adresse?.texte) {
@@ -2283,21 +2292,58 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
 // disponibles, prix actuels). « Oui » = bouton « Recommander pareil » de la
 // relance R4 (même identifiant, même traitement), « Voir le menu » = MENU.
 export function propositionHabituelle(ctx: ContexteRestaurant, langue: Langue): { texte: string; interactif: Interactif } | null {
-  const d = ctx.derniereCommande;
-  if (!d || ctx.panier.articles.length > 0) return null;
-  const refait = panierDepuisCommande(ctx.menu, Array.isArray(d.articles) ? (d.articles as ArticlePanier[]) : []);
-  if (!refait.articles.length) return null;
+  if (ctx.panier.articles.length > 0) return null;
   const T = ton(ctx, langue);
-  const contenu = regrouperArticles(refait.articles)
-    .map((a) => `${a.quantite} × ${a.nom}${a.options.length ? ` (${a.options.map((o) => o.nom).join(", ")})` : ""}`)
-    .join(", ");
-  const total = formaterPrix(sousTotal(refait.articles), ctx.etablissement.devise);
-  const absents = refait.absents.length ? T(` ${refait.absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${refait.absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${refait.absents.join(", ")} is not available right now.`) : "";
+  const en = langue === "en";
+  const devise = ctx.etablissement.devise;
+  // Contenu résumé, prix actuel et plats indisponibles de chaque commande.
+  const refaites = (ctx.dernieresCommandes?.length ? ctx.dernieresCommandes : ctx.derniereCommande ? [ctx.derniereCommande] : [])
+    .map((d) => {
+      const refait = panierDepuisCommande(ctx.menu, Array.isArray(d.articles) ? (d.articles as ArticlePanier[]) : []);
+      const lignes = regrouperArticles(refait.articles);
+      return {
+        d,
+        refait,
+        contenu: lignes.map((a) => `${a.quantite} × ${a.nom}${a.options.length ? ` (${a.options.map((o) => o.nom).join(", ")})` : ""}`).join(", "),
+        court: lignes.map((a) => `${a.quantite > 1 ? `${a.quantite} ` : ""}${a.nom}`).join(", "),
+        total: formaterPrix(sousTotal(refait.articles), devise),
+      };
+    })
+    .filter((r) => r.refait.articles.length > 0);
+  if (!refaites.length) return null;
+  const absentsDe = (absents: string[]) =>
+    absents.length ? T(` ${absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${absents.join(", ")} is not available right now.`) : "";
+  // Une seule commande passée : question simple, deux boutons.
+  if (refaites.length === 1) {
+    const r = refaites[0];
+    return {
+      texte: T(`Comme la dernière fois ? ${r.contenu}, soit ${r.total} au prix actuel.${absentsDe(r.refait.absents)}`, `Comme la dernière fois ? ${r.contenu}, soit ${r.total} au prix actuel.${absentsDe(r.refait.absents)}`, `Same as last time? ${r.contenu}, ${r.total} at today's prices.${absentsDe(r.refait.absents)}`),
+      interactif: { type: "boutons", boutons: [{ id: ID_BOUTON_RECOMMANDER, titre: en ? "Yes" : "Oui" }, { id: "MENU", titre: en ? "See the menu" : "Voir le menu" }] },
+    };
+  }
+  // Plusieurs commandes différentes : liste des 3 dernières + « Voir le menu ».
+  const lignesTexte = refaites.map((r, i) => {
+    const abs = r.refait.absents.length ? T(` (${r.refait.absents.join(", ")} : plus disponible)`, ` (${r.refait.absents.join(", ")} : plus disponible)`, ` (${r.refait.absents.join(", ")}: not available)`) : "";
+    return `${i + 1}. ${r.contenu} : ${r.total}${abs}`;
+  });
   return {
-    texte: T(`Comme la dernière fois ? ${contenu}, soit ${total} au prix actuel.${absents}`, `Comme la dernière fois ? ${contenu}, soit ${total} au prix actuel.${absents}`, `Same as last time? ${contenu}, ${total} at today's prices.${absents}`),
-    interactif: { type: "boutons", boutons: [{ id: ID_BOUTON_RECOMMANDER, titre: langue === "en" ? "Yes" : "Oui" }, { id: "MENU", titre: langue === "en" ? "See the menu" : "Voir le menu" }] },
+    texte: `${T("Une de tes dernières commandes ?", "Une de vos dernières commandes ?", "One of your recent orders?")}\n${lignesTexte.join("\n")}\n${T("Prix actuels.", "Prix actuels.", "Today's prices.")}`,
+    interactif: {
+      type: "liste",
+      bouton: en ? "Choose" : "Choisir",
+      items: [
+        ...refaites.map((r, i) => ({
+          id: `${PREFIXE_RECOMMANDER}${r.d.id}`,
+          titre: couperTexte(`${i + 1}. ${r.court}`, 24),
+          description: couperTexte(`${r.total}${r.refait.absents.length ? (en ? " · some items unavailable" : " · plat indisponible") : ""} · ${r.contenu}`, 72),
+        })),
+        { id: "MENU", titre: en ? "See the menu" : "Voir le menu", description: en ? "Order something else" : "Commander autre chose" },
+      ],
+    },
   };
 }
+
+const couperTexte = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1).trimEnd()}…`);
 
 // Panier refait depuis la dernière commande du client : chaque plat est
 // recherché dans le menu actuel (disponible maintenant, prix actuel, mêmes
@@ -2326,10 +2372,15 @@ export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[
   return { articles: retenus, absents };
 }
 
-async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
+async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution, commandeId: string | null = null): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant, supabase } = x;
   const T = ton(ctx, pieces.langue);
-  const derniere = ctx.derniereCommande ?? (ctx.contactId ? await derniereCommandeValide(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id, ctx.contact.memoire?.oubli_le) : null);
+  // Commande choisie dans la liste (une des 3 dernières) ou la dernière.
+  const choisie = commandeId
+    ? (ctx.dernieresCommandes ?? []).find((c) => c.id === commandeId) ??
+      (ctx.contactId ? ((await dernieresCommandesValides(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id, ctx.contact.memoire?.oubli_le)).find((c) => c.id === commandeId) ?? null) : null)
+    : null;
+  const derniere = choisie ?? ctx.derniereCommande ?? (ctx.contactId ? await derniereCommandeValide(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id, ctx.contact.memoire?.oubli_le) : null);
   const articles = Array.isArray(derniere?.articles) ? (derniere!.articles as ArticlePanier[]) : [];
   const refait = panierDepuisCommande(ctx.menu, articles);
   if (!derniere || !refait.articles.length) {
@@ -2343,12 +2394,18 @@ async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution)
   const p = ctx.panier;
   p.articles = refait.articles;
   const modes = ctx.etablissement.reglages.modes;
-  // Même mode que la dernière fois (sauf sur place : la table change), même
-  // adresse de livraison, à confirmer de nouveau ; frais recalculés.
+  // Même mode que la dernière fois (sauf sur place : la table change). En
+  // livraison, l'adresse est demandée de nouveau (test du 23/12, 19:36 :
+  // reprise sans question) : « Livrer au … ? » avec « Oui, livrer ici »,
+  // « Autre adresse » et « À emporter », avant le récapitulatif.
   p.mode = derniere.mode !== "sur_place" && (modes as string[]).includes(derniere.mode) ? (derniere.mode as ModeCommande) : null;
-  if (p.mode === "livraison" && derniere.adresse && typeof derniere.adresse === "object") {
+  p.adresse = null;
+  p.adresse_habituelle_refusee = false;
+  if (p.mode === "livraison" && !ctx.contact.memoire?.adresse?.texte && derniere.adresse && typeof derniere.adresse === "object") {
+    // Adresse de la commande reprise (mémoire vide) : proposée de la même
+    // façon que l'adresse habituelle, pour ce tour seulement.
     const ad = derniere.adresse as AdresseLivraison;
-    p.adresse = { texte: ad.texte ?? null, quartier: ad.quartier ?? null, code_postal: ad.code_postal ?? null, ville: ad.ville ?? null, latitude: ad.latitude ?? null, longitude: ad.longitude ?? null, zone: null };
+    if (ad.texte) ctx.contact.memoire = { ...(ctx.contact.memoire ?? {}), adresse: { texte: ad.texte, quartier: ad.quartier ?? null, code_postal: ad.code_postal ?? null, ville: ad.ville ?? null, latitude: ad.latitude ?? null, longitude: ad.longitude ?? null, enregistree_le: maintenant.toISOString() } };
   }
   // Récapitulatif direct : pas de vente additionnelle.
   p.vente_additionnelle = "aucune";
@@ -2379,6 +2436,8 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   // R4 : « Recommander pareil » (bouton de la relance) : la dernière commande
   // du client, plats encore disponibles et prix actuels, puis la suite.
   if (estChoixRecommander(choix)) return recommanderPareil(x, run);
+  const commandeChoisie = commandeDuChoixRecommander(choix);
+  if (commandeChoisie) return recommanderPareil(x, run, commandeChoisie);
   if (choix === "MENU") {
     await exec("consulter_menu");
     if (!pieces.interactif) return null;

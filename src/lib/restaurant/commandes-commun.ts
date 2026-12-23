@@ -3,7 +3,7 @@ import { nomModeleSuivi, texteMessageSuivi, type CleModeleSuivi, type MessagesSu
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
-import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, FOURNISSEURS_PAIEMENT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
+import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, DELAIS_RAPPEL_PAIEMENT, FOURNISSEURS_PAIEMENT, RAPPEL_PAIEMENT_DEFAUT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
 import { AJUSTEMENT_DEFAUT, AVANCE_DEFAUT, AVANCES_MINUTES, validerAjustement, type AjustementUber, type CreationCourse, type FraisMode } from "./uber/uber-commun";
 import { TAILLES_COLIS, type ChoixPrestataire, type DevisCompare, type LivreurCourse, type Prestataire, type StatutLivraison, type TailleColis } from "./livraison/livraison-commun";
 
@@ -78,6 +78,8 @@ export type ReglagesPaiement = {
   // R1-c : paiement en ligne par mode (compte du restaurant connecté).
   en_ligne: Record<ModeCommande, ChoixEnLigne>;
   delai_lien_minutes: number;
+  // Relance du lien non payé (minutes après la validation), une seule fois.
+  rappel_minutes: number;
 };
 
 export type ReglagesCommande = {
@@ -191,7 +193,7 @@ export const REGLAGES_DEFAUT: ReglagesCommande = {
   cadence_max_par_creneau: null,
   pause_jusqu_au: null,
   livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null, frais_mode: "zones", uber_ajustement: { ...AJUSTEMENT_DEFAUT }, uber_creation: "prete", uber_avance_minutes: AVANCE_DEFAUT, choix_prestataire: "priorite", stuart_colis: "small" },
-  paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null, en_ligne: { sur_place: "non", a_emporter: "non", livraison: "non" }, delai_lien_minutes: DELAI_LIEN_DEFAUT },
+  paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null, en_ligne: { sur_place: "non", a_emporter: "non", livraison: "non" }, delai_lien_minutes: DELAI_LIEN_DEFAUT, rappel_minutes: RAPPEL_PAIEMENT_DEFAUT },
   paiement_connecte: null,
   channel_account_id: null,
   experience: EXPERIENCE_DEFAUT,
@@ -247,6 +249,7 @@ export function lireReglagesPaiement(v: unknown): ReglagesPaiement {
     lien_texte: typeof o.lien_texte === "string" && o.lien_texte ? o.lien_texte : null,
     en_ligne: lireEnLigne(o.en_ligne),
     delai_lien_minutes: DELAIS_LIEN.includes(Number(o.delai_lien_minutes)) ? Number(o.delai_lien_minutes) : DELAI_LIEN_DEFAUT,
+    rappel_minutes: DELAIS_RAPPEL_PAIEMENT.includes(Number(o.rappel_minutes)) ? Number(o.rappel_minutes) : RAPPEL_PAIEMENT_DEFAUT,
   };
 }
 
@@ -388,6 +391,9 @@ export function validerPaiement(v: unknown): ReglagesPaiement | string {
   const lienTexte = texte(o.lien_texte, 200) || null;
   const delai = Number(o.delai_lien_minutes ?? DELAI_LIEN_DEFAUT);
   if (!DELAIS_LIEN.includes(delai)) return "Délai de validité du lien invalide.";
+  const rappel = Number(o.rappel_minutes ?? RAPPEL_PAIEMENT_DEFAUT);
+  if (!DELAIS_RAPPEL_PAIEMENT.includes(rappel)) return "Délai de relance du paiement invalide.";
+  if (rappel >= delai) return "La relance du paiement doit partir avant l'expiration du lien : choisissez un délai de relance plus court.";
   const p: ReglagesPaiement = {
     sur_place: o.sur_place === true,
     a_la_livraison: o.a_la_livraison === true,
@@ -395,6 +401,7 @@ export function validerPaiement(v: unknown): ReglagesPaiement | string {
     lien_texte: lienTexte,
     en_ligne: lireEnLigne(o.en_ligne),
     delai_lien_minutes: delai,
+    rappel_minutes: rappel,
   };
   if (p.lien_actif && !p.lien_texte) return "Indiquez le lien ou le numéro de paiement (par exemple « Wave au 77 000 00 00 »).";
   const enLigne = Object.values(p.en_ligne).some((c) => c !== "non");
@@ -943,6 +950,9 @@ export type Commande = {
   livreur_telephone?: string | null;
   // R4 : réclamation signalée par l'équipe (aucune demande d'avis ensuite).
   reclamation_le?: string | null;
+  // Migration 059 : allergies ou contraintes signalées après la commande.
+  alertes_allergie?: { texte: string; le: string; plats: string[]; caisse: "incluse" | "deja_transmise" | null }[] | null;
+  allergie_signalee_le?: string | null;
   livraison_statut: StatutLivraison | null;
   livraison_id: string | null;
   livraison_job_id: string | null;
@@ -966,7 +976,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, alertes_allergie, allergie_signalee_le, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -1070,6 +1080,7 @@ export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
   livree: ["livraison_effectuee"],
   refusee: ["commande_refusee"],
   annulee: [],
+  reception: [],
 };
 
 const CLE_MODELE: Partial<Record<TypeSuiviCommande, CleModeleSuivi>> = { acceptee: "acceptee", prete: "prete", en_livraison: "en_livraison", livree: "livree", refusee: "refusee" };

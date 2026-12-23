@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
-import { CHOIX_EN_LIGNE, DELAIS_LIEN, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
+import { CHOIX_EN_LIGNE, DELAIS_LIEN, DELAIS_RAPPEL_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { ConnexionPaiement, type CompteAffiche } from "./PaiementEnLigne";
 import { ConnexionUberDirect, type CompteUberAffiche } from "./LivraisonUber";
 import { ConnexionStuart, type CompteStuartAffiche } from "./LivraisonStuart";
@@ -642,10 +642,22 @@ export function ReglagesPaiementVue({
                 </div>
               </fieldset>
             ))}
-            <div className="max-w-xs">
+            <div className="grid max-w-xl gap-3 sm:grid-cols-2">
+              <ListeDeroulante
+                label="Relance si le lien n'est pas payé"
+                aide="Un seul message, avec le bouton « Payer », après la validation de la commande."
+                value={String(v.rappel_minutes)}
+                onChange={(e) => setV({ ...v, rappel_minutes: Number(e.target.value) })}
+              >
+                {DELAIS_RAPPEL_PAIEMENT.map((d) => (
+                  <option key={d} value={d} disabled={d >= v.delai_lien_minutes}>
+                    {d < 60 ? `${d} minutes après` : "1 heure après"}
+                  </option>
+                ))}
+              </ListeDeroulante>
               <ListeDeroulante
                 label="Validité du lien"
-                aide="Paiement obligatoire : un rappel est envoyé à mi-délai, puis la commande est annulée et le client prévenu."
+                aide="Paiement obligatoire : à l'expiration, la commande est annulée et le client prévenu."
                 value={String(v.delai_lien_minutes)}
                 onChange={(e) => setV({ ...v, delai_lien_minutes: Number(e.target.value) })}
               >

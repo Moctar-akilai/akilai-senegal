@@ -3369,6 +3369,7 @@ export type Database = {
           clic_le: string | null
           commande_id: string
           contact_id: string | null
+          conversation_id: string | null
           created_at: string
           envoye_le: string | null
           etablissement_id: string
@@ -3377,7 +3378,10 @@ export type Database = {
           jeton: string | null
           motif: string | null
           moyen: string | null
+          nature: string
           nb_clics: number
+          probleme_signale: boolean
+          reponse_le: string | null
           statut: string
         }
         ComputedFields: never
@@ -3385,6 +3389,7 @@ export type Database = {
           clic_le?: string | null
           commande_id: string
           contact_id?: string | null
+          conversation_id?: string | null
           created_at?: string
           envoye_le?: string | null
           etablissement_id: string
@@ -3393,13 +3398,17 @@ export type Database = {
           jeton?: string | null
           motif?: string | null
           moyen?: string | null
+          nature?: string
           nb_clics?: number
+          probleme_signale?: boolean
+          reponse_le?: string | null
           statut: string
         }
         Update: {
           clic_le?: string | null
           commande_id?: string
           contact_id?: string | null
+          conversation_id?: string | null
           created_at?: string
           envoye_le?: string | null
           etablissement_id?: string
@@ -3408,7 +3417,10 @@ export type Database = {
           jeton?: string | null
           motif?: string | null
           moyen?: string | null
+          nature?: string
           nb_clics?: number
+          probleme_signale?: boolean
+          reponse_le?: string | null
           statut?: string
         }
         Relationships: [
@@ -3424,6 +3436,13 @@ export type Database = {
             columns: ["contact_id"]
             isOneToOne: false
             referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_avis_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
             referencedColumns: ["id"]
           },
           {
@@ -3498,6 +3517,8 @@ export type Database = {
         Row: {
           acceptee_le: string | null
           adresse: Json | null
+          alertes_allergie: NonNullable<Json>
+          allergie_signalee_le: string | null
           annulee_le: string | null
           articles: NonNullable<Json>
           campagne_id: string | null
@@ -3593,6 +3614,8 @@ export type Database = {
         Insert: {
           acceptee_le?: string | null
           adresse?: Json | null
+          alertes_allergie?: NonNullable<Json>
+          allergie_signalee_le?: string | null
           annulee_le?: string | null
           articles: NonNullable<Json>
           campagne_id?: string | null
@@ -3687,6 +3710,8 @@ export type Database = {
         Update: {
           acceptee_le?: string | null
           adresse?: Json | null
+          alertes_allergie?: NonNullable<Json>
+          allergie_signalee_le?: string | null
           annulee_le?: string | null
           articles?: NonNullable<Json>
           campagne_id?: string | null
