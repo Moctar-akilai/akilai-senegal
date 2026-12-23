@@ -4480,6 +4480,8 @@ export type Database = {
           derniere_activite_le: string
           etablissement_choisi: boolean
           etablissement_id: string
+          etape_attendue: string | null
+          etape_posee_le: string | null
           gestionnaire_id: string
           id: string
           livraison_devis: Json | null
@@ -4509,6 +4511,8 @@ export type Database = {
           derniere_activite_le?: string
           etablissement_choisi?: boolean
           etablissement_id: string
+          etape_attendue: string | null
+          etape_posee_le: string | null
           gestionnaire_id: string
           id?: string
           livraison_devis?: Json | null
@@ -4537,6 +4541,8 @@ export type Database = {
           derniere_activite_le?: string
           etablissement_choisi?: boolean
           etablissement_id?: string
+          etape_attendue?: string | null
+          etape_posee_le?: string | null
           gestionnaire_id?: string
           id?: string
           livraison_devis?: Json | null

@@ -14,6 +14,11 @@ import {
   messageCommandeEnvoyee,
   quantiteExplicite,
   retirerFormuleHoraire,
+  incomprehension,
+  reponseOui,
+  reponseNon,
+  ressembleAdresse,
+  type ContexteExecutionRestaurant,
   type ContexteRestaurant,
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
@@ -133,11 +138,11 @@ const impose = (req: Requete) => (req as { tool_choice?: { function?: { name?: s
 
 type Tour = { client: string; choix?: string; script: Script };
 
-async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void } = {}) {
+async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void; deps?: ContexteExecutionRestaurant["deps"] } = {}) {
   const b = base();
   options.preparer?.(b);
   const historique: (MessageHistorique & { created_at: string })[] = [];
-  const resultats: { texte: string; interactif: unknown; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
+  const resultats: { texte: string; interactif: unknown; localisation: unknown; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
   let instant = (options.debut ?? DEBUT).getTime();
   for (const tour of tours) {
     instant += 20_000;
@@ -156,7 +161,7 @@ async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: Ba
       PARAMETRES,
       "Mohamed",
       historique,
-      { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx ?? undefined },
+      { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx ?? undefined, depsRestaurant: options.deps },
       {
         creerCompletion: async (req) => {
           requetes.push(structuredClone(req));
@@ -166,7 +171,7 @@ async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: Ba
     );
     instant += 5_000;
     historique.push({ direction: "sortant", contenu: reponse.texte, metadonnees: {}, created_at: new Date(instant).toISOString() });
-    resultats.push({ texte: reponse.texte, interactif: reponse.restaurant?.interactif ?? null, requetes, ctx });
+    resultats.push({ texte: reponse.texte, interactif: reponse.restaurant?.interactif ?? null, localisation: reponse.restaurant?.localisation ?? null, requetes, ctx });
   }
   return { b, resultats };
 }
@@ -256,11 +261,11 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     expect(vente.texte).toBe("Souhaitez-vous ajouter une boisson ou un dessert ?");
     expect(voir.ctx?.panier.articles.map((a) => `${a.quantite} × ${a.nom}`)).toEqual(["1 × Burger Royal"]);
 
-    // Adresse : relance avec gerer_panier imposé, mode et adresse enregistrés,
-    // code postal demandé (pas le quartier).
-    expect(adresse.requetes).toHaveLength(3);
-    expect(impose(adresse.requetes[1])).toBe("gerer_panier");
-    expect(adresse.texte).toBe("Quel est le code postal de votre adresse ?");
+    // Adresse (réponse libre à la question du mode posée par le serveur) :
+    // mode et adresse enregistrés par le serveur, sans OpenAI, code postal
+    // demandé (pas le quartier).
+    expect(adresse.requetes).toHaveLength(0);
+    expect(adresse.texte).toBe("Quel est le code postal de ton adresse de livraison ?");
     const panierApresAdresse = b.table("restaurant_paniers")[0];
     expect(panierApresAdresse).toMatchObject({ mode: "livraison", paiement: "livraison" });
     expect((panierApresAdresse.adresse as { texte: string }).texte).toBe("6 rue de la pomme");
@@ -643,5 +648,220 @@ describe("clics et choix sans IA", () => {
     );
     expect(appels).toBe(1);
     expect(resultats[0].texte).toBe("Quelle cuisson ?");
+  });
+});
+
+// Test réel du 23 décembre 2026 à 14 h 35 (conversation 4893f960…, panier
+// de1199c7…) : clics rapides, mais le parcours tournait en rond à
+// l'adresse. L'adresse libre partait vers l'IA, était géocodée sans que la
+// carte « C'est bien ça / Corriger » parte, la réponse était « Peux-tu me
+// préciser ta commande ? » ; « Je comprends pas » renvoyait le menu (au
+// vouvoiement) et « Valider la commande » répétait la même phrase.
+describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
+  const DEBUT_1435 = new Date("2026-12-23T14:35:00Z");
+  const geocoder = async (texte: string) =>
+    /pomme/i.test(texte) ? { latitude: 43.602086, longitude: 1.446951, adresse: "6 Rue de la Pomme 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte" as const } : null;
+  const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
+  const sansIA: Script = (r) => {
+    throw new Error(`OpenAI ne doit pas être appelé (${String([...r.messages].reverse().find((m) => m.role === "user")?.content)})`);
+  };
+  const VOUS = /\b(vous|votre|vos|choisissez|souhaitez)\b/i;
+
+  it("adresse libre → carte de confirmation, « Je comprends pas » → l'étape expliquée, « Valider » → l'étape en cours, puis la commande", async () => {
+    const { b, resultats } = await rejouer(
+      [
+        { client: "Bonjour", script: () => texteIA("Bonjour Mohamed ! Qu'est-ce qui te ferait plaisir aujourd'hui ?") },
+        { client: "Je voudrais commander", script: sansIA },
+        { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Ajouter autre chose", choix: "Ajouter autre chose (MENU)", script: sansIA },
+        { client: "P1", choix: "Tiramisu (P1)", script: sansIA },
+        { client: "Voir le panier", choix: "Voir le panier (PANIER)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "Livraison", choix: "Livraison (MODE:livraison)", script: sansIA },
+        { client: "6 rue de la pomme 31000 Toulouse", script: sansIA },
+        { client: "Je comprends pas", script: sansIA },
+        { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "C'est bien ça", choix: "C'est bien ça (ADRESSE_OK)", script: sansIA },
+        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+      ],
+      { debut: DEBUT_1435, deps }
+    );
+    const [bonjour, menu, , , , , valider, livraison, adresse, perdu, , valider2, adresseOk, confirme] = resultats;
+
+    // Ton de l'établissement (tutoiement par défaut) imposé à l'IA dès la
+    // salutation, et dans tous les messages du serveur.
+    expect(String(bonjour.requetes[0].messages[0].content)).toContain("TUTOIEMENT OBLIGATOIRE");
+    expect(menu.texte).toContain("choisis dans la liste");
+    for (const r of resultats.slice(1)) {
+      expect(r.texte).not.toMatch(VOUS);
+      expect(r.texte).not.toMatch(/préciser (ta|votre) commande/);
+      expect(r.requetes).toHaveLength(0);
+    }
+
+    expect(valider.texte).toBe("Tu veux ta commande sur place, à emporter ou livraison ?");
+    expect(livraison.texte).toBe("Livraison, c'est noté. Quelle est ton adresse de livraison complète, avec le code postal ?");
+    expect(livraison.ctx?.panier.etape_attendue ?? b.table("restaurant_paniers")[0].etape_attendue).toBe("adresse");
+
+    // Adresse libre : traitée par le serveur (géocodage), carte de
+    // localisation et boutons de confirmation.
+    expect(adresse.texte).toBe("Voici ton adresse sur la carte : 6 Rue de la Pomme 31000 Toulouse. C'est bien ça ?");
+    expect(adresse.localisation).toMatchObject({ latitude: 43.602086, longitude: 1.446951, adresse: "6 Rue de la Pomme 31000 Toulouse" });
+    expect(adresse.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "ADRESSE_OK" }, { id: "ADRESSE_KO" }] });
+
+    // « Je comprends pas » : l'étape en cours expliquée, avec ses boutons,
+    // jamais le menu.
+    expect(perdu.texte).toMatch(/^J'ai trouvé ton adresse sur la carte : 6 Rue de la Pomme 31000 Toulouse\./);
+    expect(perdu.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "ADRESSE_OK" }, { id: "ADRESSE_KO" }] });
+    expect(perdu.localisation).not.toBeNull();
+
+    // « Valider la commande » avec l'adresse non confirmée : la carte de
+    // confirmation de nouveau.
+    expect(valider2.texte).toBe("Voici ton adresse sur la carte : 6 Rue de la Pomme 31000 Toulouse. C'est bien ça ?");
+    expect(valider2.localisation).not.toBeNull();
+    expect(valider2.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "ADRESSE_OK" }, { id: "ADRESSE_KO" }] });
+
+    // Adresse confirmée : récapitulatif complet, puis la commande.
+    expect(adresseOk.texte).toContain("Récapitulatif");
+    expect(adresseOk.texte).toContain("2 × Burger Royal");
+    expect(adresseOk.texte).toContain("6 rue de la pomme, 31000 Toulouse");
+    expect(confirme.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30 });
+  });
+
+  // Jusqu'à la question de l'adresse, par clics.
+  const jusquAdresse: Tour[] = [
+    { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+    { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+    { client: "Livraison", choix: "Livraison (MODE:livraison)", script: sansIA },
+  ];
+
+  it("étape du mode : « en livraison stp » écrit librement", async () => {
+    const { resultats } = await rejouer([...jusquAdresse.slice(0, 2), { client: "en livraison stp", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(resultats[2].texte).toBe("Livraison, c'est noté. Quelle est ton adresse de livraison complète, avec le code postal ?");
+    expect(resultats[2].requetes).toHaveLength(0);
+  });
+
+  it("étape du mode : « quoi ? » → l'étape expliquée avec les boutons du mode", async () => {
+    const { resultats } = await rejouer([...jusquAdresse.slice(0, 2), { client: "quoi ?", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(resultats[2].texte).toMatch(/^Dis-moi comment tu veux récupérer ta commande/);
+    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "MODE:sur_place" }, { id: "MODE:a_emporter" }, { id: "MODE:livraison" }] });
+  });
+
+  it("étape de l'adresse : mode et adresse dans le même message", async () => {
+    const { resultats } = await rejouer([...jusquAdresse.slice(0, 2), { client: "Livré au 6 rue de la pomme 31000 Toulouse", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(resultats[2].texte).toBe("Voici ton adresse sur la carte : 6 Rue de la Pomme 31000 Toulouse. C'est bien ça ?");
+    expect(resultats[2].localisation).not.toBeNull();
+  });
+
+  it("étape de l'adresse : question sur un plat → l'IA répond, puis le serveur reprend l'étape", async () => {
+    const { b, resultats } = await rejouer([...jusquAdresse, { client: "Le burger contient du gluten ?", script: () => texteIA("Oui, le Burger Royal contient du gluten (pain).") }], { debut: DEBUT_1435, deps });
+    const r = resultats[3];
+    expect(r.requetes).toHaveLength(1);
+    expect(r.texte).toBe("Oui, le Burger Royal contient du gluten (pain).\n\nIl me manque juste ton adresse de livraison : numéro, rue, code postal et ville.");
+    expect(b.table("restaurant_paniers")[0].etape_attendue).toBe("adresse");
+  });
+
+  it("étape de la confirmation de l'adresse : « oui » → récapitulatif ; « non » → l'adresse redemandée", async () => {
+    const oui = await rejouer([...jusquAdresse, { client: "6 rue de la pomme 31000 Toulouse", script: sansIA }, { client: "oui", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(oui.resultats[4].texte).toContain("Récapitulatif");
+    expect(oui.resultats[4].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    const non = await rejouer([...jusquAdresse, { client: "6 rue de la pomme 31000 Toulouse", script: sansIA }, { client: "non", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(non.resultats[4].texte).toBe("Pas de souci. Quelle est ton adresse de livraison complète, avec le code postal ?");
+    expect(non.b.table("restaurant_paniers")[0].adresse).toBeNull();
+  });
+
+  it("étape du code postal : adresse sans code postal, puis « 31000 »", async () => {
+    const { resultats } = await rejouer([...jusquAdresse, { client: "6 rue des lilas", script: sansIA }, { client: "31000", script: sansIA }], { debut: DEBUT_1435, deps });
+    expect(resultats[3].texte).toBe("Quel est le code postal de ton adresse de livraison ?");
+    expect(resultats[4].texte).toContain("Récapitulatif");
+    expect(resultats[4].texte).toContain("6 rue des lilas, 31000");
+  });
+
+  it("étape du quartier : zones par quartier, réponse libre « Plateau »", async () => {
+    const { resultats } = await rejouer([...jusquAdresse, { client: "rue 10 immeuble A", script: sansIA }, { client: "Plateau", script: sansIA }], {
+      debut: DEBUT_1435,
+      deps,
+      preparer: (b) => {
+        const e = b.table("restaurant_etablissements")[0];
+        e.livraison = { ...(e.livraison as object), zones: [{ id: "q1", nom: "Centre", type: "quartiers", frais: 1, valeurs: ["Plateau"], rayon_km: null }] };
+      },
+    });
+    expect(resultats[3].texte).toBe("Dans quel quartier faut-il livrer ?");
+    expect(resultats[4].texte).toContain("Récapitulatif");
+  });
+
+  it("étape du paiement : « sur place » écrit librement", async () => {
+    const { resultats } = await rejouer(
+      [
+        { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "À emporter", choix: "À emporter (MODE:a_emporter)", script: sansIA },
+        { client: "sur place", script: sansIA },
+      ],
+      {
+        debut: DEBUT_1435,
+        deps,
+        preparer: (b) => {
+          b.table("restaurant_etablissements")[0].paiement = { sur_place: true, a_la_livraison: true, lien_actif: true, lien_texte: "Wave au 77 000 00 00" };
+        },
+      }
+    );
+    expect(resultats[2].texte).toMatch(/^À emporter, c'est noté\. Comment veux-tu payer : /);
+    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: expect.arrayContaining([{ id: "PAIEMENT:sur_place", titre: expect.any(String) }]) });
+    expect(resultats[3].texte).toContain("Récapitulatif");
+    expect(resultats[3].requetes).toHaveLength(0);
+  });
+
+  it("étape de l'heure : restaurant en pause, « 12h30 » écrit librement", async () => {
+    const { resultats } = await rejouer(
+      [
+        { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "À emporter", choix: "À emporter (MODE:a_emporter)", script: sansIA },
+        { client: "12h30", script: sansIA },
+      ],
+      {
+        debut: new Date("2026-12-23T08:00:00Z"),
+        deps,
+        preparer: (b) => {
+          b.table("restaurant_etablissements")[0].pause_jusqu_au = "2026-12-23T10:00:00Z";
+        },
+      }
+    );
+    expect(resultats[2].texte).toMatch(/^À emporter, c'est noté\. Pour quelle heure veux-tu ta commande \?/);
+    expect(resultats[3].texte).toContain("Récapitulatif");
+    expect(resultats[3].requetes).toHaveLength(0);
+  });
+
+  it("étape de la confirmation : « oui » écrit librement après le récapitulatif → commande", async () => {
+    const { b, resultats } = await rejouer(
+      [
+        { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
+        { client: "oui c'est parfait", script: sansIA },
+      ],
+      { debut: DEBUT_1435, deps }
+    );
+    expect(resultats[2].texte).toContain("Récapitulatif");
+    expect(resultats[3].texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+  });
+
+  it("panier vide, sans étape : « je comprends pas » reste à l'IA", async () => {
+    const { resultats } = await rejouer([{ client: "je comprends pas", script: () => texteIA("Pas de souci, je t'explique.") }], { debut: DEBUT_1435, deps });
+    expect(resultats[0].requetes).toHaveLength(1);
+  });
+
+  it("détecteurs : incompréhension, oui/non, adresse", () => {
+    for (const t of ["Je comprends pas", "quoi ?", "hein", "?", "j'ai pas compris", "Comment ?"]) expect(incomprehension(t)).toBe(true);
+    for (const t of ["ok compris", "6 rue de la pomme", "oui", "Livraison"]) expect(incomprehension(t)).toBe(false);
+    for (const t of ["oui", "C'est bien ça", "ok merci", "Je confirme", "tout est correct"]) expect(reponseOui(t)).toBe(true);
+    for (const t of ["non", "c'est pas ça", "pas la bonne"]) expect(reponseNon(t)).toBe(true);
+    expect(ressembleAdresse("6 rue de la pomme 31000 Toulouse")).toBe(true);
+    expect(ressembleAdresse("31000")).toBe(true);
+    expect(ressembleAdresse("Le burger contient du gluten ?")).toBe(false);
   });
 });

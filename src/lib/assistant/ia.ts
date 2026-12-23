@@ -25,7 +25,12 @@ import {
   boutonsApresAjout,
   consignesRestaurant,
   faireRecapitulatif,
-  questionPourManquant,
+  etapeAttendueValide,
+  memoriserEtape,
+  poserEtape,
+  prochaineEtape,
+  repriseEtape,
+  reponseLibreServeur,
   ressembleRecapitulatif,
   texteIntroListe,
   demandeMenuSeule,
@@ -38,6 +43,7 @@ import {
   contenuAvecChoix,
   definitionsOutilsRestaurant,
   executerOutilRestaurant,
+  type ContexteExecutionRestaurant,
   reponseChoixServeur,
   reponseDirecteApresOutils,
   NOMS_OUTILS_RESTAURANT,
@@ -228,6 +234,8 @@ const OUTIL_TRANSFERT: ChatCompletionTool = {
 export type ContexteAssistant = {
   gestionnaireId: string;
   contactId: string;
+  // Dépendances des outils du module Restaurant (tests : géocodage simulé).
+  depsRestaurant?: ContexteExecutionRestaurant["deps"];
   // Vérifié par l'appelant (voir le webhook) avant de générer la réponse :
   // les outils de rendez-vous ne sont exposés à OpenAI que si Google
   // Calendar est réellement connecté pour ce gestionnaire.
@@ -366,6 +374,13 @@ export function construireSystemPrompt(
 
   return [
     `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
+    ...(restaurant
+      ? [
+          restaurant.tutoiement
+            ? "TUTOIEMENT OBLIGATOIRE : tutoie toujours le client (« tu », « ton », « ta », « tes »), dès la salutation, même s'il te vouvoie ou si des messages précédents le vouvoyaient. N'utilise jamais « vous » pour t'adresser à lui."
+            : "VOUVOIEMENT : vouvoie toujours le client (« vous », « votre »), même s'il te tutoie.",
+        ]
+      : []),
     contactNom
       ? `Tu échanges avec ${contactNom}.`
       : `Tu ne connais pas encore le nom de la personne à qui tu écris.`,
@@ -399,6 +414,28 @@ export async function genererReponseAssistant(
   historique: MessageHistorique[],
   contexte: ContexteAssistant,
   deps: DependancesAssistant = {}
+): Promise<ReponseAssistant> {
+  const reponse = await genererReponseInterne(parametres, contactNom, historique, contexte, deps);
+  // Module Restaurant : l'étape posée par le serveur dans ce tour est gardée
+  // au panier (le message libre suivant est traité pour elle) ; aucune
+  // étape posée → plus d'étape attendue.
+  const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
+  if (restaurant && contexte.supabase && !reponse.transfert) {
+    try {
+      await memoriserEtape(contexte.supabase, restaurant, reponse.restaurant?.validee ? null : (reponse.restaurant?.etapePosee ?? null), contexte.maintenant ?? new Date());
+    } catch (erreur) {
+      console.error("[assistant] Étape de la commande non enregistrée", { erreur: (erreur as Error)?.name });
+    }
+  }
+  return reponse;
+}
+
+async function genererReponseInterne(
+  parametres: ParametresAssistant,
+  contactNom: string | null,
+  historique: MessageHistorique[],
+  contexte: ContexteAssistant,
+  deps: DependancesAssistant
 ): Promise<ReponseAssistant> {
   const maintenant = contexte.maintenant ?? new Date();
   const fuseau = contexte.fuseau ?? FUSEAU_PAR_DEFAUT;
@@ -440,6 +477,8 @@ export async function genererReponseAssistant(
   ];
   const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
   const piecesResto = piecesRestaurantVides();
+  // Étape posée par le serveur au tour précédent (adresse, mode…).
+  const etapeEnCours = restaurant ? etapeAttendueValide(restaurant.panier, maintenant) : null;
   // Choix de liste ou de bouton déjà appliqué par le serveur (plat ajouté,
   // mode choisi) : l'IA peut l'annoncer, les boutons suivants partent.
   if (restaurant?.choixApplique?.succes) {
@@ -457,7 +496,7 @@ export async function genererReponseAssistant(
   const avecPieces = (r: ReponseAssistant): ReponseAssistant =>
     pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
   const avecResto = (r: ReponseAssistant): ReponseAssistant =>
-    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande) ? { ...r, restaurant: piecesResto } : r;
+    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee) ? { ...r, restaurant: piecesResto } : r;
   const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecResto(avecPieces(traces.length > 0 ? { ...r, outils: traces } : r));
   const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
   // Rendez-vous non enregistré : l'équipe confirme (transfert).
@@ -468,10 +507,10 @@ export async function genererReponseAssistant(
   // ou voir le menu (sans plat nommé) : jamais de menu recopié en texte.
   const envoyerMenuServeur = async (): Promise<ReponseAssistant | null> => {
     if (!restaurant || !contexte.supabase) return null;
-    const r = JSON.parse(await executerResto("consulter_menu", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant })) as { succes?: boolean };
+    const r = JSON.parse(await executerResto("consulter_menu", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant })) as { succes?: boolean };
     if (!r.succes || !piecesResto.interactif || !piecesResto.listeMenu) return null;
     traces.push({ outil: "consulter_menu", succes: true });
-    return avecTraces({ texte: texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue) });
+    return avecTraces({ texte: texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement) });
   };
   const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant");
   // Abandon avant paiement : la commande en attente de paiement est annulée
@@ -493,7 +532,7 @@ export async function genererReponseAssistant(
     if (!restaurant.panier.etablissement_choisi) {
       const position = !!dernierClient?.metadonnees?.localisation_client;
       if (position) {
-        await executerResto("choisir_etablissement", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant });
+        await executerResto("choisir_etablissement", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant });
         traces.push({ outil: "choisir_etablissement", succes: true });
         return avecTraces({ texte: tu ? "Voici nos restaurants, du plus proche au plus loin. Choisis celui qui te convient :" : "Voici nos restaurants, du plus proche au plus loin. Choisissez celui qui vous convient :" });
       }
@@ -513,20 +552,30 @@ export async function genererReponseAssistant(
     traces.push({ outil: "menu_whatsapp", succes: true });
     const n = restaurant.panier.articles.reduce((s, x) => s + x.quantite, 0);
     if (n === 0) return avecTraces({ texte: restaurant.tutoiement ? "Ton panier est vide. Tu peux rouvrir le menu quand tu veux." : "Votre panier est vide. Vous pouvez rouvrir le menu quand vous voulez." });
-    const q = questionPourManquant(restaurant, maintenant);
-    piecesResto.interactif = q.interactif;
     const debut = `${n} article${n > 1 ? "s" : ""} dans ${restaurant.tutoiement ? "ton" : "votre"} panier.`;
-    return avecTraces({ texte: `${debut} ${q.texte}` });
+    return avecTraces({ texte: `${debut} ${poserEtape(piecesResto, prochaineEtape(restaurant, maintenant, piecesResto.langue))}` });
   }
   // Clic sur un bouton ou choix dans une liste : suite écrite par le
   // serveur, sans appel à OpenAI.
   if (restaurant?.choix && contexte.supabase) {
     const choixId = restaurant.choix;
-    const r = await mesurer("serveur:choix", () => reponseChoixServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant }));
+    const r = await mesurer("serveur:choix", () => reponseChoixServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
     if (r) {
       for (const o of r.outils) traces.push({ outil: o, succes: true });
       const chrono = chronoActuel();
       if (chrono) chrono.chemin = `serveur:${choixId.replace(/[^A-Z_:]/gi, "").slice(0, 20)}`;
+      return avecTraces({ texte: r.texte });
+    }
+  }
+  // Message libre : réponse à l'étape posée par le serveur (adresse, mode,
+  // paiement, heure…) ou explication de l'étape au client qui ne comprend
+  // pas, sans appel à OpenAI.
+  if (restaurant && contexte.supabase && !restaurant.choix) {
+    const r = await mesurer("serveur:etape", () => reponseLibreServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = `serveur:etape:${etapeEnCours ?? "aucune"}`;
       return avecTraces({ texte: r.texte });
     }
   }
@@ -593,7 +642,7 @@ export async function genererReponseAssistant(
         const estResto = NOMS_OUTILS_RESTAURANT.has(appel.function.name);
         const resultat = await mesurer(`outil:${appel.function.name}`, async () =>
           estResto && restaurant && contexte.supabase
-            ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant })
+            ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant })
             : estModule && contexte.module && contexte.supabase
             ? await executerModule(appel.function.name, appel.function.arguments, {
                 supabase: contexte.supabase,
@@ -650,7 +699,7 @@ export async function genererReponseAssistant(
       // enregistrée, menu, plats ajoutés) : texte du serveur, sans nouvel
       // appel à OpenAI.
       if (restaurant && !autresOutils && appelsResto.length > 0) {
-        const direct = reponseDirecteApresOutils(restaurant, piecesResto, appelsResto);
+        const direct = reponseDirecteApresOutils(restaurant, piecesResto, appelsResto, maintenant);
         if (direct) {
           if (chrono) chrono.chemin = `${chrono.chemin ?? "ia"}+serveur`;
           return avecTraces({ texte: direct });
@@ -689,18 +738,19 @@ export async function genererReponseAssistant(
       const recapServeur = async (motif: string): Promise<ReponseAssistant> => {
         console.warn(`[assistant] ${motif} : récapitulatif du serveur à la place`, { contact: contexte.contactId });
         if (contexte.supabase) {
-          const r = await faireRecapitulatif({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant }, true);
-          if (r.succes && piecesResto.recap) return avecTraces({ texte: piecesResto.recap });
+          const r = await faireRecapitulatif({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, true);
+          if (r.succes && piecesResto.recap) {
+            piecesResto.etapePosee = "confirmation";
+            return avecTraces({ texte: piecesResto.recap });
+          }
         }
-        const q = questionPourManquant(restaurant, maintenant);
-        piecesResto.interactif = q.interactif;
-        return avecTraces({ texte: q.texte });
+        return avecTraces({ texte: poserEtape(piecesResto, prochaineEtape(restaurant, maintenant, piecesResto.langue), "rappel") });
       };
       // Garde-fou : une commande annoncée comme enregistrée exige le succès
       // de valider_commande dans CE tour.
       if (annonceCommande(contenu)) {
         const r = await recapServeur("Commande annoncée sans succès de valider_commande");
-        return piecesResto.recap ? r : avecTraces({ texte: `${MESSAGE_COMMANDE_NON_ENREGISTREE_COURT} ${r.texte}` });
+        return piecesResto.recap ? r : avecTraces({ texte: `${restaurant.tutoiement ? "Ta commande n'est pas encore enregistrée." : MESSAGE_COMMANDE_NON_ENREGISTREE_COURT} ${r.texte}` });
       }
       // Menu recopié en texte par l'IA : le serveur envoie le menu interactif.
       if (!piecesResto.listeMenu && restaurant.interactifs && recopieMenu(contenu, restaurant.menu) && piecesResto.actions.length === 0) {
@@ -724,8 +774,7 @@ export async function genererReponseAssistant(
           continue;
         }
         if (ressembleRecapitulatif(contenu)) return recapServeur("Récapitulatif écrit par l'IA");
-        const q = questionPourManquant(restaurant, maintenant);
-        piecesResto.interactif = q.interactif;
+        const q = { texte: poserEtape(piecesResto, prochaineEtape(restaurant, maintenant, piecesResto.langue)) };
         return avecTraces({
           texte: sansAction.includes("panier")
             ? restaurant.tutoiement
@@ -739,7 +788,7 @@ export async function genererReponseAssistant(
       if (ressembleRecapitulatif(contenu)) return recapServeur("Récapitulatif écrit par l'IA");
       // Liste du menu : une phrase courte seulement (jamais le menu recopié).
       if (piecesResto.listeMenu && piecesResto.interactif?.type === "liste") {
-        return avecTraces({ texte: texteIntroListe(contenu, piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue) });
+        return avecTraces({ texte: texteIntroListe(contenu, piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement) });
       }
     }
     // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
@@ -752,7 +801,12 @@ export async function genererReponseAssistant(
       });
       return transfertRendezVous("l'assistant allait l'annoncer sans l'avoir enregistré dans l'agenda.");
     }
-    return repondre(restaurant && contenu ? retirerFormuleHoraire(contenu, maintenant, restaurant.creneaux.fuseau) : contenu || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
+    if (restaurant && contenu) {
+      // Réponse de l'IA à un message sans rapport avec l'étape en cours :
+      // le serveur reprend l'étape juste après.
+      return repondre(repriseEtape(restaurant, piecesResto, maintenant, retirerFormuleHoraire(contenu, maintenant, restaurant.creneaux.fuseau), etapeEnCours));
+    }
+    return repondre(contenu || (restaurant?.tutoiement ? "Désolé, je n'ai pas bien compris. Peux-tu reformuler ?" : "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?"));
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");

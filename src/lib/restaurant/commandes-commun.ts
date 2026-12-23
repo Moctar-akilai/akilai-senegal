@@ -493,6 +493,10 @@ export type Panier = {
   // le même numéro), code promo saisi.
   etablissement_choisi?: boolean;
   code_promo?: string | null;
+  // Étape posée par le serveur (adresse, mode, paiement…) : le message libre
+  // suivant est traité pour cette étape (migration 054).
+  etape_attendue?: string | null;
+  etape_posee_le?: string | null;
 };
 
 // Devis retenu au récapitulatif. quote_id : identifiant du devis chez Uber

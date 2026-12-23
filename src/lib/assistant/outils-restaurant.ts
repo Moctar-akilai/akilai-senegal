@@ -100,7 +100,7 @@ export type ContexteRestaurant = {
   positionClient: { latitude: number; longitude: number; adresse: string | null } | null;
   interactifs: boolean;
   // Choix de liste ou de bouton déjà appliqué par le serveur pour ce message.
-  choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse"; succes: boolean; texte: string } | null;
+  choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse" | "paiement"; succes: boolean; texte: string } | null;
   // Dernier message du client (quantités explicites, intention de commande).
   dernierMessage?: string | null;
   // Références déjà ajoutées pour CE message (choix de liste, appel
@@ -159,6 +159,9 @@ export type PiecesRestaurant = {
   // confirmer), lien de paiement en bouton (identifiant du paiement).
   localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null;
   paiementId?: string | null;
+  // Étape posée par le serveur dans ce tour (gardée au panier : le message
+  // libre suivant est traité pour cette étape).
+  etapePosee?: EtapeAttendue | null;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {
@@ -383,6 +386,17 @@ export function appliquerChoix(id: string, panier: Panier, etablissement: Etabli
     }
     return { type: "mode", succes: true, texte: libelleMode(mode) };
   }
+  const paiement = /^PAIEMENT:(sur_place|livraison|lien|en_ligne)$/i.exec(id)?.[1]?.toLowerCase() as ModePaiement | undefined;
+  if (paiement) {
+    const r = etablissement.reglages;
+    if (!paiementsPossibles(panier.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison)).includes(paiement)) return { type: "paiement", succes: false, texte: "Paiement non accepté pour ce mode." };
+    if (panier.paiement !== paiement) {
+      panier.paiement = paiement;
+      panier.recap_empreinte = null;
+      panier.recap_le = null;
+    }
+    return { type: "paiement", succes: true, texte: libellePaiement(paiement) };
+  }
   return null;
 }
 
@@ -410,6 +424,8 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     telephone_client: p.telephone_client ?? null,
     etablissement_choisi: p.etablissement_choisi ?? false,
     code_promo: p.code_promo ?? null,
+    etape_attendue: p.etape_attendue ?? null,
+    etape_posee_le: p.etape_posee_le ?? null,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
@@ -1354,7 +1370,6 @@ export function auTutoiement(t: string): string {
   return t
     .replace(/Pouvez-vous m'indiquer/g, "Peux-tu m'indiquer")
     .replace(/Pouvez-vous partager votre localisation/g, "Peux-tu partager ta localisation")
-    .replace(/Pouvez-vous me préciser votre commande/g, "Peux-tu me préciser ta commande")
     .replace(/Que souhaitez-vous commander \?/g, "Qu'est-ce que tu veux commander ?")
     .replace(/Souhaitez-vous votre commande/g, "Tu veux ta commande")
     .replace(/Souhaitez-vous/g, "Tu préfères")
@@ -1391,47 +1406,235 @@ function questionAdresseVous(livraison: ReglagesCommande["livraison"], canal: st
   return { consigne, question };
 }
 
-// Réponse neutre qui redemande la première information manquante du panier.
-export function questionPourManquant(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
-  const q = questionPourManquantVous(ctx, maintenant);
-  return ctx.tutoiement ? { ...q, texte: auTutoiement(q.texte) } : q;
+// --- Étapes de la commande -----------------------------------------------------------
+// Une seule source pour la suite du parcours : la prochaine étape est
+// calculée d'après l'état du panier (articles → mode → adresse →
+// confirmation de l'adresse → téléphone, minimum → créneau → paiement →
+// récapitulatif → confirmation). Elle sert après chaque bouton, chaque outil
+// et chaque réponse de l'IA. Trois formes : la question, le rappel (« Il me
+// manque juste… ») et l'explication simple (client qui ne comprend pas).
+export type EtapeCommande =
+  | "articles"
+  | "mode"
+  | "adresse"
+  | "code_postal"
+  | "quartier"
+  | "hors_zone"
+  | "position"
+  | "confirmation_adresse"
+  | "telephone"
+  | "minimum"
+  | "creneau"
+  | "sur_place_ferme"
+  | "paiement"
+  | "recapitulatif"
+  | "confirmation";
+// Étape attendue gardée au panier : une étape de la commande, ou la vente
+// additionnelle proposée par le serveur.
+export type EtapeAttendue = EtapeCommande | "vente";
+export const ETAPES_ATTENDUES: readonly EtapeAttendue[] = [
+  "articles", "mode", "adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse", "telephone", "minimum", "creneau", "sur_place_ferme", "paiement", "recapitulatif", "confirmation", "vente",
+];
+// Une étape posée il y a plus de 30 min n'est plus attendue.
+export const ETAPE_VALIDITE_MS = 30 * 60_000;
+
+export type QuestionEtape = {
+  etape: EtapeCommande;
+  texte: string;
+  rappel: string;
+  explication: string;
+  interactif: Interactif | null;
+  localisation: PiecesRestaurant["localisation"];
+};
+
+function ton(ctx: ContexteRestaurant, langue: Langue) {
+  const tu = !!ctx.tutoiement;
+  return (formeTu: string, formeVous: string, formeEn: string) => (langue === "en" ? formeEn : tu ? formeTu : formeVous);
 }
 
-function questionPourManquantVous(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
+function listeOu(mots: string[], langue: Langue) {
+  if (mots.length <= 1) return mots[0] ?? "";
+  return `${mots.slice(0, -1).join(", ")} ${langue === "en" ? "or" : "ou"} ${mots[mots.length - 1]}`;
+}
+
+export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue: Langue = "fr"): QuestionEtape {
   const p = ctx.panier;
   const r = ctx.etablissement.reglages;
   const a = analyserPanier(ctx, maintenant);
+  const T = ton(ctx, langue);
+  const en = langue === "en";
+  const b = BOUTONS[langue];
+  const q = (etape: EtapeCommande, texte: string, rappel: string, explication: string, interactif: Interactif | null = null, localisation: PiecesRestaurant["localisation"] = null): QuestionEtape => ({
+    etape,
+    texte,
+    rappel,
+    explication,
+    interactif: ctx.interactifs ? interactif : null,
+    localisation,
+  });
+  const boutons = (liste: { id: string; titre: string }[]): Interactif | null => (liste.length ? { type: "boutons", boutons: liste.slice(0, 3) } : null);
+  const manque = (debut: string) => a.manquant.some((m) => m.startsWith(debut));
+  const retrait = r.modes.includes("a_emporter");
+  const boutonRetrait = retrait ? [{ id: "MODE:a_emporter", titre: en ? "Pick up" : "À emporter" }] : [];
+
   if (p.articles.length === 0) {
-    return { texte: `Que souhaitez-vous commander ? Vous pouvez écrire votre commande en une phrase, par exemple « ${exempleCommande(ctx.menu)} ».`, interactif: null };
+    const ex = exempleCommande(ctx.menu);
+    return q(
+      "articles",
+      T(`Qu'est-ce que tu veux commander ? Tu peux choisir dans le menu ou écrire ta commande en une phrase, par exemple « ${ex} ».`, `Que souhaitez-vous commander ? Vous pouvez choisir dans le menu ou écrire votre commande en une phrase, par exemple « ${ex} ».`, `What would you like to order? Choose from the menu or type your order in one sentence, e.g. "${ex}".`),
+      T(`Ton panier est encore vide. Choisis un plat dans le menu ou écris ta commande, par exemple « ${ex} ».`, `Votre panier est encore vide. Choisissez un plat dans le menu ou écrivez votre commande, par exemple « ${ex} ».`, `Your cart is still empty. Choose a dish from the menu or type your order, e.g. "${ex}".`),
+      T(`Pour commander, touche « ${b.menu} » et choisis un plat. Tu peux aussi écrire simplement ce que tu veux, par exemple « ${ex} ».`, `Pour commander, touchez « ${b.menu} » et choisissez un plat. Vous pouvez aussi écrire simplement ce que vous souhaitez, par exemple « ${ex} ».`, `To order, tap "${b.menu}" and choose a dish, or simply type what you want, e.g. "${ex}".`),
+      boutons([{ id: "MENU", titre: b.menu }])
+    );
   }
+  const boutonsModes = boutons(r.modes.map((m) => ({ id: `MODE:${m}`, titre: libelleMode(m) })));
   if (!p.mode) {
-    const modes = r.modes.map((m) => libelleMode(m).toLowerCase());
-    return {
-      texte: `Souhaitez-vous votre commande ${modes.length > 1 ? `${modes.slice(0, -1).join(", ")} ou ${modes[modes.length - 1]}` : modes[0]} ?`,
-      interactif: ctx.interactifs ? { type: "boutons", boutons: r.modes.slice(0, 3).map((m) => ({ id: `MODE:${m}`, titre: libelleMode(m) })) } : null,
-    };
+    const modes = listeOu(r.modes.map((m) => libelleMode(m).toLowerCase()), langue);
+    return q(
+      "mode",
+      T(`Tu veux ta commande ${modes} ?`, `Souhaitez-vous votre commande ${modes} ?`, `Would you like your order ${modes}?`),
+      T(`Il me manque juste le mode : ${modes} ?`, `Il me manque juste le mode : ${modes} ?`, `I just need to know: ${modes}?`),
+      T(`Dis-moi comment tu veux récupérer ta commande : touche un des boutons ci-dessous (${modes}).`, `Dites-moi comment vous souhaitez récupérer votre commande : touchez un des boutons ci-dessous (${modes}).`, `Tell me how you want to get your order: tap one of the buttons below (${modes}).`),
+      boutonsModes
+    );
   }
   if (p.mode === "livraison") {
-    if (a.manquant.includes("le code postal de l'adresse de livraison")) return { texte: "Quel est le code postal de l'adresse de livraison ?", interactif: null };
-    if (a.manquant.includes("le quartier de livraison")) return { texte: "Dans quel quartier faut-il livrer ?", interactif: null };
-    if (!p.adresse?.texte || a.manquant.some((m) => m.startsWith("une adresse dans une zone"))) {
-      const q = questionAdresse(r.livraison, ctx.canal).question;
-      return { texte: p.adresse?.texte ? `Nous ne livrons pas encore à cette adresse. ${q}${r.modes.includes("a_emporter") ? " Vous pouvez aussi venir chercher votre commande." : ""}` : q, interactif: null };
+    const exempleCp = r.livraison.zones.find((z) => z.type === "codes_postaux")?.valeurs[0] ?? null;
+    if (!p.adresse?.texte) {
+      const question = questionAdresse(r.livraison, ctx.canal, !!ctx.tutoiement).question;
+      return q(
+        "adresse",
+        en ? "What is your full delivery address (number, street, postcode and city)?" : question,
+        T("Il me manque juste ton adresse de livraison : numéro, rue, code postal et ville.", "Il me manque juste votre adresse de livraison : numéro, rue, code postal et ville.", "I just need your delivery address: number, street, postcode and city."),
+        T(
+          `Écris ton adresse de livraison comme sur une enveloppe : numéro, rue, code postal et ville${exempleCp ? `, par exemple « 12 rue de la Paix ${exempleCp} »` : ""}.${retrait ? " Tu peux aussi choisir le retrait au restaurant." : ""}`,
+          `Écrivez votre adresse de livraison comme sur une enveloppe : numéro, rue, code postal et ville${exempleCp ? `, par exemple « 12 rue de la Paix ${exempleCp} »` : ""}.${retrait ? " Vous pouvez aussi choisir le retrait au restaurant." : ""}`,
+          `Type your delivery address like on an envelope: number, street, postcode and city.${retrait ? " You can also pick up your order." : ""}`
+        )
+      );
     }
-    if (a.manquant.some((m) => m.startsWith("la position du client"))) return { texte: "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que nous livrons chez vous ?", interactif: null };
-    if (a.manquant.some((m) => m.startsWith("le numéro de téléphone"))) return { texte: "Quel numéro de téléphone pouvons-nous donner au livreur ?", interactif: null };
-    if (a.manquant.some((m) => m.startsWith("le minimum de commande"))) return messageMinimum(ctx);
+    if (manque("le code postal")) {
+      return q(
+        "code_postal",
+        T("Quel est le code postal de ton adresse de livraison ?", "Quel est le code postal de votre adresse de livraison ?", "What is the postcode of your delivery address?"),
+        T("Il me manque juste le code postal de ton adresse de livraison.", "Il me manque juste le code postal de votre adresse de livraison.", "I just need the postcode of your delivery address."),
+        T(`Pour vérifier que nous livrons chez toi, écris seulement le code postal de ton adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, `Pour vérifier que nous livrons chez vous, écrivez seulement le code postal de votre adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, "To check that we deliver to you, just type your postcode.")
+      );
+    }
+    if (manque("le quartier")) {
+      return q(
+        "quartier",
+        T("Dans quel quartier faut-il livrer ?", "Dans quel quartier faut-il livrer ?", "Which area should we deliver to?"),
+        T("Il me manque juste ton quartier de livraison.", "Il me manque juste votre quartier de livraison.", "I just need your delivery area."),
+        T("Pour vérifier que nous livrons chez toi, écris seulement le nom de ton quartier.", "Pour vérifier que nous livrons chez vous, écrivez seulement le nom de votre quartier.", "To check that we deliver to you, just type the name of your area.")
+      );
+    }
+    if (manque("une adresse dans une zone")) {
+      const question = questionAdresse(r.livraison, ctx.canal, !!ctx.tutoiement).question;
+      return q(
+        "hors_zone",
+        en ? `We don't deliver to this address yet. Please give another address${retrait ? ", or pick up your order" : ""}.` : `Nous ne livrons pas encore à cette adresse. ${question}${retrait ? T(" Tu peux aussi venir chercher ta commande.", " Vous pouvez aussi venir chercher votre commande.", "") : ""}`,
+        T(`Nous ne livrons pas encore à cette adresse. Il me manque juste une adresse dans notre zone de livraison${retrait ? ", ou tu peux passer en retrait" : ""}.`, `Nous ne livrons pas encore à cette adresse. Il me manque juste une adresse dans notre zone de livraison${retrait ? ", ou vous pouvez passer en retrait" : ""}.`, `We don't deliver to this address yet. I need an address in our delivery area${retrait ? ", or you can pick up" : ""}.`),
+        T(`Ton adresse est en dehors de notre zone de livraison. Écris une autre adresse${retrait ? ", ou touche « À emporter » pour venir chercher ta commande" : ""}.`, `Votre adresse est en dehors de notre zone de livraison. Écrivez une autre adresse${retrait ? ", ou touchez « À emporter » pour venir chercher votre commande" : ""}.`, `Your address is outside our delivery area. Type another address${retrait ? ', or tap "Pick up"' : ""}.`),
+        boutons(boutonRetrait)
+      );
+    }
+    if (manque("la position du client")) {
+      return q(
+        "position",
+        T("Peux-tu partager ta localisation WhatsApp, pour vérifier que nous livrons chez toi ?", "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que nous livrons chez vous ?", "Could you share your WhatsApp location so we can check that we deliver to you?"),
+        T("Il me manque juste ta localisation WhatsApp, pour vérifier la distance.", "Il me manque juste votre localisation WhatsApp, pour vérifier la distance.", "I just need your WhatsApp location to check the distance."),
+        T("Touche le trombone (ou le +) en bas de WhatsApp, puis « Localisation », et envoie ta position actuelle.", "Touchez le trombone (ou le +) en bas de WhatsApp, puis « Localisation », et envoyez votre position actuelle.", 'Tap the paperclip (or +) in WhatsApp, then "Location", and send your current location.')
+      );
+    }
+    if (p.adresse?.confirmee === false) {
+      const adr = p.adresse.adresse_geocodee ?? adresseComplete(p.adresse);
+      const loc = p.adresse.latitude != null && p.adresse.longitude != null ? { latitude: p.adresse.latitude, longitude: p.adresse.longitude, label: en ? "Delivery address" : "Adresse de livraison", adresse: adr } : null;
+      return q(
+        "confirmation_adresse",
+        T(`Voici ton adresse sur la carte : ${adr}. C'est bien ça ?`, `Voici votre adresse sur la carte : ${adr}. Est-ce bien cela ?`, `Here is your address on the map: ${adr}. Is that right?`),
+        T(`Il me manque juste la confirmation de ton adresse : ${adr}. C'est bien ça ?`, `Il me manque juste la confirmation de votre adresse : ${adr}. Est-ce bien cela ?`, `I just need you to confirm your address: ${adr}. Is that right?`),
+        T(`J'ai trouvé ton adresse sur la carte : ${adr}. Si c'est la bonne, touche « C'est bien ça ». Sinon, touche « Corriger » et écris-la de nouveau.`, `J'ai trouvé votre adresse sur la carte : ${adr}. Si c'est la bonne, touchez « C'est bien ça ». Sinon, touchez « Corriger » et écrivez-la de nouveau.`, `I found your address on the map: ${adr}. If it's right, tap "That's right". Otherwise tap "Change it" and type it again.`),
+        boutons([{ id: "ADRESSE_OK", titre: en ? "That's right" : "C'est bien ça" }, { id: "ADRESSE_KO", titre: en ? "Change it" : "Corriger" }]),
+        loc
+      );
+    }
+    if (manque("le numéro de téléphone")) {
+      return q(
+        "telephone",
+        T("Quel numéro de téléphone pouvons-nous donner au livreur ?", "Quel numéro de téléphone pouvons-nous donner au livreur ?", "What phone number can we give the courier?"),
+        T("Il me manque juste un numéro de téléphone pour le livreur.", "Il me manque juste un numéro de téléphone pour le livreur.", "I just need a phone number for the courier."),
+        T("Le livreur peut avoir besoin de t'appeler : écris ton numéro de téléphone, par exemple « +33 6 12 34 56 78 ».", "Le livreur peut avoir besoin de vous appeler : écrivez votre numéro de téléphone, par exemple « +33 6 12 34 56 78 ».", 'The courier may need to call you: type your phone number, e.g. "+33 6 12 34 56 78".')
+      );
+    }
+    if (manque("le minimum de commande")) {
+      const m = messageMinimum(ctx);
+      return q("minimum", m.texte, m.texte, m.texte, m.interactif);
+    }
   }
   const creneau = a.manquant.find((m) => m.startsWith("un créneau"));
-  if (creneau) return { texte: `Pour quelle heure souhaitez-vous votre commande ? ${creneau.replace(/^un créneau \(?/, "").replace(/\)$/, "").replace(/^le plus tôt : /, "Le plus tôt possible : ")}.`, interactif: null };
-  if (a.manquant.some((m) => m.startsWith("commande sur place impossible"))) {
-    return { texte: "Nous ne prenons pas de commande sur place pour le moment. Souhaitez-vous la vente à emporter ou la livraison ?", interactif: null };
+  if (creneau) {
+    const detail = creneau.replace(/^un créneau \(?/, "").replace(/\)$/, "").replace(/^le plus tôt : /, en ? "Earliest: " : "Le plus tôt possible : ");
+    return q(
+      "creneau",
+      T(`Pour quelle heure veux-tu ta commande ? ${detail}.`, `Pour quelle heure souhaitez-vous votre commande ? ${detail}.`, `For what time would you like your order? ${detail}.`),
+      T(`Il me manque juste l'heure de ta commande. ${detail}.`, `Il me manque juste l'heure de votre commande. ${detail}.`, `I just need the time of your order. ${detail}.`),
+      T(`Écris l'heure à laquelle tu veux ta commande, par exemple « 19h30 ». ${detail}.`, `Écrivez l'heure à laquelle vous souhaitez votre commande, par exemple « 19h30 ». ${detail}.`, `Type the time you want your order, e.g. "19:30". ${detail}.`)
+    );
   }
-  if (a.manquant.some((m) => m.startsWith("le paiement") || m.startsWith("un paiement"))) {
-    const liste = a.paiements.map((m) => libellePaiement(m).toLowerCase());
-    return { texte: `Comment souhaitez-vous payer : ${liste.join(", ")} ?`, interactif: null };
+  if (manque("commande sur place impossible")) {
+    const autres = r.modes.filter((m) => m !== "sur_place");
+    const modes = listeOu(autres.map((m) => libelleMode(m).toLowerCase()), langue);
+    return q(
+      "sur_place_ferme",
+      T(`Nous ne prenons pas de commande sur place pour le moment. Tu préfères ${modes} ?`, `Nous ne prenons pas de commande sur place pour le moment. Souhaitez-vous ${modes} ?`, `We're not taking dine-in orders right now. Would you like ${modes}?`),
+      T(`Il me manque juste le mode : ${modes} ?`, `Il me manque juste le mode : ${modes} ?`, `I just need to know: ${modes}?`),
+      T(`La commande sur place n'est pas possible pour l'instant. Touche un des boutons ci-dessous (${modes}).`, `La commande sur place n'est pas possible pour l'instant. Touchez un des boutons ci-dessous (${modes}).`, `Dine-in isn't possible right now. Tap one of the buttons below (${modes}).`),
+      boutons(autres.map((m) => ({ id: `MODE:${m}`, titre: libelleMode(m) })))
+    );
   }
-  return { texte: "Pouvez-vous me préciser votre commande ?", interactif: null };
+  if (manque("le paiement") || manque("un paiement")) {
+    const liste = listeOu(a.paiements.map((m) => libellePaiement(m).toLowerCase()), langue);
+    return q(
+      "paiement",
+      T(`Comment veux-tu payer : ${liste} ?`, `Comment souhaitez-vous payer : ${liste} ?`, `How would you like to pay: ${liste}?`),
+      T(`Il me manque juste le paiement : ${liste} ?`, `Il me manque juste le paiement : ${liste} ?`, `I just need the payment method: ${liste}?`),
+      T(`Dis-moi comment tu vas payer ta commande : touche un des boutons ci-dessous (${liste}).`, `Dites-moi comment vous allez payer votre commande : touchez un des boutons ci-dessous (${liste}).`, `Tell me how you will pay: tap one of the buttons below (${liste}).`),
+      boutons(a.paiements.map((m) => ({ id: `PAIEMENT:${m}`, titre: couper(libellePaiement(m), 20) })))
+    );
+  }
+  const boutonsRecap = boutons([{ id: "CONFIRMER", titre: b.confirmer }, { id: "MODIFIER", titre: b.modifier }]);
+  if (a.manquant.length === 0 && p.recap_le && p.recap_empreinte && p.recap_empreinte === empreintePanier(p)) {
+    return q(
+      "confirmation",
+      T("Tout est prêt. Je confirme ta commande ?", "Tout est prêt. Je confirme votre commande ?", "Everything is ready. Shall I confirm your order?"),
+      T(`Il me manque juste ta confirmation : touche « ${b.confirmer} » pour envoyer ta commande, ou « ${b.modifier} ».`, `Il me manque juste votre confirmation : touchez « ${b.confirmer} » pour envoyer votre commande, ou « ${b.modifier} ».`, `I just need your confirmation: tap "${b.confirmer}" to send your order, or "${b.modifier}".`),
+      T(`Je t'ai envoyé le récapitulatif de ta commande. Si tout est correct, touche « ${b.confirmer} » : la commande part au restaurant. Sinon, touche « ${b.modifier} ».`, `Je vous ai envoyé le récapitulatif de votre commande. Si tout est correct, touchez « ${b.confirmer} » : la commande part au restaurant. Sinon, touchez « ${b.modifier} ».`, `I sent you the summary of your order. If everything is right, tap "${b.confirmer}": the order goes to the restaurant. Otherwise tap "${b.modifier}".`),
+      boutonsRecap
+    );
+  }
+  return q(
+    "recapitulatif",
+    T("Tout est prêt, voici le récapitulatif.", "Tout est prêt, voici le récapitulatif.", "Everything is ready, here is the summary."),
+    T("Tout est prêt, voici le récapitulatif.", "Tout est prêt, voici le récapitulatif.", "Everything is ready, here is the summary."),
+    T("Il ne manque plus rien : je t'envoie le récapitulatif de ta commande à confirmer.", "Il ne manque plus rien : je vous envoie le récapitulatif de votre commande à confirmer.", "Nothing is missing: I'm sending you the summary to confirm."),
+    boutonsRecap
+  );
+}
+
+// Pose une étape : boutons, carte de l'adresse à confirmer, étape attendue
+// gardée au panier à la fin du tour.
+export function poserEtape(pieces: PiecesRestaurant, e: QuestionEtape, forme: "texte" | "rappel" | "explication" = "texte"): string {
+  pieces.interactif = e.interactif;
+  if (e.localisation) pieces.localisation = e.localisation;
+  pieces.etapePosee = e.etape;
+  return e[forme];
+}
+
+// Compatibilité : question de la première information manquante.
+export function questionPourManquant(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
+  const e = prochaineEtape(ctx, maintenant);
+  return { texte: e.texte, interactif: e.interactif };
 }
 
 // Exemple de commande en une phrase, avec les plats du menu.
@@ -1444,13 +1647,27 @@ export function exempleCommande(menu: MenuCompact) {
 
 // Texte d'accompagnement de la liste du menu : une phrase courte (jamais le
 // menu recopié), avec le rappel qu'une commande peut s'écrire en une phrase.
-export function texteIntroListe(contenu: string, interactif: Interactif, listeMenu: "accueil" | "plats", menu: MenuCompact, langue: Langue): string {
+export function texteIntroListe(contenu: string, interactif: Interactif, listeMenu: "accueil" | "plats", menu: MenuCompact, langue: Langue, tutoiement = false): string {
   const titres = interactif.type === "liste" ? interactif.items.map((i) => normaliser(i.titre)).filter((t) => t.length >= 3) : [];
   const n = normaliser(contenu);
   const recopie = titres.filter((t) => n.includes(t)).length >= 2 || contenu.split("\n").filter((l) => l.trim()).length > 3 || contenu.length > 300;
   const exemple = exempleCommande(menu);
-  const rappel = langue === "en" ? `You can also type your order in one sentence, e.g. "${exemple}".` : `Vous pouvez aussi écrire votre commande en une phrase, par exemple « ${exemple} ».`;
-  const base = recopie || !contenu.trim() ? (langue === "en" ? (listeMenu === "accueil" ? "Here is our menu: choose from the list below." : "Choose from the list below.") : listeMenu === "accueil" ? "Voici notre menu : choisissez dans la liste ci-dessous." : "Choisissez dans la liste ci-dessous.") : contenu.trim();
+  const tu = tutoiement;
+  const rappel = langue === "en" ? `You can also type your order in one sentence, e.g. "${exemple}".` : tu ? `Tu peux aussi écrire ta commande en une phrase, par exemple « ${exemple} ».` : `Vous pouvez aussi écrire votre commande en une phrase, par exemple « ${exemple} ».`;
+  const base =
+    recopie || !contenu.trim()
+      ? langue === "en"
+        ? listeMenu === "accueil"
+          ? "Here is our menu: choose from the list below."
+          : "Choose from the list below."
+        : listeMenu === "accueil"
+          ? tu
+            ? "Voici notre menu : choisis dans la liste ci-dessous."
+            : "Voici notre menu : choisissez dans la liste ci-dessous."
+          : tu
+            ? "Choisis dans la liste ci-dessous."
+            : "Choisissez dans la liste ci-dessous."
+      : contenu.trim();
   if (listeMenu !== "accueil" || /une phrase|one sentence/i.test(base)) return base;
   return `${base}\n${rappel}`;
 }
@@ -1795,6 +2012,62 @@ function joindre(...parties: (string | null | undefined)[]) {
   return parties.filter((x) => x && x.trim()).join(" ");
 }
 
+type Execution = {
+  outils: string[];
+  exec: (nom: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  fin: (texte: string) => ReponseServeur;
+};
+
+function execution(x: ContexteExecutionRestaurant): Execution {
+  const outils: string[] = [];
+  return {
+    outils,
+    exec: async (nom, args = {}) => {
+      outils.push(nom);
+      return JSON.parse(await executerOutilRestaurant(nom, JSON.stringify(args), x)) as Record<string, unknown>;
+    },
+    fin: (texte) => ({ texte, outils }),
+  };
+}
+
+// Suite de la commande écrite par le serveur : vente additionnelle (une
+// fois), puis la prochaine étape (question), puis le récapitulatif complet.
+export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: string, run: Execution = execution(x)): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant } = x;
+  const p = ctx.panier;
+  const en = pieces.langue === "en";
+  const b = BOUTONS[pieces.langue];
+  if (p.articles.length > 0 && p.vente_additionnelle === null) {
+    const r = await run.exec("proposer_vente_additionnelle");
+    const prop = r.proposition as ReturnType<typeof propositionVente> | undefined;
+    const texteProp = r.succes && prop ? texteVente(prop, ctx, pieces.langue) : null;
+    if (texteProp) {
+      if (!pieces.interactif) pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "VALIDER", titre: en ? "No thanks" : "Non merci" }] };
+      pieces.etapePosee = "vente";
+      return run.fin(joindre(prefixe, texteProp));
+    }
+  }
+  // Un seul moyen de paiement possible pour ce mode : choisi d'office (il
+  // figure au récapitulatif que le client confirme).
+  if (p.mode && !p.paiement) {
+    const possibles = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, !!ctx.etablissement.reglages.paiement_connecte, parPrestataire(ctx.etablissement.reglages.livraison));
+    if (possibles.length === 1) {
+      p.paiement = possibles[0];
+      await sauverPanier(x.supabase, ctx, maintenant);
+    }
+  }
+  const e = prochaineEtape(ctx, maintenant, pieces.langue);
+  if (e.etape !== "recapitulatif") return run.fin(joindre(prefixe, poserEtape(pieces, e)));
+  run.outils.push("gerer_panier");
+  const r = await faireRecapitulatif(x, true);
+  if (r.succes && pieces.recap) {
+    pieces.etapePosee = "confirmation";
+    return run.fin(pieces.recap);
+  }
+  // Récapitulatif impossible (devis de livraison refusé…) : l'IA explique.
+  return null;
+}
+
 export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant } = x;
   const choix = ctx.choix;
@@ -1802,49 +2075,11 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   const p = ctx.panier;
   const tu = !!ctx.tutoiement;
   const en = pieces.langue === "en";
+  const T = ton(ctx, pieces.langue);
   const b = BOUTONS[pieces.langue];
-  const outils: string[] = [];
-  const exec = async (nom: string, args: Record<string, unknown> = {}) => {
-    outils.push(nom);
-    return JSON.parse(await executerOutilRestaurant(nom, JSON.stringify(args), x)) as Record<string, unknown>;
-  };
-  const fin = (texte: string): ReponseServeur => ({ texte, outils });
-
-  // Suite de la commande : vente additionnelle (une fois), information
-  // manquante, puis récapitulatif complet.
-  const continuer = async (prefixe: string): Promise<ReponseServeur | null> => {
-    if (p.articles.length === 0) {
-      const q = questionPourManquant(ctx, maintenant);
-      pieces.interactif = q.interactif ?? { type: "boutons", boutons: [{ id: "MENU", titre: b.menu }] };
-      return fin(joindre(prefixe, q.texte));
-    }
-    if (p.vente_additionnelle === null) {
-      const r = await exec("proposer_vente_additionnelle");
-      const prop = r.proposition as ReturnType<typeof propositionVente> | undefined;
-      const texteProp = r.succes && prop ? texteVente(prop, ctx, pieces.langue) : null;
-      if (texteProp) {
-        if (!pieces.interactif) pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "VALIDER", titre: en ? "No thanks" : "Non merci" }] };
-        return fin(joindre(prefixe, texteProp));
-      }
-    }
-    // Un seul moyen de paiement possible pour ce mode : choisi d'office (il
-    // figure au récapitulatif que le client confirme).
-    if (p.mode && !p.paiement) {
-      const possibles = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, !!ctx.etablissement.reglages.paiement_connecte, parPrestataire(ctx.etablissement.reglages.livraison));
-      if (possibles.length === 1) p.paiement = possibles[0];
-    }
-    const a = analyserPanier(ctx, maintenant);
-    if (a.manquant.length) {
-      const q = questionPourManquant(ctx, maintenant);
-      pieces.interactif = q.interactif;
-      if (p.paiement) await sauverPanier(x.supabase, ctx, maintenant);
-      return fin(joindre(prefixe, q.texte));
-    }
-    outils.push("gerer_panier");
-    const r = await faireRecapitulatif(x, true);
-    if (r.succes && pieces.recap) return fin(pieces.recap);
-    return null;
-  };
+  const run = execution(x);
+  const { exec, fin } = run;
+  const continuer = (prefixe: string) => suiteCommande(x, prefixe, run);
 
   if (choix === "MENU") {
     await exec("consulter_menu");
@@ -1862,7 +2097,7 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   const ap = ctx.choixApplique;
   if (/^(?:AJOUTER:)?[PF]\d+$/i.test(choix)) {
     if (!ap?.succes) return null;
-    outils.push("gerer_panier");
+    run.outils.push("gerer_panier");
     noterAction(pieces, ctx, maintenant, "ajouter");
     const nom = /^1 × (.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
     const ajout = en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${tu ? "ton" : "votre"} panier.`;
@@ -1887,47 +2122,340 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
   }
   if (choix === "VALIDER") return continuer("");
-  if (choix === "CONFIRMER") {
-    const r = await exec("valider_commande", { confirmation_client: true });
-    if (pieces.validee && pieces.commande) {
-      return fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement }));
-    }
-    if (r.recap_envoye && pieces.recap) return fin(pieces.recap);
-    return null;
-  }
+  if (choix === "CONFIRMER") return confirmerCommande(x, run);
   if (choix === "MODIFIER") {
     pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: en ? "Add a dish" : "Ajouter un plat" }, { id: "PANIER", titre: b.panier }] };
     return fin(
-      en
-        ? "What would you like to change? You can add or remove a dish, or change the mode, address or time."
-        : tu
-          ? "Qu'est-ce que tu veux modifier ? Tu peux ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure."
-          : "Que souhaitez-vous modifier ? Vous pouvez ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure."
+      T(
+        "Qu'est-ce que tu veux modifier ? Tu peux ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure.",
+        "Que souhaitez-vous modifier ? Vous pouvez ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure.",
+        "What would you like to change? You can add or remove a dish, or change the mode, address or time."
+      )
     );
   }
   if (/^MODE:/i.test(choix)) {
     if (!ap?.succes) return null;
-    outils.push("gerer_panier");
+    run.outils.push("gerer_panier");
     noterAction(pieces, ctx, maintenant, "mode");
     return continuer(en ? `${ap.texte}, noted.` : `${ap.texte}, c'est noté.`);
   }
-  if (choix === "ADRESSE_OK") {
+  if (/^PAIEMENT:/i.test(choix)) {
     if (!ap?.succes) return null;
-    outils.push("gerer_panier");
+    run.outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "paiement");
+    return continuer(en ? `${ap.texte}, noted.` : `${ap.texte}, c'est noté.`);
+  }
+  if (choix === "ADRESSE_OK") {
+    if (!ap?.succes) return continuer("");
+    run.outils.push("gerer_panier");
     noterAction(pieces, ctx, maintenant, "adresse");
     return continuer(en ? "Address confirmed." : "Adresse confirmée.");
   }
   if (choix === "ADRESSE_KO") {
-    return fin(questionAdresse(ctx.etablissement.reglages.livraison, ctx.canal, tu).question);
+    p.adresse = null;
+    p.recap_empreinte = null;
+    p.recap_le = null;
+    await sauverPanier(x.supabase, ctx, maintenant);
+    return fin(joindre(en ? "No problem." : "Pas de souci.", poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
   }
   return null;
+}
+
+async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
+  const { ctx, pieces } = x;
+  const r = await run.exec("valider_commande", { confirmation_client: true });
+  if (pieces.validee && pieces.commande) {
+    pieces.etapePosee = null;
+    return run.fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement }));
+  }
+  if (r.recap_envoye && pieces.recap) {
+    pieces.etapePosee = "confirmation";
+    return run.fin(pieces.recap);
+  }
+  return null;
+}
+
+// --- Réponses libres pendant une étape ------------------------------------------------
+
+// Étape posée par le serveur et encore attendue (30 min au plus).
+export function etapeAttendueValide(p: Panier, maintenant: Date): EtapeAttendue | null {
+  const e = p.etape_attendue as EtapeAttendue | null | undefined;
+  if (!e || !ETAPES_ATTENDUES.includes(e)) return null;
+  if (p.etape_posee_le && maintenant.getTime() - Date.parse(p.etape_posee_le) > ETAPE_VALIDITE_MS) return null;
+  return e;
+}
+
+// « Je comprends pas », « quoi ? », « hein » : le client est perdu.
+export function incomprehension(t: string | null | undefined): boolean {
+  if (!t) return false;
+  if (/^[\s?!.]+$/.test(t)) return true;
+  const n = normaliser(t);
+  if (!n || n.length > 45) return false;
+  return (
+    /^(quoi|hein|comment|pardon|euh+|heu+|c est a dire|cad|comprends? pas|what|sorry|huh|pardon me)$/.test(n) ||
+    /\b(comprends? pas|comprend pas|pas compris|rien compris|comprends? rien|comprend rien|pas capte|capte pas|pige pas|pas pige|je suis perdue?|c est pas clair|don ?t understand|do not understand|not sure what you mean)\b/.test(n)
+  );
+}
+
+const OUI = /^(oui|ouais|ouai|ok|okay|d accord|dac|ca marche|tout est (bon|correct|ok|parfait|juste)|c est tout bon|c est (bien )?(ca|elle|celle la|la bonne|bon|correct|parfait)|exact|exactement|parfait|correct|tout a fait|yes|yep|yeah|sure|that s right|je confirme|confirme|confirmer|valide|valider|go|top|super|nickel|impeccable|bien sur)( (merci|c est (bien )?(ca|bon|parfait)|parfait|top|super|oui|ok|merci beaucoup))*$/;
+const NON = /^(non|nan|no|nope|pas (ca|bon|la bonne|celle la)|c est pas (ca|bon|la bonne|celle la)|ce n est pas (ca|la bonne)|faux|erreur|mauvaise adresse|corriger|a corriger|modifier|changer)( .*)?$/;
+export const reponseOui = (t: string) => OUI.test(normaliser(t));
+export const reponseNon = (t: string) => NON.test(normaliser(t));
+
+// Adresse probable : un numéro et un mot de voie, ou un code postal.
+export function ressembleAdresse(t: string): boolean {
+  const n = normaliser(t);
+  if (/\b\d{5}\b/.test(n)) return true;
+  return /\d/.test(n) && /\b(rue|avenue|av|bd|boulevard|chemin|ch|allee|impasse|place|pl|route|rte|quai|cours|square|sq|residence|res|lotissement|villa|cite|passage|voie|street|st|road|rd|lane|cite|quartier|immeuble|batiment|bat)\b/.test(n);
+}
+
+// Message sans rapport avec l'étape en cours : une question, un plat, une
+// allergie, une demande de changement… L'IA répond, puis le serveur reprend
+// l'étape.
+export function horsEtape(t: string, menu: MenuCompact): boolean {
+  const n = normaliser(t);
+  if (!n) return false;
+  if (t.includes("?")) return true;
+  if (/\b(allergi\w*|allergene\w*|gluten|lactose|arachide\w*|noix|vegan|vegetarien\w*|halal|porc|epice\w*|piment\w*|combien|prix|coute|tarif|horaires?|ouvert|delai|attente|annule\w*|annuler|humain|conseiller|quelqu un|menu|carte|ajoute\w*|rajoute\w*|retire\w*|enleve\w*|supprime\w*|change\w*|modifi\w*|panier|commande\w*|boisson|dessert)\b/.test(n)) return true;
+  return nommeUnPlat(t, menu);
+}
+
+const modeDepuisTexte = (t: string): ModeCommande | null => {
+  const n = normaliser(t);
+  if (/\b(livr\w*|domicile|chez moi|delivery|deliver)\b/.test(n)) return "livraison";
+  if (/\b(emporter|a emporter|retrait|recuperer|chercher|je passe|take ?away|pick ?up|collect)\b/.test(n)) return "a_emporter";
+  if (/\b(sur place|ici|au restaurant|dine in|eat in|on site)\b/.test(n)) return "sur_place";
+  return null;
+};
+
+function paiementDepuisTexte(t: string, possibles: ModePaiement[]): ModePaiement | null {
+  const n = normaliser(t);
+  const trouves = possibles.filter((m) => {
+    if (n.includes(normaliser(libellePaiement(m)))) return true;
+    if (m === "sur_place") return /\b(sur place|au restaurant|comptoir|en caisse|au retrait|cash|especes|liquide)\b/.test(n);
+    if (m === "livraison") return /\b(a la livraison|au livreur|livreur|especes|cash|liquide|livraison)\b/.test(n);
+    if (m === "en_ligne") return /\b(en ligne|carte|cb|online|card|lien)\b/.test(n);
+    if (m === "lien") return /\b(lien|wave|orange money|om|virement|mobile money)\b/.test(n);
+    return false;
+  });
+  return trouves.length === 1 ? trouves[0] : null;
+}
+
+function creneauDepuisTexte(t: string): string | null {
+  const n = normaliser(t);
+  if (/\b(maintenant|des que possible|au plus vite|asap|le plus tot|tout de suite|direct|now|as soon as possible)\b/.test(n)) return "asap";
+  const h = /\b(\d{1,2})\s*(?:h|:|heures?)\s*(\d{2})?\b/.exec(t.toLowerCase());
+  if (h && Number(h[1]) < 24) return `${h[1].padStart(2, "0")}:${h[2] ?? "00"}`;
+  return null;
+}
+
+// Message libre du client traité par le serveur, sans l'IA : réponse à
+// l'étape posée (adresse → géocodage → carte de confirmation, mode,
+// paiement, heure, téléphone, confirmation…), ou explication simple de
+// l'étape quand le client ne comprend pas. null : l'IA reprend (message sans
+// rapport avec l'étape), le serveur reprendra l'étape après sa réponse.
+export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant } = x;
+  const msg = ctx.dernierMessage?.trim() ?? "";
+  if (!msg || ctx.choix || ctx.choixApplique || ctx.flowTermine || ctx.tableDetectee || ctx.panierAbandonne) return null;
+  if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) return null;
+  const p = ctx.panier;
+  const etape = etapeAttendueValide(p, maintenant);
+  const run = execution(x);
+  const { exec, fin } = run;
+  const T = ton(ctx, pieces.langue);
+  const en = pieces.langue === "en";
+  const b = BOUTONS[pieces.langue];
+  const rappel = (forme: "rappel" | "explication" = "rappel") => {
+    const e = prochaineEtape(ctx, maintenant, pieces.langue);
+    if (e.etape === "recapitulatif") return suiteCommande(x, "", run);
+    return Promise.resolve(fin(poserEtape(pieces, e, forme)));
+  };
+  const venteRef = () => {
+    const id = p.vente_detail?.ref_id;
+    return id ? (ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.id === id)?.ref ?? ctx.menu.formules.find((f) => f.id === id)?.ref ?? null) : null;
+  };
+
+  // Le client ne comprend pas : l'étape en cours, expliquée simplement, avec
+  // ses boutons. Jamais le menu quand le panier contient déjà des articles.
+  if (incomprehension(msg) && (p.articles.length > 0 || etape)) {
+    if (etape === "vente" && p.articles.length > 0) {
+      const ref = venteRef();
+      if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [ref ? { id: `AJOUTER:${ref}`, titre: b.ajouter } : { id: "MENU", titre: b.autre }, { id: "VALIDER", titre: en ? "No thanks" : "Non merci" }] };
+      pieces.etapePosee = "vente";
+      return fin(
+        T(
+          "Je te proposais simplement d'ajouter un petit extra à ta commande. Touche « Ajouter » si ça te tente, ou « Non merci » pour continuer.",
+          "Je vous proposais simplement d'ajouter un petit extra à votre commande. Touchez « Ajouter » si cela vous tente, ou « Non merci » pour continuer.",
+          'I was just suggesting a little extra for your order. Tap "Add" if you like, or "No thanks" to continue.'
+        )
+      );
+    }
+    return rappel("explication");
+  }
+  if (!etape || p.articles.length === 0) return null;
+  // Le client veut voir le menu ou ajouter un plat : géré ailleurs.
+  if (demandeMenuSeule(msg, ctx.menu)) return null;
+
+  const hors = horsEtape(msg, ctx.menu);
+  const preciser = async (args: Record<string, unknown>) => {
+    const r = await exec("gerer_panier", { action: "preciser", ...args });
+    return r;
+  };
+  const apresAdresse = async () => {
+    const e = prochaineEtape(ctx, maintenant, pieces.langue);
+    if (["adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse"].includes(e.etape)) return fin(poserEtape(pieces, e));
+    return suiteCommande(x, en ? "Address noted." : "Adresse notée.", run);
+  };
+
+  switch (etape) {
+    case "vente": {
+      if (reponseNon(msg)) return suiteCommande(x, "", run);
+      const ref = venteRef();
+      if (reponseOui(msg) && ref) {
+        const r = await exec("gerer_panier", { action: "ajouter", articles: [{ ref, quantite: 1 }] });
+        if (!r.succes) return null;
+        pieces.interactif = null;
+        const nom = p.articles.find((a) => a.ref_id === p.vente_detail?.ref_id)?.nom ?? "";
+        return suiteCommande(x, en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${ctx.tutoiement ? "ton" : "votre"} panier.`, run);
+      }
+      return null;
+    }
+    case "mode":
+    case "sur_place_ferme": {
+      const mode = modeDepuisTexte(msg);
+      if (mode && ctx.etablissement.reglages.modes.includes(mode) && !(etape === "sur_place_ferme" && mode === "sur_place")) {
+        // « Livré au 6 rue de la Pomme 31000 Toulouse » : mode et adresse
+        // enregistrés ensemble.
+        const adresse = mode === "livraison" && ressembleAdresse(msg) ? msg.slice(Math.max(0, msg.search(/\d/))).trim() : "";
+        await preciser(adresse ? { mode, adresse } : { mode });
+        if (p.mode === mode) {
+          pieces.interactif = null;
+          if (adresse) return apresAdresse();
+          return suiteCommande(x, en ? `${libelleMode(mode)}, noted.` : `${libelleMode(mode)}, c'est noté.`, run);
+        }
+      }
+      return hors ? null : rappel();
+    }
+    case "confirmation_adresse": {
+      if (p.mode === "livraison" && p.adresse && p.adresse.confirmee === false) {
+        if (reponseOui(msg)) {
+          p.adresse.confirmee = true;
+          p.recap_empreinte = null;
+          p.recap_le = null;
+          await sauverPanier(x.supabase, ctx, maintenant);
+          run.outils.push("gerer_panier");
+          noterAction(pieces, ctx, maintenant, "adresse");
+          pieces.interactif = null;
+          return suiteCommande(x, en ? "Address confirmed." : "Adresse confirmée.", run);
+        }
+        if (reponseNon(msg) && !ressembleAdresse(msg)) {
+          p.adresse = null;
+          p.recap_empreinte = null;
+          p.recap_le = null;
+          await sauverPanier(x.supabase, ctx, maintenant);
+          return fin(joindre(en ? "No problem." : "Pas de souci.", poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
+        }
+      }
+      if (!ressembleAdresse(msg)) return hors ? null : rappel();
+      const r = await preciser({ adresse: msg });
+      if (!p.adresse?.texte && !r.succes) return rappel();
+      return apresAdresse();
+    }
+    case "adresse":
+    case "hors_zone":
+    case "position": {
+      if (p.mode !== "livraison") return rappel();
+      if (hors && !ressembleAdresse(msg)) return null;
+      if (!/[a-z]/i.test(msg) && !/\b\d{5}\b/.test(msg)) return rappel();
+      await preciser({ adresse: msg });
+      return apresAdresse();
+    }
+    case "code_postal": {
+      if (p.mode !== "livraison") return rappel();
+      const cp = /\b\d{4,5}\b/.exec(msg)?.[0];
+      if (ressembleAdresse(msg) && /[a-z]{3}/i.test(msg)) await preciser({ adresse: msg });
+      else if (cp) await preciser({ code_postal: cp });
+      else return hors ? null : rappel();
+      return apresAdresse();
+    }
+    case "quartier": {
+      if (p.mode !== "livraison") return rappel();
+      if (hors || msg.length > 80) return hors ? null : rappel();
+      await preciser({ quartier: msg });
+      return apresAdresse();
+    }
+    case "telephone": {
+      const t = normaliserTelephone(msg);
+      if (t) {
+        const r = await preciser({ telephone: msg });
+        if (r.succes || p.telephone_client) return suiteCommande(x, en ? "Number noted." : "Numéro noté.", run);
+      }
+      return hors ? null : rappel();
+    }
+    case "creneau": {
+      const c = creneauDepuisTexte(msg);
+      if (c) {
+        const r = await preciser({ creneau: c });
+        if (r.succes && p.creneau) return suiteCommande(x, en ? "Time noted." : "C'est noté pour l'heure.", run);
+        const erreur = Array.isArray(r.erreurs) ? String(r.erreurs[0] ?? "") : "";
+        return fin(joindre(erreur, poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
+      }
+      return hors ? null : rappel();
+    }
+    case "paiement": {
+      const a = analyserPanier(ctx, maintenant);
+      const m = paiementDepuisTexte(msg, a.paiements);
+      if (m) {
+        const r = await preciser({ paiement: m });
+        if (r.succes && p.paiement === m) return suiteCommande(x, en ? `${libellePaiement(m)}, noted.` : `${libellePaiement(m)}, c'est noté.`, run);
+      }
+      return hors ? null : rappel();
+    }
+    case "confirmation":
+    case "recapitulatif": {
+      if (reponseOui(msg)) return confirmerCommande(x, run);
+      if (reponseNon(msg)) {
+        pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: en ? "Add a dish" : "Ajouter un plat" }, { id: "PANIER", titre: b.panier }] };
+        return fin(T("Qu'est-ce que tu veux modifier ? Tu peux ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure.", "Que souhaitez-vous modifier ? Vous pouvez ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure.", "What would you like to change? You can add or remove a dish, or change the mode, address or time."));
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+// Après une réponse de l'IA à un message sans rapport avec l'étape (question
+// sur un plat, allergie…), le serveur reprend l'étape en cours.
+export function repriseEtape(ctx: ContexteRestaurant, pieces: PiecesRestaurant, maintenant: Date, contenu: string, etape: EtapeAttendue | null): string {
+  if (!etape || etape === "vente" || etape === "articles" || ctx.panier.articles.length === 0) return contenu;
+  if (pieces.actions.length || pieces.interactif || pieces.recap || pieces.validee || pieces.listeMenu) return contenu;
+  if (/\?\s*$/.test(contenu.trim())) return contenu;
+  const e = prochaineEtape(ctx, maintenant, pieces.langue);
+  if (e.etape === "recapitulatif" || e.etape === "articles") return contenu;
+  return `${contenu.trim()}\n\n${poserEtape(pieces, e, "rappel")}`;
+}
+
+// Étape attendue gardée au panier à la fin du tour (mise à jour ciblée :
+// le statut du panier, validé ou non, ne change pas).
+export async function memoriserEtape(supabase: SupabaseClient, ctx: ContexteRestaurant, etape: EtapeAttendue | null, maintenant: Date) {
+  const p = ctx.panier;
+  if (!p.id) return;
+  if (!etape && !p.etape_attendue) return;
+  p.etape_attendue = etape;
+  p.etape_posee_le = etape ? maintenant.toISOString() : null;
+  await supabase.from("restaurant_paniers").update({ etape_attendue: p.etape_attendue, etape_posee_le: p.etape_posee_le }).eq("id", p.id).eq("gestionnaire_id", ctx.gestionnaireId);
 }
 
 // Réponse écrite par le serveur juste après les outils, sans nouvel appel à
 // OpenAI, quand le résultat la détermine entièrement : récapitulatif,
 // commande enregistrée, liste du menu, plats ajoutés (message sans question).
-export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: PiecesRestaurant, appels: { nom: string; succes: boolean; action?: string }[]): string | null {
-  if (pieces.recap) return pieces.recap;
+export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: PiecesRestaurant, appels: { nom: string; succes: boolean; action?: string }[], maintenant: Date = new Date()): string | null {
+  if (pieces.recap) {
+    pieces.etapePosee = "confirmation";
+    return pieces.recap;
+  }
   if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement });
   const question = /\?/.test(ctx.dernierMessage ?? "");
   if (question || appels.some((a) => !a.succes)) return null;
@@ -1940,6 +2468,12 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
     pieces.interactif = boutonsApresAjout(pieces.langue);
     const lignes = ctx.panier.articles.map((a) => `• ${a.quantite} × ${a.nom}`).join("\n");
     return en ? `Added. Your cart:\n${lignes}\nAnything else?` : `C'est ajouté. ${tu ? "Ton" : "Votre"} panier :\n${lignes}\n${tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"}`;
+  }
+  // Mode, adresse, heure ou paiement enregistrés : la question suivante est
+  // celle de la prochaine étape (carte de l'adresse à confirmer comprise).
+  if (appels.length > 0 && appels.every((a) => a.nom === "gerer_panier" && a.action === "preciser") && ctx.panier.articles.length > 0) {
+    const e = prochaineEtape(ctx, maintenant, pieces.langue);
+    if (e.etape !== "recapitulatif" && e.etape !== "articles" && e.etape !== "confirmation") return poserEtape(pieces, e);
   }
   return null;
 }
