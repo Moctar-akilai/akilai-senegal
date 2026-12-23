@@ -12,7 +12,7 @@ import { ReglagesRestaurant } from "./ReglagesRestaurant";
 import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPaiementVue } from "./ReglagesCommandes";
 import { TablesQr } from "./TablesQr";
 import { ReglagesExperienceVue } from "./ReglagesExperience";
-import { jetonMetaDisponible, lireFlow } from "@/lib/restaurant/flows/flows";
+import { jetonMetaDisponible, lireFlow, messageFlowPourClient } from "@/lib/restaurant/flows/flows";
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
 import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
@@ -116,7 +116,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             metaDisponible={jetonMetaDisponible()}
             flow={
               flow
-                ? { statut: flow.statut, erreur: flow.erreur, publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }
+                ? { statut: flow.statut, erreur: messageFlowPourClient(flow.erreur_code, flow.erreur), publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }
                 : null
             }
           />

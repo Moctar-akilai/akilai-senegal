@@ -43,9 +43,11 @@ const GRAPH = "https://graph.facebook.com";
 export const DUREE_SESSION_FLOW_MS = 2 * 3600_000;
 
 export class ErreurFlow extends Error {
-  constructor(message: string) {
+  code: number | null;
+  constructor(message: string, code: number | null = null) {
     super(message);
     this.name = "ErreurFlow";
+    this.code = code;
   }
 }
 
@@ -61,6 +63,9 @@ export type LigneFlow = {
   suggestions: string[];
   suggestions_appliquees_le: string | null;
   suggestions_erreur: string | null;
+  flow_brouillon_id?: string | null;
+  erreur_code?: number | null;
+  meta_diagnostic?: DiagnosticFlow | null;
 };
 
 export function jetonMetaDisponible() {
@@ -82,9 +87,95 @@ async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: 
   const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
   if (!rep.ok) {
     const e = (json.error ?? {}) as { message?: string; code?: number; error_user_msg?: string };
-    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400));
+    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400), e.code ?? null);
   }
   return json;
+}
+
+// Lecture Graph (GET), jeton en en-tête seulement.
+async function lireGraph(chemin: string, champs: string, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
+  const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
+  if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
+  const url = new URL(`${GRAPH}/${VERSION_GRAPH}/${chemin}`);
+  if (champs) url.searchParams.set("fields", champs);
+  const rep = await (deps.fetch ?? fetch)(url.toString(), { headers: { Authorization: `Bearer ${jeton}` }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+  const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!rep.ok) {
+    const e = (json.error ?? {}) as { message?: string; code?: number };
+    throw new ErreurFlow(`${e.code ?? rep.status} : ${e.message ?? ""}`.slice(0, 300), e.code ?? null);
+  }
+  return json;
+}
+
+// --- Diagnostic chez Meta (aucun secret gardé) ------------------------------
+
+export type DiagnosticFlow = {
+  flow?: Record<string, unknown> | { erreur: string };
+  waba?: Record<string, unknown> | { erreur: string };
+  numero?: Record<string, unknown> | { erreur: string };
+  cle_publique?: Record<string, unknown> | { erreur: string };
+};
+
+const CHAMPS_FLOW = ["id", "name", "status", "categories", "validation_errors", "json_version", "data_api_version", "endpoint_uri", "health_status"];
+const CHAMPS_WABA = ["id", "name", "account_review_status", "business_verification_status", "ownership_type", "health_status"];
+const CHAMPS_NUMERO = ["display_phone_number", "verified_name", "name_status", "quality_rating", "status", "code_verification_status", "platform_type", "messaging_limit_tier", "health_status"];
+
+// Lit les champs demandés ; un champ inconnu de cette version de l'API
+// (code 100) est retiré et la lecture recommencée.
+async function lireChamps(chemin: string, champs: string[], deps: DepsGraph): Promise<Record<string, unknown> | { erreur: string }> {
+  let liste = [...champs];
+  for (let essai = 0; essai < 4; essai++) {
+    try {
+      return await lireGraph(chemin, liste.join(","), deps);
+    } catch (e) {
+      const err = e as ErreurFlow;
+      const inconnu = err.code === 100 ? liste.find((c) => err.message.includes(`(#100) Tried accessing nonexisting field (${c})`) || err.message.includes(`field (${c})`)) : null;
+      if (inconnu) {
+        liste = liste.filter((c) => c !== inconnu);
+        continue;
+      }
+      return { erreur: err.message };
+    }
+  }
+  return { erreur: "Lecture impossible." };
+}
+
+export async function diagnostiquerFlow(supabase: SupabaseClient, channelAccountId: string, deps: DepsGraph = {}): Promise<DiagnosticFlow | null> {
+  const [{ data: ligne }, { data: compte }] = await Promise.all([
+    supabase.from("restaurant_flows").select("flow_id, flow_brouillon_id").eq("channel_account_id", channelAccountId).maybeSingle(),
+    supabase.from("channel_accounts").select("waba_id, phone_number_id").eq("id", channelAccountId).maybeSingle(),
+  ]);
+  const c = compte as { waba_id: string | null; phone_number_id: string | null } | null;
+  const l = ligne as { flow_id: string | null; flow_brouillon_id: string | null } | null;
+  if (!c?.waba_id || !c.phone_number_id || (!deps.jeton && !jetonMetaDisponible())) return null;
+  const flowId = l?.flow_id ?? l?.flow_brouillon_id ?? null;
+  const [flow, waba, numero, cle] = await Promise.all([
+    flowId ? lireChamps(flowId, CHAMPS_FLOW, deps) : Promise.resolve(undefined),
+    lireChamps(c.waba_id, CHAMPS_WABA, deps),
+    lireChamps(c.phone_number_id, CHAMPS_NUMERO, deps),
+    lireGraph(`${c.phone_number_id}/whatsapp_business_encryption`, "", deps).then(
+      (r) => {
+        const d = (Array.isArray(r.data) ? r.data[0] : r) as Record<string, unknown> | undefined;
+        // La clé elle-même n'est pas gardée : seulement son état de signature.
+        return { business_public_key_signature_status: d?.business_public_key_signature_status ?? null, cle_presente: !!d?.business_public_key };
+      },
+      (e: ErreurFlow) => ({ erreur: e.message })
+    ),
+  ]);
+  const diagnostic: DiagnosticFlow = { ...(flow ? { flow } : {}), waba, numero, cle_publique: cle };
+  await supabase.from("restaurant_flows").update({ meta_diagnostic: diagnostic, diagnostic_le: new Date().toISOString() }).eq("channel_account_id", channelAccountId);
+  return diagnostic;
+}
+
+// Message affiché dans Réglages → Expérience à la place de l'erreur brute.
+export function messageFlowPourClient(code: number | null | undefined, erreur: string | null): string | null {
+  if (!erreur) return null;
+  const liste = " En attendant, vos clients reçoivent le menu sous forme de liste cliquable : la prise de commande fonctionne normalement.";
+  if (code === 139002)
+    return `Meta n'autorise pas encore la publication du menu WhatsApp pour ce numéro : le compte WhatsApp Business doit d'abord remplir les conditions d'intégrité de Meta (vérification de l'entreprise, nom d'affichage approuvé, compte en règle). L'équipe AkilAI suit la demande.${liste}`;
+  if (code === 139001) return `Meta n'a pas pu joindre le menu d'AkilAI pendant la publication. Réessayez dans quelques minutes.${liste}`;
+  if (/Menu refusé par Meta/.test(erreur)) return `Meta a refusé le contenu du menu WhatsApp. L'équipe AkilAI a été prévenue.${liste}`;
+  return `La publication du menu WhatsApp n'a pas abouti. Réessayez plus tard.${liste}`;
 }
 
 export async function lireFlow(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string): Promise<LigneFlow | null> {
@@ -108,33 +199,57 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
   const { publique, privee } = genererClesFlow();
   const base = { gestionnaire_id: gestionnaireId, channel_account_id: c.id, updated_at: new Date().toISOString() };
   await supabase.from("restaurant_flows").upsert({ ...base, statut: "en_cours", erreur: null }, { onConflict: "channel_account_id" });
+  const { data: existante } = await supabase.from("restaurant_flows").select("flow_brouillon_id, flow_version").eq("channel_account_id", c.id).maybeSingle();
+  let flowId: string | null = (existante as { flow_brouillon_id: string | null } | null)?.flow_brouillon_id ?? null;
+  // La clé privée est gardée dès son envoi chez Meta : un Flow publié plus
+  // tard (brouillon) déchiffre avec la même clé.
   try {
     await appelGraph(`${c.phone_number_id}/whatsapp_business_encryption`, { business_public_key: publique }, deps);
-    const cree = await appelGraph(
-      `${c.waba_id}/flows`,
-      {
-        name: `AkilAI Menu ${c.id.slice(0, 8)} v${FLOW_VERSION}-${Date.now().toString(36)}`,
-        categories: ["OTHER"],
-        flow_json: JSON.stringify(construireFlowJson()),
-        endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}`,
-        publish: true,
-      },
-      deps
-    );
-    const flowId = typeof cree.id === "string" ? cree.id : null;
-    if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du menu.");
-    const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
-    if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
     await supabase
       .from("restaurant_flows")
-      .update({ ...base, statut: "actif", flow_id: flowId, flow_version: FLOW_VERSION, erreur: null, cle_publique: publique, cle_privee_chiffree: chiffrerCleApi(privee), cle_envoyee_le: new Date().toISOString(), publie_le: new Date().toISOString() })
+      .update({ ...base, cle_publique: publique, cle_privee_chiffree: chiffrerCleApi(privee), cle_envoyee_le: new Date().toISOString() })
+      .eq("channel_account_id", c.id);
+    if (!flowId) {
+      // Création en brouillon, puis publication séparée : un refus de
+      // publication garde le brouillon, réutilisé au prochain essai.
+      const cree = await appelGraph(
+        `${c.waba_id}/flows`,
+        {
+          name: `AkilAI Menu ${c.id.slice(0, 8)} v${FLOW_VERSION}-${Date.now().toString(36)}`,
+          categories: ["OTHER"],
+          flow_json: JSON.stringify(construireFlowJson()),
+          endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}`,
+        },
+        deps
+      );
+      flowId = typeof cree.id === "string" ? cree.id : null;
+      if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du menu.");
+      await supabase.from("restaurant_flows").update({ flow_brouillon_id: flowId, flow_version: FLOW_VERSION }).eq("channel_account_id", c.id);
+      const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
+      if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
+    } else {
+      // Brouillon existant : adresse du point de terminaison remise à jour.
+      await appelGraph(flowId, { endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}` }, deps);
+    }
+    await appelGraph(`${flowId}/publish`, {}, deps);
+    await supabase
+      .from("restaurant_flows")
+      .update({ ...base, statut: "actif", flow_id: flowId, flow_brouillon_id: null, flow_version: FLOW_VERSION, erreur: null, erreur_code: null, publie_le: new Date().toISOString() })
       .eq("channel_account_id", c.id);
     return { flowId };
   } catch (e) {
     const message = e instanceof ErreurFlow ? e.message : "Configuration du menu WhatsApp impossible pour le moment.";
-    console.error("[restaurant] Configuration du Flow en échec", { compte: c.id, erreur: (e as Error)?.name });
-    await supabase.from("restaurant_flows").update({ ...base, statut: "erreur", erreur: message }).eq("channel_account_id", c.id);
-    throw new ErreurFlow(message);
+    const code = e instanceof ErreurFlow ? e.code : null;
+    // Flow créé par Meta malgré le refus de publication (« Flow ID: … »).
+    const brouillon = flowId ?? /Flow ID:\s*(\d+)/.exec(message)?.[1] ?? null;
+    console.error("[restaurant] Configuration du Flow en échec", { compte: c.id, code, erreur: (e as Error)?.name });
+    await supabase
+      .from("restaurant_flows")
+      .update({ ...base, statut: "erreur", erreur: message, erreur_code: code, ...(brouillon ? { flow_brouillon_id: brouillon } : {}) })
+      .eq("channel_account_id", c.id);
+    // Diagnostic gardé pour l'équipe AkilAI (fiche du Flow, compte, numéro).
+    await diagnostiquerFlow(supabase, c.id, deps).catch(() => null);
+    throw new ErreurFlow(messageFlowPourClient(code, message) ?? message, code);
   }
 }
 

@@ -169,3 +169,14 @@ describe("suggestions de départ, abandon avant paiement, géocodage", () => {
     expect(messageAbandon(false, "fr")).toBe("Pas de souci, votre commande n'est pas payée, donc rien n'est parti en cuisine.");
   });
 });
+
+import { messageFlowPourClient } from "@/lib/restaurant/flows/flows";
+describe("menu WhatsApp non publié", () => {
+  it("message clair à la place de l'erreur brute, repli en liste annoncé", () => {
+    const m = messageFlowPourClient(139002, "Meta a refusé la demande (code 139002) : Integrity requirements not met.")!;
+    expect(m).toContain("conditions d'intégrité");
+    expect(m).toContain("liste cliquable");
+    expect(m).not.toContain("139002");
+    expect(messageFlowPourClient(null, null)).toBeNull();
+  });
+});

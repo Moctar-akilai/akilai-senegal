@@ -213,14 +213,14 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
         titre="Menu WhatsApp"
         description={`Sur ${numero} : un bouton « Voir le menu » ouvre le menu dans WhatsApp (catégories et plats avec photo, options, quantité, panier). Les plats, prix, options, ruptures et horaires sont lus en direct : rien à republier quand votre menu change.`}
         action={
-          <Pastille ton={statut === "actif" ? "succes" : statut === "erreur" ? "erreur" : statut === "en_cours" ? "attention" : "neutre"} point>
-            {statut === "actif" ? "Publié" : statut === "erreur" ? "Erreur" : statut === "en_cours" ? "En cours" : "Non configuré"}
+          <Pastille ton={statut === "actif" ? "succes" : statut === "erreur" ? "attention" : statut === "en_cours" ? "attention" : "neutre"} point>
+            {statut === "actif" ? "Publié" : statut === "erreur" ? "Non publié" : statut === "en_cours" ? "En cours" : "Non configuré"}
           </Pastille>
         }
       />
       <div className="space-y-3">
         {!metaDisponible && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">La configuration Meta d&apos;AkilAI est en cours : en attendant, l&apos;assistant envoie le menu sous forme de liste WhatsApp.</p>}
-        {flow?.erreur && statut === "erreur" && <p className="text-sm text-erreur">{flow.erreur}</p>}
+        {flow?.erreur && statut === "erreur" && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{flow.erreur}</p>}
         <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe !== null}>
           {occupe === "flow" ? "Publication…" : statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
         </Bouton>

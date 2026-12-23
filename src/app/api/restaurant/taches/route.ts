@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
 import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
+import { diagnostiquerFlow } from "@/lib/restaurant/flows/flows";
 
 // Tâches automatiques du module Restaurant (pg_cron « akilai-restaurant »,
 // chaque minute, seulement si restaurant_a_traiter()) : refus automatique des
@@ -37,6 +38,14 @@ async function estAutorise(request: NextRequest, supabase: ReturnType<typeof cre
 async function traiter(request: NextRequest) {
   const supabase = createServiceClient();
   if (!(await estAutorise(request, supabase))) return NextResponse.json({ ok: false, error: "Non autorisé" }, { status: 401 });
+  // Diagnostic des menus WhatsApp non publiés (?diagnostic=flows) : lecture
+  // seule chez Meta, résultat gardé dans restaurant_flows.meta_diagnostic.
+  if (request.nextUrl.searchParams.get("diagnostic") === "flows") {
+    const { data } = await supabase.from("restaurant_flows").select("channel_account_id").eq("statut", "erreur").limit(10);
+    let lus = 0;
+    for (const f of (data ?? []) as { channel_account_id: string }[]) if (await diagnostiquerFlow(supabase, f.channel_account_id).catch(() => null)) lus++;
+    return NextResponse.json({ ok: true, data: { diagnostics: lus } });
+  }
   try {
     const bilan = await traiterTachesRestaurant(supabase);
     if (bilan.refusees || bilan.rappels || bilan.expires) console.info("[restaurant] Tâches traitées", bilan);
