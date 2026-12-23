@@ -77,11 +77,14 @@ export function construireFlowJson() {
   return {
     version: FLOW_JSON_VERSION,
     data_api_version: "3.0",
-    routing_model: { CATEGORIES: ["PRODUITS", "PANIER"], PRODUITS: ["PRODUIT", "CATEGORIES", "PANIER"], PRODUIT: ["PANIER", "PRODUITS", "CATEGORIES"], PANIER: ["CATEGORIES"] },
+    // Meta n'accepte que des routes en avant (pas de retour ni de cycle) :
+    // le retour passe par la flèche native de WhatsApp (refresh_on_back).
+    routing_model: { CATEGORIES: ["PRODUITS", "PANIER"], PRODUITS: ["PRODUIT", "PANIER"], PRODUIT: ["PANIER"], PANIER: [] },
     screens: [
       {
         id: "CATEGORIES",
         title: "Menu",
+        refresh_on_back: true,
         data: { intro: champ("string", "Choisis une catégorie."), categories: tableau(OPTION_EXEMPLE), lien_panier: champ("string", "Voir ma commande (2)"), panier_visible: champ("boolean", true), error_message: champ("string", "") },
         layout: {
           type: "SingleColumnLayout",
@@ -96,14 +99,13 @@ export function construireFlowJson() {
       {
         id: "PRODUITS",
         title: "Menu",
-        data: { titre: champ("string", "Burgers"), produits: tableau(OPTION_EXEMPLE), error_message: champ("string", "") },
+        data: { titre: champ("string", "Burgers"), categorie: champ("string", "c1"), produits: tableau(OPTION_EXEMPLE), error_message: champ("string", "") },
         layout: {
           type: "SingleColumnLayout",
           children: [
             { type: "TextSubheading", text: "${data.titre}" },
             { type: "RadioButtonsGroup", name: "produit", label: "Plats", "data-source": "${data.produits}", required: true },
-            { type: "EmbeddedLink", text: "Retour aux catégories", "on-click-action": { name: "data_exchange", payload: { action: "menu" } } },
-            { type: "Footer", label: "Choisir", "on-click-action": { name: "data_exchange", payload: { action: "produit", produit: "${form.produit}" } } },
+            { type: "Footer", label: "Choisir", "on-click-action": { name: "data_exchange", payload: { action: "produit", produit: "${form.produit}", categorie: "${data.categorie}" } } },
           ],
         },
       },
@@ -130,7 +132,6 @@ export function construireFlowJson() {
             ...slotsComposants,
             { type: "Dropdown", name: "quantite", label: "Quantité", "data-source": quantites, required: true, "init-value": "1" },
             { type: "TextInput", name: "remarque", label: "Remarque (facultatif)", required: false },
-            { type: "EmbeddedLink", text: "Retour aux plats", "on-click-action": { name: "data_exchange", payload: { action: "categorie", categorie: "${data.categorie}" } } },
             { type: "Footer", label: "${data.bouton}", "on-click-action": { name: "data_exchange", payload: charge } },
           ],
         },
@@ -146,7 +147,7 @@ export function construireFlowJson() {
             { type: "TextBody", text: "${data.lignes}" },
             { type: "TextSubheading", text: "${data.totaux}" },
             { type: "CheckboxGroup", name: "retirer", label: "Retirer des articles", "data-source": "${data.lignes_options}", required: false, visible: "${data.a_articles}" },
-            { type: "EmbeddedLink", text: "Ajouter d'autres plats", "on-click-action": { name: "data_exchange", payload: { action: "menu", retirer: "${form.retirer}" } } },
+            { type: "TextCaption", text: "Pour ajouter d'autres plats, revenez en arrière avec la flèche en haut de l'écran." },
             { type: "Footer", label: "Enregistrer ma commande", "on-click-action": { name: "complete", payload: { retirer: "${form.retirer}" } } },
           ],
         },
@@ -197,7 +198,7 @@ export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: 
   if (categorie === "formules") {
     return {
       screen: "PRODUITS",
-      data: { titre: "Formules", produits: menu.formules.slice(0, LIMITES_FLOW.options).map((f) => optionPlat(f.ref, f.nom, `${prix(f.prix, devise)}`, miniatures[f.id])) },
+      data: { titre: "Formules", categorie, produits: menu.formules.slice(0, LIMITES_FLOW.options).map((f) => optionPlat(f.ref, f.nom, `${prix(f.prix, devise)}`, miniatures[f.id])) },
     };
   }
   const i = Number(/^c(\d+)$/.exec(categorie)?.[1] ?? 0) - 1;
@@ -205,7 +206,7 @@ export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: 
   if (!c) return null;
   return {
     screen: "PRODUITS",
-    data: { titre: couperFlow(c.nom, 80), produits: c.produits.slice(0, LIMITES_FLOW.options).map((p) => optionPlat(p.ref, p.nom, `${prix(p.prix, devise)}${p.description ? ` · ${p.description}` : ""}`, miniatures[p.id])) },
+    data: { titre: couperFlow(c.nom, 80), categorie, produits: c.produits.slice(0, LIMITES_FLOW.options).map((p) => optionPlat(p.ref, p.nom, `${prix(p.prix, devise)}${p.description ? ` · ${p.description}` : ""}`, miniatures[p.id])) },
   };
 }
 

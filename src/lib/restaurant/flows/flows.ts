@@ -92,6 +92,30 @@ async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: 
   return json;
 }
 
+// Remplace le Flow JSON d'un brouillon (POST /{flow}/assets, multipart).
+async function envoyerJsonFlow(flowId: string, deps: DepsGraph = {}): Promise<void> {
+  const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
+  if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
+  const form = new FormData();
+  form.set("name", "flow.json");
+  form.set("asset_type", "FLOW_JSON");
+  form.set("file", new Blob([JSON.stringify(construireFlowJson())], { type: "application/json" }), "flow.json");
+  const rep = await (deps.fetch ?? fetch)(`${GRAPH}/${VERSION_GRAPH}/${flowId}/assets`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jeton}` },
+    body: form,
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!rep.ok) {
+    const e = (json.error ?? {}) as { message?: string; code?: number; error_user_msg?: string };
+    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400), e.code ?? null);
+  }
+  const erreurs = Array.isArray(json.validation_errors) ? (json.validation_errors as { message?: string }[]) : [];
+  if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
+}
+
 // Lecture Graph (GET), jeton en en-tête seulement.
 async function lireGraph(chemin: string, champs: string, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
@@ -172,7 +196,7 @@ export function messageFlowPourClient(code: number | null | undefined, erreur: s
   if (!erreur) return null;
   const liste = " En attendant, vos clients reçoivent le menu sous forme de liste cliquable : la prise de commande fonctionne normalement.";
   if (code === 139002)
-    return `Meta n'autorise pas encore la publication du menu WhatsApp pour ce numéro : le compte WhatsApp Business doit d'abord remplir les conditions d'intégrité de Meta (vérification de l'entreprise, nom d'affichage approuvé, compte en règle). L'équipe AkilAI suit la demande.${liste}`;
+    return `Meta n'a pas encore validé le menu WhatsApp de ce numéro (contrôle d'intégrité). L'équipe AkilAI suit la demande : vous pouvez réessayer la publication plus tard.${liste}`;
   if (code === 139001) return `Meta n'a pas pu joindre le menu d'AkilAI pendant la publication. Réessayez dans quelques minutes.${liste}`;
   if (/Menu refusé par Meta/.test(erreur)) return `Meta a refusé le contenu du menu WhatsApp. L'équipe AkilAI a été prévenue.${liste}`;
   return `La publication du menu WhatsApp n'a pas abouti. Réessayez plus tard.${liste}`;
@@ -228,7 +252,8 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
       const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
       if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
     } else {
-      // Brouillon existant : adresse du point de terminaison remise à jour.
+      // Brouillon existant : Flow JSON et adresse du point de terminaison remis à jour.
+      await envoyerJsonFlow(flowId, deps);
       await appelGraph(flowId, { endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}` }, deps);
     }
     await appelGraph(`${flowId}/publish`, {}, deps);
@@ -437,8 +462,11 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     miniatures(supabase, photos, [...menu.categories.map((c) => c.produits.find((p) => photos[p.id])?.id).filter((x): x is string => !!x), ...menu.formules.filter((x) => photos[x.id]).slice(0, 1).map((x) => x.id)]);
   const menuEcran = async (message?: string) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message }));
 
+  // Les réponses respectent le routing_model (routes en avant seulement) :
+  // un écran ne renvoie que vers lui-même ou vers un écran suivant.
   if (d.action === "INIT" || d.action === "BACK") return menuEcran();
   if (d.action !== "data_exchange") return menuEcran();
+  const ecranPanierActuel = () => repondre(ecranPanier(panier, menu.devise, { tutoiement }));
   const charge = d.data ?? {};
   const action = String(charge.action ?? "");
 
@@ -454,14 +482,17 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
     const cat = menu.formules.some((x) => x.ref === ref) ? "formules" : `c${menu.categories.findIndex((c) => c.produits.some((p) => p.ref === ref)) + 1}`;
     const e = ecranProduit(menu, ref, cat, image);
-    return e ? repondre(e) : menuEcran(tutoiement ? "Ce plat n'est plus disponible. Choisis-en un autre." : "Ce plat n'est plus disponible. Choisissez-en un autre.");
+    if (e) return repondre(e);
+    const indisponible = tutoiement ? "Ce plat n'est plus disponible. Choisis-en un autre." : "Ce plat n'est plus disponible. Choisissez-en un autre.";
+    const liste = ecranProduits(menu, String(charge.categorie ?? cat), {});
+    return liste ? repondre({ ...liste, data: { ...liste.data, error_message: indisponible } }) : ecranPanierActuel();
   }
   if (action === "ajouter") {
     const demande = demandeDepuisFormulaire(charge);
     const r = construireArticle(menu, demande);
     if ("erreur" in r) {
       const e = ecranProduit(menu, demande.ref, String(charge.categorie ?? "c1"), null, { erreur: r.erreur });
-      return e ? repondre(e) : menuEcran(r.erreur);
+      return e ? repondre(e) : ecranPanierActuel();
     }
     ajouterArticle(panier.articles, r.article);
     await sauverPanierSession(supabase, session, panier, maintenant);
@@ -473,9 +504,9 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
       panier.articles = panier.articles.filter((a) => !retirer.includes(a.id));
       await sauverPanierSession(supabase, session, panier, maintenant);
     }
-    return action === "panier" ? repondre(ecranPanier(panier, menu.devise, { tutoiement })) : menuEcran();
+    return action === "panier" ? ecranPanierActuel() : menuEcran();
   }
-  return menuEcran();
+  return d.screen === "CATEGORIES" ? menuEcran() : ecranPanierActuel();
 }
 
 // Fin du Flow (« Enregistrer ma commande », reçue dans la conversation) :

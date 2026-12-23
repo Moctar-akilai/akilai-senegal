@@ -70,7 +70,11 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
   it("Flow JSON : 4 écrans, routage, panier terminal, 6 groupes d'options", () => {
     const f = construireFlowJson();
     expect(f.screens.map((s) => s.id)).toEqual(["CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"]);
-    expect(f.routing_model.PANIER).toEqual(["CATEGORIES"]);
+    // Meta : routes en avant seulement, sans retour ni cycle.
+    const routes = f.routing_model as Record<string, string[]>;
+    expect(routes.PANIER).toEqual([]);
+    const ordre = ["CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"];
+    for (const [de, vers] of Object.entries(routes)) for (const v of vers) expect(ordre.indexOf(v)).toBeGreaterThan(ordre.indexOf(de));
     expect(f.screens[3].terminal).toBe(true);
     const enfants = (f.screens[2].layout.children as { type: string }[]).filter((c) => c.type === "RadioButtonsGroup" || c.type === "CheckboxGroup");
     expect(enfants).toHaveLength(SLOTS_FLOW * 2);
@@ -174,7 +178,7 @@ import { messageFlowPourClient } from "@/lib/restaurant/flows/flows";
 describe("menu WhatsApp non publié", () => {
   it("message clair à la place de l'erreur brute, repli en liste annoncé", () => {
     const m = messageFlowPourClient(139002, "Meta a refusé la demande (code 139002) : Integrity requirements not met.")!;
-    expect(m).toContain("conditions d'intégrité");
+    expect(m).toContain("contrôle d'intégrité");
     expect(m).toContain("liste cliquable");
     expect(m).not.toContain("139002");
     expect(messageFlowPourClient(null, null)).toBeNull();
