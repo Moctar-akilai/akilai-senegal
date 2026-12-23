@@ -11,6 +11,7 @@ import {
   validerEtiquettes,
 } from "@/lib/crm/contacts";
 import { evaluerSegment } from "@/lib/campagnes/segments";
+import { lireMemoire, validerResumeEntreprise } from "@/lib/contacts/memoire-commun";
 
 // ============================================================================
 // Contacts (refonte, étape 6, migration 041) : coordonnées, étiquettes de la
@@ -29,7 +30,7 @@ function ok<T>(data: T) {
   return NextResponse.json<Reponse<T>>({ ok: true, data });
 }
 
-const ACTIONS = ["contact.modifier", "contact.setEtiquettes", "contacts.etiquettesGroupees", "contacts.ajouterAuSegment", "contacts.exporter"];
+const ACTIONS = ["contact.modifier", "contact.modifierResume", "contact.setEtiquettes", "contacts.etiquettesGroupees", "contacts.ajouterAuSegment", "contacts.exporter"];
 export const MAX_SELECTION = 500;
 const MAX_MEMBRES_SEGMENT = 10_000;
 
@@ -59,6 +60,26 @@ export async function traiterActionContacts(action: string, body: Record<string,
   try {
     switch (action) {
       // --- Coordonnées de la fiche ---------------------------------------------
+      // Résumé client (migration 058) modifié par l'entreprise sur la fiche :
+      // il est donné tel quel à l'assistant ; vide = effacé.
+      case "contact.modifierResume": {
+        if (typeof body.id !== "string") return erreur("Requête invalide.");
+        const v = validerResumeEntreprise(body.resume);
+        if (!v.ok) return erreur(v.erreur);
+        const { data: contact } = await supabase.from("contacts").select("id, memoire").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+        if (!contact) return erreur("Contact introuvable.", 404);
+        const memoire = lireMemoire((contact as { memoire?: unknown }).memoire);
+        const { error } = await supabase
+          .from("contacts")
+          .update({ memoire: { ...memoire, resume: v.texte ? { texte: v.texte, le: new Date().toISOString(), source: "entreprise" } : null } })
+          .eq("id", body.id)
+          .eq("gestionnaire_id", gestionnaireId);
+        if (error) {
+          console.error("[contacts] Résumé non enregistré", { contact: body.id, code: error.code });
+          return erreur("Le résumé n'a pas pu être enregistré.", 500);
+        }
+        return ok({ resume: v.texte });
+      }
       case "contact.modifier": {
         if (typeof body.id !== "string") return erreur("Requête invalide.");
         const { data: contact } = await supabase

@@ -22,14 +22,19 @@ export type AdresseMemoire = {
 export type TypePreference = "allergie" | "preference";
 export type Preference = { texte: string; type: TypePreference; le: string };
 
+// Résumé client (migration 058) : 2 lignes au plus, écrit par gpt-4o-mini
+// après chaque conversation terminée, ou modifié par l'entreprise.
+export type ResumeContact = { texte: string; le: string; source: "ia" | "entreprise" };
+
 export type MemoireContact = {
+  resume?: ResumeContact | null;
   adresse?: AdresseMemoire | null;
   preferences?: Preference[];
   nom_source?: "profil_whatsapp" | "client";
   oubli_le?: string | null;
 };
 
-export const LIMITES_MEMOIRE = { preferences: 10, texte: 120, nom: 40 } as const;
+export const LIMITES_MEMOIRE = { preferences: 10, texte: 120, nom: 40, resume: 300, resumeEntreprise: 500 } as const;
 
 const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 export const normaliserMemoire = (t: string) => sansAccents(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -50,6 +55,10 @@ export function lireMemoire(v: unknown): MemoireContact {
       .filter((p): p is Record<string, unknown> => !!p && typeof p === "object" && typeof (p as Record<string, unknown>).texte === "string")
       .map((p) => ({ texte: String(p.texte).slice(0, LIMITES_MEMOIRE.texte), type: p.type === "allergie" ? "allergie" : "preference", le: typeof p.le === "string" ? p.le : "" }) as Preference)
       .slice(0, LIMITES_MEMOIRE.preferences);
+  }
+  const r = o.resume as Record<string, unknown> | null | undefined;
+  if (r && typeof r === "object" && typeof r.texte === "string" && r.texte.trim()) {
+    m.resume = { texte: r.texte.trim().slice(0, LIMITES_MEMOIRE.resumeEntreprise), le: typeof r.le === "string" ? r.le : "", source: r.source === "entreprise" ? "entreprise" : "ia" };
   }
   if (o.nom_source === "profil_whatsapp" || o.nom_source === "client") m.nom_source = o.nom_source;
   if (typeof o.oubli_le === "string") m.oubli_le = o.oubli_le;
@@ -160,12 +169,14 @@ export function remarqueAvecAllergies(remarque: string | null | undefined, memoi
 // précédents (aucun autre détail personnel).
 export function textePromptMemoire(memoire: MemoireContact): string {
   const prefs = memoire.preferences ?? [];
-  if (!prefs.length) return "";
+  const resume = memoire.resume?.texte?.trim();
+  if (!prefs.length && !resume) return "";
   const allergies = prefs.filter((p) => p.type === "allergie").map((p) => p.texte);
   const autres = prefs.filter((p) => p.type !== "allergie").map((p) => p.texte);
   return [
     "",
     "Ce que ce client t'a dit lors d'échanges précédents (à respecter sans le lui réciter ; s'il dit que ce n'est plus vrai, tiens-en compte) :",
+    ...(resume ? [`- Résumé des échanges précédents : ${resume}`] : []),
     ...(allergies.length ? [`- Allergies : ${allergies.join(", ")}. Ne propose jamais un plat qui en contient d'après les informations du menu ; en cas de doute, dis-le et propose le transfert à l'équipe.`] : []),
     ...(autres.length ? [`- Préférences : ${autres.join(" ; ")}. Quand c'est pertinent pour un plat commandé, ajoute-les en remarque de la ligne.`] : []),
   ].join("\n");
@@ -216,9 +227,68 @@ export const memoireApresOubli = (maintenant: Date): MemoireContact => ({ oubli_
 
 // tutoiement null : formule neutre (ton de l'entreprise inconnu).
 export function texteOubliConfirme(tutoiement: boolean | null, langue: "fr" | "en" = "fr"): string {
-  if (langue === "en") return "Done: I have erased your address, your preferences and your usual order. Orders you already placed stay on record with the business for their follow-up.";
-  if (tutoiement === null) return "C'est fait : adresse, préférences et commande habituelle effacées. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+  if (langue === "en") return "Done: I have erased your address, your preferences, your usual order and the summary of our conversations. Orders you already placed stay on record with the business for their follow-up.";
+  if (tutoiement === null) return "C'est fait : adresse, préférences, commande habituelle et résumé des échanges effacés. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
   return tutoiement
-    ? "C'est fait : j'ai effacé ton adresse, tes préférences et ta commande habituelle. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi."
-    : "C'est fait : j'ai effacé votre adresse, vos préférences et votre commande habituelle. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+    ? "C'est fait : j'ai effacé ton adresse, tes préférences, ta commande habituelle et le résumé de nos échanges. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi."
+    : "C'est fait : j'ai effacé votre adresse, vos préférences, votre commande habituelle et le résumé de nos échanges. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+}
+
+// --- Résumé client (migration 058) ----------------------------------------------
+
+export const DELAI_FIN_CONVERSATION_MS = 2 * 3600_000;
+
+export const PROMPT_RESUME = [
+  "Tu tiens à jour la fiche d'un client pour l'entreprise qui lui répond (restaurant, commerce, service).",
+  "On te donne le résumé précédent (peut-être vide) et les derniers messages d'une conversation terminée.",
+  "Écris le nouveau résumé : 2 lignes au plus, 300 caractères au plus, en français, phrases courtes, sans formule de politesse.",
+  "Garde seulement ce qui sert pour la suite : demandes, habitudes (plats ou produits choisis, moments, mode de retrait ou de livraison), préférences, allergies alimentaires, ce qui reste à faire.",
+  "Fusionne avec le résumé précédent : garde ce qui reste vrai, remplace ce qui a changé.",
+  "N'écris JAMAIS de donnée sensible : santé (sauf allergies et intolérances alimentaires), religion, opinions politiques, origine, vie sexuelle, situation financière, données bancaires, mots de passe, numéros de pièce d'identité. N'écris ni adresse, ni téléphone, ni e-mail (déjà gardés ailleurs).",
+  "N'invente rien. Si la conversation n'apporte rien d'utile, renvoie le résumé précédent tel quel (ou null s'il est vide).",
+  'Réponds en JSON : {"resume": "…"} ou {"resume": null}.',
+].join("\n");
+
+type MessageResume = { direction: string; auteur?: string | null; contenu: string | null };
+
+// Transcription compacte des derniers messages (les plus récents gardés,
+// 6 000 caractères au plus) ; messages vides ignorés.
+export function transcriptionPourResume(messages: MessageResume[], max = 6000): string {
+  const lignes = messages
+    .filter((m) => m.contenu && m.contenu.trim())
+    .map((m) => {
+      const qui = m.direction === "entrant" ? "Client" : m.auteur === "ia" ? "Assistant" : m.auteur === "systeme" ? "Message automatique" : "Équipe";
+      return `${qui} : ${m.contenu!.replace(/\s+/g, " ").trim().slice(0, 500)}`;
+    });
+  const garde: string[] = [];
+  let total = 0;
+  for (let i = lignes.length - 1; i >= 0; i--) {
+    total += lignes[i].length + 1;
+    if (total > max) break;
+    garde.unshift(lignes[i]);
+  }
+  return garde.join("\n");
+}
+
+// Résumé renvoyé par le modèle : 2 lignes et 300 caractères au plus, sans
+// guillemets ni puces ; vide → null.
+export function nettoyerResume(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const lignes = v
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((l) => l.replace(/^[\s\-•*·"«]+|[\s"»]+$/g, "").trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const texte = lignes.join("\n").slice(0, LIMITES_MEMOIRE.resume).trim();
+  return texte.length >= 3 ? texte : null;
+}
+
+// Résumé saisi par l'entreprise sur la fiche du contact (vide = effacé).
+export function validerResumeEntreprise(v: unknown): { ok: true; texte: string | null } | { ok: false; erreur: string } {
+  if (v === null || v === undefined) return { ok: true, texte: null };
+  if (typeof v !== "string") return { ok: false, erreur: "Résumé invalide." };
+  const t = v.replace(/\r/g, "").trim();
+  if (t.length > LIMITES_MEMOIRE.resumeEntreprise) return { ok: false, erreur: `Résumé : ${LIMITES_MEMOIRE.resumeEntreprise} caractères au plus.` };
+  return { ok: true, texte: t || null };
 }

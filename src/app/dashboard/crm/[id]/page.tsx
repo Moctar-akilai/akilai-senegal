@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { type StatutContact } from "@/lib/crm/statuts";
 import { ContactInfoForm } from "./ContactInfoForm";
+import { ResumeContact } from "./ResumeContact";
 import { ConsentementForm } from "./ConsentementForm";
 import { CoordonneesForm } from "./CoordonneesForm";
 import { EtiquettesContact } from "./EtiquettesContact";
@@ -299,7 +300,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           <Carte>
             <EnTeteCarte titre="Statut et notes" />
             <ContactInfoForm contactId={contact.id} statutInitial={contact.statut as StatutContact} notesInitial={contact.notes ?? ""} />
-            <MemoireAssistant memoire={lireMemoire((contact as { memoire?: unknown }).memoire)} fuseau={fuseau} />
+            <MemoireAssistant contactId={contact.id} memoire={lireMemoire((contact as { memoire?: unknown }).memoire)} fuseau={fuseau} />
           </Carte>
         </div>
 
@@ -417,20 +418,21 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
 // Ce que l'assistant garde de ce contact (mémoire client, migration 057) :
 // adresse habituelle, allergies et préférences dites par le client. Effacé
 // quand le client écrit « oublie mes informations ».
-function MemoireAssistant({ memoire, fuseau }: { memoire: MemoireContact; fuseau: string }) {
+function MemoireAssistant({ contactId, memoire, fuseau }: { contactId: string; memoire: MemoireContact; fuseau: string }) {
   const prefs = memoire.preferences ?? [];
   const allergies = prefs.filter((p) => p.type === "allergie");
   const autres = prefs.filter((p) => p.type !== "allergie");
   return (
-    <div className="mt-4 border-t border-bordure pt-4 text-sm">
+    <div className="mt-4 space-y-3 border-t border-bordure pt-4 text-sm">
       <p className="font-medium text-encre">Retenu par l&apos;assistant</p>
+      <ResumeContact contactId={contactId} initial={memoire.resume?.texte ?? ""} source={memoire.resume?.source ?? null} le={memoire.resume?.le || null} />
       {!memoire.adresse && prefs.length === 0 ? (
-        <p className="mt-1 text-texte-secondaire">
-          Rien pour l&apos;instant. L&apos;assistant garde la dernière adresse de livraison confirmée et les allergies ou préférences dites par le client.
+        <p className="text-texte-secondaire">
+          Pas encore d&apos;adresse ni de préférence. L&apos;assistant garde la dernière adresse de livraison confirmée et les allergies ou préférences dites par le client.
           {memoire.oubli_le ? ` Le client a demandé l'effacement de ses informations le ${new Date(memoire.oubli_le).toLocaleDateString("fr-FR", { timeZone: fuseau })}.` : ""}
         </p>
       ) : (
-        <dl className="mt-2 space-y-2">
+        <dl className="space-y-2">
           {memoire.adresse && (
             <div>
               <dt className="text-texte-secondaire">Adresse habituelle</dt>

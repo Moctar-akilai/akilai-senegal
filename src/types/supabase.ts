@@ -992,6 +992,8 @@ export type Database = {
           publication_apercu: string | null
           publication_id: string | null
           publication_lien: string | null
+          resume_echecs: number
+          resume_le: string | null
           statut: string
           updated_at: string
         }
@@ -1016,6 +1018,8 @@ export type Database = {
           publication_apercu?: string | null
           publication_id?: string | null
           publication_lien?: string | null
+          resume_echecs?: number
+          resume_le?: string | null
           statut?: string
           updated_at?: string
         }
@@ -1039,6 +1043,8 @@ export type Database = {
           publication_apercu?: string | null
           publication_id?: string | null
           publication_lien?: string | null
+          resume_echecs?: number
+          resume_le?: string | null
           statut?: string
           updated_at?: string
         }
@@ -5391,6 +5397,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      conversations_a_resumer: { Args: { p_limite: number }; Returns: string[] }
       destinataires_modeles_depuis: {
         Args: { p_depuis: string; p_gestionnaire: string }
         Returns: number

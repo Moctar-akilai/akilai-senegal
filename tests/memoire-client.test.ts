@@ -15,6 +15,9 @@ import {
 } from "@/lib/contacts/memoire-commun";
 import { enregistrerAdresseHabituelle, nommerContact, oublierInformationsContact } from "@/lib/contacts/memoire";
 import { derniereCommandeValide } from "@/lib/restaurant/fidelisation";
+import { resumerConversation, resumerConversationsTerminees } from "@/lib/contacts/resume";
+import { nettoyerResume, PROMPT_RESUME, transcriptionPourResume, validerResumeEntreprise } from "@/lib/contacts/memoire-commun";
+import { traiterActionContacts } from "@/lib/dashboard/actions-contacts";
 import { genererReponseAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
 import {
   appliquerChoix,
@@ -312,7 +315,7 @@ describe("5. « Oublie mes informations »", () => {
   it("demande reconnue (fr, en), pas une phrase ordinaire", () => {
     for (const oui of ["Oublie mes informations", "Supprimez mes données svp", "efface mon adresse", "Please forget my data"]) expect(intentionOubli(oui), oui).toBe(true);
     for (const non of ["J'ai oublié mon code promo", "Supprime le coca de ma commande", "Mes informations sont bonnes"]) expect(intentionOubli(non), non).toBe(false);
-    expect(texteOubliConfirme(true)).toContain("j'ai effacé ton adresse, tes préférences et ta commande habituelle");
+    expect(texteOubliConfirme(true)).toContain("j'ai effacé ton adresse, tes préférences, ta commande habituelle et le résumé de nos échanges");
   });
 
   it("adresse, préférences et commande habituelle effacées ; les commandes restent", async () => {
@@ -328,5 +331,87 @@ describe("5. « Oublie mes informations »", () => {
     expect(await derniereCommandeValide(b.client(), G, CONTACT, E, m.oubli_le)).not.toBeNull();
     const ctx = await contexte(b, [{ direction: "entrant", contenu: "Je voudrais commander", metadonnees: {}, created_at: T.toISOString() }]);
     expect(ctx.contact.memoire?.adresse).toBeUndefined();
+  });
+});
+
+describe("6. Résumé client après une conversation terminée", () => {
+  const AUTRE_G = "99999999-9999-4999-8999-999999999999";
+  const AUTRE_CONTACT = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const ilYa = (h: number) => new Date(T.getTime() - h * 3600_000).toISOString();
+
+  function baseResume(memoire: Record<string, unknown> = {}) {
+    const b = base({ nom: "Awa", memoire });
+    // Même numéro dans un autre compte : jamais lu ni modifié.
+    b.inserer("contacts", { id: AUTRE_CONTACT, gestionnaire_id: AUTRE_G, nom: "Awa", telephone: "+33600000001", memoire: { resume: { texte: "Résumé de l'autre compte", le: ilYa(48), source: "ia" } } });
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, contact_id: CONTACT, canal: "whatsapp", publication_id: null, dernier_entrant_le: ilYa(3), dernier_message_le: ilYa(3), resume_le: null, resume_echecs: 0 });
+    const msg = (direction: string, auteur: string, contenu: string, h: number) =>
+      b.inserer("messages", { gestionnaire_id: G, conversation_id: CONV, direction, auteur, contenu, created_at: ilYa(h) });
+    msg("entrant", "client", "Bonjour, 2 burgers royal à emporter, sans oignon svp", 3.2);
+    msg("sortant", "ia", "C'est noté !", 3.1);
+    msg("entrant", "client", "Je passe vers 19h", 3);
+    return b;
+  }
+
+  it("règles de forme : 2 lignes, 300 caractères, sans puces ; transcription étiquetée ; consigne sans donnée sensible", () => {
+    expect(nettoyerResume("- Commande souvent 2 burgers\n- Retrait vers 19h\n- Troisième ligne")).toBe("Commande souvent 2 burgers\nRetrait vers 19h");
+    expect(nettoyerResume("x".repeat(500))?.length).toBe(300);
+    expect(nettoyerResume("  ")).toBeNull();
+    expect(nettoyerResume(null)).toBeNull();
+    expect(transcriptionPourResume([{ direction: "entrant", contenu: "Bonjour" }, { direction: "sortant", auteur: "ia", contenu: "Salut" }, { direction: "sortant", auteur: "humain", contenu: "Je m'en occupe" }])).toBe("Client : Bonjour\nAssistant : Salut\nÉquipe : Je m'en occupe");
+    expect(PROMPT_RESUME).toContain("2 lignes au plus");
+    expect(PROMPT_RESUME).toContain("sauf allergies et intolérances alimentaires");
+    expect(textePromptMemoire({ resume: { texte: "Prend 2 burgers sans oignon, retrait vers 19h.", le: "", source: "ia" } })).toContain("Résumé des échanges précédents : Prend 2 burgers sans oignon, retrait vers 19h.");
+  });
+
+  it("un appel gpt-4o-mini par conversation terminée : remplace le résumé précédent (donné au modèle), conversation marquée, autre compte intact", async () => {
+    const b = baseResume({ resume: { texte: "Ancien résumé.", le: ilYa(72), source: "entreprise" } });
+    const appel = vi.fn(async () => JSON.stringify({ resume: "Prend 2 Burger Royal sans oignon à emporter.\nRetrait vers 19h." }));
+    const sb = b.client();
+    expect(await resumerConversation(sb, CONV, { appel, maintenant: T })).toBe(true);
+    expect(appel).toHaveBeenCalledTimes(1);
+    const [systeme, contenu] = appel.mock.calls[0] as unknown as [string, string];
+    expect(systeme).toBe(PROMPT_RESUME);
+    expect(contenu).toContain("Résumé précédent : Ancien résumé.");
+    expect(contenu).toContain("Client : Je passe vers 19h");
+    const contact = b.table("contacts").find((c) => c.id === CONTACT) as { memoire: unknown };
+    expect(lireMemoire(contact.memoire).resume).toEqual({ texte: "Prend 2 Burger Royal sans oignon à emporter.\nRetrait vers 19h.", le: T.toISOString(), source: "ia" });
+    expect(b.table("conversations")[0]).toMatchObject({ resume_le: ilYa(3), resume_echecs: 0 });
+    expect((b.table("contacts").find((c) => c.id === AUTRE_CONTACT) as { memoire: { resume: { texte: string } } }).memoire.resume.texte).toBe("Résumé de l'autre compte");
+    // Rien de nouveau depuis : pas de nouvel appel.
+    expect(await resumerConversation(sb, CONV, { appel, maintenant: T })).toBe(false);
+    expect(appel).toHaveBeenCalledTimes(1);
+  });
+
+  it("job de reprise : conversations listées par conversations_a_resumer ; échec compté (3 au plus, filtre en base)", async () => {
+    const b = baseResume();
+    (b as unknown as { rpcs: Record<string, unknown> }).rpcs.conversations_a_resumer = () => ({ data: [CONV] });
+    const appel = vi.fn(async () => {
+      throw new Error("panne");
+    });
+    expect(await resumerConversationsTerminees(b.client(), { appel })).toEqual({ traitees: 1, resumes: 0 });
+    expect(b.table("conversations")[0]).toMatchObject({ resume_le: null, resume_echecs: 1 });
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).resume).toBeUndefined();
+  });
+
+  it("après « oublie mes informations » : résumé effacé, et les messages d'avant l'oubli ne sont plus résumés", async () => {
+    const b = baseResume({ resume: { texte: "Ancien résumé.", le: ilYa(72), source: "ia" } });
+    await oublierInformationsContact(b.client(), G, CONTACT, new Date(T.getTime() - 2.5 * 3600_000));
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).resume).toBeUndefined();
+    const appel = vi.fn(async () => JSON.stringify({ resume: "ne doit pas être écrit" }));
+    expect(await resumerConversation(b.client(), CONV, { appel, maintenant: T })).toBe(false);
+    expect(appel).not.toHaveBeenCalled();
+  });
+
+  it("modifiable par l'entreprise sur la fiche (500 caractères, vide = effacé), refusé pour le contact d'un autre compte", async () => {
+    expect(validerResumeEntreprise("x".repeat(501)).ok).toBe(false);
+    expect(validerResumeEntreprise("  ")).toEqual({ ok: true, texte: null });
+    const b = baseResume();
+    const r = await traiterActionContacts("contact.modifierResume", { id: CONTACT, resume: "Client fidèle, toujours à emporter." }, G, b.client());
+    expect(r.status).toBe(200);
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).resume).toMatchObject({ texte: "Client fidèle, toujours à emporter.", source: "entreprise" });
+    const refus = await traiterActionContacts("contact.modifierResume", { id: AUTRE_CONTACT, resume: "x" }, G, b.client());
+    expect(refus.status).toBe(404);
+    await traiterActionContacts("contact.modifierResume", { id: CONTACT, resume: "" }, G, b.client());
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).resume).toBeUndefined();
   });
 });

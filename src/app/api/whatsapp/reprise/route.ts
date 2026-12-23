@@ -14,6 +14,7 @@ import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
 import { rafraichirAvatarsAFaire } from "@/lib/comptes/avatars";
 import { synchroniserRendezVous } from "@/lib/agenda/rendez-vous";
+import { resumerConversationsTerminees } from "@/lib/contacts/resume";
 
 // Reprise des événements webhook restés en « recu » ou en « echec »
 // (3 tentatives au plus). Appelée toutes les 2 minutes par pg_cron + pg_net
@@ -194,8 +195,16 @@ async function reprendre(request: NextRequest) {
     console.error("[reprise] Synchronisation des rendez-vous impossible", { erreur: (erreur as Error).name });
   }
 
-  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons, avatars, agenda };
-  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons + agenda > 0) console.info("[reprise] Bilan", resume);
+  // Résumé client (migration 058) : conversations terminées depuis 2 h.
+  let resumes = 0;
+  try {
+    resumes = (await resumerConversationsTerminees(supabase)).traitees;
+  } catch (erreur) {
+    console.error("[reprise] Résumés des conversations impossibles", { erreur: (erreur as Error).name });
+  }
+
+  const resume = { ...bilan, connexions, reprises, alertes, pages, modeles, couts, jetons, avatars, agenda, resumes };
+  if (bilan.traites + bilan.echecs + connexions + reprises + alertes + pages + modeles + couts + jetons + agenda + resumes > 0) console.info("[reprise] Bilan", resume);
   return NextResponse.json({ ok: true, data: resume });
 }
 
