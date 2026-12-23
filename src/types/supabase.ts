@@ -4234,6 +4234,7 @@ export type Database = {
           photo_chemin: string | null
           position: number
           prix: number
+          ref_caisse: string | null
           service: string
           statut: string
           taux_tva: number | null
@@ -4252,6 +4253,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix: number
+          ref_caisse?: string | null
           service?: string
           statut?: string
           taux_tva?: number | null
@@ -4269,6 +4271,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix?: number
+          ref_caisse?: string | null
           service?: string
           statut?: string
           taux_tva?: number | null
@@ -4858,6 +4861,7 @@ export type Database = {
           photo_chemin: string | null
           position: number
           prix: number
+          ref_caisse: string | null
           rupture_par_caisse: boolean
           service: string
           statut: string
@@ -4887,6 +4891,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix: number
+          ref_caisse?: string | null
           rupture_par_caisse?: boolean
           service?: string
           statut?: string
@@ -4915,6 +4920,7 @@ export type Database = {
           photo_chemin?: string | null
           position?: number
           prix?: number
+          ref_caisse?: string | null
           rupture_par_caisse?: boolean
           service?: string
           statut?: string

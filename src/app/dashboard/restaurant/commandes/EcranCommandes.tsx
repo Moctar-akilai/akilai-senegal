@@ -979,12 +979,20 @@ function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; o
     );
   }
   const rejetee = c.hubrise_statut === "rejetee";
+  const prevenu = c.suivi_client?.caisse_manuelle;
   return (
-    <div className="mt-2 space-y-2 rounded-lg border border-attention bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
-      <p>
-        {rejetee ? "Refusée par la caisse (erreur technique)" : "Non transmise à la caisse"}
-        {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}. Traitez-la depuis cet écran.
+    <div role="alert" className="mt-2 space-y-2 rounded-lg border border-erreur bg-erreur-pastel p-2 text-xs text-erreur-pastel-texte">
+      <p className="font-medium">
+        {rejetee ? "Refusée par la caisse" : "Non transmise à la caisse"}
+        {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}. Confirmez-la manuellement depuis cet écran.
       </p>
+      {prevenu && (
+        <p>
+          {prevenu.moyen === "session"
+            ? "Le client a été prévenu que vous confirmez sa commande manuellement."
+            : "Le client n'a pas pu être prévenu (hors fenêtre de 24 h) : il le sera à l'acceptation."}
+        </p>
+      )}
       {!rejetee && ["nouvelle", "acceptee", "en_preparation"].includes(c.statut) && (
         <Bouton taille="petit" variante="secondaire" disabled={occupe} onClick={onRenvoyer}>
           Renvoyer à la caisse

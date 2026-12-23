@@ -11,7 +11,7 @@ import type { MenuClient } from "../../../donnees";
 import { envoyerPhoto, Vignette } from "../../commun";
 
 type EtapeSaisie = { cle: string; id?: string; nom: string; quantite: number; produits: { produit_id: string; supplement: string }[] };
-type Saisie = { nom: string; description: string; prix: string; taux_tva: string; service: Service; jours: number[]; statut: StatutVente; etapes: EtapeSaisie[] };
+type Saisie = { nom: string; description: string; prix: string; taux_tva: string; ref_caisse: string; service: Service; jours: number[]; statut: StatutVente; etapes: EtapeSaisie[] };
 
 const CHAMP = `${CLASSES_CHAMP} h-11 lg:h-10`;
 let compteur = 0;
@@ -23,6 +23,7 @@ function depuis(f: Formule | null): Saisie {
     description: f?.description ?? "",
     prix: f ? String(f.prix).replace(".", ",") : "",
     taux_tva: f?.taux_tva === null || f?.taux_tva === undefined ? "" : String(f.taux_tva),
+    ref_caisse: f?.ref_caisse ?? "",
     service: f?.service ?? "journee",
     jours: f?.jours ?? [1, 2, 3, 4, 5, 6, 7],
     statut: f?.statut ?? "en_vente",
@@ -151,6 +152,11 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="block text-sm font-medium text-encre">
+                Référence caisse <span className="font-normal text-texte-secondaire">(facultatif)</span>
+                <input value={s.ref_caisse} maxLength={100} onChange={(ev) => maj({ ref_caisse: ev.target.value })} placeholder="Ex. MENU-MIDI" className={`${CHAMP} mt-1.5 font-mono`} />
+                <span className="mt-1 block text-xs font-normal text-texte-secondaire">Code de cette formule dans votre caisse, envoyé avec les commandes (HubRise).</span>
               </label>
             </div>
             <div className="flex items-center gap-3 md:w-40 md:flex-col md:items-stretch">

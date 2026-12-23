@@ -8,7 +8,7 @@ import { Bouton, Carte, CLASSES_CHAMP, Modale, PageVide, Pastille } from "@/comp
 import { formaterPrix, type GroupeOptions as Groupe } from "@/lib/restaurant/menu-commun";
 import type { MenuClient } from "../donnees";
 
-type OptionSaisie = { id?: string; nom: string; prix: string; rupture: boolean };
+type OptionSaisie = { id?: string; nom: string; prix: string; rupture: boolean; ref?: string };
 type Saisie = { id?: string; nom: string; choix: "unique" | "multiple"; obligatoire: boolean; minimum: number; maximum: number; options: OptionSaisie[] };
 
 const VIDE: Saisie = { nom: "", choix: "unique", obligatoire: true, minimum: 1, maximum: 1, options: [{ nom: "", prix: "", rupture: false }] };
@@ -83,7 +83,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
     setErreur(null);
     setSaisie(
       g
-        ? { id: g.id, nom: g.nom, choix: g.choix, obligatoire: g.obligatoire, minimum: g.minimum, maximum: g.maximum, options: g.options.map((o) => ({ id: o.id, nom: o.nom, prix: o.prix ? String(o.prix) : "", rupture: o.rupture })) }
+        ? { id: g.id, nom: g.nom, choix: g.choix, obligatoire: g.obligatoire, minimum: g.minimum, maximum: g.maximum, options: g.options.map((o) => ({ id: o.id, nom: o.nom, prix: o.prix ? String(o.prix) : "", rupture: o.rupture, ref: o.ref ?? "" })) }
         : { ...VIDE, options: [{ nom: "", prix: "", rupture: false }] }
     );
   }
@@ -234,7 +234,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
               <legend className="mb-1.5 text-sm font-medium text-encre">Options</legend>
               <ul className="space-y-2">
                 {saisie.options.map((o, i) => (
-                  <li key={o.id ?? i} className="flex items-center gap-2">
+                  <li key={o.id ?? i} className="flex flex-wrap items-center gap-2">
                     <input
                       value={o.nom}
                       maxLength={60}
@@ -250,6 +250,15 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
                       aria-label={`Supplément de l'option ${i + 1} (${devise})`}
                       onChange={(ev) => setSaisie({ ...saisie, options: saisie.options.map((x, j) => (j === i ? { ...x, prix: ev.target.value } : x)) })}
                       className={`${CLASSES_CHAMP} h-11 w-24 text-right lg:h-10`}
+                    />
+                    <input
+                      value={o.ref ?? ""}
+                      maxLength={100}
+                      placeholder="Réf. caisse"
+                      aria-label={`Référence caisse de l'option ${i + 1} (facultatif)`}
+                      title="Référence caisse (facultatif) : code du produit dans votre caisse, envoyé avec les commandes"
+                      onChange={(ev) => setSaisie({ ...saisie, options: saisie.options.map((x, j) => (j === i ? { ...x, ref: ev.target.value } : x)) })}
+                      className={`${CLASSES_CHAMP} order-last h-11 w-full font-mono text-xs sm:order-none sm:w-28 lg:h-10`}
                     />
                     <label className="flex shrink-0 items-center gap-1 text-xs text-texte-secondaire">
                       <input type="checkbox" checked={o.rupture} onChange={(ev) => setSaisie({ ...saisie, options: saisie.options.map((x, j) => (j === i ? { ...x, rupture: ev.target.checked } : x)) })} className="accent-encre" />

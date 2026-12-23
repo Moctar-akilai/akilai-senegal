@@ -20,16 +20,23 @@ export const URL_API_HUBRISE = "https://api.hubrise.com/v1";
 export const CHEMIN_RETOUR_HUBRISE = "/api/auth/hubrise/callback";
 export const CHEMIN_CALLBACK_HUBRISE = "/api/hubrise/callback";
 
-// Permissions recommandées par l'Integration Guide de HubRise pour une
-// solution de commande en ligne (niveau point de vente), rien de plus :
-// écrire les commandes et les clients, lire le catalogue choisi.
-export const SCOPE_HUBRISE = "location[orders.write,customer_list.write,catalog.read]";
+// Permissions demandées (niveau point de vente) : celles recommandées par
+// l'Integration Guide de HubRise pour une solution de commande en ligne
+// (écrire les commandes et les clients, lire le catalogue), plus
+// inventory.read. Justification (examen HubRise, voir
+// docs/hubrise-examen.md) : afficher la disponibilité des produits pour ne
+// jamais vendre sur WhatsApp un article en rupture dans la caisse.
+export const SCOPE_HUBRISE = "location[orders.write,customer_list.write,catalog.read,inventory.read]";
+export const JUSTIFICATION_INVENTAIRE =
+  "inventory.read : afficher la disponibilité des produits pour ne jamais vendre sur WhatsApp un article en rupture dans la caisse.";
 
 // Événements du callback actif (un seul par connexion) : mises à jour des
 // commandes (« order »: ["update"], conseil du guide) et, si le restaurant a
-// choisi l'import automatique, mises à jour du catalogue.
+// choisi l'import automatique, mises à jour du catalogue. L'inventaire
+// (ruptures) est toujours suivi : il ne modifie que la disponibilité.
 export function evenementsCallbackHubrise(importAuto: boolean): Record<string, string[]> {
-  return importAuto ? { order: ["update"], catalog: ["update"] } : { order: ["update"] };
+  const base: Record<string, string[]> = { order: ["update"], inventory: ["update", "patch"] };
+  return importAuto ? { ...base, catalog: ["update"] } : base;
 }
 
 // Limites d'appels de HubRise (par connexion) : 500/min, 2 500/h, 10 000/jour,
@@ -229,6 +236,44 @@ export type PlanCatalogue = {
 export type EntreeInventaire = { sku_ref?: string | null; option_ref?: string | null; stock?: string | null; expires_at?: string | null };
 
 export class ErreurCatalogue extends Error {}
+
+// Ruptures de la caisse appliquées sans réimporter le catalogue (import
+// manuel, ou menu géré dans AkilAI avec des références caisse). Une rupture
+// manuelle d'AkilAI n'est jamais levée par la caisse.
+export type ProduitRupture = { id: string; ref: string | null; statut: string; rupture_par_caisse: boolean };
+export function changementsRuptures(produits: ProduitRupture[], inventaire: EntreeInventaire[], maintenant: Date) {
+  const { skus } = enRupture(inventaire, maintenant);
+  const sortie: { id: string; statut: "rupture" | "en_vente"; rupture_par_caisse: boolean }[] = [];
+  for (const p of produits) {
+    if (!p.ref) continue;
+    const enRuptureCaisse = skus.has(p.ref);
+    if (enRuptureCaisse && p.statut === "en_vente") sortie.push({ id: p.id, statut: "rupture", rupture_par_caisse: true });
+    else if (!enRuptureCaisse && p.rupture_par_caisse && p.statut === "rupture") sortie.push({ id: p.id, statut: "en_vente", rupture_par_caisse: false });
+  }
+  return sortie;
+}
+
+export type OptionRupture = { id: string; ref?: string | null; rupture: boolean; rupture_manuelle?: boolean; rupture_caisse?: boolean };
+// groupeCaisse : liste importée de la caisse, dont les ruptures (hors
+// ruptures manuelles) viennent toutes de la caisse.
+export function optionsAvecRuptures<T extends OptionRupture>(options: T[], inventaire: EntreeInventaire[], maintenant: Date, groupeCaisse = false): { options: T[]; change: boolean } {
+  const { options: refs } = enRupture(inventaire, maintenant);
+  let change = false;
+  const sortie = options.map((o) => {
+    if (!o.ref || o.rupture_manuelle) return o;
+    const r = refs.has(o.ref);
+    if (r && !o.rupture) {
+      change = true;
+      return { ...o, rupture: true, rupture_caisse: true };
+    }
+    if (!r && o.rupture && (o.rupture_caisse || groupeCaisse)) {
+      change = true;
+      return { ...o, rupture: false, rupture_caisse: false };
+    }
+    return o;
+  });
+  return { options: sortie, change };
+}
 
 const TVA_PERMISES = [0, 2.1, 5.5, 10, 20];
 const LIMITES_PLAN = { categories: 40, produits: 500, groupes: 60, options: 30 };
@@ -488,7 +533,8 @@ function separerNom(nom: string | null) {
 export function itemsHubrise(articles: ArticlePanier[], correspondances: Record<string, CorrespondanceProduit>, devise: string) {
   const items: Record<string, unknown>[] = [];
   for (const a of articles) {
-    const corr = a.type === "produit" ? correspondances[a.ref_id] : undefined;
+    // Plat ou formule : correspondance par identifiant (référence de caisse).
+    const corr = correspondances[a.ref_id];
     const prixOptions = a.options.reduce((s, o) => s + o.prix, 0);
     // Options identiques : un objet par sélection (conseil du guide HubRise).
     const options = a.options.map((o) => ({
@@ -501,7 +547,10 @@ export function itemsHubrise(articles: ArticlePanier[], correspondances: Record<
     if (a.type === "formule") {
       // Formule AkilAI (menu géré dans AkilAI) : une ligne au prix de la
       // formule, le détail des choix en options.
-      for (const c of a.choix) options.push({ option_list_name: c.etape, name: c.nom, price: montantHubrise(c.supplement, devise), quantity: 1 });
+      for (const c of a.choix) {
+        const ref = corr?.options[c.etape]?.[c.nom];
+        options.push({ option_list_name: c.etape, name: c.nom, ...(ref ? { ref } : {}), price: montantHubrise(c.supplement, devise), quantity: 1 });
+      }
     }
     items.push({
       private_ref: a.id,
@@ -616,4 +665,25 @@ export function messageErreurHubrise(status: number, corps: unknown): string {
   }
   if (typeof b.message === "string") return `HubRise : ${b.message}`.slice(0, 300);
   return status >= 500 ? "HubRise est momentanément indisponible." : `HubRise a répondu ${status}.`;
+}
+
+// Éléments d'un menu géré dans AkilAI sans « Référence caisse » (plats,
+// options, formules) : listés sur l'écran Connexions, car beaucoup de caisses
+// refusent un produit sans référence. Les éléments masqués sont ignorés.
+export type ElementSansRef = { type: "plat" | "option" | "formule"; nom: string; detail?: string };
+export function elementsSansReference(
+  produits: { nom: string; statut: string; ref_caisse: string | null; hubrise_sku_ref?: string | null; groupes_options: string[] | null }[],
+  groupes: { id: string; nom: string; options: { nom: string; ref?: string | null }[] }[],
+  formules: { nom: string; statut: string; ref_caisse: string | null }[]
+): ElementSansRef[] {
+  const visibles = produits.filter((p) => p.statut !== "masque");
+  const utilises = new Set(visibles.flatMap((p) => p.groupes_options ?? []));
+  const sortie: ElementSansRef[] = [];
+  for (const p of visibles) if (!p.ref_caisse && !p.hubrise_sku_ref) sortie.push({ type: "plat", nom: p.nom });
+  for (const g of groupes) {
+    if (!utilises.has(g.id)) continue;
+    for (const o of g.options ?? []) if (!o.ref) sortie.push({ type: "option", nom: o.nom, detail: g.nom });
+  }
+  for (const f of formules) if (f.statut !== "masque" && !f.ref_caisse) sortie.push({ type: "formule", nom: f.nom });
+  return sortie;
 }

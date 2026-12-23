@@ -105,7 +105,7 @@ describe("HubRise : formats", () => {
     expect(isoAvecDecalage(new Date("2026-12-22T12:30:00Z"), "Africa/Dakar")).toBe("2026-12-22T12:30:00+00:00");
   });
   it("portée minimale", () => {
-    expect(SCOPE_HUBRISE).toBe("location[orders.write,customer_list.write,catalog.read]");
+    expect(SCOPE_HUBRISE).toBe("location[orders.write,customer_list.write,catalog.read,inventory.read]");
   });
   it("erreurs lisibles", () => {
     expect(messageErreurHubrise(401, {})).toContain("reconnectez");

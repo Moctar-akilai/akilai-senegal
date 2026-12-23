@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { anonymiserClientsHubrise } from "@/lib/restaurant/hubrise/clients";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // ============================================================================
@@ -94,6 +95,8 @@ export async function supprimerDonnees(supabase: SupabaseClient, metaUserId: str
     for (const [contactId, gestionnaireId] of contacts) {
       const { count } = await supabase.from("conversations").select("id", { count: "exact", head: true }).eq("contact_id", contactId);
       if ((count ?? 0) > 0) continue;
+      // Fiches clients HubRise éventuelles anonymisées avant la suppression.
+      await anonymiserClientsHubrise(supabase, gestionnaireId, contactId).catch(() => undefined);
       const { data: supprime } = await supabase
         .from("contacts")
         .delete()

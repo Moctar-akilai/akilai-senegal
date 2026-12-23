@@ -9,6 +9,7 @@ import { ResumeContact } from "./ResumeContact";
 import { ConsentementForm } from "./ConsentementForm";
 import { CoordonneesForm } from "./CoordonneesForm";
 import { EtiquettesContact } from "./EtiquettesContact";
+import { SupprimerContact } from "./SupprimerContact";
 import { IconesCanaux } from "../IconesCanaux";
 import { LIBELLE_CONSENTEMENT, LIBELLE_SOURCE, type Consentement, type SourceConsentement } from "@/lib/whatsapp/consentement-libelles";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
@@ -411,6 +412,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           </Carte>
         </div>
       </div>
+
+      {!user.parcoursExamen && <SupprimerContact contactId={contact.id} nom={contact.nom || "Contact sans nom"} />}
     </div>
   );
 }

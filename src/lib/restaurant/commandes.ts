@@ -1153,6 +1153,44 @@ export async function envoyerModeleRestaurant(
   }
 }
 
+// Commande refusée par la caisse (rejet technique de HubRise ou envoi
+// impossible) : le client est prévenu que le restaurant confirme sa commande
+// manuellement. Texte libre dans la fenêtre de 24 h seulement (pas de modèle
+// pour ce cas) ; une fois par commande ; ne lève jamais.
+export function texteConfirmationManuelle(numero: string, tutoiement: boolean) {
+  return tutoiement
+    ? `Ta commande ${numero} est bien reçue. Le restaurant la confirme manuellement : je te préviens dès qu'elle est acceptée.`
+    : `Votre commande ${numero} est bien reçue. Le restaurant la confirme manuellement : je vous préviens dès qu'elle est acceptée.`;
+}
+
+export async function prevenirClientConfirmationManuelle(supabase: SupabaseClient, c: Pick<Commande, "id" | "numero" | "etablissement_id" | "conversation_id" | "suivi_client">, deps: DependancesEnvoi = {}) {
+  if (c.suivi_client?.caisse_manuelle) return "deja";
+  const enregistrer = async (moyen: "session" | "aucun", erreur: string | null) => {
+    const suivi = { ...(c.suivi_client ?? {}), caisse_manuelle: { le: new Date().toISOString(), moyen, erreur } };
+    c.suivi_client = suivi as Commande["suivi_client"];
+    await supabase.from("restaurant_commandes").update({ suivi_client: suivi }).eq("id", c.id);
+  };
+  try {
+    if (!c.conversation_id) {
+      await enregistrer("aucun", "Conversation introuvable");
+      return "aucun";
+    }
+    const [conversation, { data: etab }] = await Promise.all([
+      lireConversation(supabase, c.conversation_id),
+      supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle(),
+    ]);
+    const texte = texteConfirmationManuelle(numeroCourt(c.numero), optionsSuivi(etab as { experience?: unknown } | null).tutoiement);
+    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: "caisse_manuelle" } }, deps);
+    await enregistrer("session", null);
+    return "session";
+  } catch (erreur) {
+    const horsFenetre = erreur instanceof ErreurHorsFenetre;
+    if (!horsFenetre) console.error("[restaurant] Message de confirmation manuelle impossible", { commande: c.id }, erreur);
+    await enregistrer("aucun", horsFenetre ? "Hors fenêtre de 24 h" : "Envoi impossible");
+    return "aucun";
+  }
+}
+
 export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, type: TypeSuivi, deps: DependancesSuivi = {}) {
   const enregistrer = async (moyen: "session" | "modele" | "aucun", erreur: string | null) => {
     const suivi = { ...c.suivi_client, [type]: { le: new Date().toISOString(), moyen, erreur } };

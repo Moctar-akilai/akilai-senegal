@@ -58,21 +58,22 @@ function base(cx: Record<string, unknown> = {}) {
 }
 
 describe("Portée et callback (guide : Online Ordering Solutions)", () => {
-  it("portée recommandée, rien de plus", () => {
-    expect(commun.SCOPE_HUBRISE).toBe("location[orders.write,customer_list.write,catalog.read]");
+  it("portée recommandée + inventory.read (justifié : disponibilité des produits)", () => {
+    expect(commun.SCOPE_HUBRISE).toBe("location[orders.write,customer_list.write,catalog.read,inventory.read]");
+    expect(commun.JUSTIFICATION_INVENTAIRE).toMatch(/rupture/);
   });
 
   it("callback actif : order.update, et catalog.update seulement en import automatique", async () => {
-    expect(commun.evenementsCallbackHubrise(true)).toEqual({ order: ["update"], catalog: ["update"] });
-    expect(commun.evenementsCallbackHubrise(false)).toEqual({ order: ["update"] });
+    expect(commun.evenementsCallbackHubrise(true)).toEqual({ order: ["update"], inventory: ["update", "patch"], catalog: ["update"] });
+    expect(commun.evenementsCallbackHubrise(false)).toEqual({ order: ["update"], inventory: ["update", "patch"] });
     const f = vi.fn(async () => reponse(200, {}));
     await enregistrerCallback("jeton", false, { fetch: f as never });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.hubrise.com/v1/callback");
-    expect(JSON.parse(String(init.body))).toMatchObject({ url: "https://app.akilai.sn/api/hubrise/callback", events: { order: ["update"] } });
+    expect(JSON.parse(String(init.body))).toMatchObject({ url: "https://app.akilai.sn/api/hubrise/callback", events: { order: ["update"], inventory: ["update", "patch"] } });
   });
 
-  it("inventaire refusé (portée sans inventory.read) : aucune rupture importée, pas d'erreur", async () => {
+  it("inventaire refusé (ancienne connexion sans inventory.read) : aucune rupture importée, pas d'erreur", async () => {
     const f = vi.fn(async () => reponse(403, { error_type: "forbidden" }));
     expect(await lireInventaire("jeton", { fetch: f as never })).toEqual([]);
   });
@@ -260,5 +261,127 @@ describe("Envoi après confirmation du paiement en ligne", () => {
     expect(envoiCaissePermis({ paiement_mode: "en_ligne", paiement_statut: "payee", statut: "nouvelle" })).toBe(true);
     expect(envoiCaissePermis({ paiement_mode: "sur_place", paiement_statut: "a_payer", statut: "nouvelle" })).toBe(true);
     expect(envoiCaissePermis({ paiement_mode: "en_ligne", paiement_statut: "a_payer", statut: "attente_paiement" })).toBe(false);
+  });
+});
+
+describe("Ruptures de la caisse (inventory.read)", () => {
+  const inventaire = [
+    { sku_ref: "BURG", stock: "0" },
+    { option_ref: "BACON", stock: "0" },
+    { sku_ref: "FRITES", stock: "0", expires_at: "2026-12-23T11:00:00Z" },
+  ];
+
+  it("plats : rupture de la caisse appliquée, levée quand le stock revient, rupture manuelle jamais levée", () => {
+    const r = commun.changementsRuptures(
+      [
+        { id: "p1", ref: "BURG", statut: "en_vente", rupture_par_caisse: false },
+        { id: "p2", ref: "FRITES", statut: "rupture", rupture_par_caisse: true },
+        { id: "p3", ref: "SALADE", statut: "rupture", rupture_par_caisse: false },
+        { id: "p4", ref: null, statut: "en_vente", rupture_par_caisse: false },
+      ],
+      inventaire,
+      T
+    );
+    expect(r).toEqual([
+      { id: "p1", statut: "rupture", rupture_par_caisse: true },
+      { id: "p2", statut: "en_vente", rupture_par_caisse: false },
+    ]);
+  });
+
+  it("options : rupture par référence, rupture manuelle gardée", () => {
+    const r = commun.optionsAvecRuptures(
+      [
+        { id: "o1", ref: "BACON", rupture: false },
+        { id: "o2", ref: "OEUF", rupture: true, rupture_caisse: true },
+        { id: "o3", ref: "CHEDDAR", rupture: true, rupture_manuelle: true },
+      ],
+      inventaire,
+      T
+    );
+    expect(r.change).toBe(true);
+    expect(r.options.map((o) => o.rupture)).toEqual([true, false, true]);
+  });
+
+  it("callback inventory en import manuel : seules les disponibilités changent (ref caisse d'un menu AkilAI comprise)", async () => {
+    const b = base({ import_auto: false });
+    b.inserer("restaurant_produits", { id: "p1", gestionnaire_id: G, etablissement_id: E, nom: "Burger", statut: "en_vente", rupture_par_caisse: false, hubrise_sku_ref: null, ref_caisse: "BURG", groupes_options: [] });
+    const f = vi.fn(async () => reponse(200, [{ sku_ref: "BURG", stock: "0" }]));
+    const r = await traiterEvenementHubrise(b.client(), { id: "ev", charge_utile: { resource_type: "inventory", event_type: "update", location_id: "loc-1" } }, { caisse: { fetch: f as never } } as never);
+    expect(r).toBe("caisse_catalogue");
+    expect(String((f.mock.calls[0] as unknown as [string])[0])).toContain("/location/inventory");
+    expect(b.table("restaurant_produits")[0]).toMatchObject({ statut: "rupture", rupture_par_caisse: true });
+  });
+});
+
+describe("Référence caisse d'un menu géré dans AkilAI", () => {
+  it("plats, options et formules sans référence listés ; plats masqués ignorés", () => {
+    const l = commun.elementsSansReference(
+      [
+        { nom: "Burger", statut: "en_vente", ref_caisse: null, groupes_options: ["g1"] },
+        { nom: "Wrap", statut: "en_vente", ref_caisse: "WRAP", groupes_options: [] },
+        { nom: "Ancien", statut: "masque", ref_caisse: null, groupes_options: [] },
+      ],
+      [{ id: "g1", nom: "Cuisson", options: [{ nom: "Saignant", ref: "S" }, { nom: "À point" }] }],
+      [{ nom: "Menu midi", statut: "en_vente", ref_caisse: null }]
+    );
+    expect(l).toEqual([
+      { type: "plat", nom: "Burger" },
+      { type: "option", nom: "À point", detail: "Cuisson" },
+      { type: "formule", nom: "Menu midi" },
+    ]);
+  });
+
+  it("formule : sa référence en sku_ref et celles des plats choisis en options", () => {
+    const items = commun.itemsHubrise(
+      [{ id: "l1", type: "formule", ref_id: "f1", nom: "Menu midi", quantite: 1, prix_unitaire: 15, options: [], choix: [{ etape: "Plat", produit_id: "p1", nom: "Burger", supplement: 0 }], remarque: null } as never],
+      { f1: { produit_nom: "Menu midi", sku_nom: null, sku_ref: "MENU-MIDI", options: { Plat: { Burger: "BURG" } } } },
+      "EUR"
+    );
+    expect(items[0]).toMatchObject({ sku_ref: "MENU-MIDI", options: [{ option_list_name: "Plat", name: "Burger", ref: "BURG", quantity: 1 }] });
+  });
+
+  it("validation : référence facultative, 100 caractères au plus", async () => {
+    const { lireRefCaisse } = await import("@/lib/restaurant/menu-commun");
+    expect(lireRefCaisse("  BURG ")).toBe("BURG");
+    expect(lireRefCaisse("")).toBeNull();
+    expect(lireRefCaisse("x".repeat(101))).toBe("invalide");
+  });
+});
+
+describe("Commande refusée par la caisse", () => {
+  it("texte au client selon le ton", async () => {
+    const { texteConfirmationManuelle } = await import("@/lib/restaurant/commandes");
+    expect(texteConfirmationManuelle("#006", true)).toBe("Ta commande #006 est bien reçue. Le restaurant la confirme manuellement : je te préviens dès qu'elle est acceptée.");
+    expect(texteConfirmationManuelle("#006", false)).toMatch(/^Votre commande #006 .* je vous préviens/);
+  });
+
+  it("hors fenêtre de 24 h : rien n'est envoyé, résultat gardé, une seule fois", async () => {
+    const { prevenirClientConfirmationManuelle } = await import("@/lib/restaurant/commandes");
+    const b = base();
+    b.inserer("conversations", { id: "conv1", gestionnaire_id: G, canal: "whatsapp", channel_account_id: "ca1", contact_id: CONTACT, dernier_entrant_le: "2026-12-20T10:00:00Z" });
+    b.inserer("restaurant_commandes", { id: "c1", gestionnaire_id: G, etablissement_id: E, numero: 6, conversation_id: "conv1", suivi_client: {} });
+    const c = { id: "c1", numero: 6, etablissement_id: E, conversation_id: "conv1", suivi_client: {} };
+    expect(await prevenirClientConfirmationManuelle(b.client(), c as never, { maintenant: () => T } as never)).toBe("aucun");
+    expect((b.table("restaurant_commandes")[0].suivi_client as Record<string, { erreur: string }>).caisse_manuelle.erreur).toMatch(/24 h/);
+    expect(await prevenirClientConfirmationManuelle(b.client(), c as never)).toBe("deja");
+  });
+});
+
+describe("Suppression d'un contact du CRM", () => {
+  it("fiches HubRise anonymisées avant la suppression ; HubRise injoignable → rien n'est supprimé", async () => {
+    const { traiterActionContacts } = await import("@/lib/dashboard/actions-contacts");
+    const b = base();
+    b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Awa" });
+    b.inserer("restaurant_hubrise_clients", { id: "m1", gestionnaire_id: G, etablissement_id: E, contact_id: CONTACT, customer_list_id: "cl-1", customer_id: "cu-1", anonymise_le: null });
+    const echec = vi.spyOn(globalThis, "fetch").mockResolvedValue(reponse(500, {}));
+    const r1 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client());
+    expect(r1?.status).toBe(502);
+    expect(b.table("contacts")).toHaveLength(1);
+    echec.mockResolvedValue(reponse(200, {}));
+    const r2 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client());
+    expect(r2?.status).toBe(200);
+    expect(String(echec.mock.calls.at(-1)?.[0])).toBe("https://api.hubrise.com/v1/customer_lists/cl-1/customers/cu-1/anonymise");
+    expect(b.table("contacts")).toHaveLength(0);
+    echec.mockRestore();
   });
 });

@@ -49,6 +49,7 @@ type Saisie = {
   statut: StatutVente;
   groupes_options: string[];
   suggestions: string[];
+  ref_caisse: string;
 };
 
 function depuis(p: Produit | null, categorie: string): Saisie {
@@ -58,6 +59,7 @@ function depuis(p: Produit | null, categorie: string): Saisie {
     categorie_id: p?.categorie_id ?? categorie,
     prix: p ? String(p.prix).replace(".", ",") : "",
     taux_tva: p?.taux_tva === null || p?.taux_tva === undefined ? "" : String(p.taux_tva),
+    ref_caisse: p?.ref_caisse ?? "",
     mentions: p?.mentions ?? [],
     allergenes: p?.allergenes ?? [],
     service: p?.service ?? "journee",
@@ -241,6 +243,13 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
                   </select>
                 </label>
               </div>
+              {!caisse && (
+                <label className="block text-sm font-medium text-encre">
+                  Référence caisse <span className="font-normal text-texte-secondaire">(facultatif)</span>
+                  <input value={s.ref_caisse} maxLength={100} onChange={(ev) => maj({ ref_caisse: ev.target.value })} placeholder="Ex. BURG-ROY" className={`${CHAMP} mt-1.5 font-mono`} />
+                  <span className="mt-1 block text-xs font-normal text-texte-secondaire">Code de ce plat dans votre caisse, envoyé avec les commandes (HubRise). Une caisse peut refuser un produit sans référence.</span>
+                </label>
+              )}
             </div>
           </Carte>
 

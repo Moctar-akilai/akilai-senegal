@@ -16,6 +16,7 @@ import { jetonMetaDisponible, lireFlow, messageFlowPourClient } from "@/lib/rest
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
 import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
+import { lireElementsSansReference } from "@/lib/restaurant/hubrise/synchro";
 import { sourceMenu } from "@/lib/restaurant/menu";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { ConnexionsCaisse } from "./ConnexionsCaisse";
@@ -82,10 +83,11 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
       );
     } else if (vue === "connexions") {
       const [connexions, source, fuseau] = await Promise.all([connexionsHubrise(supabase, user.id), sourceMenu(supabase, user.id, etab.id), lireFuseau(supabase, user.id)]);
+      const sansReference = source === "akilai" && connexions[etab.id] ? await lireElementsSansReference(supabase, user.id, etab.id) : [];
       contenu = (
         <>
           {choix}
-          <ConnexionsCaisse etablissement={{ id: etab.id, nom: etab.nom }} source={source} connexion={connexions[etab.id] ?? null} fuseau={fuseau} retour={{ etat: hubrise ?? null, raison: raison ?? null }} />
+          <ConnexionsCaisse etablissement={{ id: etab.id, nom: etab.nom }} source={source} connexion={connexions[etab.id] ?? null} fuseau={fuseau} retour={{ etat: hubrise ?? null, raison: raison ?? null }} sansReference={sansReference} />
         </>
       );
     } else if (vue === "paiement") {

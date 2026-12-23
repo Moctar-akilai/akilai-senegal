@@ -20,7 +20,9 @@ export type Allergene =
   | "gluten" | "crustaces" | "oeufs" | "poissons" | "arachides" | "soja" | "lait"
   | "fruits_a_coque" | "celeri" | "moutarde" | "sesame" | "sulfites" | "lupin" | "mollusques";
 
-export type OptionMenu = { id: string; nom: string; prix: number; rupture: boolean };
+// ref : code de référence de la caisse (importé de HubRise, ou saisi dans
+// AkilAI pour un menu géré dans AkilAI), renvoyé dans les commandes.
+export type OptionMenu = { id: string; nom: string; prix: number; rupture: boolean; ref?: string | null };
 export type GroupeOptions = {
   id: string;
   nom: string;
@@ -52,6 +54,8 @@ export type Produit = {
   suggestions: string[];
   // Champs fournis par la caisse (HubRise) : non modifiables dans AkilAI.
   geres_par_caisse?: string[];
+  // Référence caisse saisie dans AkilAI (menu géré dans AkilAI), facultative.
+  ref_caisse?: string | null;
 };
 export type ChoixEtape = { produit_id: string; supplement: number };
 export type EtapeFormule = { id: string; nom: string; quantite: number; produits: ChoixEtape[] };
@@ -67,6 +71,7 @@ export type Formule = {
   jours: number[];
   statut: StatutVente;
   position: number;
+  ref_caisse?: string | null;
 };
 export type PlageService = { debut: string; fin: string } | null;
 export type HorairesCommande = Record<string, { midi: PlageService; soir: PlageService }>;
@@ -204,6 +209,16 @@ function idsUniques(v: unknown, max: number): string[] {
 
 export type ProduitSaisi = Omit<Produit, "id" | "position" | "photo_chemin">;
 
+// Référence caisse facultative : texte court sans caractère de contrôle.
+export function lireRefCaisse(v: unknown): string | null | "invalide" {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") return "invalide";
+  const t = v.trim();
+  if (!t) return null;
+  if (t.length > 100 || /[\u0000-\u001f\u007f]/.test(t)) return "invalide";
+  return t;
+}
+
 export function validerProduit(v: unknown, devise: Devise): ProduitSaisi | string {
   if (!v || typeof v !== "object") return "Plat invalide.";
   const p = v as Record<string, unknown>;
@@ -222,7 +237,10 @@ export function validerProduit(v: unknown, devise: Devise): ProduitSaisi | strin
   if (!estStatut(statut)) return "Statut invalide.";
   const mentions = Array.isArray(p.mentions) ? MENTIONS.map((m) => m.code).filter((c) => (p.mentions as unknown[]).includes(c)) : [];
   const allergenes = Array.isArray(p.allergenes) ? ALLERGENES.map((a) => a.code).filter((c) => (p.allergenes as unknown[]).includes(c)) : [];
+  const ref = lireRefCaisse(p.ref_caisse);
+  if (ref === "invalide") return `Référence caisse de « ${nom} » invalide (100 caractères au plus).`;
   return {
+    ...(p.ref_caisse !== undefined ? { ref_caisse: ref } : {}),
     categorie_id: p.categorie_id,
     nom,
     description: texteLong(p.description, 500),
@@ -255,7 +273,9 @@ export function validerGroupe(v: unknown, devise: Devise): GroupeSaisi | string 
     if (!nomOption) return `Une option de « ${nom} » n'a pas de nom.`;
     const prix = o.prix === undefined || o.prix === "" || o.prix === null ? 0 : lirePrix(o.prix, devise);
     if (prix === null) return `Prix de l'option « ${nomOption} » invalide.`;
-    options.push({ id: estUuid(o.id) ? o.id : crypto.randomUUID(), nom: nomOption, prix, rupture: o.rupture === true });
+    const ref = lireRefCaisse(o.ref);
+    if (ref === "invalide") return `Référence caisse de l'option « ${nomOption} » invalide (100 caractères au plus).`;
+    options.push({ id: estUuid(o.id) ? o.id : crypto.randomUUID(), nom: nomOption, prix, rupture: o.rupture === true, ...(ref ? { ref } : {}) });
   }
   const obligatoire = g.obligatoire === true;
   let minimum = Number.isInteger(Number(g.minimum)) ? Number(g.minimum) : 0;
@@ -311,7 +331,9 @@ export function validerFormule(v: unknown, devise: Devise): FormuleSaisie | stri
   if (!estService(service)) return "Service invalide.";
   const statut = f.statut === undefined ? "en_vente" : f.statut;
   if (!estStatut(statut)) return "Statut invalide.";
-  return { nom, description: texteLong(f.description, 500), prix, taux_tva: taux, etapes, service, jours: j, statut };
+  const ref = lireRefCaisse(f.ref_caisse);
+  if (ref === "invalide") return "Référence caisse de la formule invalide (100 caractères au plus).";
+  return { nom, description: texteLong(f.description, 500), prix, taux_tva: taux, etapes, service, jours: j, statut, ...(f.ref_caisse !== undefined ? { ref_caisse: ref } : {}) };
 }
 
 function minutes(h: string) {

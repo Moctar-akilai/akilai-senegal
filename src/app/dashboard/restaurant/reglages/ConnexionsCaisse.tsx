@@ -6,7 +6,7 @@ import { Plug, RefreshCw } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, EnTeteCarte, Modale, Pastille } from "@/components/ui";
 import { formaterDateHeure } from "@/lib/fuseau";
-import { SOURCES_MENU, type SourceMenu } from "@/lib/restaurant/hubrise/hubrise-commun";
+import { SOURCES_MENU, type ElementSansRef, type SourceMenu } from "@/lib/restaurant/hubrise/hubrise-commun";
 
 export type ConnexionAffichee = {
   account_id: string;
@@ -61,12 +61,14 @@ export function ConnexionsCaisse({
   connexion,
   fuseau,
   retour,
+  sansReference = [],
 }: {
   etablissement: { id: string; nom: string };
   source: SourceMenu;
   connexion: ConnexionAffichee | null;
   fuseau: string;
   retour: { etat: string | null; raison: string | null };
+  sansReference?: ElementSansRef[];
 }) {
   const router = useRouter();
   const [ouvertLe] = useState(() => Date.now());
@@ -137,11 +139,7 @@ export function ConnexionsCaisse({
             {connexion.limite_jusqu_au && Date.parse(connexion.limite_jusqu_au) > ouvertLe && (
               <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">HubRise limite momentanément le nombre de demandes : les envois reprennent automatiquement dans quelques instants.</p>
             )}
-            {source === "akilai" && connexion.envoyer_commandes && (
-              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
-                Votre menu est géré dans AkilAI : ses plats n&apos;ont pas de code de référence de votre caisse, et beaucoup de caisses refusent les plats sans référence. Choisissez « Caisse via HubRise » comme source du menu ci-dessous pour envoyer des commandes avec les références de la caisse.
-              </p>
-            )}
+            {source === "akilai" && <ElementsSansReference elements={sansReference} />}
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3">
               <input
                 type="checkbox"
@@ -279,6 +277,48 @@ export function ConnexionsCaisse({
           </>
         }
       />
+    </div>
+  );
+}
+
+const LIBELLES_TYPE: Record<ElementSansRef["type"], string> = { plat: "Plat", option: "Option", formule: "Formule" };
+
+// Menu géré dans AkilAI avec HubRise connecté : les commandes partent, mais
+// une caisse peut refuser un produit sans référence. Liste des éléments à
+// compléter (champ « Référence caisse » du plat, de l'option ou de la formule).
+function ElementsSansReference({ elements }: { elements: ElementSansRef[] }) {
+  const [tout, setTout] = useState(false);
+  const visibles = tout ? elements : elements.slice(0, 8);
+  return (
+    <div className="space-y-2 rounded-lg border border-attention bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+      <p className="font-medium">Importez votre menu depuis HubRise pour éviter les refus.</p>
+      <p>
+        Votre menu est géré dans AkilAI. Les commandes sont envoyées à votre caisse avec la « Référence caisse » de chaque plat, option et formule ; une caisse peut refuser un produit sans référence.
+        {elements.length === 0 ? " Tous vos éléments ont une référence." : ` ${elements.length} élément${elements.length > 1 ? "s n'ont" : " n'a"} pas de référence :`}
+      </p>
+      {elements.length > 0 && (
+        <>
+          <ul className="space-y-1">
+            {visibles.map((e, i) => (
+              <li key={`${e.type}-${i}`} className="flex min-w-0 gap-2">
+                <span className="shrink-0 text-xs uppercase">{LIBELLES_TYPE[e.type]}</span>
+                <span className="min-w-0 truncate text-encre">
+                  {e.nom}
+                  {e.detail ? <span className="text-texte-secondaire"> ({e.detail})</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {elements.length > 8 && (
+            <button type="button" className="text-xs underline" onClick={() => setTout((v) => !v)}>
+              {tout ? "Réduire la liste" : `Voir les ${elements.length} éléments`}
+            </button>
+          )}
+          <p className="text-xs">
+            Ajoutez les références dans Restaurant → Menu (fiche du plat, groupe d&apos;options ou formule), ou choisissez « Caisse via HubRise » comme source du menu ci-dessous.
+          </p>
+        </>
+      )}
     </div>
   );
 }

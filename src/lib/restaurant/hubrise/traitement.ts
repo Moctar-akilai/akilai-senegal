@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { traiterEvenementCaisse, type DependancesSuivi } from "../commandes";
 import { connexionAvecJeton } from "./connexion";
-import { synchroniserCatalogue } from "./synchro";
+import { appliquerInventaire, synchroniserCatalogue } from "./synchro";
 
 // Traitement d'un callback HubRise enregistré dans webhook_events (appelé par
 // traiterEvenementReserve, reprise comprise). Une erreur est relancée pour que
@@ -24,6 +24,15 @@ export async function traiterEvenementHubrise(
   if ((ressource === "catalog" || ressource === "inventory") && location) {
     const cx = await connexionAvecJeton(supabase, { locationId: location });
     if (!cx) return "caisse_ignore";
+    const { data: etab } = await supabase.from("restaurant_etablissements").select("menu_source").eq("id", cx.etablissement_id).eq("gestionnaire_id", cx.gestionnaire_id).maybeSingle();
+    const menuCaisse = (etab as { menu_source?: string } | null)?.menu_source === "hubrise";
+    // Ruptures : toujours suivies (inventory.read). Avec l'import automatique
+    // d'un menu de la caisse, la synchronisation complète s'en charge ;
+    // sinon seules les disponibilités changent.
+    if (ressource === "inventory" && !(menuCaisse && cx.import_auto)) {
+      await appliquerInventaire(supabase, cx, deps.caisse);
+      return "caisse_catalogue";
+    }
     // Import manuel choisi par le restaurant : le catalogue n'est relu qu'à sa demande.
     if (!cx.import_auto) return "caisse_ignore";
     if (ressource === "catalog" && typeof e.catalog_id === "string" && cx.catalog_id && e.catalog_id !== cx.catalog_id) return "caisse_ignore";

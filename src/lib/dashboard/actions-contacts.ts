@@ -1,3 +1,4 @@
+import { anonymiserClientsHubrise } from "@/lib/restaurant/hubrise/clients";
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normaliserTelephone } from "@/lib/crm/import";
@@ -30,7 +31,7 @@ function ok<T>(data: T) {
   return NextResponse.json<Reponse<T>>({ ok: true, data });
 }
 
-const ACTIONS = ["contact.modifier", "contact.modifierResume", "contact.setEtiquettes", "contacts.etiquettesGroupees", "contacts.ajouterAuSegment", "contacts.exporter"];
+const ACTIONS = ["contact.supprimer", "contact.modifier", "contact.modifierResume", "contact.setEtiquettes", "contacts.etiquettesGroupees", "contacts.ajouterAuSegment", "contacts.exporter"];
 export const MAX_SELECTION = 500;
 const MAX_MEMBRES_SEGMENT = 10_000;
 
@@ -56,12 +57,48 @@ async function recompterSegment(supabase: SupabaseClient, gestionnaireId: string
     .eq("gestionnaire_id", gestionnaireId);
 }
 
+// Pièces jointes reçues du contact (images, documents, vocaux) rangées sous
+// {gestionnaire}/{contact}/ : effacées avec lui (au mieux, 1 000 fichiers).
+async function supprimerMediasContact(supabase: SupabaseClient, g: string, contactId: string) {
+  for (const bucket of ["medias-messages", "audios-whatsapp"]) {
+    try {
+      const { data } = await supabase.storage.from(bucket).list(`${g}/${contactId}`, { limit: 1000 });
+      const chemins = (data ?? []).filter((f) => f.id).map((f) => `${g}/${contactId}/${f.name}`);
+      if (chemins.length) await supabase.storage.from(bucket).remove(chemins);
+    } catch (e) {
+      console.error("[contacts] Médias non supprimés", { contact: contactId, bucket }, e);
+    }
+  }
+}
+
 export async function traiterActionContacts(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient) {
   try {
     switch (action) {
       // --- Coordonnées de la fiche ---------------------------------------------
       // Résumé client (migration 058) modifié par l'entreprise sur la fiche :
       // il est donné tel quel à l'assistant ; vide = effacé.
+      // Suppression d'un contact (fiche du CRM) : ses fiches clients HubRise
+      // sont d'abord anonymisées chez HubRise (définitif) ; si HubRise ne
+      // répond pas, rien n'est supprimé. Conversations, messages, membres de
+      // segments et historique d'accord partent avec lui (cascade) ; commandes,
+      // rendez-vous et demandes sont gardés sans lien vers le contact ; un STOP
+      // reste enregistré par numéro.
+      case "contact.supprimer": {
+        if (typeof body.id !== "string") return erreur("Requête invalide.");
+        const { data: contact } = await supabase.from("contacts").select("id").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+        if (!contact) return erreur("Contact introuvable.", 404);
+        const bilan = { echecs: 0 };
+        await anonymiserClientsHubrise(supabase, gestionnaireId, body.id, {}, bilan);
+        if (bilan.echecs > 0) return erreur("Le contact n'a pas pu être anonymisé chez HubRise : rien n'a été supprimé. Réessayez dans quelques minutes.", 502);
+        await supprimerMediasContact(supabase, gestionnaireId, body.id);
+        const { error } = await supabase.from("contacts").delete().eq("id", body.id).eq("gestionnaire_id", gestionnaireId);
+        if (error) {
+          console.error("[contacts] Suppression impossible", { contact: body.id }, error);
+          return erreur("Suppression impossible.", 500);
+        }
+        return ok({ supprime: true });
+      }
+
       case "contact.modifierResume": {
         if (typeof body.id !== "string") return erreur("Requête invalide.");
         const v = validerResumeEntreprise(body.resume);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ErreurHubrise, lireCatalogue, lireInventaire, type DependancesHubrise } from "./api";
 import { connexionAvecJeton, enPauseLimite, marquerHubriseFonctionnel, noterLimiteHubrise, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
-import { ErreurCatalogue, INTERVALLE_MIN_CATALOGUE_MS, INTERVALLE_SYNCHRO_MS, planDepuisCatalogue, type ChampGere, type PlanCatalogue } from "./hubrise-commun";
+import { changementsRuptures, elementsSansReference, type ElementSansRef, ErreurCatalogue, INTERVALLE_MIN_CATALOGUE_MS, INTERVALLE_SYNCHRO_MS, optionsAvecRuptures, planDepuisCatalogue, type ChampGere, type PlanCatalogue } from "./hubrise-commun";
 import type { Devise } from "../menu-commun";
 
 // ============================================================================
@@ -253,4 +253,58 @@ export async function synchroniserMaintenant(supabase: SupabaseClient, g: string
   const cx = await connexionAvecJeton(supabase, { etablissementId, gestionnaireId: g });
   if (!cx) return { ok: false as const, erreur: "Connectez d'abord HubRise." };
   return synchroniserCatalogue(supabase, cx, { forcer: true }, deps);
+}
+
+// Ruptures seules (callback inventory) : import manuel du catalogue, ou menu
+// géré dans AkilAI dont les plats et options ont une référence caisse.
+// Lecture de l'inventaire (GET /location/inventory, requête légère).
+export async function appliquerInventaire(supabase: SupabaseClient, cx: ConnexionAvecJeton, deps: DependancesHubrise = {}, maintenant = new Date()) {
+  if (enPauseLimite(cx, maintenant)) return { produits: 0, groupes: 0 };
+  let inventaire;
+  try {
+    inventaire = await lireInventaire(cx.jeton, deps);
+  } catch (erreur) {
+    await noterLimiteHubrise(supabase, cx.id, erreur, maintenant);
+    if (erreur instanceof ErreurHubrise) await signalerEchecHubrise(supabase, cx, erreur);
+    throw erreur;
+  }
+  const { data } = await supabase
+    .from("restaurant_produits")
+    .select("id, hubrise_sku_ref, ref_caisse, statut, rupture_par_caisse, groupes_options")
+    .eq("gestionnaire_id", cx.gestionnaire_id)
+    .eq("etablissement_id", cx.etablissement_id);
+  const produits = (data ?? []) as { id: string; hubrise_sku_ref: string | null; ref_caisse: string | null; statut: string; rupture_par_caisse: boolean; groupes_options: string[] | null }[];
+  const changements = changementsRuptures(
+    produits.map((p) => ({ id: p.id, ref: p.hubrise_sku_ref ?? p.ref_caisse, statut: p.statut, rupture_par_caisse: !!p.rupture_par_caisse })),
+    inventaire,
+    maintenant
+  );
+  for (const c of changements) {
+    await supabase.from("restaurant_produits").update({ statut: c.statut, rupture_par_caisse: c.rupture_par_caisse, updated_at: maintenant.toISOString() }).eq("id", c.id).eq("gestionnaire_id", cx.gestionnaire_id);
+  }
+  const idsGroupes = [...new Set(produits.flatMap((p) => p.groupes_options ?? []))];
+  let groupes = 0;
+  if (idsGroupes.length) {
+    const { data: gr } = await supabase.from("restaurant_groupes_options").select("id, options, hubrise_cle").eq("gestionnaire_id", cx.gestionnaire_id).in("id", idsGroupes);
+    for (const g of (gr ?? []) as { id: string; hubrise_cle: string | null; options: { id: string; ref?: string | null; rupture: boolean; rupture_manuelle?: boolean; rupture_caisse?: boolean }[] }[]) {
+      const r = optionsAvecRuptures(g.options ?? [], inventaire, maintenant, !!g.hubrise_cle);
+      if (!r.change) continue;
+      await supabase.from("restaurant_groupes_options").update({ options: r.options, updated_at: maintenant.toISOString() }).eq("id", g.id).eq("gestionnaire_id", cx.gestionnaire_id);
+      groupes++;
+    }
+  }
+  await marquerHubriseFonctionnel(supabase, cx.id);
+  return { produits: changements.length, groupes };
+}
+
+// Éléments sans référence caisse d'un établissement (menu géré dans AkilAI).
+export async function lireElementsSansReference(supabase: SupabaseClient, g: string, etablissementId: string): Promise<ElementSansRef[]> {
+  const [{ data: produits }, { data: formules }] = await Promise.all([
+    supabase.from("restaurant_produits").select("nom, statut, ref_caisse, hubrise_sku_ref, groupes_options").eq("gestionnaire_id", g).eq("etablissement_id", etablissementId).order("position"),
+    supabase.from("restaurant_formules").select("nom, statut, ref_caisse").eq("gestionnaire_id", g).eq("etablissement_id", etablissementId).order("position"),
+  ]);
+  const liste = (produits ?? []) as { nom: string; statut: string; ref_caisse: string | null; hubrise_sku_ref: string | null; groupes_options: string[] | null }[];
+  const ids = [...new Set(liste.flatMap((p) => p.groupes_options ?? []))];
+  const { data: groupes } = ids.length ? await supabase.from("restaurant_groupes_options").select("id, nom, options").eq("gestionnaire_id", g).in("id", ids) : { data: [] };
+  return elementsSansReference(liste, (groupes ?? []) as { id: string; nom: string; options: { nom: string; ref?: string | null }[] }[], (formules ?? []) as { nom: string; statut: string; ref_caisse: string | null }[]);
 }

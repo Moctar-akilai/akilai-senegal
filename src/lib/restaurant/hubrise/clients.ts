@@ -69,7 +69,10 @@ export async function clientPourCommande(
 // (définitif chez HubRise, commandes comprises). Une fiche qui ne peut pas
 // l'être tout de suite garde anonymise_le à null et sera retentée au prochain
 // oubli ; le lien est effacé dès que HubRise a confirmé.
-export async function anonymiserClientsHubrise(supabase: SupabaseClient, gestionnaireId: string, contactId: string, deps: DependancesHubrise = {}) {
+// Renvoie le nombre de fiches anonymisées ; `echecs` (fiches restées chez
+// HubRise après une erreur) est lu par la suppression d'un contact, qui
+// n'efface rien tant qu'une fiche n'a pas été anonymisée.
+export async function anonymiserClientsHubrise(supabase: SupabaseClient, gestionnaireId: string, contactId: string, deps: DependancesHubrise = {}, bilan?: { echecs: number }) {
   const { data } = await supabase
     .from("restaurant_hubrise_clients")
     .select("id, etablissement_id, customer_list_id, customer_id")
@@ -91,6 +94,7 @@ export async function anonymiserClientsHubrise(supabase: SupabaseClient, gestion
         continue;
       }
       await noterLimiteHubrise(supabase, cx.id, erreur);
+      if (bilan) bilan.echecs++;
       console.error("[hubrise] Anonymisation impossible", { connexion: cx.id, status });
     }
   }

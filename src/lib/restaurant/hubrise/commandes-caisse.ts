@@ -47,22 +47,43 @@ function lire(l: Record<string, unknown>): CommandeEnvoi {
   };
 }
 
-// Références HubRise des plats et options d'une commande (menu synchronisé).
+// Références de caisse des plats, options et formules d'une commande : celles
+// du catalogue HubRise (menu importé), sinon la « Référence caisse » saisie
+// dans AkilAI (menu géré dans AkilAI, migration 063).
 export async function correspondancesCommande(supabase: SupabaseClient, g: string, c: Pick<Commande, "articles">): Promise<Record<string, CorrespondanceProduit>> {
   const ids = [...new Set(c.articles.filter((a) => a.type === "produit").map((a) => a.ref_id))];
-  if (!ids.length) return {};
+  const idsFormules = [...new Set(c.articles.filter((a) => a.type === "formule").map((a) => a.ref_id))];
+  const sortie: Record<string, CorrespondanceProduit> = {};
+  if (idsFormules.length) {
+    const choix = c.articles.filter((a) => a.type === "formule").flatMap((a) => a.choix);
+    const idsChoix = [...new Set(choix.map((x) => x.produit_id))];
+    const [{ data: formules }, { data: platsChoisis }] = await Promise.all([
+      supabase.from("restaurant_formules").select("id, nom, ref_caisse").eq("gestionnaire_id", g).in("id", idsFormules),
+      idsChoix.length ? supabase.from("restaurant_produits").select("id, hubrise_sku_ref, ref_caisse").eq("gestionnaire_id", g).in("id", idsChoix) : Promise.resolve({ data: [] }),
+    ]);
+    const refPlat = new Map(((platsChoisis ?? []) as { id: string; hubrise_sku_ref: string | null; ref_caisse: string | null }[]).map((x) => [x.id, x.hubrise_sku_ref ?? x.ref_caisse]));
+    for (const f of (formules ?? []) as { id: string; nom: string; ref_caisse: string | null }[]) {
+      // Plats choisis dans la formule : leur référence en option (étape → plat).
+      const options: CorrespondanceProduit["options"] = {};
+      for (const a of c.articles) {
+        if (a.type !== "formule" || a.ref_id !== f.id) continue;
+        for (const x of a.choix) (options[x.etape] ??= {})[x.nom] = refPlat.get(x.produit_id) ?? null;
+      }
+      sortie[f.id] = { produit_nom: f.nom, sku_nom: null, sku_ref: f.ref_caisse, options };
+    }
+  }
+  if (!ids.length) return sortie;
   const { data: produits } = await supabase
     .from("restaurant_produits")
-    .select("id, nom, hubrise_produit_nom, hubrise_sku_nom, hubrise_sku_ref, groupes_options")
+    .select("id, nom, hubrise_produit_nom, hubrise_sku_nom, hubrise_sku_ref, ref_caisse, groupes_options")
     .eq("gestionnaire_id", g)
     .in("id", ids);
-  const liste = (produits ?? []) as { id: string; nom: string; hubrise_produit_nom: string | null; hubrise_sku_nom: string | null; hubrise_sku_ref: string | null; groupes_options: string[] }[];
+  const liste = (produits ?? []) as { id: string; nom: string; hubrise_produit_nom: string | null; hubrise_sku_nom: string | null; hubrise_sku_ref: string | null; ref_caisse: string | null; groupes_options: string[] }[];
   const idsGroupes = [...new Set(liste.flatMap((p) => p.groupes_options ?? []))];
   const { data: groupes } = idsGroupes.length
     ? await supabase.from("restaurant_groupes_options").select("id, nom, options").eq("gestionnaire_id", g).in("id", idsGroupes)
     : { data: [] };
   const parId = new Map(((groupes ?? []) as { id: string; nom: string; options: { nom: string; ref?: string | null }[] }[]).map((x) => [x.id, x]));
-  const sortie: Record<string, CorrespondanceProduit> = {};
   for (const p of liste) {
     const options: CorrespondanceProduit["options"] = {};
     for (const gid of p.groupes_options ?? []) {
@@ -70,7 +91,7 @@ export async function correspondancesCommande(supabase: SupabaseClient, g: strin
       if (!gr) continue;
       options[gr.nom] = Object.fromEntries((gr.options ?? []).map((o) => [o.nom, o.ref ?? null]));
     }
-    sortie[p.id] = { produit_nom: p.hubrise_produit_nom ?? p.nom, sku_nom: p.hubrise_produit_nom ? p.hubrise_sku_nom : null, sku_ref: p.hubrise_sku_ref, options };
+    sortie[p.id] = { produit_nom: p.hubrise_produit_nom ?? p.nom, sku_nom: p.hubrise_produit_nom ? p.hubrise_sku_nom : null, sku_ref: p.hubrise_sku_ref ?? p.ref_caisse, options };
   }
   return sortie;
 }
@@ -189,10 +210,25 @@ async function finEchec(supabase: SupabaseClient, c: CommandeEnvoi, message: str
     gestionnaire_id: c.gestionnaire_id,
     type: "caisse_erreur",
     titre: `Commande ${numeroCourt(c.numero)} non transmise à la caisse`,
-    message: "Elle n'a pas pu être envoyée à votre caisse : traitez-la depuis l'écran Commandes d'AkilAI.",
+    message: `Elle n'a pas pu être envoyée à votre caisse : traitez-la depuis l'écran Commandes d'AkilAI.${MENTION_REFS}`,
     lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
   });
+  await prevenirClientManuel(supabase, c);
   return "echec";
+}
+
+// Rappel dans l'alerte : une caisse refuse souvent un produit sans référence.
+const MENTION_REFS = " Vérifiez que les plats et options ont une référence caisse (Réglages → Connexions).";
+
+// Le client est prévenu que le restaurant confirme sa commande manuellement
+// (import dynamique : commandes.ts importe ce fichier). Ne lève jamais.
+async function prevenirClientManuel(supabase: SupabaseClient, c: CommandeEnvoi) {
+  try {
+    const { prevenirClientConfirmationManuelle } = await import("../commandes");
+    await prevenirClientConfirmationManuelle(supabase, c);
+  } catch (erreur) {
+    console.error("[hubrise] Client non prévenu de la confirmation manuelle", { commande: c.id }, erreur);
+  }
 }
 
 // Bouton « Renvoyer à la caisse » de l'écran Commandes (commande jamais
@@ -303,9 +339,10 @@ export async function traiterMiseAJourCaisse(
         gestionnaire_id: c.gestionnaire_id,
         type: "caisse_erreur",
         titre: `Commande ${numeroCourt(c.numero)} refusée par la caisse`,
-        message: `La caisse n'a pas pu prendre la commande (${LIBELLES_STATUT_CAISSE.rejected}). Traitez-la depuis l'écran Commandes d'AkilAI.`,
+        message: `La caisse n'a pas pu prendre la commande (${LIBELLES_STATUT_CAISSE.rejected}). Traitez-la depuis l'écran Commandes d'AkilAI.${MENTION_REFS}`,
         lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
       });
+      await prevenirClientManuel(supabase, c);
     }
     return "rejetee";
   }

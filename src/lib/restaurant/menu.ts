@@ -100,8 +100,8 @@ function lireEtablissement(l: Record<string, unknown>): Etablissement {
   };
 }
 
-const COLONNES_PRODUIT = "id, categorie_id, nom, description, photo_chemin, prix, taux_tva, position, mentions, allergenes, service, jours, statut, groupes_options, suggestions, geres_par_caisse";
-const COLONNES_FORMULE = "id, nom, description, photo_chemin, prix, taux_tva, etapes, service, jours, statut, position";
+const COLONNES_PRODUIT = "id, categorie_id, nom, description, photo_chemin, prix, taux_tva, position, mentions, allergenes, service, jours, statut, groupes_options, suggestions, geres_par_caisse, ref_caisse";
+const COLONNES_FORMULE = "id, nom, description, photo_chemin, prix, taux_tva, etapes, service, jours, statut, position, ref_caisse";
 
 function lireProduit(l: Record<string, unknown>): Produit {
   return {
