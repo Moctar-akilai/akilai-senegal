@@ -2,7 +2,8 @@ import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/con
 import { intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
 import { contraintesDepuisMessage, contraintesPourCommandesEnCours, texteAllergieClient } from "@/lib/restaurant/allergie-commande-commun";
 import { signalerAllergieCommandes } from "@/lib/restaurant/allergie-commande";
-import { traiterReclamation } from "@/lib/restaurant/reclamations";
+import { reclamationTransferee, traiterReclamation } from "@/lib/restaurant/reclamations";
+import { messageLieReclamation, texteReclamationEnAttente } from "@/lib/restaurant/reclamations-commun";
 import { lireExperience } from "@/lib/restaurant/experience-commun";
 import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -12,7 +13,7 @@ import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
 import { preparerPhotoPourEnvoi } from "@/lib/connaissances/connaissances";
 import type { Adresse } from "@/lib/localisation/adresses-commun";
 import { chargerContexteModule, type ContexteModule } from "./outils-module";
-import { chargerContexteRestaurant, type ContexteRestaurant } from "./outils-restaurant";
+import { chargerContexteRestaurant, intentionCommande, type ContexteRestaurant } from "./outils-restaurant";
 import { texteAvecChoix, type Interactif } from "@/lib/restaurant/interactifs";
 import {
   historiqueConversation,
@@ -134,6 +135,27 @@ export function parametresDepuisAutomatisation(a: AutomatisationAssistant): Para
   };
 }
 
+// Pendant une pause posée par le transfert d'une réclamation : le dernier
+// message est une nouvelle intention de commande, sans lien avec la
+// réclamation, et une réclamation de cette conversation attend l'équipe.
+async function repriseApresReclamation(demande: DemandeReponse, maintenant: Date): Promise<boolean> {
+  const { supabase, conversation, automatisation } = demande;
+  const { data } = await supabase
+    .from("messages")
+    .select("contenu, type, metadonnees")
+    .eq("conversation_id", conversation.id)
+    .eq("direction", "entrant")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const m = data as { contenu: string | null; type: string | null; metadonnees: Record<string, unknown> | null } | null;
+  if (!m || !intentionCommande(m.contenu)) return false;
+  const choixBrut = m.metadonnees?.interactif_choix;
+  const choix = typeof choixBrut === "string" ? (choixBrut.match(/\(([^()]+)\)\s*$/)?.[1] ?? null) : null;
+  if (messageLieReclamation({ texte: m.contenu, choix, image: m.type === "image" })) return false;
+  return !!(await reclamationTransferee(supabase, automatisation.gestionnaire_id, conversation.id, maintenant));
+}
+
 export async function repondreAuClient(demande: DemandeReponse): Promise<ResultatReponse> {
   const { supabase, conversation, automatisation } = demande;
   const maintenant = demande.maintenant ?? new Date();
@@ -141,7 +163,17 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   // 1. Passage de main : pendant la pause, le message est enregistré (et
   // compté comme non lu) mais l'IA ne répond pas.
   if (!conversation.ia_active) {
-    if (!repriseEchue(conversation, maintenant)) {
+    // Réclamation transférée à l'équipe (test réel du 23/12 à 22:51) : une
+    // nouvelle intention de commande est toujours prise en charge par
+    // l'assistant ; seuls les messages liés à la réclamation restent pour
+    // l'équipe (voir plus bas).
+    const repriseCommande = !repriseEchue(conversation, maintenant) && conversation.ia_pause_raison === "transfert_outil" && !demande.commentairePublic
+      ? await repriseApresReclamation(demande, maintenant).catch(() => false)
+      : false;
+    if (repriseCommande) {
+      console.info("[assistant] Reprise pour une nouvelle commande malgré la réclamation transférée", { conversation: conversation.id });
+      await reprendreIa(supabase, conversation.id);
+    } else if (!repriseEchue(conversation, maintenant)) {
       console.info("[assistant] IA en pause : aucune réponse", {
         conversation: conversation.id,
         raison: conversation.ia_pause_raison,
@@ -167,8 +199,9 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
         }
       }
       return "pause";
+    } else {
+      await reprendreIa(supabase, conversation.id);
     }
-    await reprendreIa(supabase, conversation.id);
   }
 
   // 2. Assistant inactif.
@@ -270,6 +303,26 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
         envoi,
       ]);
       return "transfert";
+    }
+    // Message lié à une réclamation déjà transférée (« toujours rien ? »,
+    // photo, « il manque toujours le coca ») pendant que l'assistant a repris
+    // pour une commande : rendu à l'équipe, pas à l'IA.
+    if (messageLieReclamation({ texte: dernierEntrant.contenu, choix, image: dernierEntrant.type === "image" })) {
+      const enAttente = await reclamationTransferee(supabase, automatisation.gestionnaire_id, conversation.id, maintenant).catch(() => null);
+      if (enAttente) {
+        await mettreIaEnPause(supabase, conversation, "transfert_outil", automatisation.delai_reprise_ia_minutes ?? 120, maintenant);
+        await Promise.all([
+          demande.envoyer(texteReclamationEnAttente(enAttente.numero, enAttente.tutoiement), "ia", { restaurant: { reclamation_en_attente: enAttente.id } }),
+          supabase.from("notifications").insert({
+            gestionnaire_id: automatisation.gestionnaire_id,
+            type: "reclamation_commande",
+            titre: `Nouveau message sur la réclamation ${enAttente.numero}`,
+            message: `Le client a écrit à nouveau au sujet de sa réclamation sur la commande ${enAttente.numero}. L'assistant est en pause sur cette conversation.`,
+            lien: `/dashboard/messages?c=${conversation.id}`,
+          }).then(() => undefined, () => undefined),
+        ]);
+        return "transfert";
+      }
     }
   }
   const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);

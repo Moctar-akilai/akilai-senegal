@@ -55,6 +55,8 @@ type EtabVue = {
   prestataire: string | null;
   livreurs: number;
   preparation: number;
+  // Trajet de livraison ajouté au temps de préparation (Réglages → Livraison).
+  delaiLivraison: number;
   actives: boolean;
 };
 
@@ -162,11 +164,10 @@ export function EcranCommandes({
     onAccepter: () =>
                           setAcceptation({
                             commande: c,
-                            minutes: String(
-                              c.mode === "livraison"
-                                ? etablissement.preparation + 15
-                                : etablissement.preparation,
-                            ),
+                            // Temps de préparation seulement : le trajet de
+                            // livraison est ajouté par le serveur (avant :
+                            // préparation + 15 ici, puis + trajet = compté deux fois).
+                            minutes: String(etablissement.preparation),
                           }),
     onRefuser: () =>
                           setRefus({
@@ -422,7 +423,7 @@ export function EcranCommandes({
             ? `Accepter la commande ${numeroCourt(acceptation.commande.numero)}`
             : ""
         }
-        description="Le client reçoit un message avec le temps estimé."
+        description="Le client reçoit un message avec l'heure prévue."
         onFermer={() => setAcceptation(null)}
         largeur="sm"
         actions={
@@ -469,7 +470,7 @@ export function EcranCommandes({
               ))}
             </div>
             <Champ
-              label="Temps estimé (minutes)"
+              label="Temps de préparation (minutes)"
               type="number"
               inputMode="numeric"
               min={0}
@@ -479,6 +480,20 @@ export function EcranCommandes({
                 setAcceptation({ ...acceptation, minutes: e.target.value })
               }
             />
+            {(() => {
+              const min = Number(acceptation.minutes);
+              if (!Number.isInteger(min) || min < 0 || min > 600) return null;
+              const livraison = acceptation.commande.mode === "livraison";
+              const total = min + (livraison ? etablissement.delaiLivraison : 0);
+              const annonce = heure(new Date(maintenant + total * 60_000).toISOString(), fuseau);
+              return (
+                <p className="text-sm text-texte-secondaire">
+                  {livraison
+                    ? <>Heure annoncée au client : <span className="font-semibold text-encre">arrivée vers {annonce}</span> ({min} min de préparation + {etablissement.delaiLivraison} min de livraison).</>
+                    : <>Heure annoncée au client : <span className="font-semibold text-encre">prête vers {annonce}</span>.</>}
+                </p>
+              );
+            })()}
           </div>
         )}
       </Modale>

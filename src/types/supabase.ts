@@ -5005,6 +5005,7 @@ export type Database = {
           id: string
           maj_le: string
           mode: string
+          motif_detail: string | null
           motif_transfert: string | null
           photos: string[]
           plats: string[]
@@ -5039,6 +5040,7 @@ export type Database = {
           id?: string
           maj_le?: string
           mode: string
+          motif_detail?: string | null
           motif_transfert?: string | null
           photos?: string[]
           plats?: string[]
@@ -5072,6 +5074,7 @@ export type Database = {
           id?: string
           maj_le?: string
           mode?: string
+          motif_detail?: string | null
           motif_transfert?: string | null
           photos?: string[]
           plats?: string[]

@@ -20,6 +20,8 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
   const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(iso));
   const aValider = dossiers.filter((d) => d.statut === "a_valider");
   const accordes = dossiers.filter((d) => d.statut === "acceptee");
+  // Transférées à l'équipe (limite atteinte) avec un geste accordable d'un clic.
+  const limites = dossiers.filter((d) => d.statut === "transferee" && d.aDecider);
 
   async function agir(id: string, action: "valider" | "refuser" | "annulerGeste") {
     if (action === "annulerGeste" && !window.confirm("Annuler ce code ? Le client ne pourra plus l'utiliser.")) return;
@@ -64,10 +66,11 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
             ))}
           </div>
         )}
+        {d.motifDetail && <p className="mt-1 text-sm font-medium text-attention-pastel-texte">{d.motifDetail}</p>}
         {d.historique && <p className="mt-1 text-xs font-medium text-encre">{d.historique}</p>}
         {d.gesteTexte && (
           <p className="mt-2 text-sm text-encre">
-            {d.statut === "a_valider" ? "Geste proposé : " : "Geste accordé : "}
+            {d.statut === "a_valider" ? "Geste proposé : " : d.statut === "transferee" ? "Geste qui aurait été proposé : " : "Geste accordé : "}
             <span className="font-semibold">{d.gesteTexte}</span>
             {d.geste?.cout ? <span className="text-texte-secondaire"> · coût estimé {formaterPrix(d.geste.cout, devise)}</span> : null}
           </p>
@@ -84,13 +87,13 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
             )}
           </div>
         )}
-        {d.statut === "a_valider" && (
+        {d.aDecider && (
           <div className="mt-3 flex flex-wrap gap-2">
             <Bouton taille="petit" disabled={occupe === d.id} icone={<Check className="h-4 w-4" aria-hidden="true" />} onClick={() => agir(d.id, "valider")}>
-              Valider le geste
+              {d.statut === "transferee" ? "Accorder ce geste" : "Valider le geste"}
             </Bouton>
             <Bouton variante="secondaire" taille="petit" disabled={occupe === d.id} icone={<X className="h-4 w-4" aria-hidden="true" />} onClick={() => agir(d.id, "refuser")}>
-              Refuser
+              {d.statut === "transferee" ? "Ne pas accorder" : "Refuser"}
             </Bouton>
           </div>
         )}
@@ -106,6 +109,13 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
           <h2 className="font-display text-lg font-semibold text-encre">Gestes à valider ({aValider.length})</h2>
           <p className="mb-2 text-xs text-texte-secondaire">Le client attend votre réponse : il est prévenu dès que vous validez ou refusez.</p>
           <ul className="grid gap-3 lg:grid-cols-2">{aValider.map(carte)}</ul>
+        </div>
+      )}
+      {limites.length > 0 && (
+        <div className="rounded-lg border border-bordure bg-carte p-3">
+          <h2 className="font-display text-lg font-semibold text-encre">Réclamations transférées : limite de gestes atteinte ({limites.length})</h2>
+          <p className="mb-2 text-xs text-texte-secondaire">L&apos;assistant n&apos;a rien accordé. Vous pouvez accorder le geste prévu d&apos;un clic : le client reçoit son code dans la conversation.</p>
+          <ul className="grid gap-3 lg:grid-cols-2">{limites.map(carte)}</ul>
         </div>
       )}
       {accordes.length > 0 && (

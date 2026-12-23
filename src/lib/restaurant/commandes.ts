@@ -43,7 +43,7 @@ import {
   lireReglages,
   messageSuivi,
   instantSuivi,
-  libelleCreneau as libelleCreneauSuivi,
+  libelleHeureSuivi as libelleCreneauSuivi,
   lireReglagesLivraison as lireReglagesLivraisonSuivi,
   MODELES_SUIVI,
   type OptionsSuivi,

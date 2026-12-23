@@ -4,6 +4,7 @@ import { repondreAuClient, type AutomatisationAssistant } from "@/lib/assistant/
 import type { Conversation } from "@/lib/canaux/conversations";
 import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
 import { calculerOffres, lireExperience, validerExperience } from "@/lib/restaurant/experience-commun";
+import { messageSuivi, libelleHeureSuivi, instantSuivi } from "@/lib/restaurant/commandes-commun";
 import { annulerGesteReclamation, gestesValables, listerDossiersReclamation, rappelerValidations, refuserGesteReclamation, validerGesteReclamation } from "@/lib/restaurant/reclamations";
 import {
   accepteGeste,
@@ -16,6 +17,9 @@ import {
   platsDepuisTexte,
   RECLAMATIONS_DEFAUT,
   refuseGeste,
+  retractation,
+  messageLieReclamation,
+  detailLimite,
   validerReclamations,
   type EtatReclamation,
 } from "@/lib/restaurant/reclamations-commun";
@@ -191,6 +195,134 @@ describe("Rejeu du test réel du 23/12 à 21:11 : article absent de la commande 
     const r = await client(b, "Burger Royal", { choix: "RECL_PLAT:0" });
     expect(r.texte).toContain("une réduction de 3,00 € sur ta prochaine commande");
     expect(reclamation(b)).toMatchObject({ statut: "proposee", verifie: true, absents: ["boisson"] });
+  });
+});
+
+describe("Rejeu du test réel du 23/12 à 22:51 (commandes #007 et #008, « Par l'assistant » avec validation)", () => {
+  // #007 = 1 × Burger Royal ; #008 = 1 × Burger Royal + 1 × Coca-cola.
+  // Code de 3 € pour un article manquant, plafond 5 €, un geste par 30 jours.
+  const REGLAGES_2251 = { mode: "assistant", gestes: { manquant: { type: "code", montant_type: "montant", valeur: 3 } }, plafond: 5, periode_jours: 30, valider_gestes: true };
+  function base2251(articles: { ref: string; nom: string; prix: number }[], numero: number) {
+    const b = base(REGLAGES_2251);
+    b.table("restaurant_etablissements")[0].devise = "EUR";
+    Object.assign(b.table("restaurant_commandes")[0], {
+      numero,
+      devise: "EUR",
+      total: articles.reduce((s, a) => s + a.prix, 0),
+      frais_livraison: 0,
+      articles: articles.map((a, i) => ({ id: `l${i}`, type: "produit", ref_id: a.ref, nom: a.nom, quantite: 1, prix_unitaire: a.prix, options: [], choix: [], remarque: null })),
+    });
+    b.inserer("restaurant_produits", { id: "burger", gestionnaire_id: G, etablissement_id: E, categorie_id: "cat-plats", nom: "Burger Royal", prix: 12.5, statut: "en_vente" });
+    b.inserer("restaurant_produits", { id: "coca", gestionnaire_id: G, etablissement_id: E, categorie_id: "cat-boissons", nom: "Coca-cola", prix: 2.5, statut: "en_vente" });
+    // Pas de message de bonne réception : plainte écrite juste après la livraison.
+    b.table("restaurant_avis").length = 0;
+    return b;
+  }
+  const BURGER = { ref: "burger", nom: "Burger Royal", prix: 12.5 };
+  const COCA = { ref: "coca", nom: "Coca-cola", prix: 2.5 };
+
+  it("#007 : « Ah oui c'est vrai désolé » après « Je ne vois pas de boisson » → « Pas de souci, bon appétit ! », ni réclamation ni transfert", async () => {
+    const b = base2251([BURGER], 7);
+    const r1 = await client(b, "Il manquait un boisson");
+    expect(r1.texte).toContain("Je ne vois pas de boisson dans ta commande #007 : 1 × Burger Royal.");
+    const r2 = await client(b, "Ah oui c'est vrai désolé");
+    expect(r2.resultat).toBe("reponse");
+    expect(r2.texte).toBe("Pas de souci, bon appétit !");
+    expect(r2.genererReponse).not.toHaveBeenCalled();
+    expect(b.table("restaurant_reclamations")).toHaveLength(0);
+    expect(commande(b)).toMatchObject({ reclamation_le: null, reclamation_resume: null });
+    expect(notifications(b, "reclamation_commande")).toHaveLength(0);
+    expect(notifications(b, "transfert_humain")).toHaveLength(0);
+    expect(b.table("conversations")[0]).toMatchObject({ ia_active: true });
+  });
+
+  it("#007 : « Je voudrai commander » pendant une réclamation transférée → pris en charge par l'assistant ; un message sur la réclamation reste à l'équipe", async () => {
+    const b = base2251([BURGER], 7);
+    await client(b, "Il manquait un boisson");
+    const r2 = await client(b, "Si si il manquait une boisson");
+    expect(r2.resultat).toBe("transfert");
+    expect(b.table("conversations")[0]).toMatchObject({ ia_active: false, ia_pause_raison: "transfert_outil" });
+
+    // Avant : aucune réponse (IA en pause depuis le transfert).
+    const r3 = await client(b, "Je voudrai commander");
+    expect(r3.resultat).not.toBe("pause");
+    expect(b.table("conversations")[0]).toMatchObject({ ia_active: true });
+    expect(r3.texte).not.toBe("");
+
+    // Message lié à la réclamation : rendu à l'équipe, IA de nouveau en pause.
+    const r4 = await client(b, "Et pour la boisson qui manquait, j'attends toujours une réponse");
+    expect(r4.resultat).toBe("transfert");
+    expect(r4.texte).toContain("l'équipe qui s'occupe déjà de ta réclamation sur la commande #007");
+    expect(r4.genererReponse).not.toHaveBeenCalled();
+    expect(b.table("conversations")[0]).toMatchObject({ ia_active: false, ia_pause_raison: "transfert_outil" });
+
+    // Pendant la pause, un message sur la réclamation n'a pas de réponse.
+    const r5 = await client(b, "Il manque toujours la boisson");
+    expect(r5.resultat).toBe("pause");
+  });
+
+  it("#008 : limite de gestes atteinte → raison détaillée et geste qui aurait été proposé, accordable d'un clic", async () => {
+    const b = base2251([BURGER, COCA], 8);
+    b.inserer("restaurant_reclamations", { id: "r006", gestionnaire_id: G, etablissement_id: E, commande_id: "c006", contact_id: CONTACT, statut: "acceptee", created_at: "2026-12-23T21:11:34Z", maj_le: "2026-12-23T21:12:43Z", valide_le: null, geste: { type: "code", montant_type: "montant", valeur: 3, cout: 3, code: "MERCIJFNXY", devise: "EUR", expire_le: "2027-01-22T21:12:43Z" } });
+    await client(b, "J'ai reçu la commande mais il manque le coca");
+    await client(b, "Coca-cola", { choix: "RECL_PLAT:1" });
+    const r = await client(b, "C'est tout", { choix: "RECL_PLATS_OK" });
+    expect(r.resultat).toBe("transfert");
+    const rec = b.table("restaurant_reclamations").find((x) => x.commande_id === CMD)!;
+    expect(rec).toMatchObject({ statut: "transferee", motif_transfert: "limite", motif_detail: "Limite atteinte : 1 geste sur 30 jours, dernier code MERCIJFNXY le 23/12" });
+    expect(rec.geste).toMatchObject({ type: "code", valeur: 2.5, code: "" });
+    const notif = String(notifications(b, "reclamation_commande")[0].message).replace(/[\u00a0\u202f]/g, " ");
+    expect(notif).toContain("Limite atteinte : 1 geste sur 30 jours, dernier code MERCIJFNXY le 23/12");
+    expect(notif).toContain("Geste qui aurait été proposé : une réduction de 2,50 €");
+    expect(String(commande(b).reclamation_geste)).toContain("Limite atteinte");
+
+    // Dossier sur l'écran Commandes, accordé d'un clic.
+    const dossiers = await listerDossiersReclamation(b.client(), G, E, plus(10));
+    const d = dossiers.find((x) => x.commandeId === CMD)!;
+    expect(d).toMatchObject({ statut: "transferee", aDecider: true, motifDetail: "Limite atteinte : 1 geste sur 30 jours, dernier code MERCIJFNXY le 23/12" });
+    const envoyerTexte = vi.fn(async () => null);
+    const v = await validerGesteReclamation(b.client(), G, rec.id, { maintenant: plus(12), aleatoire: () => 0.1, envoyerTexte: envoyerTexte as never });
+    expect(v.code).toMatch(/^MERCI[A-Z0-9]{5}$/);
+    expect(b.table("restaurant_reclamations").find((x) => x.commande_id === CMD)).toMatchObject({ statut: "acceptee" });
+    expect(envoyerTexte).toHaveBeenCalledTimes(1);
+  });
+
+  it("#008 : « Ne pas accorder » sur un dossier transféré : aucun code, aucun message automatique au client", async () => {
+    const b = base2251([BURGER, COCA], 8);
+    b.inserer("restaurant_reclamations", { id: "r006", gestionnaire_id: G, etablissement_id: E, commande_id: "c006", contact_id: CONTACT, statut: "acceptee", created_at: plus(-60).toISOString(), maj_le: plus(-60).toISOString(), geste: { type: "code", code: "MERCIJFNXY", expire_le: "2027-01-22T21:12:43Z" } });
+    await client(b, "J'ai reçu la commande mais il manque le coca");
+    await client(b, "Coca-cola", { choix: "RECL_PLAT:1" });
+    await client(b, "C'est tout", { choix: "RECL_PLATS_OK" });
+    const rec = b.table("restaurant_reclamations").find((x) => x.commande_id === CMD)!;
+    const envoyerTexte = vi.fn(async () => null);
+    const r = await refuserGesteReclamation(b.client(), G, rec.id, { maintenant: plus(12), envoyerTexte: envoyerTexte as never });
+    expect(r.clientPrevenu).toBeNull();
+    expect(envoyerTexte).not.toHaveBeenCalled();
+    expect(b.table("restaurant_reclamations").find((x) => x.commande_id === CMD)).toMatchObject({ statut: "refusee" });
+  });
+
+  it("#008 : 35 min de préparation saisies à 22:56 → « vers 00:01 cette nuit » ; « demain » seulement le lendemain dans le fuseau", () => {
+    const accepte = new Date("2026-12-23T22:56:01Z");
+    const c = { numero: 8, mode: "livraison", pret_estime_le: new Date(accepte.getTime() + 35 * 60_000).toISOString(), livraison_arrivee_eta: null, motif_refus: null } as never;
+    const t = messageSuivi("acceptee", c, "Restaurant", accepte, "Africa/Dakar", { delaiLivraisonMinutes: 30 });
+    expect(t).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #008 ! Elle arrivera chez toi vers 00:01 cette nuit.");
+    // Départ du livreur 20 s plus tard : arrivée = départ + trajet.
+    const depart = new Date("2026-12-23T22:56:20Z");
+    expect(instantSuivi("en_livraison", c, depart, 30)?.toISOString()).toBe("2026-12-23T23:26:20.000Z");
+    expect(libelleHeureSuivi("2026-12-23T23:30:00Z", accepte, "Africa/Dakar")).toBe("23:30");
+    // Paris (UTC+1) : 23:30 UTC est déjà le 24 → le lendemain de 22:56 UTC (23:56 à Paris).
+    expect(libelleHeureSuivi("2026-12-23T23:30:00Z", accepte, "Europe/Paris")).toBe("00:30 cette nuit");
+    expect(libelleHeureSuivi("2026-12-24T12:30:00Z", accepte, "Africa/Dakar")).toBe("12:30 demain");
+    expect(libelleHeureSuivi("2026-12-23T23:59:00Z", new Date("2026-12-23T08:00:00Z"), "Africa/Dakar")).toBe("23:59");
+  });
+
+  it("détecteurs : rétractation, message lié à la réclamation, texte de la limite", () => {
+    for (const t of ["Ah oui c'est vrai désolé", "Autant pour moi", "Non c'est bon, tout va bien", "Désolé", "Je l'ai trouvée, elle était dans le sac", "Laisse tomber"]) expect(retractation(t), t).toBe(true);
+    for (const t of ["Il manquait une boisson", "C'est vrai mais il manque le coca", "Le burger était froid", "Je veux être remboursé", "Bonjour"]) expect(retractation(t), t).toBe(false);
+    expect(messageLieReclamation({ texte: "Je voudrais commander" })).toBe(false);
+    expect(messageLieReclamation({ texte: "Il manque toujours le coca" })).toBe(true);
+    expect(messageLieReclamation({ texte: null, image: true })).toBe(true);
+    expect(detailLimite(1, 30, { code: "MERCIJFNXY", le: "2026-12-23T21:12:43Z" })).toBe("Limite atteinte : 1 geste sur 30 jours, dernier code MERCIJFNXY le 23/12");
   });
 });
 

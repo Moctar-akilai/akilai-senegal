@@ -207,6 +207,39 @@ export function refuseGeste(texte: string | null | undefined): boolean {
   const t = normaliser(texte ?? "").trim();
   return /^(non|no|nan|bof)\b/.test(t) || /\b(pas d'accord|ne me va pas|me va pas|refuse|insuffisant|pas assez|ca ne suffit|je n'en veux pas|j'en veux pas|pas question|non merci)\b/.test(t);
 }
+// Le client se rétracte ou dit que tout va bien (« Ah oui c'est vrai
+// désolé », « autant pour moi », « non c'est bon, tout va bien ») : la
+// réclamation est close sans geste ni transfert. Jamais quand le message
+// signale encore un problème.
+export function retractation(texte: string | null | undefined): boolean {
+  const t = normaliser(texte ?? "").replace(/\s+/g, " ").trim();
+  if (!t || classerProbleme(t) || motifTransfertImmediat(texte)) return false;
+  if (/\b(mais|par contre|sauf que|quand meme)\b/.test(t)) return false;
+  return (
+    /\b(c'est vrai|cest vrai|autant pour moi|au temps pour moi|my bad|je me suis trompe\w*|erreur de ma part|c'est moi qui|je l'ai (trouve|retrouve)\w*|(je )?viens de (le |la |les )?(trouver|retrouver|voir)|il (y )?etait (bien )?(dans|au fond)|elle (y )?etait (bien )?(dans|au fond)|c'etait (bien )?dans le sac|tout (est|etait) (la|bon|ok)|tout va bien|tout est en ordre|finalement c'est bon|c'est bon finalement|laisse(z)? tomber|oublie(z)? (ca|ma (demande|reclamation))|pas de (souci|soucis|probleme)|aucun (souci|probleme)|rien finalement|en fait (si|c'est bon|non rien)|non rien|fausse alerte|ignore(z)? (mon|ce) message|desole\w* (je|c'est|pour)|pardon (je|c'est))\b/.test(t) ||
+    /^(ah |oh |ha )?(oui|ok|d'accord|ah)?,? ?(desole\w*|pardon|excuse(z)?[- ]moi)[ .!]*$/.test(t) ||
+    /^(non )?c'est bon( merci)?[ .!]*$/.test(t)
+  );
+}
+// Message lié à une réclamation déjà transférée à l'équipe (reste pour
+// l'équipe) : problème signalé, cas grave, photo, choix d'une liste de
+// réclamation. Une intention de commande n'en est pas un.
+export function messageLieReclamation(m: { texte: string | null; choix?: string | null; image?: boolean }): boolean {
+  if (m.choix?.startsWith(PREFIXE_CHOIX_RECLAMATION)) return true;
+  if (m.image) return true;
+  const t = m.texte ?? "";
+  if (!t.trim()) return false;
+  return !!classerProbleme(t) || !!motifTransfertImmediat(t) || /\b(reclamation|geste|code|equipe|reponse|rembours\w*|toujours pas de nouvelles|vous me rappelez|j'attends)\b/.test(normaliser(t));
+}
+export function texteReclamationEnAttente(numero: string, tu: boolean) {
+  return tu
+    ? `C'est noté, je le transmets à l'équipe qui s'occupe déjà de ta réclamation sur la commande ${numero}. Elle revient vers toi ici.`
+    : `C'est noté, je le transmets à l'équipe qui s'occupe déjà de votre réclamation sur la commande ${numero}. Elle revient vers vous ici.`;
+}
+export function texteRetractation(tu: boolean) {
+  return tu ? "Pas de souci, bon appétit !" : "Pas de souci, bon appétit !";
+}
+
 export function sansPhoto(texte: string | null | undefined): boolean {
   return /^(non|pas de photo|pas photo|je n'ai pas|j'ai pas|non merci|aucune|nope|plus|deja mange|trop tard)\b/.test(normaliser(texte ?? "").trim());
 }
@@ -526,15 +559,26 @@ export type ContexteDecision = {
   gestesRecents: number;
   // Réclamations précédentes de ce client sur la période de fréquence.
   reclamationsRecentes?: number;
+  // Dernier geste accordé sur la période (code et date), pour expliquer la
+  // limite à l'équipe.
+  dernierGeste?: { code: string; le: string } | null;
 };
-export type Issue = "continuer" | "transfert" | "proposee" | "acceptee" | "a_valider" | "ignorer";
+export type Issue = "continuer" | "transfert" | "proposee" | "acceptee" | "a_valider" | "ignorer" | "close";
 export type Decision = {
   etat: EtatReclamation;
   texte: string;
   interactif?: InteractifReclamation;
   issue: Issue;
   motif?: keyof typeof LIBELLES_MOTIF_TRANSFERT;
+  // Explication détaillée du transfert pour l'équipe (limite atteinte…).
+  motifDetail?: string;
 };
+
+// « Limite atteinte : 1 geste sur 30 jours, dernier code MERCIJFNXY le 23/12 ».
+export function detailLimite(nb: number, periodeJours: number, dernier: { code: string; le: string } | null | undefined, fuseau = "Africa/Dakar") {
+  const date = dernier?.le ? new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", timeZone: fuseau }).format(new Date(dernier.le)) : null;
+  return `Limite atteinte : ${nb} geste${nb > 1 ? "s" : ""} sur ${periodeJours} jours${dernier?.code ? `, dernier code ${dernier.code}${date ? ` le ${date}` : ""}` : ""}`;
+}
 
 export const PREFIXE_CHOIX_RECLAMATION = "RECL";
 const tronquer = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
@@ -566,10 +610,15 @@ export function valeurConcernee(etat: Pick<EtatReclamation, "type" | "articles">
 
 // Geste proposé d'après les réglages du restaurant, plafonné au prix des
 // articles concernés et au plafond. null + motif : à l'équipe.
-export function gestePropose(etat: EtatReclamation, c: ContexteDecision): { geste: GesteAccorde } | { motif: "sans_geste" | "plafond" | "limite" } {
+export function gestePropose(etat: EtatReclamation, c: ContexteDecision): { geste: GesteAccorde } | { motif: "sans_geste" | "plafond" | "limite"; geste?: GesteAccorde } {
   const g = gesteDuType(c.reglages, etat.type);
   if (g.type === "aucun") return { motif: "sans_geste" };
-  if (c.gestesRecents > 0) return { motif: "limite" };
+  // Limite d'un geste par client atteinte : à l'équipe, avec le geste qui
+  // aurait été proposé (qu'elle peut accorder d'un clic).
+  if (c.gestesRecents > 0) {
+    const sansLimite = gestePropose(etat, { ...c, gestesRecents: 0 });
+    return { motif: "limite", ...("geste" in sansLimite && sansLimite.geste ? { geste: sansLimite.geste } : {}) };
+  }
   if (c.reglages.plafond <= 0) return { motif: "plafond" };
   const limite = Math.min(c.reglages.plafond, valeurConcernee(etat, c.articles));
   if (limite <= 0) return { motif: "plafond" };
@@ -626,6 +675,13 @@ export function deciderReclamation(precedent: EtatReclamation, m: MessageReclama
   }
   // Geste en attente de l'équipe : les autres messages vont à l'assistant.
   if (etat.statut === "a_valider") return { etat: precedent, texte: "", issue: "ignorer" };
+  // Rétractation (« Ah oui c'est vrai désolé ») pendant le recueil : close,
+  // sans geste ni transfert. « C'est bon » à la liste « Un autre article ? »
+  // veut dire « c'est tout » : pas une rétractation.
+  const finDeListe = precedent.etape === "plats_suite" && etat.articles.length > 0;
+  if (!choix && etat.statut === "collecte" && !ouverture && !finDeListe && retractation(m.texte)) {
+    return { etat: { ...etat, statut: "collecte", etape: null }, texte: texteRetractation(tu), issue: "close" };
+  }
   const cit = choix ? { trouves: [], absents: [] } : analyserCitation(m.texte, c.articles, c.menu ?? []);
   if (etat.mode === "equipe") {
     etat.type = etat.type ?? classerProbleme(m.texte);
@@ -737,7 +793,18 @@ export function deciderReclamation(precedent: EtatReclamation, m: MessageReclama
   // 4. Détails complets.
   if (etat.mode === "mixte") return transfert("mode_mixte", texteConfirmationMixte(resume(), tu));
   const propose = gestePropose(etat, c);
-  if ("motif" in propose) return transfert(propose.motif, texteConfirmationMixte(resume(), tu));
+  if ("motif" in propose) {
+    if (propose.motif === "limite") {
+      return {
+        etat: { ...etat, statut: "transferee", etape: null, geste: propose.geste ?? null },
+        texte: texteConfirmationMixte(resume(), tu),
+        issue: "transfert",
+        motif: "limite",
+        motifDetail: detailLimite(c.gestesRecents, c.reglages.periode_jours, c.dernierGeste),
+      };
+    }
+    return transfert(propose.motif, texteConfirmationMixte(resume(), tu));
+  }
   if (c.reglages.valider_gestes) {
     return { etat: { ...etat, statut: "a_valider", etape: "geste", geste: propose.geste, relances: 0 }, texte: texteTransmisValidation(resume(), tu), issue: "a_valider" };
   }

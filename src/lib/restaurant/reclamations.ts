@@ -12,12 +12,14 @@ import { lireExperience, type GesteValable } from "./experience-commun";
 import { numeroCourt, type Commande } from "./commandes-commun";
 import { envoyerTexteConversation, ErreurHorsFenetre, signalerARembourser } from "./commandes";
 import { lireReponseReception } from "./fidelisation";
+import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { signaleProbleme } from "./fidelisation-commun";
 import type { Devise } from "./menu-commun";
 import {
   accorderGeste,
   calculerReclamations,
   deciderReclamation,
+  detailLimite,
   ETAT_INITIAL,
   jusquauGeste,
   libelleArticle,
@@ -218,20 +220,27 @@ export async function traiterReclamation(
   // à ce client sur la période.
   const lignes = (Array.isArray(commande.articles) ? commande.articles : []) as unknown as { nom?: string; quantite?: number; prix_unitaire?: number; ref_id?: string; type?: string }[];
   const debutPeriode = new Date(e.maintenant.getTime() - reglages.periode_jours * 86_400_000).toISOString();
-  const [{ data: produits }, { data: categories }, { count: recents }] = await Promise.all([
+  const [{ data: produits }, { data: categories }, { data: gestesPeriode }, fuseau] = await Promise.all([
     supabase.from("restaurant_produits").select("id, nom, categorie_id, statut").eq("gestionnaire_id", e.gestionnaireId).eq("etablissement_id", ligne.etablissement_id).limit(500),
     supabase.from("restaurant_categories").select("id, nom").eq("gestionnaire_id", e.gestionnaireId).eq("etablissement_id", ligne.etablissement_id).limit(200),
     ligne.contact_id
       ? supabase
           .from("restaurant_reclamations")
-          .select("id", { count: "exact", head: true })
+          .select("geste, created_at, valide_le")
           .eq("gestionnaire_id", e.gestionnaireId)
           .eq("contact_id", ligne.contact_id)
           .eq("statut", "acceptee")
           .is("geste_annule_le", null)
           .gte("created_at", debutPeriode)
-      : Promise.resolve({ count: 0 }),
+          .order("created_at", { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: [] }),
+    lireFuseau(supabase, e.gestionnaireId).catch(() => "Africa/Dakar") as Promise<string>,
   ]);
+  const gestesAccordes = (gestesPeriode ?? []) as { geste: GesteAccorde | null; created_at: string; valide_le: string | null }[];
+  const recents = gestesAccordes.length;
+  const dernier = gestesAccordes[0];
+  const dernierGeste = dernier ? { code: dernier.geste?.code ?? "", le: dernier.valide_le ?? dernier.created_at } : null;
   const listeProduits = (produits ?? []) as { id: string; nom: string; categorie_id: string | null; statut: string }[];
   const nomsCategories = new Map(((categories ?? []) as { id: string; nom: string }[]).map((x) => [x.id, x.nom]));
   const articles: ArticleCommande[] = lignes
@@ -279,13 +288,28 @@ export async function traiterReclamation(
       fraisLivraison: Number(commande.frais_livraison) || 0,
       devise,
       tutoiement,
-      gestesRecents: recents ?? 0,
+      gestesRecents: recents,
       reclamationsRecentes: (ligne.historique ?? []).length,
+      dernierGeste,
     },
     e.maintenant,
     deps.aleatoire ? () => genererAvec(deps.aleatoire!) : undefined
   );
   if (decision.issue === "ignorer") return null;
+  const motifDetail = decision.motif === "limite" ? detailLimite(recents, reglages.periode_jours, dernierGeste, fuseau) : (decision.motifDetail ?? null);
+
+  // Rétractation : aucune réclamation gardée, la commande redevient
+  // réclamable, ni transfert ni pause.
+  if (decision.issue === "close") {
+    await supabase.from("restaurant_reclamations").delete().eq("id", ligne.id).eq("gestionnaire_id", e.gestionnaireId);
+    await supabase
+      .from("restaurant_commandes")
+      .update({ reclamation_le: null, reclamation_resume: null, reclamation_geste: null })
+      .eq("id", commande.id)
+      .eq("gestionnaire_id", e.gestionnaireId);
+    console.info("[restaurant] Réclamation retirée par le client", { reclamation: ligne.id });
+    return { reclamationId: ligne.id, commandeId: commande.id, numero, texte: decision.texte, interactif: undefined, issue: "close", motif: null, resume: "", tutoiement };
+  }
 
   const etat = decision.etat;
   const resume = resumeReclamation({
@@ -302,7 +326,9 @@ export async function traiterReclamation(
       ? `${texteGeste(etat.geste, false).replace(/^./, (x) => x.toUpperCase())} · code ${etat.geste.code}`
       : etat.statut === "a_valider" && etat.geste
         ? `À valider : ${texteGeste(etat.geste, false)}`
-        : null;
+        : etat.statut === "transferee" && etat.geste && !etat.geste.code
+          ? `${motifDetail ? `${motifDetail}. ` : ""}Geste possible : ${texteGeste(etat.geste, false)}`
+          : null;
   await supabase
     .from("restaurant_reclamations")
     .update({
@@ -321,6 +347,7 @@ export async function traiterReclamation(
       relances: etat.relances,
       resume,
       motif_transfert: decision.motif ?? null,
+      motif_detail: motifDetail,
       traitee_sans_equipe: decision.issue === "acceptee",
       maj_le: e.maintenant.toISOString(),
     })
@@ -329,7 +356,7 @@ export async function traiterReclamation(
   if (decision.issue === "transfert" || decision.issue === "acceptee" || decision.issue === "a_valider") {
     await supabase
       .from("restaurant_commandes")
-      .update({ reclamation_resume: resume, reclamation_geste: gesteTexte, reclamation_le: e.maintenant.toISOString() })
+      .update({ reclamation_resume: resume, reclamation_geste: gesteTexte?.slice(0, 200) ?? null, reclamation_le: e.maintenant.toISOString() })
       .eq("id", commande.id)
       .eq("gestionnaire_id", e.gestionnaireId);
   }
@@ -348,12 +375,19 @@ export async function traiterReclamation(
         .maybeSingle();
       if (data) await signalerARembourser(supabase, data as unknown as Commande);
     }
+    // Limite atteinte : raison détaillée et geste qui aurait été proposé,
+    // accordable d'un clic sur l'écran Commandes.
+    const gestePossible = decision.motif === "limite" && etat.geste ? etat.geste : null;
+    const raison = motifDetail ?? (decision.motif ? `transférée : ${LIBELLES_MOTIF_TRANSFERT[decision.motif]}` : null);
     await supabase.from("notifications").insert({
       gestionnaire_id: e.gestionnaireId,
       type: "reclamation_commande",
       titre: `Réclamation sur la commande ${numero}`,
-      message: `${resume}${decision.motif ? ` (transférée : ${LIBELLES_MOTIF_TRANSFERT[decision.motif]})` : ""}.${historique ? ` ${historique}.` : ""} La conversation vous est transférée.`.slice(0, 500),
-      lien: `/dashboard/messages?c=${e.conversationId}`,
+      message: (gestePossible
+        ? `${motifDetail}. ${resume}. Geste qui aurait été proposé : ${texteGeste(gestePossible, false)}. Accordez-le d'un clic sur l'écran Commandes si vous le souhaitez.${historique ? ` ${historique}.` : ""}`
+        : `${resume}${raison ? ` (${raison})` : ""}.${historique ? ` ${historique}.` : ""} La conversation vous est transférée.`
+      ).slice(0, 500),
+      lien: gestePossible ? lienCommandes(commande.etablissement_id) : `/dashboard/messages?c=${e.conversationId}`,
     });
   } else if (decision.issue === "a_valider" && etat.geste) {
     await supabase.from("notifications").insert({
@@ -374,6 +408,28 @@ export async function traiterReclamation(
   }
   console.info("[restaurant] Réclamation", { reclamation: ligne.id, issue: decision.issue, motif: decision.motif ?? null, type: etat.type });
   return { reclamationId: ligne.id, commandeId: commande.id, numero, texte: decision.texte, interactif: decision.interactif, issue: decision.issue, motif: decision.motif ?? null, resume, tutoiement };
+}
+
+// Réclamation transférée à l'équipe dans les dernières 24 h sur cette
+// conversation (encore à traiter par l'équipe).
+export async function reclamationTransferee(supabase: SupabaseClient, gestionnaireId: string, conversationId: string, maintenant: Date): Promise<{ id: string; numero: string; tutoiement: boolean } | null> {
+  const { data } = await supabase
+    .from("restaurant_reclamations")
+    .select("id, commande_id, etablissement_id")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("conversation_id", conversationId)
+    .eq("statut", "transferee")
+    .gte("maj_le", new Date(maintenant.getTime() - DUREE_RECLAMATION_ACTIVE_MS).toISOString())
+    .order("maj_le", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const r = data as { id: string; commande_id: string; etablissement_id: string } | null;
+  if (!r) return null;
+  const [{ data: c }, { data: etab }] = await Promise.all([
+    supabase.from("restaurant_commandes").select("numero").eq("id", r.commande_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+    supabase.from("restaurant_etablissements").select("experience").eq("id", r.etablissement_id).eq("gestionnaire_id", gestionnaireId).maybeSingle(),
+  ]);
+  return { id: r.id, numero: numeroCourt((c as { numero: number } | null)?.numero ?? 0), tutoiement: lireExperience((etab as { experience?: unknown } | null)?.experience).ton !== "vouvoiement" };
 }
 
 const lienCommandes = (etablissementId: string) => `/dashboard/restaurant/commandes?e=${etablissementId}#reclamations`;
@@ -413,13 +469,18 @@ export class ErreurReclamation extends Error {
 
 export type DependancesDecision = { aleatoire?: () => number; maintenant?: Date; envoyerTexte?: typeof envoyerTexteConversation };
 
-type LigneDecision = { id: string; statut: string; geste: GesteAccorde | null; commande_id: string; conversation_id: string | null; contact_id: string | null; etablissement_id: string; resume: string; geste_annule_le: string | null; created_at: string };
+type LigneDecision = { id: string; statut: string; geste: GesteAccorde | null; commande_id: string; conversation_id: string | null; contact_id: string | null; etablissement_id: string; resume: string; geste_annule_le: string | null; created_at: string; motif_transfert?: string | null; motif_detail?: string | null };
+
+// Dossier où l'équipe peut accorder le geste : en attente de validation, ou
+// transféré pour limite atteinte avec le geste qui aurait été proposé.
+export const gesteEnAttente = (r: Pick<LigneDecision, "statut" | "geste" | "motif_transfert">) =>
+  !!r.geste && !r.geste.code && (r.statut === "a_valider" || (r.statut === "transferee" && r.motif_transfert === "limite"));
 
 async function lireReclamation(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<LigneDecision> {
   if (typeof id !== "string" || !id) throw new ErreurReclamation("Réclamation introuvable.", 404);
   const { data } = await supabase
     .from("restaurant_reclamations")
-    .select("id, statut, geste, commande_id, conversation_id, contact_id, etablissement_id, resume, geste_annule_le, created_at")
+    .select("id, statut, geste, commande_id, conversation_id, contact_id, etablissement_id, resume, geste_annule_le, created_at, motif_transfert, motif_detail")
     .eq("id", id)
     .eq("gestionnaire_id", gestionnaireId)
     .maybeSingle();
@@ -460,16 +521,16 @@ async function contexteDecision(supabase: SupabaseClient, gestionnaireId: string
 export async function validerGesteReclamation(supabase: SupabaseClient, gestionnaireId: string, id: unknown, deps: DependancesDecision = {}) {
   const maintenant = deps.maintenant ?? new Date();
   const r = await lireReclamation(supabase, gestionnaireId, id);
-  if (r.statut !== "a_valider" || !r.geste) throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
+  if (!gesteEnAttente(r) || !r.geste) throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
   const { numero, reglages, tutoiement } = await contexteDecision(supabase, gestionnaireId, r);
   const geste = accorderGeste(r.geste, reglages.validite_jours, maintenant, deps.aleatoire ? () => genererAvec(deps.aleatoire!) : undefined);
   // Mise à jour conditionnelle : deux clics simultanés ne créent qu'un code.
   const { data } = await supabase
     .from("restaurant_reclamations")
-    .update({ statut: "acceptee", geste, valide_le: maintenant.toISOString(), traitee_sans_equipe: true, maj_le: maintenant.toISOString() })
+    .update({ statut: "acceptee", geste, valide_le: maintenant.toISOString(), traitee_sans_equipe: r.statut === "a_valider", maj_le: maintenant.toISOString() })
     .eq("id", r.id)
     .eq("gestionnaire_id", gestionnaireId)
-    .eq("statut", "a_valider")
+    .eq("statut", r.statut)
     .select("id")
     .maybeSingle();
   if (!data) throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
@@ -485,18 +546,24 @@ export async function validerGesteReclamation(supabase: SupabaseClient, gestionn
 export async function refuserGesteReclamation(supabase: SupabaseClient, gestionnaireId: string, id: unknown, deps: DependancesDecision = {}) {
   const maintenant = deps.maintenant ?? new Date();
   const r = await lireReclamation(supabase, gestionnaireId, id);
-  if (r.statut !== "a_valider") throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
+  if (!gesteEnAttente(r)) throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
   const { numero, tutoiement } = await contexteDecision(supabase, gestionnaireId, r);
   const { data } = await supabase
     .from("restaurant_reclamations")
     .update({ statut: "refusee", refuse_le: maintenant.toISOString(), traitee_sans_equipe: false, maj_le: maintenant.toISOString() })
     .eq("id", r.id)
     .eq("gestionnaire_id", gestionnaireId)
-    .eq("statut", "a_valider")
+    .eq("statut", r.statut)
     .select("id")
     .maybeSingle();
   if (!data) throw new ErreurReclamation("Ce geste n'est plus en attente de validation.", 409);
   await supabase.from("restaurant_commandes").update({ reclamation_geste: "Geste refusé par votre équipe" }).eq("id", r.commande_id).eq("gestionnaire_id", gestionnaireId);
+  // Dossier transféré (limite atteinte) : l'équipe a la conversation en
+  // main, aucun message automatique au client.
+  if (r.statut === "transferee") {
+    console.info("[restaurant] Geste non accordé par l'équipe", { reclamation: r.id });
+    return { clientPrevenu: null };
+  }
   const prevenu = await prevenirClient(supabase, gestionnaireId, r, texteGesteRefuse(numero, tutoiement), deps);
   await supabase.from("restaurant_reclamations").update({ client_prevenu: prevenu }).eq("id", r.id).eq("gestionnaire_id", gestionnaireId);
   console.info("[restaurant] Geste refusé par l'équipe", { reclamation: r.id, client_prevenu: prevenu });
@@ -580,6 +647,9 @@ export type DossierReclamation = {
   resume: string;
   geste: GesteAccorde | null;
   gesteTexte: string | null;
+  // Geste que l'équipe peut accorder d'un clic, et raison du transfert.
+  aDecider: boolean;
+  motifDetail: string | null;
   historique: string;
   clientPrevenu: boolean | null;
   annule: boolean;
@@ -592,15 +662,18 @@ export type DossierReclamation = {
 export async function listerDossiersReclamation(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string, maintenant: Date = new Date()): Promise<DossierReclamation[]> {
   const { data } = await supabase
     .from("restaurant_reclamations")
-    .select("id, commande_id, contact_id, etablissement_id, conversation_id, statut, type, articles, absents, photos, resume, geste, historique, client_prevenu, geste_annule_le, created_at")
+    .select("id, commande_id, contact_id, etablissement_id, conversation_id, statut, type, articles, absents, photos, resume, geste, historique, client_prevenu, geste_annule_le, created_at, motif_transfert, motif_detail")
     .eq("gestionnaire_id", gestionnaireId)
     .eq("etablissement_id", etablissementId)
-    .in("statut", ["a_valider", "acceptee"])
+    .in("statut", ["a_valider", "acceptee", "transferee"])
     .gte("created_at", new Date(maintenant.getTime() - 90 * 86_400_000).toISOString())
     .order("created_at", { ascending: false })
     .limit(30);
   const lignes = ((data ?? []) as (LigneDecision & { type: string | null; articles: ArticleConcerne[] | null; absents: string[] | null; photos: string[] | null; historique: EntreeHistorique[] | null; client_prevenu: boolean | null })[]).filter(
-    (r) => r.statut === "a_valider" || (r.geste?.expire_le && Date.parse(r.geste.expire_le) >= maintenant.getTime())
+    (r) =>
+      r.statut === "a_valider" ||
+      (gesteEnAttente(r) && Date.parse(r.created_at) >= maintenant.getTime() - 14 * 86_400_000) ||
+      (r.statut === "acceptee" && r.geste?.expire_le && Date.parse(r.geste.expire_le) >= maintenant.getTime())
   );
   if (!lignes.length) return [];
   const { data: commandes } = await supabase.from("restaurant_commandes").select("id, numero").eq("gestionnaire_id", gestionnaireId).in("id", lignes.map((l) => l.commande_id));
@@ -627,6 +700,8 @@ export async function listerDossiersReclamation(supabase: SupabaseClient, gestio
         resume: r.resume,
         geste: r.geste,
         gesteTexte: r.geste ? texteGeste(r.geste, false) : null,
+        aDecider: gesteEnAttente(r),
+        motifDetail: r.motif_detail ?? null,
         historique: texteHistorique(r.historique, 90),
         clientPrevenu: r.client_prevenu,
         annule: !!r.geste_annule_le,

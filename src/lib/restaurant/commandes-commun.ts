@@ -686,6 +686,26 @@ export function libelleCreneau(instant: Date | string, maintenant: Date, fuseau:
   return `${jour} ${l.heure}`;
 }
 
+// Heure annoncée au client dans les messages de suivi (test réel du 23/12 à
+// 22:51) : « 23:30 » le jour même ; le lendemain dans le fuseau de
+// l'établissement seulement : « 00:10 cette nuit » (avant 6 h, moins de 8 h
+// plus tard) ou « 12:30 demain » ; au-delà, « lun. 12:45 ».
+export function libelleHeureSuivi(instant: Date | string, maintenant: Date, fuseau: string = FUSEAU_PAR_DEFAUT) {
+  const d = typeof instant === "string" ? new Date(instant) : instant;
+  const l = utcVersLocal(d, fuseau);
+  const auj = utcVersLocal(maintenant, fuseau).date;
+  if (l.date === auj) return l.heure;
+  // Lendemain du jour local (calcul sur la date seule, sans dépendre de l'heure).
+  const demain = new Date(Date.parse(`${auj}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  if (l.date === demain) {
+    const heures = Number(l.heure.slice(0, 2));
+    if (heures < 6 && d.getTime() - maintenant.getTime() < 8 * 3600_000) return `${l.heure} cette nuit`;
+    return `${l.heure} demain`;
+  }
+  const jour = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${l.date}T12:00:00Z`));
+  return `${jour} ${l.heure}`;
+}
+
 // --- Messages d'une table (QR code) -----------------------------------------
 
 export function messageTable(table: string, etablissement: string) {
@@ -1060,7 +1080,7 @@ export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablis
     {
       numero: numeroCourt(c.numero),
       mode: c.mode,
-      heure: instant ? libelleCreneau(instant, maintenant, fuseau) : null,
+      heure: instant ? libelleHeureSuivi(instant, maintenant, fuseau) : null,
       motif: type === "annulee" ? c.motif_annulation ?? null : c.motif_refus,
       livreur: livreurPourClient(c),
       // Lien de suivi du prestataire (uber_tracking_url : ancien nom, gardé).
