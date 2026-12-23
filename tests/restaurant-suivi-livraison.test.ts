@@ -51,10 +51,12 @@ describe("Suivi de livraison : modèles utilitaires", () => {
   });
 
   it("choix du modèle : livraison_en_route d'abord s'il y a un lien de suivi ; livraison_effectuee à la livraison", () => {
-    expect(modelesPourSuivi("en_livraison", { livraison_suivi_url: LIEN })).toEqual(["livraison_en_route", "commande_en_livraison"]);
-    expect(modelesPourSuivi("en_livraison", { livraison_suivi_url: null })).toEqual(["commande_en_livraison"]);
-    expect(modelesPourSuivi("livree", {})).toEqual(["livraison_effectuee"]);
-    expect(messageSuivi("livree", { numero: 42, mode: "livraison", pret_estime_le: null, temps_estime_minutes: null, motif_refus: null }, "Chez Awa", T, "Europe/Paris")).toBe("Votre commande #042 a été livrée. Bon appétit !");
+    // Variante au ton de l'établissement d'abord, modèles plus anciens en repli.
+    expect(modelesPourSuivi("en_livraison", { livraison_suivi_url: LIEN })).toEqual(["suivi_en_route_tu", "livraison_en_route", "suivi_en_livraison_tu", "commande_en_livraison"]);
+    expect(modelesPourSuivi("en_livraison", { livraison_suivi_url: null }, false)).toEqual(["suivi_en_livraison_vous", "commande_en_livraison"]);
+    expect(modelesPourSuivi("livree", {})).toEqual(["suivi_livree_tu", "livraison_effectuee"]);
+    expect(messageSuivi("livree", { numero: 42, mode: "livraison", pret_estime_le: null, temps_estime_minutes: null, motif_refus: null }, "Chez Awa", T, "Europe/Paris")).toBe("Ta commande a été livrée. Bon appétit ! 😋");
+    expect(messageSuivi("livree", { numero: 42, mode: "livraison", pret_estime_le: null, temps_estime_minutes: null, motif_refus: null }, "Chez Awa", T, "Europe/Paris", { tutoiement: false })).toBe("Votre commande a été livrée. Bon appétit ! 😋");
   });
 
   it("variables : lien de suivi https seulement, sinon le modèle n'est pas utilisable", () => {
@@ -93,7 +95,7 @@ describe("Suivi de livraison : modèles utilitaires", () => {
     const rien = vi.fn();
     await envoyerSuiviClient(sans.client(), commande(sans), "livree", { envoyerModele: rien as never, maintenant: () => T });
     expect(rien).not.toHaveBeenCalled();
-    expect(sans.table("restaurant_commandes")[0].suivi_client).toMatchObject({ livree: { moyen: "aucun", erreur: expect.stringMatching(/livraison_effectuee/) } });
+    expect(sans.table("restaurant_commandes")[0].suivi_client).toMatchObject({ livree: { moyen: "aucun", erreur: expect.stringMatching(/suivi_livree_tu/) } });
   });
 
   it("contact désinscrit (STOP) : aucun modèle", async () => {

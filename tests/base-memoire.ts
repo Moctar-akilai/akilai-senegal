@@ -108,6 +108,8 @@ export class BaseMemoire {
   appelsRpc: { nom: string; args: Record<string, unknown> }[] = [];
   fichiers = new Map<string, Buffer>();
   private horloge = 0;
+  // Date des lignes insérées sans created_at (1er janvier 2026 par défaut).
+  origineDates = Date.UTC(2026, 0, 1);
 
   constructor(
     private uniques: Record<string, ContrainteUnique[]> = {},
@@ -120,7 +122,7 @@ export class BaseMemoire {
 
   inserer(nom: string, ligne: Ligne) {
     this.horloge++;
-    const complete = { id: nouvelId(), created_at: new Date(Date.UTC(2026, 0, 1) + this.horloge).toISOString(), ...ligne };
+    const complete = { id: nouvelId(), created_at: new Date(this.origineDates + this.horloge).toISOString(), ...ligne };
     this.table(nom).push(complete);
     return complete;
   }

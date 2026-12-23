@@ -278,7 +278,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
 
     // Confirmation : commande créée.
     // Ton par défaut (R1-d) : tutoiement.
-    expect(confirmation.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(confirmation.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ mode: "livraison", total: 12.5, frais_livraison: 0, paiement_mode: "livraison", statut: "nouvelle", canal: "whatsapp" });
@@ -504,7 +504,7 @@ describe("rejeu de la conversation du 23 décembre (doublon, récapitulatif, mes
     expect(texteRecap).toContain("Adresse : 6 rue de la pomme, 31000 Toulouse");
 
     // A4 : message du serveur après validation, sans « bonne journée » à 1 h.
-    expect(fin.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(fin.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ total: 12.5, sous_total: 12.5 });
@@ -581,8 +581,8 @@ describe("récapitulatif et formules (partie A)", () => {
   });
 
   it("message après validation", () => {
-    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr" })).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
-    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr", tutoiement: true })).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr" })).toBe("C'est parti, votre commande #001 est transmise en cuisine 👨‍🍳");
+    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr", tutoiement: true })).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
   });
 });
 
@@ -617,7 +617,7 @@ describe("clics et choix sans IA", () => {
     expect(nonMerci.texte).toMatch(/^Tu veux ta commande/);
     expect(mode.texte).toContain("Burger Royal");
     expect(mode.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
-    expect(confirme.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "sur_place", total: 15 });
   });
@@ -684,10 +684,13 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
         { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
         { client: "C'est bien ça", choix: "C'est bien ça (ADRESSE_OK)", script: sansIA },
         { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+        // Test réel de 15:02 : « Merci » après la commande ne propose pas de
+        // recommander, il rappelle l'état de la commande.
+        { client: "Merci", script: sansIA },
       ],
-      { debut: DEBUT_1435, deps }
+      { debut: DEBUT_1435, deps, preparer: (b) => (b.origineDates = DEBUT_1435.getTime()) }
     );
-    const [bonjour, menu, , , , , valider, livraison, adresse, perdu, , valider2, adresseOk, confirme] = resultats;
+    const [bonjour, menu, , , , , valider, livraison, adresse, perdu, , valider2, adresseOk, confirme, merci] = resultats;
 
     // Ton de l'établissement (tutoiement par défaut) imposé à l'IA dès la
     // salutation, et dans tous les messages du serveur.
@@ -725,9 +728,15 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     expect(adresseOk.texte).toContain("Récapitulatif");
     expect(adresseOk.texte).toContain("2 × Burger Royal");
     expect(adresseOk.texte).toContain("6 rue de la pomme, 31000 Toulouse");
-    expect(confirme.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    // Aucun créneau choisi : « dès que possible » avec une estimation
+    // (préparation + trajet), plus le premier créneau de 15 min ; la commande
+    // n'enregistre pas d'heure choisie.
+    expect(adresseOk.texte).toMatch(/Livraison : dès que possible \(vers \d\d:\d\d\)/);
+    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
-    expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30 });
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30, creneau: null });
+    expect(merci.texte).toBe("Avec plaisir ! Ta commande #001 est bien arrivée chez nous, on la confirme dans un instant.");
+    expect(merci.interactif).toBeNull();
   });
 
   // Jusqu'à la question de l'adresse, par clics.
@@ -846,7 +855,7 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
       { debut: DEBUT_1435, deps }
     );
     expect(resultats[2].texte).toContain("Récapitulatif");
-    expect(resultats[3].texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(resultats[3].texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
   });
 

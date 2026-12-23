@@ -7,6 +7,7 @@
 
 import type { Devise } from "./menu-commun";
 import { lirePrix } from "./menu-commun";
+import { lireMessagesSuivi, validerMessagesSuivi, type MessagesSuiviPerso } from "./suivi-messages-commun";
 
 export type ModeExperience = "sur_place" | "a_emporter" | "livraison";
 export type Ton = "tutoiement" | "vouvoiement";
@@ -21,6 +22,8 @@ export type ReglagesExperience = {
     produit_offert: { actif: boolean; seuil: number; produit_id: string | null };
     codes: CodePromo[];
   };
+  // Textes des messages de suivi de commande (vide = texte par défaut).
+  messages: MessagesSuiviPerso;
 };
 export type Remise = { type: "bienvenue" | "code" | "produit_offert"; libelle: string; montant: number; code?: string };
 
@@ -35,6 +38,7 @@ export const EXPERIENCE_DEFAUT: ReglagesExperience = {
     produit_offert: { actif: false, seuil: 0, produit_id: null },
     codes: [],
   },
+  messages: {},
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -63,6 +67,7 @@ export function lireExperience(v: unknown): ReglagesExperience {
         return { code: String(x.code ?? ""), type: typeMontant(x.type), valeur: nombre(x.valeur), minimum: nombre(x.minimum), actif: x.actif !== false };
       }).filter((c) => c.code && c.valeur > 0),
     },
+    messages: lireMessagesSuivi(o.messages),
   };
 }
 
@@ -127,7 +132,9 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
     if (min === null) return `Code ${code} : minimum invalide.`;
     codes.push({ code, type: t, valeur: val, minimum: min, actif: x.actif !== false });
   }
-  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes } };
+  const messages = validerMessagesSuivi(o.messages);
+  if (typeof messages === "string") return messages;
+  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages };
 }
 
 export function arrondir(v: number, devise: Devise) {

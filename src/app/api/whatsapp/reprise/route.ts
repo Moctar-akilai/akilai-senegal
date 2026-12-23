@@ -8,6 +8,7 @@ import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
+import { assurerModelesSuiviTous } from "@/lib/restaurant/modeles-suivi";
 import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
 import { rafraichirAvatarsAFaire } from "@/lib/comptes/avatars";
@@ -141,6 +142,13 @@ async function reprendre(request: NextRequest) {
     } catch (erreur) {
       console.error("[reprise] Modèle de notification AkilAI impossible", { modele: definition.nom, erreur: (erreur as Error).name });
     }
+  }
+  // Modèles de suivi de commande au ton de chaque établissement (créés et
+  // soumis une fois).
+  try {
+    await assurerModelesSuiviTous(supabase);
+  } catch (erreur) {
+    console.error("[reprise] Modèles de suivi de commande impossibles", { erreur: (erreur as Error).name });
   }
   try {
     modeles = (await suivreModeles(supabase)).changements;

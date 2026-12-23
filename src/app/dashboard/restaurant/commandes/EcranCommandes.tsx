@@ -42,6 +42,7 @@ import {
   type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
 import { BlocLivraison, BlocLivraisonCaisse } from "./BlocLivraison";
+import { LivreurManuel } from "./LivreurManuel";
 import { useCommandesDirect } from "./useCommandesDirect";
 import { LIBELLES_STATUT_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
 
@@ -191,6 +192,7 @@ export function EcranCommandes({
     onRenvoyerCaisse: () => action("restaurant.commande.renvoyerCaisse", { id: c.id }),
     onCreerCourse: () => action("restaurant.commande.creerCourse", { id: c.id }),
     onAnnulerCourse: () => action("restaurant.commande.annulerCourse", { id: c.id }),
+    onLivreur: (v: { nom: string; telephone: string }) => action("restaurant.commande.livreur", { id: c.id, ...v }),
   });
 
   useEffect(() => {
@@ -563,6 +565,7 @@ function CarteCommande({
   onRenvoyerCaisse,
   onCreerCourse,
   onAnnulerCourse,
+  onLivreur,
 }: {
   c: Commande;
   fuseau: string;
@@ -579,6 +582,7 @@ function CarteCommande({
   onRenvoyerCaisse: () => void;
   onCreerCourse: () => void;
   onAnnulerCourse: () => void;
+  onLivreur: (v: { nom: string; telephone: string }) => void;
 }) {
   const [copie, setCopie] = useState(false);
   const Icone = ICONES_MODE[c.mode];
@@ -754,7 +758,14 @@ function CarteCommande({
       )}
 
       {c.mode === "livraison" && (c.livraison_prestataire === "caisse" || (etablissement.expedition === "caisse" && !c.livraison_statut)) ? (
-        <BlocLivraisonCaisse c={c} fuseau={fuseau} etablissement={etablissement} />
+        <>
+          <BlocLivraisonCaisse c={c} fuseau={fuseau} etablissement={etablissement} />
+          {["acceptee", "en_preparation", "prete", "en_livraison"].includes(c.statut) && (
+            <div className="text-xs">
+              <LivreurManuel nom={c.livreur_nom ?? null} telephone={c.livreur_telephone ?? null} occupe={occupe} onEnregistrer={onLivreur} />
+            </div>
+          )}
+        </>
       ) : c.mode === "livraison" && (c.livraison_statut || etablissement.expedition === "uber_direct" || etablissement.expedition === "stuart") ? (
         <BlocLivraison
           c={c}
@@ -836,6 +847,7 @@ function CarteCommande({
                 )}
               </div>
             )}
+            <LivreurManuel nom={c.livreur_nom ?? null} telephone={c.livreur_telephone ?? null} occupe={occupe} onEnregistrer={onLivreur} />
           </div>
         )}
 

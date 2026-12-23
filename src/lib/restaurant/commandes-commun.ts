@@ -1,4 +1,5 @@
 import { lireExperience, EXPERIENCE_DEFAUT, type ReglagesExperience, type Remise } from "./experience-commun";
+import { nomModeleSuivi, texteMessageSuivi, type CleModeleSuivi, type MessagesSuiviPerso, type TypeMessageSuivi } from "./suivi-messages-commun";
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
@@ -816,6 +817,9 @@ export function texteRecapitulatif(
     frais: number;
     zoneOfferte: boolean;
     creneau: Date | null;
+    // Dès que possible : première heure possible d'après les délais de
+    // l'établissement (préparation + trajet), affichée comme estimation.
+    estimation?: Date | null;
     paiementTexte: string | null;
     maintenant: Date;
     fuseau: string;
@@ -848,7 +852,8 @@ export function texteRecapitulatif(
   if (p.mode === "sur_place" && p.table_nom) lignes.push(`${m.table} : ${p.table_nom}`);
   if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
   if (p.mode === "a_emporter" || p.mode === "livraison") {
-    const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : m.asap;
+    const estimation = entree.estimation ? ` (${l === "en" ? "around" : "vers"} ${libelleCreneau(entree.estimation, entree.maintenant, entree.fuseau)})` : "";
+    const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : `${m.asap}${estimation}`;
     lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
   }
   if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
@@ -929,6 +934,9 @@ export type Commande = {
   livraison_prestataire: Prestataire | "caisse" | null;
   // Transporteur annoncé par la caisse (champ carrier de HubRise).
   livraison_transporteur?: string | null;
+  // Livreur saisi par le restaurant (livraison faite par l'établissement).
+  livreur_nom?: string | null;
+  livreur_telephone?: string | null;
   livraison_statut: StatutLivraison | null;
   livraison_id: string | null;
   livraison_job_id: string | null;
@@ -952,7 +960,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -983,42 +991,91 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
   return lignes.join("\n");
 }
 
-// Messages de suivi au client (dans la fenêtre de 24 h).
-export type TypeSuiviCommande = "acceptee" | "prete" | "en_livraison" | "livree" | "refusee";
+// Messages de suivi au client (dans la fenêtre de 24 h) : première personne,
+// ton de l'établissement, textes personnalisables (suivi-messages-commun.ts).
+export type TypeSuiviCommande = TypeMessageSuivi;
 
-export function messageSuivi(type: TypeSuiviCommande, c: Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & { paiement_statut?: StatutPaiementCommande; livraison_suivi_url?: string | null; uber_tracking_url?: string | null }, etablissement: string, maintenant: Date, fuseau: string) {
-  const n = numeroCourt(c.numero);
-  // Lien de suivi du prestataire (uber_tracking_url : ancien nom, gardé).
-  const suivi = c.livraison_suivi_url ?? c.uber_tracking_url ?? null;
+type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & {
+  paiement_statut?: StatutPaiementCommande;
+  livraison_suivi_url?: string | null;
+  uber_tracking_url?: string | null;
+  livraison_arrivee_eta?: string | null;
+  livraison_livreur?: { nom: string | null } | null;
+  livreur_nom?: string | null;
+  livreur_telephone?: string | null;
+  motif_annulation?: string | null;
+};
+
+export type OptionsSuivi = { tutoiement?: boolean; perso?: MessagesSuiviPerso | null; delaiLivraisonMinutes?: number | null };
+
+// Heure annoncée au client : à l'acceptation, heure où la commande sera
+// prête (retrait), servie (sur place) ou livrée (préparation + trajet, ou
+// arrivée estimée par le prestataire) ; en route, arrivée estimée.
+export function instantSuivi(type: TypeSuiviCommande, c: CommandeSuivi, maintenant: Date, delaiLivraisonMinutes: number | null | undefined): Date | null {
+  const eta = c.livraison_arrivee_eta ? new Date(c.livraison_arrivee_eta) : null;
+  const delai = (delaiLivraisonMinutes ?? 0) * 60_000;
   if (type === "acceptee") {
-    const vers = c.pret_estime_le ? libelleCreneau(c.pret_estime_le, maintenant, fuseau) : null;
-    const delai = c.temps_estime_minutes != null ? ` (environ ${c.temps_estime_minutes} min)` : "";
-    const verbe = c.mode === "livraison" ? "livrée" : c.mode === "a_emporter" ? "prête" : "servie";
-    return `${etablissement} a accepté votre commande ${n}. Elle sera ${verbe}${vers ? ` vers ${vers}` : " bientôt"}${delai}. Merci !`;
+    if (c.mode !== "livraison") return c.pret_estime_le ? new Date(c.pret_estime_le) : null;
+    if (eta && eta.getTime() > maintenant.getTime()) return eta;
+    return c.pret_estime_le ? new Date(new Date(c.pret_estime_le).getTime() + delai) : null;
   }
-  if (type === "prete") return c.mode === "sur_place" ? `Votre commande ${n} est prête, elle arrive à votre table.` : `Votre commande ${n} est prête : vous pouvez venir la récupérer chez ${etablissement}.`;
-  if (type === "en_livraison") return `Votre commande ${n} est en route. Le livreur arrive bientôt.${suivi ? ` Suivez-le ici : ${suivi}` : ""}`;
-  if (type === "livree") return `Votre commande ${n} a été livrée. Bon appétit !`;
-  const rembourse = c.paiement_statut === "a_rembourser" ? " Votre paiement va vous être remboursé : le remboursement est en cours." : "";
-  return `Désolé, ${etablissement} ne peut pas préparer votre commande ${n}${c.motif_refus ? ` : ${c.motif_refus}` : ""}.${rembourse} Vous pouvez nous écrire pour commander autre chose.`;
+  if (type === "en_livraison" && c.mode === "livraison") {
+    if (eta && eta.getTime() > maintenant.getTime()) return eta;
+    return delai > 0 ? new Date(maintenant.getTime() + delai) : null;
+  }
+  return null;
 }
 
-// Noms des modèles utilitaires (bibliothèque, métier Restauration) utilisés
-// hors de la fenêtre de 24 h, par type de suivi, par ordre de préférence.
+// Livreur à nommer au client : saisi par le restaurant (prénom et/ou numéro),
+// sinon prénom donné par le prestataire (jamais son téléphone).
+export function livreurPourClient(c: CommandeSuivi): string | null {
+  const manuel = [c.livreur_nom?.trim(), c.livreur_telephone?.trim()].filter(Boolean);
+  if (manuel.length) return manuel.length === 2 ? `${manuel[0]} (${manuel[1]})` : manuel[0]!;
+  return c.livraison_livreur?.nom?.trim() || null;
+}
+
+export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablissement: string, maintenant: Date, fuseau: string, opts: OptionsSuivi = {}) {
+  const instant = instantSuivi(type, c, maintenant, opts.delaiLivraisonMinutes);
+  return texteMessageSuivi(
+    type,
+    {
+      numero: numeroCourt(c.numero),
+      mode: c.mode,
+      heure: instant ? libelleCreneau(instant, maintenant, fuseau) : null,
+      motif: type === "annulee" ? c.motif_annulation ?? null : c.motif_refus,
+      livreur: livreurPourClient(c),
+      // Lien de suivi du prestataire (uber_tracking_url : ancien nom, gardé).
+      lienSuivi: c.livraison_suivi_url ?? c.uber_tracking_url ?? null,
+      rembourse: c.paiement_statut === "a_rembourser",
+    },
+    { tutoiement: opts.tutoiement !== false, perso: opts.perso }
+  );
+}
+
+// Noms des modèles utilitaires utilisés hors de la fenêtre de 24 h, par type
+// de suivi, par ordre de préférence : variante au ton de l'établissement
+// (suivi_*_tu / suivi_*_vous, soumise automatiquement), puis modèles plus
+// anciens de la bibliothèque Restauration en repli.
 export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
+  envoyee: [],
   acceptee: ["commande_acceptee"],
   prete: ["commande_prete", "commande_prete_restaurant"],
   en_livraison: ["commande_en_livraison"],
   livree: ["livraison_effectuee"],
   refusee: ["commande_refusee"],
+  annulee: [],
 };
 
+const CLE_MODELE: Partial<Record<TypeSuiviCommande, CleModeleSuivi>> = { acceptee: "acceptee", prete: "prete", en_livraison: "en_livraison", livree: "livree", refusee: "refusee" };
+
 // Modèles possibles pour un suivi : en livraison avec un lien de suivi du
-// prestataire (Uber Direct, Stuart), « livraison_en_route » (lien en
-// variable) d'abord, sinon « commande_en_livraison ».
-export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_url?: string | null }): string[] {
-  if (type === "en_livraison" && c.livraison_suivi_url) return ["livraison_en_route", ...MODELES_SUIVI.en_livraison];
-  return MODELES_SUIVI[type];
+// prestataire (Uber Direct, Stuart), les modèles avec le lien en variable
+// d'abord.
+export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_url?: string | null }, tutoiement = true): string[] {
+  const cle = CLE_MODELE[type];
+  if (!cle) return [];
+  const lien = type === "en_livraison" && !!c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url);
+  return [...(lien ? [nomModeleSuivi("en_route", tutoiement), "livraison_en_route"] : []), nomModeleSuivi(cle, tutoiement), ...MODELES_SUIVI[type]];
 }
 
 // Résumé court des articles (notification de l'équipe).

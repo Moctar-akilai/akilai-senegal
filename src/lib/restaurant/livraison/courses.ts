@@ -4,6 +4,7 @@ import { lireConversation } from "@/lib/canaux/conversations";
 import { estDansFenetre24h, type DependancesEnvoi, type DependancesEnvoiModele } from "@/lib/whatsapp/envoi";
 import { relayerStatutCaisse, type DependancesCaisse } from "../hubrise/commandes-caisse";
 import { COLONNES_COMMANDE, numeroCourt, type Commande, type DevisPanier, type ReglagesLivraison } from "../commandes-commun";
+import { texteChangementLivreur } from "../suivi-messages-commun";
 import type { Devise } from "../menu-commun";
 import { adresseLivraisonUber, fraisClientUber } from "../uber/uber-commun";
 import { referenceStuart } from "../stuart/stuart-commun";
@@ -311,7 +312,7 @@ export async function creerCourse(supabase: SupabaseClient, gestionnaireId: stri
     c.livraison_job_id = etat.job_id ?? null;
     console.info("[livraison] Course créée", { commande: c.id, prestataire: p, livraison: etat.id, test: compte.mode_test });
     const apres = await appliquerEtat(supabase, c, cs[p], compte, etat, deps, true);
-    await messageClient(supabase, apres, `${PREFIXES_SUIVI[p]}_suivi`, suiviCree(apres, p), deps);
+    await messageClient(supabase, apres, `${PREFIXES_SUIVI[p]}_suivi`, (tu) => suiviCree(apres, p, tu), deps);
     return apres;
   } catch (erreur) {
     const bascule = await gererEchecCreation(supabase, c, p, erreur, maintenant, cs, deps);
@@ -411,8 +412,29 @@ async function alerterRestaurant(supabase: SupabaseClient, c: Pick<Commande, "id
 
 // --- Statuts --------------------------------------------------------------------------
 
-const textePour = (c: Pick<Commande, "livraison_suivi_url">) => (c.livraison_suivi_url ? ` Suivez la livraison ici : ${c.livraison_suivi_url}` : "");
-const suiviCree = (c: Commande, p: Prestataire) => `Votre commande ${numeroCourt(c.numero)} sera livrée par un livreur ${NOMS_COURTS[p]}.${textePour(c)}`;
+// Messages au client, à la première personne, au ton de l'établissement.
+const textePour = (c: Pick<Commande, "livraison_suivi_url">, tu: boolean) =>
+  c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url) ? `\n${tu ? "Suis ton livreur en direct" : "Suivez votre livreur en direct"} : ${c.livraison_suivi_url}` : "";
+export const suiviCree = (c: Commande, p: Prestataire, tu: boolean) =>
+  (tu ? `On a réservé un livreur ${NOMS_COURTS[p]} pour ta commande ${numeroCourt(c.numero)}.` : `Nous avons réservé un livreur ${NOMS_COURTS[p]} pour votre commande ${numeroCourt(c.numero)}.`) + textePour(c, tu);
+export const suiviAssigne = (c: Commande, p: Prestataire, tu: boolean) => {
+  const nom = c.livraison_livreur?.nom?.trim();
+  const qui = nom
+    ? tu ? `${nom}, ton livreur ${NOMS_COURTS[p]}, arrive chez nous pour récupérer ta commande.` : `${nom}, votre livreur ${NOMS_COURTS[p]}, arrive chez nous pour récupérer votre commande.`
+    : tu ? `Un livreur ${NOMS_COURTS[p]} arrive chez nous pour récupérer ta commande.` : `Un livreur ${NOMS_COURTS[p]} arrive chez nous pour récupérer votre commande.`;
+  return qui + textePour(c, tu);
+};
+
+// Le prestataire a changé de livreur ou de lien de suivi (nouvelle course,
+// réaffectation) : le client reçoit le nouveau livreur et le nouveau lien.
+export function changementLivreur(avant: Pick<Commande, "livraison_suivi_url" | "livraison_livreur">, etat: Pick<EtatCourse, "suivi_url" | "livreur">): string | null {
+  const nomAvant = avant.livraison_livreur?.nom?.trim() || null;
+  const nomApres = etat.livreur?.nom?.trim() || null;
+  const lienChange = !!avant.livraison_suivi_url && !!etat.suivi_url && etat.suivi_url !== avant.livraison_suivi_url;
+  const livreurChange = !!nomAvant && !!nomApres && nomAvant !== nomApres;
+  if (!lienChange && !livreurChange) return null;
+  return `${nomApres ?? ""}|${etat.suivi_url ?? avant.livraison_suivi_url ?? ""}`;
+}
 
 // Applique l'état d'une course renvoyé par un prestataire (création, webhook,
 // relecture).
@@ -467,13 +489,19 @@ export async function appliquerEtat(
   if (typeof etat.mode_test === "boolean" && compte.mode_test !== etat.mode_test) {
     await supabase.from(connecteur.table).update({ mode_test: etat.mode_test, updated_at: maintenant.toISOString() }).eq("id", compte.id);
   }
+  // Nouveau livreur ou nouveau lien de suivi pendant la course : renvoyé au
+  // client (une fois par livreur et lien).
+  const changement = creation ? null : changementLivreur(c, etat);
+  if (changement && !["terminee", "refusee", "annulee"].includes(apres.statut) && !(etatFinal && STATUTS_FINAUX.includes(etatFinal))) {
+    const cle = `${PREFIXES_SUIVI[p]}_changement_${empreinteCourte(changement)}`;
+    await messageClient(supabase, apres, cle, (tu) => texteChangementLivreur({ livreur: apres.livraison_livreur?.nom ?? null, lienSuivi: apres.livraison_suivi_url }, tu), deps);
+  }
   if (!avance) return apres;
 
   if (maj.statut && apres.hubrise_order_id) await relayerStatutCaisse(supabase, apres, deps.caisse).catch(() => undefined);
   const prefixe = PREFIXES_SUIVI[p];
   if (statut === "vers_restaurant") {
-    const qui = apres.livraison_livreur?.nom ? `${apres.livraison_livreur.nom}, livreur ${NOMS_COURTS[p]},` : `Un livreur ${NOMS_COURTS[p]}`;
-    await messageClient(supabase, apres, `${prefixe}_assigne`, `${qui} va récupérer votre commande ${numeroCourt(apres.numero)}.${textePour(apres)}`, deps);
+    await messageClient(supabase, apres, `${prefixe}_assigne`, (tu) => suiviAssigne(apres, p, tu), deps);
   } else if ((statut === "recuperee" || statut === "vers_client") && maj.statut === "en_livraison") {
     const { envoyerSuiviClient } = await import("../commandes");
     await envoyerSuiviClient(supabase, apres, "en_livraison", deps);
@@ -509,7 +537,13 @@ export async function appliquerEtat(
 
 // Message au client dans la fenêtre de 24 h (texte libre) ; hors fenêtre,
 // rien n'est envoyé et la raison est gardée dans suivi_client. Ne lève jamais.
-async function messageClient(supabase: SupabaseClient, c: Commande, cle: string, texte: string, deps: DependancesCourses) {
+const empreinteCourte = (t: string) => {
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
+async function messageClient(supabase: SupabaseClient, c: Commande, cle: string, texte: (tutoiement: boolean) => string, deps: DependancesCourses) {
   const enregistrer = async (moyen: "session" | "aucun", erreur: string | null) => {
     const suivi = { ...c.suivi_client, [cle]: { le: new Date().toISOString(), moyen, erreur } };
     c.suivi_client = suivi;
@@ -520,8 +554,10 @@ async function messageClient(supabase: SupabaseClient, c: Commande, cle: string,
     if (!c.conversation_id) return await enregistrer("aucun", "Conversation introuvable");
     const conversation = await lireConversation(supabase, c.conversation_id);
     if (!estDansFenetre24h(conversation.dernier_entrant_le, deps.maintenant?.() ?? new Date())) return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
-    const { envoyerTexteConversation } = await import("../commandes");
-    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: cle } }, deps);
+    const { envoyerTexteConversation, optionsSuivi } = await import("../commandes");
+    const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
+    const tu = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null).tutoiement;
+    await envoyerTexteConversation(supabase, conversation, texte(tu), { restaurant: { commande_id: c.id, suivi: cle } }, deps);
     await enregistrer("session", null);
   } catch (erreur) {
     console.error("[livraison] Message au client non envoyé", { commande: c.id, cle, erreur: (erreur as Error)?.name });

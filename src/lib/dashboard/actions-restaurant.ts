@@ -1,4 +1,5 @@
 import { lireEtablissementCommande } from "@/lib/restaurant/commandes";
+import { assurerModelesSuivi } from "@/lib/restaurant/modeles-suivi";
 import { MESSAGE_NUMERO_REQUIS } from "@/lib/restaurant/commandes-commun";
 import { configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { after, NextResponse } from "next/server";
@@ -41,6 +42,7 @@ import {
   enregistrerReglagesCommande,
   ErreurCommande,
   marquerCourseCommandee,
+  enregistrerLivreur,
   marquerRemboursee,
   marquerPayee,
   refuserCommande,
@@ -91,9 +93,19 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
 async function traiter(action: string, body: Record<string, unknown>, g: string, supabase: SupabaseClient) {
   switch (action) {
     // R1-b : réglages de commande, pause, tables, écran Commandes.
-    case "restaurant.reglagesCommande.enregistrer":
+    case "restaurant.reglagesCommande.enregistrer": {
       await enregistrerReglagesCommande(supabase, g, body);
+      // Ton ou numéro changé : modèles de suivi au bon ton créés et soumis.
+      if (body.section === "experience" || body.section === "commande") {
+        after(async () => {
+          const e = await lireEtablissementCommande(supabase, g, body.etablissement_id).catch(() => null);
+          if (e?.reglages.commandes_actives && e.reglages.channel_account_id) {
+            await assurerModelesSuivi(supabase, { gestionnaireId: g, channelAccountId: e.reglages.channel_account_id, tutoiement: e.reglages.experience.ton !== "vouvoiement" }).catch(() => undefined);
+          }
+        });
+      }
       return ok(undefined);
+    }
     // R1-d : menu WhatsApp (Flow) et suggestions de départ du numéro de
     // l'établissement.
     case "restaurant.flow.configurer": {
@@ -194,6 +206,9 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       return ok(undefined);
     case "restaurant.commande.courseCommandee":
       await marquerCourseCommandee(supabase, g, body.id);
+      return ok(undefined);
+    case "restaurant.commande.livreur":
+      await enregistrerLivreur(supabase, g, body);
       return ok(undefined);
     case "restaurant.commande.envoyerLivreurs":
       return ok({ envoyes: await renvoyerCourse(supabase, g, body.id) });

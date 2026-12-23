@@ -1,4 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import { texteMessageSuivi, type MessagesSuiviPerso } from "@/lib/restaurant/suivi-messages-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
 import { modulesActifs } from "@/lib/publication/modules";
@@ -53,6 +54,10 @@ import {
   type Panier,
   type ReglagesCommande,
   type ZoneLivraison,
+  arrondiSuperieur,
+  delaiMinimalMinutes,
+  instantSuivi,
+  type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
 import type { Interactif } from "@/lib/restaurant/interactifs";
 import { nomFournisseur, texteLienPaiement } from "@/lib/restaurant/paiements/paiements-commun";
@@ -116,6 +121,9 @@ export type ContexteRestaurant = {
   candidats?: CandidatEtablissement[];
   // Commande de cette conversation qui attend son paiement obligatoire.
   commandeEnAttente?: { id: string; numero: number } | null;
+  // Commande de cette conversation en cours (ou terminée depuis moins de
+  // 30 min) : un « Merci » reçoit son état, jamais une nouvelle commande.
+  commandeEnCours?: CommandeRecente | null;
   // Menu WhatsApp (Flow) actif sur ce numéro, et le numéro.
   flowId?: string | null;
   channelAccountId?: string | null;
@@ -127,6 +135,72 @@ export type ContexteRestaurant = {
   // CE message (non encore traité) : traité par le serveur sans l'IA.
   choix?: string | null;
 };
+
+export type CommandeRecente = {
+  id: string;
+  numero: number;
+  statut?: StatutCommande;
+  mode?: ModeCommande;
+  created_at?: string;
+  pret_estime_le?: string | null;
+  livraison_arrivee_eta?: string | null;
+  livraison_suivi_url?: string | null;
+  terminee_le?: string | null;
+};
+
+export function commandeEnCoursDepuis(c: CommandeRecente | null, maintenant: Date): CommandeRecente | null {
+  if (!c?.statut || !c.mode || ["refusee", "annulee"].includes(c.statut)) return null;
+  if (c.statut === "terminee" && (!c.terminee_le || maintenant.getTime() - Date.parse(c.terminee_le) > 30 * 60_000)) return null;
+  return c;
+}
+
+// Remerciement ou accusé de réception court (« Merci », « ok super », 👍).
+export function remerciement(t: string | null | undefined): boolean {
+  if (!t) return false;
+  const n = normaliser(t);
+  if (!n) return /[\u{1F44D}\u{1F64F}\u2764\u{1F60A}\u{1F600}-\u{1F64F}]/u.test(t);
+  if (n.length > 40) return false;
+  return /^(?:(?:ok|okay|d accord|super|parfait|top|genial|cool|nickel|tres bien|c est bon|ca marche|merci|merci beaucoup|merci bien|merci a vous|merci a toi|mille mercis|thanks|thank you|thx|great|perfect)\s*)+$/.test(n);
+}
+
+// État de la commande en cours, rappelé simplement (au ton de l'établissement).
+export function texteEtatCommande(ctx: ContexteRestaurant, c: CommandeRecente, maintenant: Date, langue: Langue): string {
+  const T = ton(ctx, langue);
+  const n = numeroCourt(c.numero);
+  const delai = ctx.etablissement.reglages.livraison.delai_minutes;
+  const heure = (type: "acceptee" | "en_livraison") => {
+    const i = instantSuivi(type, { numero: c.numero, mode: c.mode!, pret_estime_le: c.pret_estime_le ?? null, temps_estime_minutes: null, motif_refus: null, livraison_arrivee_eta: c.livraison_arrivee_eta ?? null }, maintenant, delai);
+    return i ? libelleCreneau(i, maintenant, ctx.creneaux.fuseau) : null;
+  };
+  const lien = c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url) ? c.livraison_suivi_url : null;
+  const debut = T("Avec plaisir !", "Avec plaisir !", "You're welcome!");
+  switch (c.statut) {
+    case "attente_paiement":
+      return `${debut} ${T(`Ta commande ${n} attend juste ton paiement, avec le lien envoyé plus haut.`, `Votre commande ${n} attend juste votre paiement, avec le lien envoyé plus haut.`, `Your order ${n} is just waiting for your payment (link above).`)}`;
+    case "nouvelle":
+      return `${debut} ${T(`Ta commande ${n} est bien arrivée chez nous, on la confirme dans un instant.`, `Votre commande ${n} est bien arrivée chez nous, nous la confirmons dans un instant.`, `Your order ${n} has reached us, we'll confirm it in a moment.`)}`;
+    case "acceptee":
+    case "en_preparation": {
+      const h = heure("acceptee");
+      const quand = !h ? "" : c.mode === "livraison" ? T(`, elle arrivera chez toi vers ${h}`, `, elle arrivera chez vous vers ${h}`, `, it will arrive around ${h}`) : c.mode === "sur_place" ? T(`, on te l'apporte vers ${h}`, `, nous vous l'apportons vers ${h}`, `, we'll bring it around ${h}`) : T(`, elle sera prête vers ${h}`, `, elle sera prête vers ${h}`, `, it will be ready around ${h}`);
+      return `${debut} ${T(`Ta commande ${n} est en préparation`, `Votre commande ${n} est en préparation`, `Your order ${n} is being prepared`)}${quand}.`;
+    }
+    case "prete":
+      return `${debut} ${
+        c.mode === "livraison"
+          ? T(`Ta commande ${n} est prête, elle part très vite avec le livreur.`, `Votre commande ${n} est prête, elle part très vite avec le livreur.`, `Your order ${n} is ready and will leave with the courier shortly.`)
+          : c.mode === "sur_place"
+            ? T(`Ta commande ${n} est prête, on te l'apporte à ta table.`, `Votre commande ${n} est prête, nous vous l'apportons à votre table.`, `Your order ${n} is ready, we're bringing it to your table.`)
+            : T(`Ta commande ${n} est prête, tu peux venir la récupérer.`, `Votre commande ${n} est prête, vous pouvez venir la récupérer.`, `Your order ${n} is ready for pick-up.`)
+      }`;
+    case "en_livraison": {
+      const h = heure("en_livraison");
+      return `${debut} ${T(`Ta commande ${n} est en route`, `Votre commande ${n} est en route`, `Your order ${n} is on its way`)}${h ? T(`, elle arrive vers ${h}`, `, elle arrive vers ${h}`, `, arriving around ${h}`) : ""}.${lien ? `\n${T("Suis ton livreur en direct", "Suivez votre livreur en direct", "Track your courier live")} : ${lien}` : ""}`;
+    }
+    default:
+      return T("Avec plaisir, bon appétit ! 😋", "Avec plaisir, bon appétit ! 😋", "You're welcome, enjoy your meal!");
+  }
+}
 
 export type CandidatEtablissement = {
   ref: string;
@@ -209,13 +283,14 @@ export async function chargerContexteRestaurant(
       .eq("gestionnaire_id", entree.gestionnaireId)
       .eq("statut", "actif")
       .maybeSingle(),
+    // Dernière commande de la conversation (6 h) : en attente de paiement,
+    // ou en cours (état rappelé au client qui remercie).
     supabase
       .from("restaurant_commandes")
-      .select("id, numero")
+      .select("id, numero, statut, mode, created_at, pret_estime_le, livraison_arrivee_eta, livraison_suivi_url, terminee_le")
       .eq("gestionnaire_id", entree.gestionnaireId)
       .eq("conversation_id", entree.conversation.id)
-      .eq("statut", "attente_paiement")
-      .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS).toISOString())
+      .gte("created_at", new Date(maintenant.getTime() - 6 * 3600_000).toISOString())
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -321,7 +396,11 @@ export async function chargerContexteRestaurant(
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
     flowTermine,
-    commandeEnAttente: (enAttente as { id: string; numero: number } | null) ?? null,
+    commandeEnAttente: (() => {
+      const c = enAttente as CommandeRecente | null;
+      return c && (c.statut ?? "attente_paiement") === "attente_paiement" && maintenant.getTime() - Date.parse(c.created_at ?? maintenant.toISOString()) <= EXPIRATION_PANIER_MS ? { id: c.id, numero: c.numero } : null;
+    })(),
+    commandeEnCours: commandeEnCoursDepuis(enAttente as CommandeRecente | null, maintenant),
     photos: Object.fromEntries([...donnees.produits, ...donnees.formules].filter((x) => x.photo_chemin).map((x) => [x.id, x.photo_chemin as string])),
     candidats,
     choix: choix && !dejaTraite && !tableDetectee ? choix : null,
@@ -445,6 +524,12 @@ export type AnalysePanier = {
   frais: number;
   zone: ZoneLivraison | null;
   creneau: Date | null;
+  // Aucun créneau choisi par le client : servie dès que possible ; creneau
+  // est alors la première heure possible (estimation).
+  asap: boolean;
+  // Dès que possible : heure estimée (maintenant + préparation + trajet,
+  // arrondie aux 5 minutes), affichée dans le récapitulatif.
+  estimation: Date | null;
   manquant: string[];
   paiements: ModePaiement[];
   devis: Panier["livraison_devis"] | null;
@@ -488,8 +573,10 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
     if (parPrestataire(r.livraison) && ctx.canal !== "whatsapp" && !p.telephone_client) manquant.push(`le numéro de téléphone du client (le livreur ${nomLivreur(r.livraison.expedition)} en a besoin)`);
     if (r.livraison.minimum > 0 && st < r.livraison.minimum) manquant.push(`le minimum de commande en livraison (${formaterPrix(r.livraison.minimum, devise)}, il manque ${formaterPrix(r.livraison.minimum - st, devise)})`);
   }
+  let asap = false;
   if (p.mode === "a_emporter" || p.mode === "livraison") {
     if (!p.creneau || p.creneau === "asap") {
+      asap = ctx.evaluation.ouvert;
       const ev = evaluerCreneaux(ctx.etablissement, ctx.creneaux, maintenant, p.mode);
       if (!ctx.evaluation.ouvert) manquant.push(`un créneau (le plus tôt : ${ev.premier ? libelleCreneau(ev.premier, maintenant, ctx.creneaux.fuseau) : "aucun dans les 7 jours"})`);
       else creneau = ev.premier;
@@ -500,7 +587,8 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
   if (p.mode && !p.paiement) manquant.push(`le paiement (${paiements.map(libellePaiement).join(", ")})`);
   else if (p.paiement && !paiements.includes(p.paiement)) manquant.push(`un paiement accepté pour ce mode (${paiements.map(libellePaiement).join(", ")})`);
   const frais = p.mode !== "livraison" ? 0 : tarifUber ? (devis?.frais_client ?? 0) : fraisLivraison(zone, st, r.livraison);
-  return { sousTotal: st, frais, zone, creneau, manquant, paiements, devis };
+  const estimation = asap && p.mode ? arrondiSuperieur(new Date(maintenant.getTime() + delaiMinimalMinutes(p.mode, r) * 60_000), 5) : null;
+  return { sousTotal: st, frais, zone, creneau, asap, estimation, manquant, paiements, devis };
 }
 
 // Nom court du prestataire de l'expédition (« Uber », « Stuart »).
@@ -527,7 +615,7 @@ function etatPanier(ctx: ContexteRestaurant, maintenant: Date) {
     total: formaterPrix(a.sousTotal + a.frais, devise),
     mode: p.mode ? libelleMode(p.mode) : null,
     table: p.table_nom,
-    creneau: a.creneau ? libelleCreneau(a.creneau, maintenant, ctx.creneaux.fuseau) : p.creneau === "asap" ? "dès que possible" : null,
+    creneau: a.asap ? `dès que possible${a.estimation ? ` (vers ${libelleCreneau(a.estimation, maintenant, ctx.creneaux.fuseau)})` : ""}` : a.creneau ? libelleCreneau(a.creneau, maintenant, ctx.creneaux.fuseau) : p.creneau === "asap" ? "dès que possible" : null,
     adresse: p.adresse?.texte ?? null,
     paiement: p.paiement ? libellePaiement(p.paiement) : null,
     a_completer: a.manquant,
@@ -677,6 +765,7 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
     exp.offres.produit_offert.actif ? "un plat offert à partir d'un certain montant (appliqué automatiquement)" : null,
     exp.offres.codes.some((c) => c.actif) ? "codes promo (si le client en donne un : gerer_panier preciser code_promo)" : null,
   ].filter(Boolean);
+  if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} de ce client déjà passée et en cours (statut : ${ctx.commandeEnCours.statut}). Si le client remercie ou répond brièvement, rappelle simplement l'état de cette commande et ne propose pas de recommander ; ne prends une nouvelle commande que s'il la demande clairement.`);
   if (offres.length) lignes.push(`- Offres : ${offres.join(" ; ")}. Les montants des remises et des frais de service sont calculés par le serveur et affichés dans le récapitulatif : n'annonce jamais toi-même un montant de remise.`);
   lignes.push(
     `- Prise de commande pour le restaurant « ${e.nom} » : ${etat}. Modes acceptés : ${r.modes.map(libelleMode).join(", ")}. Tu prends et transmets la commande ; tu n'encaisses rien.`,
@@ -916,7 +1005,8 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     devise,
     frais: a.frais,
     zoneOfferte: a.frais === 0,
-    creneau: a.creneau,
+    creneau: a.asap ? null : a.creneau,
+    estimation: a.estimation,
     paiementTexte: ctx.etablissement.reglages.paiement.lien_texte,
     maintenant,
     fuseau: ctx.creneaux.fuseau,
@@ -1283,7 +1373,9 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           articles: p.articles,
           mode: p.mode!,
           table_nom: p.table_nom,
-          creneau: a.creneau,
+          // Dès que possible : pas d'heure choisie enregistrée (l'écran
+          // Commandes et la caisse affichent « Dès que possible »).
+          creneau: a.asap ? null : a.creneau,
           adresse: p.adresse,
           paiement: p.paiement!,
           nom_client: p.nom_client,
@@ -1828,7 +1920,7 @@ export function retirerFormuleHoraire(texte: string, maintenant: Date, fuseau: s
 
 // Message du serveur après valider_commande (jamais « confirmée » : le
 // restaurant doit encore l'accepter).
-export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoire: boolean; langue: Langue; tutoiement?: boolean }): string {
+export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoire: boolean; langue: Langue; tutoiement?: boolean; perso?: MessagesSuiviPerso | null; mode?: ModeCommande | null }): string {
   const tu = !!opts.tutoiement;
   if (opts.langue === "en") {
     return opts.paiementObligatoire
@@ -1840,9 +1932,9 @@ export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoi
       ? `Ta commande ${numero} est enregistrée. Elle part au restaurant dès que tu l'as payée.`
       : `Votre commande ${numero} est enregistrée. Elle part au restaurant dès que vous l'avez payée.`;
   }
-  return tu
-    ? `Ta commande ${numero} est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.`
-    : `Votre commande ${numero} est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.`;
+  // Message « envoyée » à la première personne, au ton de l'établissement
+  // (texte personnalisable dans Réglages → Expérience).
+  return texteMessageSuivi("envoyee", { numero, mode: opts.mode ?? "a_emporter", heure: null }, { tutoiement: tu, perso: opts.perso });
 }
 
 
@@ -2166,7 +2258,7 @@ async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution)
   const r = await run.exec("valider_commande", { confirmation_client: true });
   if (pieces.validee && pieces.commande) {
     pieces.etapePosee = null;
-    return run.fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement }));
+    return run.fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode }));
   }
   if (r.recap_envoye && pieces.recap) {
     pieces.etapePosee = "confirmation";
@@ -2456,7 +2548,7 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
     pieces.etapePosee = "confirmation";
     return pieces.recap;
   }
-  if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement });
+  if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode });
   const question = /\?/.test(ctx.dernierMessage ?? "");
   if (question || appels.some((a) => !a.succes)) return null;
   const tu = !!ctx.tutoiement;

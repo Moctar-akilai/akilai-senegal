@@ -7,6 +7,8 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
 import { MODES } from "@/lib/restaurant/commandes-commun";
 import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
+import { CLASSES_CHAMP } from "@/components/ui/Champ";
+import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
 
 // Restaurant → Réglages → Expérience (R1-d) : ton de l'assistant, frais de
@@ -54,6 +56,7 @@ export function ReglagesExperienceVue({
   const po = experience.offres.produit_offert;
   const [offert, setOffert] = useState({ actif: po.actif, seuil: po.seuil ? String(po.seuil) : "", produit_id: po.produit_id ?? "" });
   const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif })));
+  const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
 
@@ -66,6 +69,7 @@ export function ReglagesExperienceVue({
         produit_offert: { actif: offert.actif, seuil: nombre(offert.seuil), produit_id: offert.produit_id || null },
         codes: codes.map((c) => ({ code: c.code, type: c.montant.type, valeur: nombre(c.montant.valeur), minimum: nombre(c.minimum), actif: c.actif })),
       },
+      messages,
     };
   }
 
@@ -169,10 +173,55 @@ export function ReglagesExperienceVue({
         </div>
       </Carte>
 
+      <MessagesSuivi ton={ton} modes={modes} messages={messages} onChange={setMessages} />
+
       <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(valeurs())} />
 
       <MenuWhatsApp etablissementId={etablissement.id} numero={numero} flow={flow} metaDisponible={metaDisponible} />
     </div>
+  );
+}
+
+// Messages de suivi envoyés au client, à la première personne. Vide = texte
+// par défaut (affiché en gris, au ton choisi, adapté au mode de la commande).
+function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" | "vouvoiement"; modes: string[]; messages: MessagesSuiviPerso; onChange: (m: MessagesSuiviPerso) => void }) {
+  const tu = ton === "tutoiement";
+  const mode = (t: TypeMessageSuivi) => (t === "en_livraison" || t === "livree" || (t === "acceptee" && modes.includes("livraison")) ? "livraison" : modes.includes("a_emporter") ? "a_emporter" : (modes[0] as "sur_place" | "a_emporter" | "livraison") ?? "a_emporter");
+  return (
+    <Carte>
+      <EnTeteCarte
+        titre="Messages de suivi de commande"
+        description="Envoyés au client dans la conversation, au nom de votre établissement. Laissez vide pour garder le texte proposé (adapté au mode de la commande et au ton choisi). Variables possibles : {numero}, {heure}, {motif}, {livreur}, {lien_suivi}."
+      />
+      <div className="space-y-4">
+        {TYPES_MESSAGES_SUIVI.map((t) => {
+          const id = `message-suivi-${t}`;
+          return (
+            <div key={t}>
+              <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-encre">
+                {LIBELLES_MESSAGES_SUIVI[t].titre}
+              </label>
+              <textarea
+                id={id}
+                rows={2}
+                maxLength={LONGUEUR_MAX_MESSAGE_SUIVI}
+                className={`${CLASSES_CHAMP} py-2`}
+                placeholder={messageSuiviParDefaut(t, mode(t), tu)}
+                value={messages[t] ?? ""}
+                onChange={(e) => onChange({ ...messages, [t]: e.target.value })}
+                aria-describedby={`${id}-aide`}
+              />
+              <p id={`${id}-aide`} className="mt-1 text-xs text-texte-secondaire">
+                {LIBELLES_MESSAGES_SUIVI[t].aide}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-4 text-xs text-texte-secondaire">
+        Hors de la fenêtre de 24 h de WhatsApp, AkilAI utilise des modèles approuvés par Meta, rédigés dans le même esprit (au tutoiement ou au vouvoiement selon votre réglage).
+      </p>
+    </Carte>
   );
 }
 

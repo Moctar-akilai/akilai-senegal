@@ -3,8 +3,8 @@ import { lireConversation } from "@/lib/canaux/conversations";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
 import { formaterPrix } from "../menu-commun";
-import { COLONNES_COMMANDE, libelleCreneau, numeroCourt, type Commande } from "../commandes-commun";
-import { annoncerCommande, envoyerTexteConversation, ErreurHorsFenetre, lireCommande, signalerARembourser, type DependancesSuivi } from "../commandes";
+import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, numeroCourt, type Commande } from "../commandes-commun";
+import { annoncerCommande, envoyerTexteConversation, ErreurHorsFenetre, lireCommande, optionsSuivi, signalerARembourser, type DependancesSuivi } from "../commandes";
 import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
 import { nomFournisseur, type Fournisseur } from "./paiements-commun";
@@ -262,7 +262,11 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           .maybeSingle();
         if (annulee) {
           const c = lireCommande(annulee as Record<string, unknown>);
-          await prevenirClient(supabase, c, "paiement_expire", `Le délai de paiement de votre commande ${numeroCourt(c.numero)} est dépassé : elle a été annulée et rien ne vous a été débité. Écrivez-nous si vous souhaitez commander à nouveau.`, deps);
+          const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
+          const opts = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null);
+          const motif = opts.tutoiement ? "le délai de paiement est dépassé, rien ne t'a été débité" : "le délai de paiement est dépassé, rien ne vous a été débité";
+          const texte = messageSuivi("annulee", { ...c, motif_annulation: motif }, "", maintenant, "UTC", opts) + (opts.tutoiement ? " Écris-moi si tu veux commander à nouveau." : " Écrivez-moi si vous souhaitez commander à nouveau.");
+          await prevenirClient(supabase, c, "paiement_expire", texte, deps);
         }
       }
       continue;

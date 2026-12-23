@@ -1,4 +1,4 @@
-import { validerExperience } from "./experience-commun";
+import { lireExperience, validerExperience } from "./experience-commun";
 import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
@@ -41,6 +41,11 @@ import {
   idCourt,
   lireReglages,
   messageSuivi,
+  instantSuivi,
+  libelleCreneau as libelleCreneauSuivi,
+  lireReglagesLivraison as lireReglagesLivraisonSuivi,
+  MODELES_SUIVI,
+  type OptionsSuivi,
   modelesPourSuivi,
   type TypeSuiviCommande,
   montantAEncaisser,
@@ -965,6 +970,20 @@ export async function marquerCourseCommandee(supabase: SupabaseClient, gestionna
   await supabase.from("restaurant_commandes").update({ course_commandee_le: new Date().toISOString() }).eq("id", c.id).eq("gestionnaire_id", gestionnaireId);
 }
 
+// Livreur de l'établissement (facultatif) : prénom et/ou numéro donnés au
+// client dans le message « en route ». Jamais pour une course Uber Direct ou
+// Stuart (le prestataire donne son livreur).
+export async function enregistrerLivreur(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>) {
+  const c = await exigerCommande(supabase, gestionnaireId, body.id);
+  if (c.mode !== "livraison") throw new ErreurCommande("Cette commande n'est pas en livraison.");
+  if (c.livraison_prestataire && estPrestataire(c.livraison_prestataire)) throw new ErreurCommande("Le livreur de cette course est donné par le prestataire.", 409);
+  const nom = typeof body.nom === "string" ? body.nom.replace(/\s+/g, " ").trim().slice(0, 40) : "";
+  const brut = typeof body.telephone === "string" ? body.telephone.trim() : "";
+  if (brut && !/^\+?[0-9 .()-]{6,20}$/.test(brut)) throw new ErreurCommande("Numéro du livreur invalide.");
+  const telephone = brut.replace(/\s+/g, " ").slice(0, 20);
+  await supabase.from("restaurant_commandes").update({ livreur_nom: nom || null, livreur_telephone: telephone || null }).eq("id", c.id).eq("gestionnaire_id", gestionnaireId);
+}
+
 // Course envoyée aux livreurs (accord enregistré) depuis le numéro d'AkilAI,
 // modèle utilitaire « akilai_course_livraison » (envoyé seulement s'il est
 // approuvé par Meta). Renvoie le nombre de livreurs prévenus.
@@ -1013,8 +1032,8 @@ export async function renvoyerCourse(supabase: SupabaseClient, gestionnaireId: s
 type TypeSuivi = TypeSuiviCommande;
 
 // Valeurs des variables d'un modèle de suivi ; null si une variable est inconnue.
-export function valeursSuivi(corps: string, c: Commande, etablissement: string, contactNom: string | null, maintenant: Date, fuseau: string): Record<string, string> | null {
-  const heure = c.pret_estime_le ? new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(c.pret_estime_le)) : "";
+export function valeursSuivi(corps: string, c: Commande, etablissement: string, contactNom: string | null, maintenant: Date, fuseau: string, instant: Date | null = c.pret_estime_le ? new Date(c.pret_estime_le) : null): Record<string, string> | null {
+  const heure = instant ? libelleCreneauSuivi(instant, maintenant, fuseau) : "";
   const connues: Record<string, string> = {
     prenom: (contactNom ?? "").trim().split(/\s+/)[0] || "client",
     nom: contactNom?.trim() || "client",
@@ -1039,6 +1058,12 @@ export function valeursSuivi(corps: string, c: Commande, etablissement: string, 
   return valeurs;
 }
 
+// Ton, textes personnalisés et délai de livraison de l'établissement.
+export function optionsSuivi(ligne: { experience?: unknown; livraison?: unknown } | null): Required<OptionsSuivi> {
+  const exp = lireExperience(ligne?.experience);
+  return { tutoiement: exp.ton !== "vouvoiement", perso: exp.messages, delaiLivraisonMinutes: lireReglagesLivraisonSuivi(ligne?.livraison).delai_minutes };
+}
+
 // Message au client : dans la fenêtre de 24 h en texte libre ; sinon, sur
 // WhatsApp, avec le modèle utilitaire approuvé correspondant (bibliothèque :
 // commande_acceptee, commande_prete, commande_en_livraison ou
@@ -1056,23 +1081,26 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const conversation = await lireConversation(supabase, c.conversation_id);
     const maintenant = deps.maintenant?.() ?? new Date();
     const [{ data: etab }, fuseau, { data: contact }] = await Promise.all([
-      supabase.from("restaurant_etablissements").select("nom").eq("id", c.etablissement_id).maybeSingle(),
+      supabase.from("restaurant_etablissements").select("nom, experience, livraison").eq("id", c.etablissement_id).maybeSingle(),
       lireFuseau(supabase, conversation.gestionnaire_id),
       supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle(),
     ]);
-    const nomEtab = (etab as { nom: string } | null)?.nom ?? "Le restaurant";
-    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau);
+    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown } | null;
+    const nomEtab = ligneEtab?.nom ?? "Le restaurant";
+    const options = optionsSuivi(ligneEtab);
+    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, options);
     const metadonnees = { restaurant: { commande_id: c.id, suivi: type } };
     if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
       await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps);
       return await enregistrer("session", null);
     }
     if (conversation.canal !== "whatsapp") return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
+    if (!MODELES_SUIVI[type].length && !modelesPourSuivi(type, c, options.tutoiement).length) return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
     const tel = (contact as { nom: string | null; telephone: string | null } | null)?.telephone;
     if (!tel || !conversation.channel_account_id) return await enregistrer("aucun", "Numéro introuvable");
     const { data: exclusion } = await supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", conversation.gestionnaire_id).eq("telephone", tel).maybeSingle();
     if (exclusion) return await enregistrer("aucun", "Contact désinscrit (STOP)");
-    const noms = modelesPourSuivi(type, c);
+    const noms = modelesPourSuivi(type, c, options.tutoiement);
     const { data: modeles } = await supabase
       .from("modeles_whatsapp")
       .select(COLONNES_MODELE)
@@ -1083,7 +1111,7 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const utilisables = ((modeles ?? []) as Modele[]).filter((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
     const modele = noms.map((n) => utilisables.find((m) => m.nom === n)).find(Boolean);
     if (!modele) return await enregistrer("aucun", `Fenêtre de 24 h fermée et aucun modèle « ${noms[0]} » approuvé`);
-    const valeurs = valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau);
+    const valeurs = valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau, instantSuivi(type, c, maintenant, options.delaiLivraisonMinutes) ?? (c.pret_estime_le ? new Date(c.pret_estime_le) : null));
     if (!valeurs) return await enregistrer("aucun", "Une variable du modèle n'a pas de valeur");
     const { data: compte } = await supabase.from("channel_accounts").select("id, numero_e164, twilio_sous_compte_sid, statut, canal, numero_interne, gestionnaire_id").eq("id", conversation.channel_account_id).maybeSingle();
     if (!compte || !(compte as { numero_e164: string | null }).numero_e164) return await enregistrer("aucun", "Numéro WhatsApp hors ligne");

@@ -37,6 +37,8 @@ import {
   intentionCommande,
   intentionAnnulation,
   messageAbandon,
+  remerciement,
+  texteEtatCommande,
   messageCommandeEnvoyee,
   recopieMenu,
   retirerFormuleHoraire,
@@ -522,6 +524,13 @@ async function genererReponseInterne(
       return avecTraces({ texte: messageAbandon(!!restaurant.tutoiement, piecesResto.langue) });
     }
   }
+  // Commande déjà passée et en cours, panier vide : « Merci », « ok super »
+  // reçoivent l'état de la commande (sans OpenAI), jamais une relance pour
+  // recommander.
+  if (restaurant?.commandeEnCours && restaurant.panier.articles.length === 0 && !restaurant.choix && remerciement(dernierClient?.contenu)) {
+    traces.push({ outil: "etat_commande", succes: true });
+    return avecTraces({ texte: texteEtatCommande(restaurant, restaurant.commandeEnCours, maintenant, piecesResto.langue) });
+  }
   // Plusieurs restaurants sur ce numéro : choix du restaurant d'abord.
   if (restaurant && restaurant.candidats && restaurant.candidats.length > 1 && contexte.supabase) {
     const tu = restaurant.tutoiement;
@@ -728,7 +737,7 @@ async function genererReponseInterne(
     // pas encore acceptée).
     if (restaurant && piecesResto.validee && piecesResto.commande) {
       return avecTraces({
-        texte: messageCommandeEnvoyee(piecesResto.commande.numero, { paiementObligatoire: piecesResto.paiementObligatoire, langue: piecesResto.langue, tutoiement: restaurant.tutoiement }),
+        texte: messageCommandeEnvoyee(piecesResto.commande.numero, { paiementObligatoire: piecesResto.paiementObligatoire, langue: piecesResto.langue, tutoiement: restaurant.tutoiement, perso: restaurant.etablissement.reglages.experience.messages, mode: restaurant.panier.mode }),
       });
     }
     if (restaurant && !piecesResto.validee) {
