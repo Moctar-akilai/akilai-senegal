@@ -1,3 +1,4 @@
+import { lireExperience, EXPERIENCE_DEFAUT, type ReglagesExperience, type Remise } from "./experience-commun";
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
@@ -90,10 +91,12 @@ export type ReglagesCommande = {
   paiement: ReglagesPaiement;
   paiement_connecte: Fournisseur | null;
   channel_account_id: string | null;
+  // R1-d : ton, frais de service, offres.
+  experience: ReglagesExperience;
 };
 
 export const COLONNES_REGLAGES =
-  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, paiement_connecte, channel_account_id";
+  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, paiement_connecte, channel_account_id, experience";
 
 export const MODES: { code: ModeCommande; libelle: string }[] = [
   { code: "sur_place", libelle: "Sur place" },
@@ -190,6 +193,7 @@ export const REGLAGES_DEFAUT: ReglagesCommande = {
   paiement: { sur_place: true, a_la_livraison: true, lien_actif: false, lien_texte: null, en_ligne: { sur_place: "non", a_emporter: "non", livraison: "non" }, delai_lien_minutes: DELAI_LIEN_DEFAUT },
   paiement_connecte: null,
   channel_account_id: null,
+  experience: EXPERIENCE_DEFAUT,
 };
 
 // --- Lecture et validation des réglages ----------------------------------------
@@ -267,10 +271,11 @@ export function lireReglages(ligne: Record<string, unknown>): ReglagesCommande {
     paiement: lireReglagesPaiement(ligne.paiement),
     paiement_connecte: FOURNISSEURS_PAIEMENT.includes(ligne.paiement_connecte as Fournisseur) ? (ligne.paiement_connecte as Fournisseur) : null,
     channel_account_id: typeof ligne.channel_account_id === "string" ? ligne.channel_account_id : null,
+    experience: lireExperience(ligne.experience),
   };
 }
 
-export type SaisieReglagesCommande = Omit<ReglagesCommande, "pause_jusqu_au" | "livraison" | "paiement" | "paiement_connecte">;
+export type SaisieReglagesCommande = Omit<ReglagesCommande, "pause_jusqu_au" | "livraison" | "paiement" | "paiement_connecte" | "experience">;
 
 export function validerReglagesCommande(v: unknown): SaisieReglagesCommande | string {
   const o = objet(v);
@@ -457,6 +462,10 @@ export type AdresseLivraison = {
   code_postal: string | null;
   // Ville (saisie ou lue par le géocodage) : affichée dans le récapitulatif.
   ville?: string | null;
+  // R1-d : adresse trouvée par le géocodage, à confirmer par le client
+  // (carte de localisation) avant le calcul des frais.
+  adresse_geocodee?: string | null;
+  confirmee?: boolean | null;
   latitude: number | null;
   longitude: number | null;
   zone: string | null;
@@ -480,6 +489,10 @@ export type Panier = {
   // (hors WhatsApp).
   livraison_devis?: DevisPanier | null;
   telephone_client?: string | null;
+  // R1-d : établissement choisi par le client (plusieurs établissements sur
+  // le même numéro), code promo saisi.
+  etablissement_choisi?: boolean;
+  code_promo?: string | null;
 };
 
 // Devis retenu au récapitulatif. quote_id : identifiant du devis chez Uber
@@ -794,27 +807,55 @@ export function ligneArticle(a: ArticlePanier, devise: Devise) {
 
 export function texteRecapitulatif(
   p: Panier,
-  entree: { devise: Devise; frais: number; zoneOfferte: boolean; creneau: Date | null; paiementTexte: string | null; maintenant: Date; fuseau: string; langue?: Langue }
+  entree: {
+    devise: Devise;
+    frais: number;
+    zoneOfferte: boolean;
+    creneau: Date | null;
+    paiementTexte: string | null;
+    maintenant: Date;
+    fuseau: string;
+    langue?: Langue;
+    // R1-d : établissement, téléphone pour le coursier, frais de service,
+    // remises et produit offert (calculés par le serveur).
+    etablissementNom?: string | null;
+    telephone?: string | null;
+    fraisService?: number;
+    remises?: Remise[];
+    produitOffert?: { nom: string } | null;
+    tutoiement?: boolean;
+  }
 ) {
   const l = entree.langue ?? "fr";
   const m = MOTS[l];
+  const tu = l === "fr" && !!entree.tutoiement;
   const prix = (v: number) => formaterPrix(v, entree.devise);
   const st = sousTotal(p.articles);
-  const lignes = [`*${m.titre}*`, ...regrouperArticles(p.articles).map((a) => ligneArticle(a, entree.devise)), ""];
-  lignes.push(`${m.sousTotal} : ${prix(st)}`);
-  if (p.mode === "livraison") lignes.push(`${m.frais} : ${entree.frais > 0 ? prix(entree.frais) : m.offerte}`);
-  lignes.push(`*${m.total} : ${prix(st + (p.mode === "livraison" ? entree.frais : 0))}*`, "");
+  const frais = p.mode === "livraison" ? entree.frais : 0;
+  const service = entree.fraisService ?? 0;
+  const remises = (entree.remises ?? []).filter((r) => r.montant > 0);
+  const remise = remises.reduce((x, r) => x + r.montant, 0);
+  const lignes = [`*${tu ? "Récapitulatif de ta commande" : m.titre}*`];
+  if (entree.etablissementNom) lignes.push(`${l === "en" ? "Restaurant" : "Établissement"} : ${entree.etablissementNom}`);
+  lignes.push("", ...regrouperArticles(p.articles).map((a) => ligneArticle(a, entree.devise)));
+  if (entree.produitOffert) lignes.push(`1 × ${entree.produitOffert.nom} (${l === "en" ? "free" : "offert"}) : ${prix(0)}`);
+  lignes.push("");
   if (p.mode) lignes.push(`${m.mode} : ${l === "en" ? MODES_EN[p.mode] : libelleMode(p.mode)}`);
   if (p.mode === "sur_place" && p.table_nom) lignes.push(`${m.table} : ${p.table_nom}`);
+  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
   if (p.mode === "a_emporter" || p.mode === "livraison") {
     const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : m.asap;
     lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
   }
-  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
-  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}${p.paiement === "en_ligne" && l !== "en" ? " (lien envoyé après votre confirmation)" : ""}`);
   if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
+  if (p.mode === "livraison" && entree.telephone) lignes.push(`${l === "en" ? "Phone" : "Téléphone"} : ${entree.telephone} (${l === "en" ? "used by the courier" : "utilisé par le coursier"})`);
+  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}${p.paiement === "en_ligne" && l !== "en" ? (tu ? " (lien envoyé après ta confirmation)" : " (lien envoyé après votre confirmation)") : ""}`);
   if (p.remarque) lignes.push(`${m.remarque} : ${p.remarque}`);
-  lignes.push("", m.question);
+  lignes.push("", `${m.sousTotal} : ${prix(st)}`);
+  if (p.mode === "livraison") lignes.push(`${m.frais} : ${frais > 0 ? prix(frais) : m.offerte}`);
+  if (service > 0) lignes.push(`${l === "en" ? "Service fee" : "Frais de service"} : ${prix(service)}`);
+  for (const r of remises) lignes.push(`${l === "en" ? "Discount" : "Remise"} (${r.libelle}) : -${prix(r.montant)}`);
+  lignes.push(`*${m.total} : ${prix(Math.max(0, st + frais + service - remise))}*`, "", tu ? "Tu confirmes ta commande ?" : m.question);
   return lignes.join("\n");
 }
 
@@ -839,6 +880,10 @@ export type Commande = {
   devise: Devise;
   sous_total: number;
   frais_livraison: number;
+  // R1-d : frais de service et remises (bienvenue, code promo, produit offert).
+  frais_service?: number;
+  remise?: number;
+  remises?: Remise[] | null;
   total: number;
   paiement_mode: ModePaiement;
   paiement_statut: StatutPaiementCommande;
@@ -903,7 +948,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 

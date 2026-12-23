@@ -270,7 +270,8 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     expect(codePostal.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
 
     // Confirmation : commande créée.
-    expect(confirmation.texte).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
+    // Ton par défaut (R1-d) : tutoiement.
+    expect(confirmation.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ mode: "livraison", total: 12.5, frais_livraison: 0, paiement_mode: "livraison", statut: "nouvelle", canal: "whatsapp" });
@@ -493,7 +494,7 @@ describe("rejeu de la conversation du 23 décembre (doublon, récapitulatif, mes
     expect(texteRecap).toContain("Adresse : 6 rue de la pomme, 31000 Toulouse");
 
     // A4 : message du serveur après validation, sans « bonne journée » à 1 h.
-    expect(fin.texte).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
+    expect(fin.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ total: 12.5, sous_total: 12.5 });

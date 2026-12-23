@@ -1,0 +1,263 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Plus, Trash2 } from "lucide-react";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { MODES } from "@/lib/restaurant/commandes-commun";
+import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
+import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
+
+// Restaurant → Réglages → Expérience (R1-d) : ton de l'assistant, frais de
+// service, offres, menu WhatsApp et suggestions de départ du numéro.
+
+type Saisie = { type: TypeMontant; valeur: string };
+const versSaisie = (v: { type: TypeMontant; valeur: number } | null): Saisie => ({ type: v?.type ?? "montant", valeur: v ? String(v.valeur) : "" });
+
+export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
+
+function ChoixMontant({ label, valeur, devise, onChange, aide }: { label: string; valeur: Saisie; devise: "XOF" | "EUR"; onChange: (v: Saisie) => void; aide?: string }) {
+  return (
+    <div className="grid grid-cols-[1fr_8rem] gap-2">
+      <Champ label={label} aide={aide} inputMode="decimal" value={valeur.valeur} placeholder="0" onChange={(e) => onChange({ ...valeur, valeur: e.target.value })} />
+      <ListeDeroulante label="Unité" value={valeur.type} onChange={(e) => onChange({ ...valeur, type: e.target.value as TypeMontant })}>
+        <option value="montant">{devise === "XOF" ? "FCFA" : "€"}</option>
+        <option value="pourcentage">%</option>
+      </ListeDeroulante>
+    </div>
+  );
+}
+
+export function ReglagesExperienceVue({
+  etablissement,
+  experience,
+  modes,
+  produits,
+  numero,
+  flow,
+  metaDisponible,
+}: {
+  etablissement: { id: string; devise: "XOF" | "EUR" };
+  experience: ReglagesExperience;
+  modes: string[];
+  produits: { id: string; nom: string }[];
+  numero: string | null;
+  flow: FlowAffiche;
+  metaDisponible: boolean;
+}) {
+  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "experience");
+  const [ton, setTon] = useState(experience.ton);
+  const [frais, setFrais] = useState(Object.fromEntries(MODES_EXPERIENCE.map((m) => [m, versSaisie(experience.frais_service[m])])) as Record<string, Saisie>);
+  const b = experience.offres.bienvenue;
+  const [bienvenue, setBienvenue] = useState({ actif: b.actif, montant: { type: b.type, valeur: String(b.valeur) } as Saisie, minimum: b.minimum ? String(b.minimum) : "" });
+  const po = experience.offres.produit_offert;
+  const [offert, setOffert] = useState({ actif: po.actif, seuil: po.seuil ? String(po.seuil) : "", produit_id: po.produit_id ?? "" });
+  const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif })));
+  const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
+  const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
+
+  function valeurs() {
+    return {
+      ton,
+      frais_service: Object.fromEntries(MODES_EXPERIENCE.map((m) => [m, { type: frais[m].type, valeur: nombre(frais[m].valeur) }])),
+      offres: {
+        bienvenue: { actif: bienvenue.actif, type: bienvenue.montant.type, valeur: nombre(bienvenue.montant.valeur), minimum: nombre(bienvenue.minimum) },
+        produit_offert: { actif: offert.actif, seuil: nombre(offert.seuil), produit_id: offert.produit_id || null },
+        codes: codes.map((c) => ({ code: c.code, type: c.montant.type, valeur: nombre(c.montant.valeur), minimum: nombre(c.minimum), actif: c.actif })),
+      },
+    };
+  }
+
+  return (
+    <div className="space-y-5">
+      <Carte>
+        <EnTeteCarte titre="Ton de l'assistant" description="Comment l'assistant s'adresse à vos clients sur WhatsApp, du premier message au récapitulatif." />
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(
+            [
+              ["tutoiement", "Tutoiement chaleureux", "« Tu confirmes ta commande ? »"],
+              ["vouvoiement", "Vouvoiement", "« Vous confirmez votre commande ? »"],
+            ] as const
+          ).map(([code, libelle, exemple]) => (
+            <label key={code} className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3 hover:border-bordure-forte">
+              <input type="radio" name="ton" className="mt-0.5 h-4 w-4 accent-encre" checked={ton === code} onChange={() => setTon(code)} />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-encre">{libelle}</span>
+                <span className="block text-xs text-texte-secondaire">{exemple}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="Frais de service" description="Facultatifs, par mode de commande. Affichés sur une ligne à part dans le récapitulatif et transmis à votre caisse." />
+        {modesAffiches.length === 0 ? (
+          <p className="text-sm text-texte-secondaire">Choisissez d&apos;abord les modes de commande (onglet Commandes).</p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-3">
+            {modesAffiches.map((m) => (
+              <ChoixMontant key={m} label={MODES.find((x) => x.code === m)?.libelle ?? m} valeur={frais[m]} devise={etablissement.devise} onChange={(v) => setFrais({ ...frais, [m]: v })} aide="Vide = aucun frais" />
+            ))}
+          </div>
+        )}
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="Offres" description="Calculées par AkilAI et affichées dans le récapitulatif. La meilleure remise s'applique (bienvenue ou code promo, pas les deux). Envoyées à votre caisse sous forme de remise." />
+        <div className="space-y-4">
+          <div className="space-y-3">
+            <Case coche={bienvenue.actif} onChange={(c) => setBienvenue({ ...bienvenue, actif: c })} aide="Sur la première commande d'un client avec ce numéro.">
+              Remise de bienvenue
+            </Case>
+            {bienvenue.actif && (
+              <div className="grid gap-3 pl-0 sm:grid-cols-2 sm:pl-7">
+                <ChoixMontant label="Remise" valeur={bienvenue.montant} devise={etablissement.devise} onChange={(v) => setBienvenue({ ...bienvenue, montant: v })} />
+                <Champ label="À partir de (sous-total)" inputMode="decimal" value={bienvenue.minimum} placeholder="0" onChange={(e) => setBienvenue({ ...bienvenue, minimum: e.target.value })} />
+              </div>
+            )}
+          </div>
+          <div className="space-y-3">
+            <Case coche={offert.actif} onChange={(c) => setOffert({ ...offert, actif: c })} aide="Ajouté gratuitement au panier quand le sous-total atteint le montant choisi.">
+              Produit offert dès un montant
+            </Case>
+            {offert.actif && (
+              <div className="grid gap-3 sm:grid-cols-2 sm:pl-7">
+                <ListeDeroulante label="Plat offert" value={offert.produit_id} onChange={(e) => setOffert({ ...offert, produit_id: e.target.value })}>
+                  <option value="">Choisir…</option>
+                  {produits.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nom}
+                    </option>
+                  ))}
+                </ListeDeroulante>
+                <Champ label="Dès (sous-total)" inputMode="decimal" value={offert.seuil} onChange={(e) => setOffert({ ...offert, seuil: e.target.value })} />
+              </div>
+            )}
+          </div>
+          <fieldset className="space-y-3 rounded-lg border border-bordure p-3">
+            <legend className="px-1 text-sm font-medium text-encre">Codes promo</legend>
+            {codes.length === 0 && <p className="text-xs text-texte-secondaire">Aucun code. Le client écrit le code dans la conversation ; l&apos;assistant le vérifie auprès du serveur.</p>}
+            {codes.map((c, i) => (
+              <div key={i} className="grid gap-2 rounded-md bg-brume p-2 sm:grid-cols-[1fr_1fr_9rem_8rem_auto] sm:items-end">
+                <Champ label="Code" value={c.code} maxLength={LIMITES_EXPERIENCE.longueurCode} onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, code: e.target.value.toUpperCase() } : x)))} />
+                <Champ label="Remise" inputMode="decimal" value={c.montant.valeur} onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, montant: { ...x.montant, valeur: e.target.value } } : x)))} />
+                <ListeDeroulante label="Unité" value={c.montant.type} onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, montant: { ...x.montant, type: e.target.value as TypeMontant } } : x)))}>
+                  <option value="montant">{etablissement.devise === "XOF" ? "FCFA" : "€"}</option>
+                  <option value="pourcentage">%</option>
+                </ListeDeroulante>
+                <Champ label="Dès" inputMode="decimal" value={c.minimum} placeholder="0" onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, minimum: e.target.value } : x)))} />
+                <div className="flex items-center gap-2 pb-1">
+                  <label className="flex items-center gap-1.5 text-sm text-encre">
+                    <input type="checkbox" className="h-4 w-4 accent-encre" checked={c.actif} onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, actif: e.target.checked } : x)))} />
+                    Actif
+                  </label>
+                  <Bouton variante="discret" aria-label={`Supprimer le code ${c.code}`} onClick={() => setCodes(codes.filter((_, j) => j !== i))}>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </Bouton>
+                </div>
+              </div>
+            ))}
+            {codes.length < LIMITES_EXPERIENCE.codes && (
+              <Bouton variante="secondaire" onClick={() => setCodes([...codes, { code: "", montant: { type: "pourcentage", valeur: "10" }, minimum: "", actif: true }])}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Ajouter un code
+              </Bouton>
+            )}
+          </fieldset>
+        </div>
+      </Carte>
+
+      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(valeurs())} />
+
+      <MenuWhatsApp etablissementId={etablissement.id} numero={numero} flow={flow} metaDisponible={metaDisponible} />
+    </div>
+  );
+}
+
+function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etablissementId: string; numero: string | null; flow: FlowAffiche; metaDisponible: boolean }) {
+  const router = useRouter();
+  const [occupe, setOccupe] = useState<"flow" | "suggestions" | null>(null);
+  const [retour, setRetour] = useState<{ ok: boolean; texte: string } | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>(flow?.suggestions?.length ? flow.suggestions : ["Je veux commander", "Voir le menu", "Vos horaires et adresse"]);
+
+  async function configurer() {
+    setOccupe("flow");
+    setRetour(null);
+    const r = await ecrireDashboard("restaurant.flow.configurer", { etablissement_id: etablissementId });
+    setOccupe(null);
+    setRetour(r.ok ? { ok: true, texte: "Menu WhatsApp publié." } : { ok: false, texte: r.error });
+    router.refresh();
+  }
+  async function enregistrerSuggestions() {
+    setOccupe("suggestions");
+    setRetour(null);
+    const r = await ecrireDashboard<{ appliquees: boolean; erreur: string | null }>("restaurant.suggestions.enregistrer", { etablissement_id: etablissementId, suggestions: suggestions.filter((s) => s.trim()) });
+    setOccupe(null);
+    setRetour(r.ok ? { ok: !r.data?.erreur, texte: r.data?.appliquees ? "Suggestions appliquées sur WhatsApp." : (r.data?.erreur ?? "Suggestions enregistrées.") } : { ok: false, texte: r.error });
+    router.refresh();
+  }
+
+  if (!numero) {
+    return (
+      <Carte>
+        <EnTeteCarte titre="Menu WhatsApp et suggestions" description="Choisissez d'abord le numéro WhatsApp de cet établissement (onglet Commandes)." />
+      </Carte>
+    );
+  }
+  const statut = flow?.statut ?? "non_configure";
+  return (
+    <Carte>
+      <EnTeteCarte
+        titre="Menu WhatsApp"
+        description={`Sur ${numero} : un bouton « Voir le menu » ouvre le menu dans WhatsApp (catégories et plats avec photo, options, quantité, panier). Les plats, prix, options, ruptures et horaires sont lus en direct : rien à republier quand votre menu change.`}
+        action={
+          <Pastille ton={statut === "actif" ? "succes" : statut === "erreur" ? "erreur" : statut === "en_cours" ? "attention" : "neutre"} point>
+            {statut === "actif" ? "Publié" : statut === "erreur" ? "Erreur" : statut === "en_cours" ? "En cours" : "Non configuré"}
+          </Pastille>
+        }
+      />
+      <div className="space-y-3">
+        {!metaDisponible && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">La configuration Meta d&apos;AkilAI est en cours : en attendant, l&apos;assistant envoie le menu sous forme de liste WhatsApp.</p>}
+        {flow?.erreur && statut === "erreur" && <p className="text-sm text-erreur">{flow.erreur}</p>}
+        <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe !== null}>
+          {occupe === "flow" ? "Publication…" : statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
+        </Bouton>
+      </div>
+
+      <div className="mt-6 border-t border-bordure pt-5">
+        <h3 className="font-display text-base font-semibold text-encre">Suggestions de départ</h3>
+        <p className="mt-1 text-sm text-texte-secondaire">Proposées par WhatsApp à un client qui ouvre la conversation pour la première fois. 4 au plus, 80 caractères, sans emoji.</p>
+        <div className="mt-3 space-y-2">
+          {suggestions.map((s, i) => (
+            <div key={i} className="flex items-end gap-2">
+              <Champ className="flex-1" label={`Suggestion ${i + 1}`} value={s} maxLength={80} onChange={(e) => setSuggestions(suggestions.map((x, j) => (j === i ? e.target.value : x)))} />
+              <Bouton variante="discret" aria-label={`Supprimer la suggestion ${i + 1}`} onClick={() => setSuggestions(suggestions.filter((_, j) => j !== i))}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </Bouton>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            {suggestions.length < 4 && (
+              <Bouton variante="secondaire" onClick={() => setSuggestions([...suggestions, ""])}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Ajouter
+              </Bouton>
+            )}
+            <Bouton onClick={enregistrerSuggestions} disabled={occupe !== null}>
+              {occupe === "suggestions" ? "Enregistrement…" : "Enregistrer les suggestions"}
+            </Bouton>
+          </div>
+          {flow?.suggestions_appliquees_le && <p className="text-xs text-texte-secondaire">Appliquées sur WhatsApp le {new Date(flow.suggestions_appliquees_le).toLocaleDateString("fr-FR")}.</p>}
+          {flow?.suggestions_erreur && !retour && <p className="text-xs text-texte-secondaire">{flow.suggestions_erreur}</p>}
+        </div>
+      </div>
+      {retour && (
+        <p role={retour.ok ? "status" : "alert"} className={`mt-3 text-sm ${retour.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
+          {retour.texte}
+        </p>
+      )}
+    </Carte>
+  );
+}

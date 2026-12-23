@@ -7,7 +7,21 @@ import { Logo } from "@/components/ui";
 // conversation.
 export const metadata: Metadata = { title: "Paiement — AkilAI", robots: { index: false } };
 
-export default function PaiementMerci() {
+export default async function PaiementMerci({ searchParams }: { searchParams: Promise<{ etat?: string }> }) {
+  const indisponible = (await searchParams).etat === "indisponible";
+  if (indisponible) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-brume px-4 py-10">
+        <div className="w-full max-w-md rounded-2xl border border-bordure bg-carte p-6 text-center shadow-sm">
+          <div className="mb-5 flex justify-center">
+            <Logo hauteur={32} />
+          </div>
+          <h1 className="font-display text-xl font-semibold text-encre">Lien de paiement expiré</h1>
+          <p className="mt-3 text-sm text-texte-secondaire">Ce lien de paiement n&apos;est plus valable. Revenez à la conversation avec le restaurant pour commander de nouveau.</p>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="flex min-h-dvh items-center justify-center bg-brume px-4 py-10">
       <div className="w-full max-w-md rounded-2xl border border-bordure bg-carte p-6 text-center shadow-sm">

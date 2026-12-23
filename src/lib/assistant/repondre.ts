@@ -1,3 +1,4 @@
+import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
 import { etatOuverture, libelleProchaineOuverture, MESSAGE_HORS_HORAIRES_DEFAUT, phraseTransfertFerme } from "@/lib/horaires/horaires-commun";
@@ -87,6 +88,9 @@ export type DemandeReponse = {
   // Message interactif WhatsApp (liste ou boutons, module Restaurant).
   // Absent : le choix est ajouté au texte (Messenger, Instagram).
   envoyerInteractif?: (corps: string, interactif: Interactif, metadonnees?: Record<string, unknown>) => Promise<unknown>;
+  indiquerSaisie?: () => Promise<void>;
+  // R1-d : carte de localisation (adresse de livraison à confirmer).
+  envoyerPosition?: (p: { latitude: number; longitude: number; label: string; adresse: string }) => Promise<unknown>;
   chargerRestaurant?: typeof chargerContexteRestaurant;
   // Injectables (tests).
   chargerModule?: typeof chargerContexteModule;
@@ -213,6 +217,9 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       console.error("[assistant] Contexte Restaurant illisible : réponse sans prise de commande", { erreur: (erreur as Error)?.name });
     }
   }
+  // R1-d : « en train d'écrire » pendant que l'assistant prépare la réponse
+  // (conversations du module Restaurant seulement).
+  if (contexteRestaurant && demande.indiquerSaisie) void demande.indiquerSaisie().catch(() => undefined);
   const generer = demande.genererReponse ?? genererReponseAssistant;
   const reponse: ReponseAssistant = await generer(
     parametresDepuisAutomatisation(automatisation),
@@ -235,7 +242,15 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   const resto = reponse.restaurant;
   // Lien de paiement en ligne (R1-c) : paragraphe fixe écrit par le serveur,
   // ajouté à la réponse de l'assistant (jamais un lien écrit par l'IA).
-  if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
+  // R1-d : sur WhatsApp, bouton « Payer » (lien vers l'adresse AkilAI
+  // /api/restaurant/payer/<paiement>, redirigée vers le fournisseur) à la
+  // place de l'adresse dans le texte.
+  let ctaPaiement: Interactif | null = null;
+  if (resto?.lienPaiement && resto.paiementId && demande.envoyerInteractif && !resto.interactif) {
+    const tu = contexteRestaurant?.tutoiement;
+    ctaPaiement = { type: "cta", bouton: "Payer", chemin: resto.paiementId, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
+    reponse.texte = `${reponse.texte.trim()}\n\n${tu ? "Écris-moi pour modifier ta commande." : "Écrivez-moi pour modifier votre commande."}`;
+  } else if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
   const metadonnees =
     reponse.outils?.length || resto?.commande
       ? { ...(reponse.outils?.length ? { outils: reponse.outils } : {}), ...(resto?.commande ? { restaurant: { commande: resto.commande.numero, ...(resto.lienPaiement ? { lien_paiement: true } : {}) } } : {}) }
@@ -247,7 +262,15 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   }
 
   if (!reponse.transfert) {
-    const interactif = resto?.interactif ?? null;
+    const interactif = resto?.interactif ?? ctaPaiement;
+    if (resto?.localisation && demande.envoyerPosition) {
+      try {
+        await demande.envoyerPosition(resto.localisation);
+      } catch (erreur) {
+        console.error("[assistant] Carte de localisation non envoyée", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+        reponse.texte = `${resto.localisation.adresse}\n\n${reponse.texte}`;
+      }
+    }
     if (interactif && demande.envoyerInteractif) {
       try {
         await demande.envoyerInteractif(reponse.texte, interactif, { ...(metadonnees ?? {}), interactif: { type: interactif.type } });

@@ -15,15 +15,59 @@ import { couper } from "./menu-commun";
 // ============================================================================
 
 export type ElementListe = { id: string; titre: string; description?: string | null };
+export type CarteCarrousel = { titre: string; corps: string; image: string; boutons: { id: string; titre: string }[] };
 export type Interactif =
   | { type: "liste"; bouton: string; items: ElementListe[] }
-  | { type: "boutons"; boutons: { id: string; titre: string }[] };
+  | { type: "boutons"; boutons: { id: string; titre: string }[] }
+  // R1-d : bouton de lien « Payer » (twilio/call-to-action, un seul bouton
+  // URL : possible en session sans approbation d'après la doc Twilio).
+  // chemin = fin variable de l'adresse fixe AkilAI /api/restaurant/payer/.
+  | { type: "cta"; bouton: string; chemin: string; url: string }
+  // R1-d : carrousel de la vente additionnelle (twilio/carousel) ; repli en
+  // boutons si Twilio ou Meta le refusent en session.
+  | { type: "carrousel"; cartes: CarteCarrousel[]; repli: Interactif }
+  // R1-d : menu WhatsApp (contenu whatsapp/flows, possible en session sans
+  // approbation : flow_id et flow_token en variables d'après la doc Twilio).
+  // jeton = flow_token neuf (restaurant_flow_sessions) ; repli en liste.
+  | { type: "flow"; flowId: string; jeton: string; bouton: string; repli: Interactif };
 
 // Limites WhatsApp : liste 10 lignes (titre 24, description 72, bouton 20),
 // 3 boutons de réponse rapide (titre 20).
 export const LIMITES_INTERACTIF = { lignes: 10, titreLigne: 24, description: 72, bouton: 20, boutons: 3, titreBouton: 20, corps: 1024 };
 
-export function definitionContenu(i: Interactif) {
+export function definitionContenu(i: Interactif): Record<string, unknown> {
+  if (i.type === "cta") {
+    return {
+      "twilio/call-to-action": {
+        body: "{{1}}",
+        actions: [{ type: "URL", title: couper(i.bouton, LIMITES_INTERACTIF.titreBouton), url: `${i.url.slice(0, i.url.length - i.chemin.length)}{{2}}` }],
+      },
+    };
+  }
+  if (i.type === "flow") {
+    return {
+      "whatsapp/flows": {
+        body: "{{1}}",
+        button_text: couper(i.bouton, 20),
+        flow_id: i.flowId,
+        flow_token: "{{2}}",
+        is_flow_first_page_endpoint: true,
+      },
+    };
+  }
+  if (i.type === "carrousel") {
+    return {
+      "twilio/carousel": {
+        body: "{{1}}",
+        cards: i.cartes.slice(0, 10).map((c) => ({
+          title: couper(c.titre, 25),
+          body: couper(c.corps, Math.max(10, 160 - Math.min(25, c.titre.length))),
+          media: c.image,
+          actions: c.boutons.slice(0, 2).map((b) => ({ type: "QUICK_REPLY", title: couper(b.titre, LIMITES_INTERACTIF.titreBouton), id: b.id.slice(0, 200) })),
+        })),
+      },
+    };
+  }
   if (i.type === "liste") {
     return {
       "twilio/list-picker": {
@@ -47,7 +91,9 @@ export function definitionContenu(i: Interactif) {
 
 // Texte de repli (et contenu gardé dans la conversation) : le message suivi
 // des choix numérotés.
-export function texteAvecChoix(corps: string, i: Interactif) {
+export function texteAvecChoix(corps: string, i: Interactif): string {
+  if (i.type === "cta") return `${corps}\n\n${i.url}`;
+  if (i.type === "carrousel" || i.type === "flow") return texteAvecChoix(corps, i.repli);
   if (i.type === "boutons") return corps;
   const lignes = i.items.slice(0, LIMITES_INTERACTIF.lignes).map((x, n) => `${n + 1}. ${x.titre}${x.description ? ` — ${x.description}` : ""}`);
   return `${corps}\n\n${lignes.join("\n")}`;
@@ -56,6 +102,26 @@ export function texteAvecChoix(corps: string, i: Interactif) {
 export type DependancesInteractif = DependancesEnvoi & { creerContenu?: typeof creerContenuBrut };
 
 export async function envoyerInteractifWhatsApp(
+  supabase: SupabaseClient,
+  entree: { gestionnaireId: string; conversationId: string; from: string; to: string; corps: string; interactif: Interactif; metadonnees?: Record<string, unknown> },
+  deps: DependancesInteractif = {}
+): Promise<unknown> {
+  // Carrousel : la doc Twilio se contredit sur son usage en session (tableau
+  // des approbations : « Approval required to reply to inbound messages » ;
+  // page « session definitions » : « Can reply to inbound messages »). Essai,
+  // puis repli en boutons simples en cas de refus.
+  if (entree.interactif.type === "carrousel" || entree.interactif.type === "flow") {
+    try {
+      return await envoyerInteractifSimple(supabase, entree, deps);
+    } catch (erreur) {
+      console.warn(`[restaurant] ${entree.interactif.type === "flow" ? "Menu WhatsApp" : "Carrousel"} refusé : repli`, { conversation: entree.conversationId, erreur: (erreur as Error)?.name });
+      return envoyerInteractifSimple(supabase, { ...entree, interactif: entree.interactif.repli }, deps);
+    }
+  }
+  return envoyerInteractifSimple(supabase, entree, deps);
+}
+
+async function envoyerInteractifSimple(
   supabase: SupabaseClient,
   entree: { gestionnaireId: string; conversationId: string; from: string; to: string; corps: string; interactif: Interactif; metadonnees?: Record<string, unknown> },
   deps: DependancesInteractif = {}
@@ -75,7 +141,7 @@ export async function envoyerInteractifWhatsApp(
     contentSid = await (deps.creerContenu ?? creerContenuBrut)(compte, {
       friendly_name: `akilai_resto_${empreinte.slice(0, 16)}`,
       language: "fr",
-      variables: { "1": "Bonjour" },
+      variables: entree.interactif.type === "cta" || entree.interactif.type === "flow" ? { "1": "Bonjour", "2": "exemple" } : { "1": "Bonjour" },
       types,
     });
     await supabase.from("restaurant_contenus_interactifs").upsert(
@@ -87,12 +153,13 @@ export async function envoyerInteractifWhatsApp(
   let metadonnees = entree.metadonnees ?? {};
   // Texte trop long pour un message interactif (récapitulatif détaillé) : il
   // part d'abord seul, puis la liste ou les boutons avec une phrase courte.
-  if (corps.length > LIMITES_INTERACTIF.corps) {
+  const limiteCorps = entree.interactif.type === "cta" ? 640 : entree.interactif.type === "carrousel" ? 1024 : LIMITES_INTERACTIF.corps;
+  if (corps.length > limiteCorps) {
     await envoyerTexteLibreWhatsApp(
       { supabase, compte, conversationId: entree.conversationId, from: entree.from, to: entree.to, corps, auteur: "ia", metadonnees: entree.metadonnees },
       deps
     );
-    corps = entree.interactif.type === "liste" ? "Faites votre choix :" : "Que souhaitez-vous faire ?";
+    corps = entree.interactif.type === "liste" ? "Faites votre choix :" : entree.interactif.type === "cta" ? "Pour régler ta commande :" : "Que souhaitez-vous faire ?";
     metadonnees = {};
   }
   return envoyerTexteLibreWhatsApp(
@@ -105,9 +172,34 @@ export async function envoyerInteractifWhatsApp(
       corps: texteAvecChoix(corps, entree.interactif),
       auteur: "ia",
       contentSid,
-      contentVariables: { "1": corps },
+      contentVariables:
+        entree.interactif.type === "cta" ? { "1": corps, "2": entree.interactif.chemin } : entree.interactif.type === "flow" ? { "1": corps, "2": entree.interactif.jeton } : { "1": corps },
       metadonnees: { ...metadonnees, interactif: entree.interactif.type },
     },
+    deps
+  );
+}
+
+
+// R1-d : carte de localisation (twilio/location, message de session) pour
+// faire confirmer l'adresse de livraison trouvée par le géocodage.
+export async function envoyerLocalisationWhatsApp(
+  supabase: SupabaseClient,
+  entree: { gestionnaireId: string; conversationId: string; from: string; to: string; latitude: number; longitude: number; label: string; adresse: string },
+  deps: DependancesInteractif = {}
+) {
+  const compte = await compteEmetteur(supabase, entree.from);
+  const cle = compte.type === "principal" ? "principal" : compte.accountSid;
+  const types = { "twilio/location": { latitude: Math.round(entree.latitude * 1e6) / 1e6, longitude: Math.round(entree.longitude * 1e6) / 1e6, label: couper(entree.adresse || entree.label, 100) } };
+  const empreinte = createHash("sha256").update(JSON.stringify(types)).digest("hex").slice(0, 40);
+  const { data } = await supabase.from("restaurant_contenus_interactifs").select("content_sid").eq("compte_cle", cle).eq("empreinte", empreinte).maybeSingle();
+  let contentSid = (data as { content_sid: string } | null)?.content_sid;
+  if (!contentSid) {
+    contentSid = await (deps.creerContenu ?? creerContenuBrut)(compte, { friendly_name: `akilai_resto_loc_${empreinte.slice(0, 12)}`, language: "fr", types });
+    await supabase.from("restaurant_contenus_interactifs").upsert({ gestionnaire_id: entree.gestionnaireId, compte_cle: cle, empreinte, content_sid: contentSid }, { onConflict: "compte_cle,empreinte" });
+  }
+  return envoyerTexteLibreWhatsApp(
+    { supabase, compte, conversationId: entree.conversationId, from: entree.from, to: entree.to, corps: `${entree.label} : ${entree.adresse}`, auteur: "ia", contentSid, metadonnees: { localisation_livraison: true } },
     deps
   );
 }

@@ -2,7 +2,9 @@ import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
 import { modulesActifs } from "@/lib/publication/modules";
-import { lireMenu } from "@/lib/restaurant/menu";
+import { lireMenu, urlsPhotos } from "@/lib/restaurant/menu";
+import { creerSessionFlow, flowActif, terminerFlow } from "@/lib/restaurant/flows/flows";
+import { lireReponseFlow } from "@/lib/restaurant/flows/flow-commun";
 import { construireMenuDisponible, couper, etatCommande, formaterPrix, texteMenuCompact, type MenuCompact } from "@/lib/restaurant/menu-commun";
 import {
   adresseEtablissement,
@@ -21,6 +23,8 @@ import {
   EXPIRATION_PANIER_MS,
   ajouterArticle,
   separerAdresse,
+  distanceKm,
+  adresseComplete,
   empreintePanier,
   fraisAuTarifPrestataire,
   parPrestataire,
@@ -56,6 +60,9 @@ import { normaliserTelephone } from "@/lib/crm/import";
 import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/courses";
 import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
+import { lireAdresses } from "./outils-module";
+import { geocodageDisponible, geocoderAdresse } from "@/lib/restaurant/geocodage";
+import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 
 // ============================================================================
 // Outils de l'assistant pour le module Restaurant (R1-b, migration 045) :
@@ -69,7 +76,7 @@ import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 // récapitulatif et sans changement du panier.
 // ============================================================================
 
-export const NOMS_OUTILS_RESTAURANT = new Set(["consulter_menu", "gerer_panier", "proposer_vente_additionnelle", "valider_commande"]);
+export const NOMS_OUTILS_RESTAURANT = new Set(["consulter_menu", "gerer_panier", "proposer_vente_additionnelle", "valider_commande", "choisir_etablissement"]);
 
 export type ContexteRestaurant = {
   gestionnaireId: string;
@@ -93,7 +100,7 @@ export type ContexteRestaurant = {
   positionClient: { latitude: number; longitude: number; adresse: string | null } | null;
   interactifs: boolean;
   // Choix de liste ou de bouton déjà appliqué par le serveur pour ce message.
-  choixApplique?: { type: "article" | "mode"; succes: boolean; texte: string } | null;
+  choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse"; succes: boolean; texte: string } | null;
   // Dernier message du client (quantités explicites, intention de commande).
   dernierMessage?: string | null;
   // Références déjà ajoutées pour CE message (choix de liste, appel
@@ -103,6 +110,29 @@ export type ContexteRestaurant = {
   panierAbandonne?: boolean;
   // Ton de l'assistant pour les messages du serveur (réglage B8).
   tutoiement?: boolean;
+  // Première commande du contact (remise de bienvenue).
+  premiereCommande?: boolean;
+  // Plusieurs établissements sur ce numéro : candidats et choix du client.
+  candidats?: CandidatEtablissement[];
+  // Commande de cette conversation qui attend son paiement obligatoire.
+  commandeEnAttente?: { id: string; numero: number } | null;
+  // Menu WhatsApp (Flow) actif sur ce numéro, et le numéro.
+  flowId?: string | null;
+  channelAccountId?: string | null;
+  // Le client vient de terminer le menu WhatsApp (« Enregistrer ma commande »).
+  flowTermine?: boolean;
+  // Photos des plats et formules (id → chemin dans le bucket restaurant).
+  photos?: Record<string, string>;
+};
+
+export type CandidatEtablissement = {
+  ref: string;
+  id: string;
+  nom: string;
+  adresse: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  resume: string;
 };
 
 export type PiecesRestaurant = {
@@ -122,6 +152,10 @@ export type PiecesRestaurant = {
   listeMenu: "accueil" | "plats" | null;
   // Commande enregistrée qui attend le paiement en ligne obligatoire.
   paiementObligatoire: boolean;
+  // R1-d : carte de localisation à envoyer avant le texte (adresse à
+  // confirmer), lien de paiement en bouton (identifiant du paiement).
+  localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null;
+  paiementId?: string | null;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {
@@ -151,6 +185,12 @@ export async function chargerContexteRestaurant(
   if (actifs.length === 0) return null;
   const { maintenant } = entree;
 
+  // Fin du menu WhatsApp (Flow) : lignes retirées et session terminée avant
+  // la lecture du panier (le Flow l'a rempli par le point de terminaison).
+  const dernierEntrant = [...entree.historique].reverse().find((m) => m.direction === "entrant");
+  const reponseFlow = lireReponseFlow(dernierEntrant?.metadonnees?.flow_reponse);
+  const flowTermine = reponseFlow ? await terminerFlow(supabase, entree.gestionnaireId, entree.conversation.id, reponseFlow, maintenant) : false;
+
   // Panier en cours (expiré après 2 h d'inactivité).
   const { data: ligne } = await supabase
     .from("restaurant_paniers")
@@ -172,8 +212,32 @@ export async function chargerContexteRestaurant(
     panierAbandonne = inactif < EXPIRATION_PANIER_MS && existant.articles?.length > 0;
     existant = null;
   }
-  const etablissement = actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
+  // Plusieurs établissements sur ce numéro : le client choisit (liste
+  // « ETAB:<id> », proposée par choisir_etablissement, le plus proche
+  // d'abord). Un changement d'établissement vide le panier (menus différents).
+  const choixEtab = /^ETAB:([0-9a-f-]{36})$/i.exec(choixInteractif(dernier?.metadonnees) ?? "")?.[1];
+  const choisi = choixEtab ? actifs.find((e) => e.id === choixEtab) : undefined;
+  const etablissement = choisi ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
   const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
+  if (actifs.length === 1) panier.etablissement_choisi = true;
+  else if (choisi) panier.etablissement_choisi = true;
+  const candidats = actifs.length > 1 ? await candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : undefined;
+  const { data: enAttente } = await supabase
+    .from("restaurant_commandes")
+    .select("id, numero")
+    .eq("gestionnaire_id", entree.gestionnaireId)
+    .eq("conversation_id", entree.conversation.id)
+    .eq("statut", "attente_paiement")
+    .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const { count: commandesPassees } = await supabase
+    .from("restaurant_commandes")
+    .select("id", { count: "exact", head: true })
+    .eq("gestionnaire_id", entree.gestionnaireId)
+    .eq("contact_id", entree.conversation.contact_id)
+    .not("statut", "in", "(refusee,annulee)");
 
   const [creneaux, donnees, tables, adresse] = await Promise.all([
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
@@ -241,8 +305,17 @@ export async function chargerContexteRestaurant(
     dernierMessage: dernier?.contenu ?? null,
     ajoutsMessage,
     panierAbandonne,
+    tutoiement: etablissement.reglages.experience.ton === "tutoiement",
+    premiereCommande: (commandesPassees ?? 0) === 0,
+    flowId: await flowActif(supabase, entree.gestionnaireId, entree.conversation.channel_account_id).catch(() => null),
+    channelAccountId: entree.conversation.channel_account_id,
+    flowTermine,
+    commandeEnAttente: (enAttente as { id: string; numero: number } | null) ?? null,
+    photos: Object.fromEntries([...donnees.produits, ...donnees.formules].filter((x) => x.photo_chemin).map((x) => [x.id, x.photo_chemin as string])),
+    candidats,
   };
-  if (tableDetectee || choixApplique?.succes) await sauverPanier(supabase, ctx, maintenant);
+  if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
+  if (tableDetectee || choixApplique?.succes || choisi) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
 }
 
@@ -265,6 +338,17 @@ export function choixInteractif(metadonnees: Record<string, unknown> | null | un
 // Applique un choix de liste ou de bouton au panier : plat ou formule
 // ajouté (quantité 1, sans option obligatoire à choisir), ou mode.
 export function appliquerChoix(id: string, panier: Panier, etablissement: EtablissementCommande, menu: MenuCompact): ContexteRestaurant["choixApplique"] {
+  // Confirmation de l'adresse trouvée par le géocodage (carte envoyée).
+  if (id === "ADRESSE_OK" && panier.adresse && panier.adresse.confirmee === false) {
+    panier.adresse.confirmee = true;
+    panier.recap_empreinte = null;
+    panier.recap_le = null;
+    return { type: "adresse", succes: true, texte: `Adresse confirmée par le client : ${adresseComplete(panier.adresse)}` };
+  }
+  if (id === "ADRESSE_KO" && panier.adresse) {
+    panier.adresse = null;
+    return { type: "adresse", succes: false, texte: "Le client veut corriger son adresse : redemande-la (numéro, rue, code postal et ville) ou propose-lui de partager sa localisation." };
+  }
   const m = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(id);
   if (m) {
     const r = construireArticle(menu, { ref: m[1] });
@@ -315,6 +399,8 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     recap_le: p.recap_le,
     livraison_devis: p.livraison_devis ?? null,
     telephone_client: p.telephone_client ?? null,
+    etablissement_choisi: p.etablissement_choisi ?? false,
+    code_promo: p.code_promo ?? null,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
@@ -346,6 +432,7 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
   const st = sousTotal(p.articles);
   const manquant: string[] = [];
   if (p.articles.length === 0) manquant.push("au moins un article");
+  if (p.mode === "livraison" && p.adresse?.confirmee === false) manquant.push("la confirmation de l'adresse par le client (carte de localisation envoyée : boutons « C'est bien ça » / « Corriger »)");
   if (!p.mode) manquant.push(`le mode (${r.modes.map(libelleMode).join(", ")})`);
   let zone: ZoneLivraison | null = null;
   let creneau: Date | null = null;
@@ -429,7 +516,25 @@ const LANGUE = { type: "string", enum: ["fr", "en"], description: "Langue du cli
 
 export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatCompletionTool[] {
   const r = ctx.etablissement.reglages;
+  const choix: ChatCompletionTool[] = ctx.candidats && ctx.candidats.length > 1
+    ? [
+        {
+          type: "function",
+          function: {
+            name: "choisir_etablissement",
+            description:
+              "Plusieurs restaurants sur ce numéro. Avec adresse (ou ville) du client : le serveur calcule les distances et envoie la liste, le plus proche d'abord (modes, minimum, délais). Avec ref (E1, E2…) : enregistre le restaurant choisi par le client. Sans paramètre : la liste sans distance.",
+            parameters: {
+              type: "object",
+              properties: { adresse: { type: "string", description: "Adresse ou ville du client." }, ref: { type: "string" }, langue: LANGUE },
+              additionalProperties: false,
+            },
+          },
+        },
+      ]
+    : [];
   return [
+    ...choix,
     {
       type: "function",
       function: {
@@ -488,6 +593,7 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
             quartier: { type: "string" },
             code_postal: { type: "string" },
             ville: { type: "string" },
+            code_promo: { type: "string", description: "Code promo donné par le client (vérifié par le serveur)." },
             paiement: { type: "string", enum: r.paiement_connecte ? ["sur_place", "livraison", "lien", "en_ligne"] : ["sur_place", "livraison", "lien"] },
             nom_client: { type: "string" },
             ...(parPrestataire(r.livraison) && ctx.canal !== "whatsapp" ? { telephone: { type: "string", description: "Numéro de téléphone du client au format international (demandé pour le livreur)." } } : {}),
@@ -533,6 +639,20 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   const etat = ctx.evaluation.ouvert
     ? "les commandes sont ouvertes"
     : `les commandes sont fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau disponible : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
+  if (ctx.tutoiement) lignes.push("- Ton : tutoie le client, sur un ton chaleureux et simple (« tu », « ta commande »).");
+  else lignes.push("- Ton : vouvoie le client, avec un ton cordial.");
+  if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) {
+    lignes.push(
+      `- Plusieurs restaurants sur ce numéro (${ctx.candidats.map((c) => c.nom).join(", ")}). AVANT toute commande, demande l'adresse ou la ville du client (ou sa localisation WhatsApp), puis appelle choisir_etablissement avec cette adresse : le serveur envoie la liste, le plus proche d'abord. Ne prends aucun plat avant le choix.`
+    );
+  }
+  const exp = r.experience;
+  const offres = [
+    exp.offres.bienvenue.actif && ctx.premiereCommande ? "remise de bienvenue sur cette première commande (appliquée automatiquement)" : null,
+    exp.offres.produit_offert.actif ? "un plat offert à partir d'un certain montant (appliqué automatiquement)" : null,
+    exp.offres.codes.some((c) => c.actif) ? "codes promo (si le client en donne un : gerer_panier preciser code_promo)" : null,
+  ].filter(Boolean);
+  if (offres.length) lignes.push(`- Offres : ${offres.join(" ; ")}. Les montants des remises et des frais de service sont calculés par le serveur et affichés dans le récapitulatif : n'annonce jamais toi-même un montant de remise.`);
   lignes.push(
     `- Prise de commande pour le restaurant « ${e.nom} » : ${etat}. Modes acceptés : ${r.modes.map(libelleMode).join(", ")}. Tu prends et transmets la commande ; tu n'encaisses rien.`,
     "- Commence par consulter_menu pour connaître les plats, leurs prix et leurs références : n'invente jamais un plat, un prix, une option ou une disponibilité. Ajoute avec gerer_panier action ajouter (références P…/F…, options obligatoires demandées au client, remarques). Plusieurs plats dans un même message (« 2 Burger Royal et 1 Coca ») : UN seul appel avec articles: [{ref, quantite}, …]. Un plat absent du menu ou indiqué « plus disponible » ne peut pas être commandé.",
@@ -657,7 +777,7 @@ function construireFormule(menu: MenuCompact, ref: string, choix: string[]): { a
   return { article: { type: "formule", ref_id: f.id, nom: f.nom, prix_unitaire: f.prix + supplements, options: [], choix: retenus } };
 }
 
-type DemandeArticle = { ref?: unknown; quantite?: unknown; options?: unknown; choix?: unknown; remarque?: unknown };
+export type DemandeArticle = { ref?: unknown; quantite?: unknown; options?: unknown; choix?: unknown; remarque?: unknown };
 
 // Article du menu prêt à mettre au panier (plat avec ses options, ou formule
 // avec ses choix), ou l'erreur à dire au client.
@@ -683,7 +803,7 @@ export type ContexteExecutionRestaurant = {
   ctx: ContexteRestaurant;
   pieces: PiecesRestaurant;
   maintenant: Date;
-  deps?: { creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier };
+  deps?: { creerSessionFlow?: typeof creerSessionFlow; creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier; geocoder?: typeof geocoderAdresse; geocodage?: boolean };
 };
 
 function resoudreCreneau(ctx: ContexteRestaurant, valeur: string, mode: ModeCommande, maintenant: Date): { creneau: string } | { erreur: string } {
@@ -766,6 +886,7 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     }
     a = analyserPanier(ctx, maintenant);
   }
+  const montants = montantsPanier(ctx, a.frais);
   const recap = texteRecapitulatif(p, {
     devise,
     frais: a.frais,
@@ -775,6 +896,12 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     maintenant,
     fuseau: ctx.creneaux.fuseau,
     langue: pieces.langue,
+    etablissementNom: ctx.etablissement.nom,
+    telephone: ctx.canal === "whatsapp" ? ctx.contact.telephone : (p.telephone_client ?? null),
+    fraisService: montants.fraisService,
+    remises: montants.offres.remises,
+    produitOffert: montants.offres.produitOffert,
+    tutoiement: ctx.tutoiement,
   });
   p.recap_empreinte = empreintePanier(p);
   p.recap_le = maintenant.toISOString();
@@ -794,7 +921,45 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
   if (args.langue === "en" || args.langue === "fr") pieces.langue = args.langue;
   const b = BOUTONS[pieces.langue];
 
+  // Plusieurs établissements : rien n'est commandé avant le choix du client.
+  const attenteChoix = !!ctx.candidats && ctx.candidats.length > 1 && !p.etablissement_choisi;
+  if (attenteChoix && (nom === "gerer_panier" || nom === "valider_commande" || nom === "proposer_vente_additionnelle")) {
+    return sortie({ succes: false, erreur: "Plusieurs restaurants : demande d'abord l'adresse ou la ville du client, puis appelle choisir_etablissement." });
+  }
+
   switch (nom) {
+    case "choisir_etablissement": {
+      const candidats = ctx.candidats ?? [];
+      const ref = texte(args.ref, 6).toUpperCase();
+      if (ref) {
+        const c = candidats.find((x) => x.ref === ref);
+        if (!c) return sortie({ succes: false, erreur: `${ref} inconnu.` });
+        if (c.id !== ctx.etablissement.id) {
+          // Le contexte (menu, réglages) est celui d'un autre établissement :
+          // le client choisit dans la liste pour recharger le bon menu.
+          if (ctx.interactifs) pieces.interactif = listeEtablissements(classerParDistance([c], null), pieces.langue);
+          return sortie({ succes: true, consigne: `Demande au client de toucher « ${c.nom} » dans la liste envoyée pour confirmer.` });
+        }
+        p.etablissement_choisi = true;
+        await sauverPanier(supabase, ctx, maintenant);
+        return sortie({ succes: true, etablissement: c.nom, consigne: "Restaurant choisi : continue la commande." });
+      }
+      const brut = texte(args.adresse, 200);
+      let point: { latitude: number; longitude: number } | null = ctx.positionClient;
+      if (!point && brut && (x.deps?.geocodage ?? geocodageDisponible())) {
+        const g = await (x.deps?.geocoder ?? geocoderAdresse)(brut, { region: devise === "XOF" ? "sn" : "fr", langue: pieces.langue });
+        if (g) point = { latitude: g.latitude, longitude: g.longitude };
+      }
+      const classes = classerParDistance(candidats, point);
+      if (ctx.interactifs) pieces.interactif = listeEtablissements(classes, pieces.langue);
+      return sortie({
+        succes: true,
+        restaurants: classes.map((c) => ({ ref: c.ref, nom: c.nom, adresse: c.adresse, distance_km: c.distance_km, details: c.resume })),
+        consigne: point
+          ? "Propose le plus proche (le premier) en une phrase et laisse le client choisir dans la liste."
+          : "Adresse non localisée : présente les restaurants et laisse le client choisir dans la liste.",
+      });
+    }
     case "consulter_menu": {
       const menu = ctx.menu;
       if (menu.categories.length === 0 && menu.formules.length === 0) return sortie({ succes: false, erreur: "Aucun plat proposé à ce moment-là." });
@@ -825,6 +990,12 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (menu.categories.length > 1) pieces.interactif = { type: "liste", bouton: b.categories, items: menu.categories.slice(0, 10).map((c, i) => ({ id: `CAT:${i + 1}`, titre: c.nom, description: `${c.produits.length} ${pieces.langue === "en" ? "items" : c.produits.length > 1 ? "plats" : "plat"}` })) };
         else if (menu.categories.length === 1) pieces.interactif = { type: "liste", bouton: b.plats, items: menu.categories[0].produits.slice(0, 10).map((pr) => ({ id: pr.ref, titre: pr.nom, description: prix(pr.prix) })) };
         if (pieces.interactif) pieces.listeMenu = "accueil";
+        // R1-d : menu WhatsApp (Flow) quand il est configuré pour ce numéro ;
+        // la liste reste le repli.
+        if (ctx.flowId && pieces.interactif && ctx.channelAccountId) {
+          const jeton = await (x.deps?.creerSessionFlow ?? creerSessionFlow)(supabase, { gestionnaireId: ctx.gestionnaireId, channelAccountId: ctx.channelAccountId, conversationId: ctx.conversationId, contactId: ctx.contactId, etablissementId: ctx.etablissement.id }, maintenant);
+          pieces.interactif = { type: "flow", flowId: ctx.flowId, jeton, bouton: pieces.langue === "en" ? "See the menu" : "Voir le menu", repli: pieces.interactif };
+        }
       }
       const textMenu = texteMenuCompact(menu);
       return sortie({ succes: true, avertissement, ...(textMenu.length <= 6000 ? { menu: textMenu } : { categories: menu.categories.map((c) => ({ nom: c.nom, plats: c.produits.length })), formules: menu.formules.map((f) => `${f.ref} ${f.nom} ${prix(f.prix)}`) }) });
@@ -963,6 +1134,20 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         } else if (p.mode === "livraison" && ctx.positionClient && p.adresse && p.adresse.latitude == null) {
           p.adresse = { ...p.adresse, latitude: ctx.positionClient.latitude, longitude: ctx.positionClient.longitude };
         }
+        // R1-d : adresse saisie (sans position partagée) géocodée par le
+        // serveur, puis confirmée par le client sur une carte avant le calcul
+        // des frais. Position partagée : déjà exacte, rien à confirmer.
+        if (p.adresse && ctx.positionClient && p.adresse.latitude === ctx.positionClient.latitude) p.adresse.confirmee = true;
+        else if (p.adresse && (adresse || code || ville) && (p.mode === "livraison" || p.mode === null) && (x.deps?.geocodage ?? geocodageDisponible())) {
+          const g = await (x.deps?.geocoder ?? geocoderAdresse)(adresseComplete(p.adresse), { region: devise === "XOF" ? "sn" : "fr", langue: pieces.langue });
+          if (g) {
+            p.adresse = { ...p.adresse, latitude: g.latitude, longitude: g.longitude, code_postal: p.adresse.code_postal ?? g.code_postal, ville: p.adresse.ville ?? g.ville, adresse_geocodee: g.adresse, confirmee: false };
+            pieces.localisation = { latitude: g.latitude, longitude: g.longitude, label: pieces.langue === "en" ? "Delivery address" : "Adresse de livraison", adresse: g.adresse };
+            if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: "ADRESSE_OK", titre: pieces.langue === "en" ? "That's right" : "C'est bien ça" }, { id: "ADRESSE_KO", titre: pieces.langue === "en" ? "Change it" : "Corriger" }] };
+          } else {
+            p.adresse = { ...p.adresse, confirmee: null };
+          }
+        }
         const telephone = texte(args.telephone, 30);
         if (telephone) {
           const t = normaliserTelephone(telephone);
@@ -995,6 +1180,12 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (p.mode && !p.paiement && possibles.length === 1) p.paiement = possibles[0];
         const nomClient = texte(args.nom_client, 80);
         if (nomClient) p.nom_client = nomClient;
+        const codePromo = texte(args.code_promo, 30);
+        if (codePromo) {
+          const o = offresPanier(ctx, codePromo);
+          if (o.erreurCode) erreurs.push(o.erreurCode);
+          else p.code_promo = codePromo.toUpperCase().replace(/\s+/g, "");
+        }
         if (typeof args.remarque_commande === "string") p.remarque = texte(args.remarque_commande, 300) || null;
         changer();
         await sauverPanier(supabase, ctx, maintenant);
@@ -1019,7 +1210,10 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       p.vente_detail = { type: prop.type, ref_id: "ref" in prop ? (ctx.menu.categories.flatMap((c) => c.produits).find((x) => x.ref === prop.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === prop.ref)?.id ?? null) : null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((a) => a.id) };
       pieces.venteCeTour = true;
       await sauverPanier(supabase, ctx, maintenant);
-      if (prop.type !== "aucune" && "ref" in prop && ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, { id: "VALIDER", titre: pieces.langue === "en" ? "No thanks" : "Non merci" }] };
+      if (prop.type !== "aucune" && "ref" in prop && ctx.interactifs) {
+        const boutons = { type: "boutons" as const, boutons: [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, { id: "VALIDER", titre: pieces.langue === "en" ? "No thanks" : "Non merci" }] };
+        pieces.interactif = (await carrouselVente(supabase, ctx, prop.ref, pieces.langue, boutons)) ?? boutons;
+      }
       return sortie({ succes: true, proposition: prop });
     }
 
@@ -1070,6 +1264,10 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           nom_client: p.nom_client,
           remarque: p.remarque,
           frais: a.frais,
+          ...(() => {
+            const m = montantsPanier(ctx, a.frais);
+            return { fraisService: m.fraisService, remises: m.offres.remises, produitOffert: m.offres.produitOffert };
+          })(),
           telephone: p.telephone_client ?? null,
           devisLivraison: fraisAuTarifPrestataire(r.livraison) ? (a.devis ?? null) : null,
           venteAdditionnelle: resultatVente(p.vente_detail, p.articles, p.mode, r.livraison.seuil_gratuit),
@@ -1082,6 +1280,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         pieces.interactif = null;
         const lp = commande.lien_paiement;
         pieces.paiementObligatoire = !!lp?.obligatoire;
+        pieces.paiementId = lp?.id ?? null;
         if (lp) pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: prix(commande.total), minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, langue: pieces.langue });
         return sortie({
           succes: true,
@@ -1184,9 +1383,7 @@ export function questionPourManquant(ctx: ContexteRestaurant, maintenant: Date):
     }
     if (a.manquant.some((m) => m.startsWith("la position du client"))) return { texte: "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que nous livrons chez vous ?", interactif: null };
     if (a.manquant.some((m) => m.startsWith("le numéro de téléphone"))) return { texte: "Quel numéro de téléphone pouvons-nous donner au livreur ?", interactif: null };
-    if (a.manquant.some((m) => m.startsWith("le minimum de commande"))) {
-      return { texte: `Le minimum de commande en livraison est de ${formaterPrix(r.livraison.minimum, ctx.etablissement.devise)} : souhaitez-vous ajouter quelque chose ?`, interactif: null };
-    }
+    if (a.manquant.some((m) => m.startsWith("le minimum de commande"))) return messageMinimum(ctx);
   }
   const creneau = a.manquant.find((m) => m.startsWith("un créneau"));
   if (creneau) return { texte: `Pour quelle heure souhaitez-vous votre commande ? ${creneau.replace(/^un créneau \(?/, "").replace(/\)$/, "").replace(/^le plus tôt : /, "Le plus tôt possible : ")}.`, interactif: null };
@@ -1392,4 +1589,129 @@ export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoi
   return tu
     ? `Ta commande ${numero} est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.`
     : `Votre commande ${numero} est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.`;
+}
+
+
+// --- R1-d : plusieurs établissements sur le même numéro ---------------------------
+
+export async function candidatsEtablissements(supabase: SupabaseClient, gestionnaireId: string, actifs: EtablissementCommande[]): Promise<CandidatEtablissement[]> {
+  const adresses = await lireAdresses(supabase, gestionnaireId);
+  return actifs.map((e, i) => {
+    const a = adresses.find((x) => x.id === e.adresse_id) ?? null;
+    const r = e.reglages;
+    const details = [
+      r.modes.map(libelleMode).join(", "),
+      r.modes.includes("livraison") && r.livraison.minimum > 0 ? `minimum livraison ${formaterPrix(r.livraison.minimum, e.devise)}` : null,
+      r.modes.includes("livraison") ? `livraison ~${r.livraison.delai_minutes + r.preparation_minutes} min` : null,
+      r.modes.includes("a_emporter") ? `retrait ~${r.preparation_minutes} min` : null,
+    ].filter(Boolean);
+    return { ref: `E${i + 1}`, id: e.id, nom: e.nom, adresse: a ? a.adresse : null, latitude: a?.latitude ?? null, longitude: a?.longitude ?? null, resume: details.join(" · ") };
+  });
+}
+
+// Classe les établissements du plus proche au plus loin (distance calculée
+// par le serveur ; sans coordonnées : à la fin).
+export function classerParDistance(candidats: CandidatEtablissement[], point: { latitude: number; longitude: number } | null) {
+  return candidats
+    .map((c) => ({ ...c, distance_km: point && c.latitude != null && c.longitude != null ? Math.round(distanceKm(point, { latitude: c.latitude, longitude: c.longitude }) * 10) / 10 : null }))
+    .sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
+}
+
+export function listeEtablissements(classes: ReturnType<typeof classerParDistance>, langue: Langue): Interactif {
+  return {
+    type: "liste",
+    bouton: langue === "en" ? "Choose" : "Choisir",
+    items: classes.slice(0, 10).map((c) => ({
+      id: `ETAB:${c.id}`,
+      titre: c.nom,
+      description: [c.distance_km != null ? `${String(c.distance_km).replace(".", ",")} km` : null, c.resume].filter(Boolean).join(" · "),
+    })),
+  };
+}
+
+
+// --- R1-d : frais de service et offres (calculés par le serveur) ------------------
+
+export function offresPanier(ctx: ContexteRestaurant, code: string | null = ctx.panier.code_promo ?? null): ResultatOffres {
+  const e = ctx.etablissement;
+  return calculerOffres({
+    sousTotal: sousTotal(ctx.panier.articles),
+    exp: e.reglages.experience,
+    devise: e.devise,
+    premiereCommande: !!ctx.premiereCommande,
+    code,
+    produits: ctx.menu.categories.flatMap((c) => c.produits.map((p) => ({ id: p.id, nom: p.nom, disponible: true }))),
+  });
+}
+
+export function montantsPanier(ctx: ContexteRestaurant, fraisLivraison: number) {
+  const e = ctx.etablissement;
+  const st = sousTotal(ctx.panier.articles);
+  const fraisService = calculerFraisService(st, ctx.panier.mode, e.reglages.experience, e.devise);
+  const offres = offresPanier(ctx);
+  return { sousTotal: st, fraisService, offres, total: totalCommande({ sousTotal: st, fraisLivraison: ctx.panier.mode === "livraison" ? fraisLivraison : 0, fraisService, remise: offres.remise }, e.devise) };
+}
+
+// Le client renonce (« annule », « laisse tomber »…).
+export function intentionAnnulation(t: string | null | undefined): boolean {
+  if (!t) return false;
+  return /\b(annule|annuler|annulez|annulation|laisse tomber|laissez tomber|je ne veux plus|j abandonne|finalement non|plus besoin|cancel)\b/.test(normaliser(t));
+}
+
+export function messageAbandon(tutoiement: boolean, langue: Langue): string {
+  if (langue === "en") return "No problem: your order hasn't been paid, so nothing was sent to the kitchen.";
+  return tutoiement
+    ? "Pas de souci, ta commande n'est pas payée, donc rien n'est parti en cuisine."
+    : "Pas de souci, votre commande n'est pas payée, donc rien n'est parti en cuisine.";
+}
+
+// Minimum de livraison non atteint : montant manquant précis, petits plats
+// pour l'atteindre, ou passage en retrait (R1-d).
+export function messageMinimum(ctx: ContexteRestaurant): { texte: string; interactif: Interactif | null } {
+  const r = ctx.etablissement.reglages;
+  const devise = ctx.etablissement.devise;
+  const manque = Math.max(0, r.livraison.minimum - sousTotal(ctx.panier.articles));
+  const tu = !!ctx.tutoiement;
+  const dans = new Set(ctx.panier.articles.map((x) => x.ref_id));
+  const petits = ctx.menu.categories
+    .flatMap((c) => c.produits)
+    .filter((x) => !dans.has(x.id) && !(x.options ?? []).some((o) => o.obligatoire))
+    .sort((x, y) => Math.abs(x.prix - manque) - Math.abs(y.prix - manque) || x.prix - y.prix)
+    .slice(0, 2);
+  const retrait = r.modes.includes("a_emporter");
+  const idees = petits.map((x) => `${x.nom} (${formaterPrix(x.prix, devise)})`).join(" ou ");
+  const texte =
+    `Il manque ${formaterPrix(manque, devise)} pour la livraison (minimum ${formaterPrix(r.livraison.minimum, devise)}).` +
+    (idees ? ` ${tu ? "Tu peux ajouter" : "Vous pouvez ajouter"} par exemple ${idees}` : "") +
+    (retrait ? `${idees ? ", ou" : ` ${tu ? "Tu peux aussi" : "Vous pouvez aussi"}`} passer en retrait au restaurant.` : idees ? "." : "");
+  const boutons = [...petits.map((x) => ({ id: `AJOUTER:${x.ref}`, titre: `+ ${x.nom}` })), ...(retrait ? [{ id: "MODE:a_emporter", titre: "Passer en retrait" }] : [])].slice(0, 3);
+  return { texte, interactif: ctx.interactifs && boutons.length ? { type: "boutons", boutons } : null };
+}
+
+// Vente additionnelle en carrousel (R1-d) : le plat proposé et, s'il y en a,
+// une ou deux autres idées avec photo (carrousel : 2 cartes au moins chez
+// Meta). Une seule proposition par commande. Boutons « Ajouter » et « Non
+// merci » sur chaque carte ; repli en boutons simples si refusé.
+export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, langue: Langue, repli: Interactif): Promise<Interactif | null> {
+  const photos = ctx.photos ?? {};
+  const produits = ctx.menu.categories.flatMap((c) => c.produits);
+  const premier = produits.find((x) => x.ref === ref) ?? null;
+  if (!premier || !photos[premier.id]) return null;
+  const dans = new Set(ctx.panier.articles.map((a) => a.ref_id));
+  const autres = produits
+    .filter((x) => x.id !== premier.id && photos[x.id] && !dans.has(x.id) && !(x.options ?? []).some((o) => o.obligatoire))
+    .sort((x, y) => x.prix - y.prix)
+    .slice(0, 2);
+  const choisis = [premier, ...autres];
+  if (choisis.length < 2) return null;
+  const urls = await urlsPhotos(supabase, choisis.map((x) => photos[x.id]));
+  const cartes = choisis
+    .filter((x) => urls[photos[x.id]])
+    .map((x) => ({
+      titre: x.nom,
+      corps: `${x.description ? `${couper(x.description, 90)} — ` : ""}${formaterPrix(x.prix, ctx.etablissement.devise)}`,
+      image: urls[photos[x.id]],
+      boutons: [{ id: `AJOUTER:${x.ref}`, titre: langue === "en" ? "Add" : "Ajouter" }, { id: "VALIDER", titre: langue === "en" ? "No thanks" : "Non merci" }],
+    }));
+  return cartes.length >= 2 ? { type: "carrousel", cartes, repli } : null;
 }

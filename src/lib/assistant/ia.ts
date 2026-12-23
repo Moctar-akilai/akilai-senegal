@@ -1,3 +1,4 @@
+import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
@@ -27,6 +28,9 @@ import {
   ressembleRecapitulatif,
   texteIntroListe,
   demandeMenuSeule,
+  intentionCommande,
+  intentionAnnulation,
+  messageAbandon,
   messageCommandeEnvoyee,
   recopieMenu,
   retirerFormuleHoraire,
@@ -224,6 +228,7 @@ export type ContexteAssistant = {
   // Module Restaurant (R1-b) : présent seulement si le module est actif et
   // qu'un établissement prend les commandes par l'assistant.
   restaurant?: ContexteRestaurant;
+  annulerNonPayee?: (supabase: SupabaseClient, gestionnaireId: string, commandeId: string) => Promise<number | null>;
 };
 
 // Message de l'historique tel que lu en base, pour compter les échecs
@@ -446,6 +451,50 @@ export async function genererReponseAssistant(
     return avecTraces({ texte: texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue) });
   };
   const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant");
+  // Abandon avant paiement : la commande en attente de paiement est annulée
+  // par le serveur (rien n'était parti en cuisine).
+  if (restaurant?.commandeEnAttente && contexte.supabase && intentionAnnulation(dernierClient?.contenu)) {
+    const annulee = await (contexte.annulerNonPayee ?? annulerCommandeNonPayee)(contexte.supabase, restaurant.gestionnaireId, restaurant.commandeEnAttente.id);
+    if (annulee != null) {
+      traces.push({ outil: "annuler_commande_non_payee", succes: true });
+      return avecTraces({ texte: messageAbandon(!!restaurant.tutoiement, piecesResto.langue) });
+    }
+  }
+  // Plusieurs restaurants sur ce numéro : choix du restaurant d'abord.
+  if (restaurant && restaurant.candidats && restaurant.candidats.length > 1 && contexte.supabase) {
+    const tu = restaurant.tutoiement;
+    if (restaurant.choixApplique?.type === "etablissement" && restaurant.interactifs) {
+      const menuServeur = await envoyerMenuServeur();
+      if (menuServeur) return { ...menuServeur, texte: `${restaurant.etablissement.nom} : c'est noté. ${menuServeur.texte}` };
+    }
+    if (!restaurant.panier.etablissement_choisi) {
+      const position = !!dernierClient?.metadonnees?.localisation_client;
+      if (position) {
+        await executerResto("choisir_etablissement", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant });
+        traces.push({ outil: "choisir_etablissement", succes: true });
+        return avecTraces({ texte: tu ? "Voici nos restaurants, du plus proche au plus loin. Choisis celui qui te convient :" : "Voici nos restaurants, du plus proche au plus loin. Choisissez celui qui vous convient :" });
+      }
+      if (intentionCommande(dernierClient?.contenu)) {
+        return avecTraces({
+          texte: tu
+            ? "Avec plaisir ! Pour te proposer le restaurant le plus proche, dis-moi ton adresse ou ta ville (tu peux aussi partager ta localisation)."
+            : "Avec plaisir ! Pour vous proposer le restaurant le plus proche, indiquez-moi votre adresse ou votre ville (vous pouvez aussi partager votre localisation).",
+        });
+      }
+    }
+  }
+  // Retour du menu WhatsApp (« Enregistrer ma commande ») : le panier est
+  // déjà enregistré par le serveur ; la conversation reprend par la question
+  // suivante (mode, adresse, créneau…) écrite par le serveur.
+  if (restaurant?.flowTermine) {
+    traces.push({ outil: "menu_whatsapp", succes: true });
+    const n = restaurant.panier.articles.reduce((s, x) => s + x.quantite, 0);
+    if (n === 0) return avecTraces({ texte: restaurant.tutoiement ? "Ton panier est vide. Tu peux rouvrir le menu quand tu veux." : "Votre panier est vide. Vous pouvez rouvrir le menu quand vous voulez." });
+    const q = questionPourManquant(restaurant, maintenant);
+    piecesResto.interactif = q.interactif;
+    const debut = `${n} article${n > 1 ? "s" : ""} dans ${restaurant.tutoiement ? "ton" : "votre"} panier.`;
+    return avecTraces({ texte: `${debut} ${q.texte}` });
+  }
   if (restaurant && restaurant.interactifs && !restaurant.choixApplique && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
     const menuServeur = await envoyerMenuServeur();
     if (menuServeur) return menuServeur;

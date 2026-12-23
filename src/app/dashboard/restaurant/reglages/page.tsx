@@ -11,6 +11,8 @@ import { chargerEtablissement } from "../donnees";
 import { ReglagesRestaurant } from "./ReglagesRestaurant";
 import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPaiementVue } from "./ReglagesCommandes";
 import { TablesQr } from "./TablesQr";
+import { ReglagesExperienceVue } from "./ReglagesExperience";
+import { jetonMetaDisponible, lireFlow } from "@/lib/restaurant/flows/flows";
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
 import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
@@ -25,6 +27,7 @@ const VUES = [
   { id: "commandes", label: "Commandes" },
   { id: "livraison", label: "Livraison" },
   { id: "paiement", label: "Paiement" },
+  { id: "experience", label: "Expérience" },
   { id: "tables", label: "Tables et QR codes" },
   { id: "connexions", label: "Connexions" },
 ] as const;
@@ -94,6 +97,31 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
           <ReglagesPaiementVue etablissement={{ id: etab.id, devise: etab.devise }} paiement={etab.reglages.paiement} modes={etab.reglages.modes} compte={comptes[etab.id] ?? null} urlsNotification={urlsNotification} />
         </>
       );
+    } else if (vue === "experience") {
+      const [numeros, flow, { data: produits }] = await Promise.all([
+        numerosWhatsApp(supabase, user.id),
+        etab.reglages.channel_account_id ? lireFlow(supabase, user.id, etab.reglages.channel_account_id) : Promise.resolve(null),
+        supabase.from("restaurant_produits").select("id, nom").eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id).order("nom").limit(500),
+      ]);
+      const numero = numeros.find((n) => n.id === etab.reglages.channel_account_id)?.numero_e164 ?? null;
+      contenu = (
+        <>
+          {choix}
+          <ReglagesExperienceVue
+            etablissement={{ id: etab.id, devise: etab.devise }}
+            experience={etab.reglages.experience}
+            modes={etab.reglages.modes}
+            produits={(produits ?? []) as { id: string; nom: string }[]}
+            numero={numero}
+            metaDisponible={jetonMetaDisponible()}
+            flow={
+              flow
+                ? { statut: flow.statut, erreur: flow.erreur, publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }
+                : null
+            }
+          />
+        </>
+      );
     } else {
       const [tables, numero] = await Promise.all([listerTables(supabase, user.id, etab.id), numeroPourQr(supabase, user.id, etab.reglages.channel_account_id)]);
       const qr = numero ? await Promise.all(tables.map(async (t) => ({ ...t, svg: await svgQr(lienWhatsAppTable(numero, t.nom, etab.nom)), lien: lienWhatsAppTable(numero, t.nom, etab.nom) }))) : tables.map((t) => ({ ...t, svg: null, lien: null }));
@@ -108,7 +136,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
 
   return (
     <div className="mx-auto max-w-5xl">
-      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement, les QR codes des tables et la connexion à votre caisse." />
+      <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement, l'expérience de commande sur WhatsApp, les QR codes des tables et la connexion à votre caisse." />
       <div className="mb-6">
         <Onglets onglets={VUES.map((v) => ({ id: v.id, label: v.label, href: lien(v.id) }))} actif={vue} label="Réglages du restaurant" />
       </div>

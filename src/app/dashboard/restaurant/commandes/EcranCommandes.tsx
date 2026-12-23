@@ -685,6 +685,14 @@ function CarteCommande({
         </p>
       )}
 
+      {((c.frais_service ?? 0) > 0 || (c.remises ?? []).some((r) => r.montant > 0)) && (
+        <ul className="mt-2 space-y-0.5 text-xs text-texte-secondaire">
+          {(c.frais_service ?? 0) > 0 && <li>Frais de service : {formaterPrix(c.frais_service ?? 0, c.devise)}</li>}
+          {(c.remises ?? []).filter((r) => r.montant > 0).map((r) => (
+            <li key={r.libelle}>Remise ({r.libelle}) : -{formaterPrix(r.montant, c.devise)}</li>
+          ))}
+        </ul>
+      )}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-bordure pt-2 text-sm">
         <span className="font-semibold tabular-nums text-encre">
           {formaterPrix(c.total, c.devise)}

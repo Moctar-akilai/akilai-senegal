@@ -1,3 +1,6 @@
+import { lireEtablissementCommande } from "@/lib/restaurant/commandes";
+import { MESSAGE_NUMERO_REQUIS } from "@/lib/restaurant/commandes-commun";
+import { configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { after, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { modulesActifs } from "@/lib/publication/modules";
@@ -91,6 +94,30 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
     case "restaurant.reglagesCommande.enregistrer":
       await enregistrerReglagesCommande(supabase, g, body);
       return ok(undefined);
+    // R1-d : menu WhatsApp (Flow) et suggestions de départ du numéro de
+    // l'établissement.
+    case "restaurant.flow.configurer": {
+      const e = await lireEtablissementCommande(supabase, g, body.etablissement_id);
+      if (!e.reglages.channel_account_id) return erreur(MESSAGE_NUMERO_REQUIS);
+      try {
+        return ok(await configurerFlow(supabase, g, e.reglages.channel_account_id));
+      } catch (x) {
+        if (x instanceof ErreurFlow) return erreur(x.message, 409);
+        throw x;
+      }
+    }
+    case "restaurant.suggestions.enregistrer": {
+      const e = await lireEtablissementCommande(supabase, g, body.etablissement_id);
+      if (!e.reglages.channel_account_id) return erreur(MESSAGE_NUMERO_REQUIS);
+      const v = validerSuggestions(body.suggestions);
+      if ("erreur" in v) return erreur(v.erreur);
+      try {
+        return ok(await enregistrerSuggestions(supabase, g, e.reglages.channel_account_id, v.suggestions));
+      } catch (x) {
+        if (x instanceof ErreurFlow) return erreur(x.message, 409);
+        throw x;
+      }
+    }
     case "restaurant.pause":
       return ok(await changerPause(supabase, g, body));
     case "restaurant.table.ajouter":

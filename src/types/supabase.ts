@@ -3411,6 +3411,7 @@ export type Database = {
           en_preparation_le: string | null
           etablissement_id: string
           frais_livraison: number
+          frais_service: number
           gestionnaire_id: string
           hubrise_alerte_le: string | null
           hubrise_envoyee_le: string | null
@@ -3471,6 +3472,8 @@ export type Database = {
           refusee_le: string | null
           remarque: string | null
           rembourse_le: string | null
+          remise: number
+          remises: Json | null
           sous_total: number
           statut: string
           suivi_client: NonNullable<Json>
@@ -3499,6 +3502,7 @@ export type Database = {
           en_preparation_le?: string | null
           etablissement_id: string
           frais_livraison?: number
+          frais_service?: number
           gestionnaire_id: string
           hubrise_alerte_le?: string | null
           hubrise_envoyee_le?: string | null
@@ -3559,6 +3563,8 @@ export type Database = {
           refusee_le?: string | null
           remarque?: string | null
           rembourse_le?: string | null
+          remise?: number
+          remises?: Json | null
           sous_total: number
           statut?: string
           suivi_client?: NonNullable<Json>
@@ -3586,6 +3592,7 @@ export type Database = {
           en_preparation_le?: string | null
           etablissement_id?: string
           frais_livraison?: number
+          frais_service?: number
           gestionnaire_id?: string
           hubrise_alerte_le?: string | null
           hubrise_envoyee_le?: string | null
@@ -3646,6 +3653,8 @@ export type Database = {
           refusee_le?: string | null
           remarque?: string | null
           rembourse_le?: string | null
+          remise?: number
+          remises?: Json | null
           sous_total?: number
           statut?: string
           suivi_client?: NonNullable<Json>
@@ -3805,6 +3814,7 @@ export type Database = {
           delai_acceptation_minutes: number
           dernier_numero_commande: number
           devise: string
+          experience: NonNullable<Json>
           gestionnaire_id: string
           horaires_commande: NonNullable<Json>
           horaires_mode: string
@@ -3832,6 +3842,7 @@ export type Database = {
           delai_acceptation_minutes?: number
           dernier_numero_commande?: number
           devise?: string
+          experience?: NonNullable<Json>
           gestionnaire_id: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
@@ -3858,6 +3869,7 @@ export type Database = {
           delai_acceptation_minutes?: number
           dernier_numero_commande?: number
           devise?: string
+          experience?: NonNullable<Json>
           gestionnaire_id?: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
@@ -3891,6 +3903,152 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_etablissements_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_flow_sessions: {
+        Row: {
+          channel_account_id: string
+          contact_id: string | null
+          conversation_id: string
+          created_at: string
+          etablissement_id: string
+          expire_le: string
+          gestionnaire_id: string
+          jeton: string
+          termine_le: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          channel_account_id: string
+          contact_id?: string | null
+          conversation_id: string
+          created_at?: string
+          etablissement_id: string
+          expire_le: string
+          gestionnaire_id: string
+          jeton: string
+          termine_le?: string | null
+        }
+        Update: {
+          channel_account_id?: string
+          contact_id?: string | null
+          conversation_id?: string
+          created_at?: string
+          etablissement_id?: string
+          expire_le?: string
+          gestionnaire_id?: string
+          jeton?: string
+          termine_le?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_flow_sessions_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_flow_sessions_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_flow_sessions_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_flow_sessions_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_flow_sessions_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_flows: {
+        Row: {
+          channel_account_id: string
+          cle_envoyee_le: string | null
+          cle_privee_chiffree: string | null
+          cle_publique: string | null
+          created_at: string
+          erreur: string | null
+          flow_id: string | null
+          flow_version: number | null
+          gestionnaire_id: string
+          id: string
+          publie_le: string | null
+          statut: string
+          suggestions: NonNullable<Json>
+          suggestions_appliquees_le: string | null
+          suggestions_erreur: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel_account_id: string
+          cle_envoyee_le?: string | null
+          cle_privee_chiffree?: string | null
+          cle_publique?: string | null
+          created_at?: string
+          erreur?: string | null
+          flow_id?: string | null
+          flow_version?: number | null
+          gestionnaire_id: string
+          id?: string
+          publie_le?: string | null
+          statut?: string
+          suggestions?: NonNullable<Json>
+          suggestions_appliquees_le?: string | null
+          suggestions_erreur?: string | null
+          updated_at?: string
+        }
+        Update: {
+          channel_account_id?: string
+          cle_envoyee_le?: string | null
+          cle_privee_chiffree?: string | null
+          cle_publique?: string | null
+          created_at?: string
+          erreur?: string | null
+          flow_id?: string | null
+          flow_version?: number | null
+          gestionnaire_id?: string
+          id?: string
+          publie_le?: string | null
+          statut?: string
+          suggestions?: NonNullable<Json>
+          suggestions_appliquees_le?: string | null
+          suggestions_erreur?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_flows_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: true
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_flows_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -4314,11 +4472,13 @@ export type Database = {
         Row: {
           adresse: Json | null
           articles: NonNullable<Json>
+          code_promo: string | null
           contact_id: string | null
           conversation_id: string
           created_at: string
           creneau: string | null
           derniere_activite_le: string
+          etablissement_choisi: boolean
           etablissement_id: string
           gestionnaire_id: string
           id: string
@@ -4341,11 +4501,13 @@ export type Database = {
         Insert: {
           adresse?: Json | null
           articles?: NonNullable<Json>
+          code_promo?: string | null
           contact_id?: string | null
           conversation_id: string
           created_at?: string
           creneau?: string | null
           derniere_activite_le?: string
+          etablissement_choisi?: boolean
           etablissement_id: string
           gestionnaire_id: string
           id?: string
@@ -4367,11 +4529,13 @@ export type Database = {
         Update: {
           adresse?: Json | null
           articles?: NonNullable<Json>
+          code_promo?: string | null
           contact_id?: string | null
           conversation_id?: string
           created_at?: string
           creneau?: string | null
           derniere_activite_le?: string
+          etablissement_choisi?: boolean
           etablissement_id?: string
           gestionnaire_id?: string
           id?: string

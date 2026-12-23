@@ -289,3 +289,36 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
   }
   return bilan;
 }
+
+// --- R1-d : abandon avant paiement ---------------------------------------------------
+
+export const MOTIF_ANNULATION_CLIENT = "Annulée par le client avant paiement";
+
+// Le client renonce à une commande qui attend son paiement obligatoire :
+// lien annulé chez le fournisseur, commande annulée (rien n'était parti en
+// cuisine). Renvoie le numéro de la commande annulée, sinon null.
+export async function annulerCommandeNonPayee(supabase: SupabaseClient, gestionnaireId: string, commandeId: string, deps: DependancesPaiements = {}): Promise<number | null> {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .update({ statut: "annulee", annulee_le: maintenant.toISOString(), motif_annulation: MOTIF_ANNULATION_CLIENT, updated_at: maintenant.toISOString() })
+    .eq("id", commandeId)
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("statut", "attente_paiement")
+    .select("numero")
+    .maybeSingle();
+  if (!data) return null;
+  const { data: paiements } = await supabase
+    .from("restaurant_paiements")
+    .update({ statut: "annulee", updated_at: maintenant.toISOString() })
+    .eq("commande_id", commandeId)
+    .eq("statut", "en_attente")
+    .select(COLONNES_PAIEMENT);
+  for (const brut of (paiements ?? []) as Record<string, unknown>[]) {
+    const p = lirePaiement(brut);
+    const compte = p.compte_id ? await compteAvecCles(supabase, { id: p.compte_id }) : null;
+    if (compte) await annulerLien(p.fournisseur, compte.cles, p.reference_externe, deps.fournisseurs).catch(() => undefined);
+  }
+  console.info("[restaurant] Commande annulée par le client avant paiement", { commande: commandeId });
+  return (data as { numero: number }).numero;
+}

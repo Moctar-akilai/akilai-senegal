@@ -1,5 +1,6 @@
 import { envoyerCarteLocalisation } from "@/lib/localisation/localisation";
-import { envoyerInteractifWhatsApp } from "@/lib/restaurant/interactifs";
+import { envoyerIndicateurSaisie } from "./indicateur-saisie";
+import { envoyerInteractifWhatsApp, envoyerLocalisationWhatsApp } from "@/lib/restaurant/interactifs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
@@ -567,6 +568,9 @@ async function traiterMessageEntrant(
       ),
     envoyerLocalisation: (adresse) =>
       envoyerCarteLocalisation(supabase, { conversationId, from: params.To ?? "", to: params.From ?? "", adresse }, { envoyer: deps.envoyer }),
+    indiquerSaisie: deps.envoyer !== envoyerMessageTwilio ? undefined : () => envoyerIndicateurSaisie(supabase, { numeroEntreprise: params.To ?? "", messageSid }),
+    envoyerPosition: (p) =>
+      envoyerLocalisationWhatsApp(supabase, { gestionnaireId, conversationId, from: params.To ?? "", to: params.From ?? "", ...p }, { envoyer: deps.envoyer }),
     envoyerInteractif: (corps, interactif, metadonnees) =>
       envoyerInteractifWhatsApp(
         supabase,

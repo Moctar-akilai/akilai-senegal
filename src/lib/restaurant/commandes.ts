@@ -1,3 +1,5 @@
+import { validerExperience } from "./experience-commun";
+import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { lireHorairesEntreprise } from "@/lib/horaires/horaires";
@@ -36,6 +38,7 @@ import {
   LIMITES_COMMANDE,
   adresseComplete,
   lienMaps,
+  idCourt,
   lireReglages,
   messageSuivi,
   modelesPourSuivi,
@@ -170,6 +173,15 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
     const sansAutre = (["sur_place", "a_emporter", "livraison"] as const).filter((m) => e.reglages.modes.includes(m) && r.en_ligne[m] === "choix" && !r.sur_place && !r.lien_actif && !(m === "livraison" && r.a_la_livraison));
     if (sansAutre.length) throw new ErreurCommande("« Au choix du client » demande un autre moyen de paiement pour ce mode : cochez-en un, ou choisissez « obligatoire ».");
     maj = { paiement: r };
+  } else if (section === "experience") {
+    // R1-d : ton, frais de service, offres.
+    const r = validerExperience(body.valeurs, e.devise);
+    if (typeof r === "string") throw new ErreurCommande(r);
+    if (r.offres.produit_offert.produit_id) {
+      const { data: plat } = await supabase.from("restaurant_produits").select("id").eq("id", r.offres.produit_offert.produit_id).eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+      if (!plat) throw new ErreurCommande("Produit offert : ce plat n'existe pas dans cet établissement.");
+    }
+    maj = { experience: r };
   } else throw new ErreurCommande("Section de réglages inconnue.");
   const { error } = await supabase
     .from("restaurant_etablissements")
@@ -344,6 +356,8 @@ export function lireCommande(l: Record<string, unknown>): Commande {
     ...(l as unknown as Commande),
     sous_total: Number(l.sous_total),
     frais_livraison: Number(l.frais_livraison),
+    frais_service: Number(l.frais_service ?? 0),
+    remise: Number(l.remise ?? 0),
     total: Number(l.total),
     livraison_frais: l.livraison_frais == null ? null : Number(l.livraison_frais),
     livraison_frais_prevus: l.livraison_frais_prevus == null ? null : Number(l.livraison_frais_prevus),
@@ -413,9 +427,14 @@ export type EntreeCreation = {
   // récapitulatif (prestataire retenu, coût prévu).
   telephone?: string | null;
   devisLivraison?: DevisPanier | null;
+  // R1-d : frais de service, remises et produit offert (calculés par le
+  // serveur, experience-commun.ts).
+  fraisService?: number;
+  remises?: Remise[];
+  produitOffert?: { id: string; nom: string } | null;
 };
 
-export type LienPaiementCommande = { url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
+export type LienPaiementCommande = { id?: string; url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
 export type CommandeCreee = Commande & { lien_paiement?: LienPaiementCommande };
 
 export class ErreurLienPaiement extends ErreurCommande {
@@ -438,7 +457,14 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   if (erreurNumero || typeof numero !== "number") throw new ErreurCommande("Numérotation de la commande impossible.", 500);
   const st = sousTotal(e.articles);
   const frais = e.mode === "livraison" ? e.frais : 0;
-  const total = st + frais;
+  const fraisService = e.fraisService ?? 0;
+  const remises = (e.remises ?? []).filter((r) => r.montant > 0 || r.type === "produit_offert");
+  const remise = remises.reduce((s, r) => s + r.montant, 0);
+  const total = totalCommande({ sousTotal: st, fraisLivraison: frais, fraisService, remise }, e.etablissement.devise);
+  // Produit offert : ligne à 0 ajoutée à la commande (transmise à la caisse).
+  const articles: ArticlePanier[] = e.produitOffert
+    ? [...e.articles, { id: idCourt(), type: "produit", ref_id: e.produitOffert.id, nom: `${e.produitOffert.nom} (offert)`, quantite: 1, prix_unitaire: 0, options: [], choix: [], remarque: null }]
+    : e.articles;
   const id = crypto.randomUUID();
 
   // Paiement en ligne : le lien est créé AVANT l'enregistrement. S'il ne peut
@@ -484,7 +510,7 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       table_nom: e.mode === "sur_place" ? e.table_nom : null,
       creneau: e.creneau?.toISOString() ?? null,
       adresse: e.mode === "livraison" && e.adresse ? { ...e.adresse, lien_maps: lienMaps(e.adresse) } : null,
-      articles: e.articles,
+      articles,
       remarque: e.remarque,
       nom_client: e.nom_client ?? e.contact.nom,
       telephone_client: e.conversation.canal === "whatsapp" ? e.contact.telephone : (e.telephone ?? null),
@@ -502,6 +528,9 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       devise: e.etablissement.devise,
       sous_total: st,
       frais_livraison: frais,
+      frais_service: fraisService,
+      remise,
+      remises: remises.length ? remises : null,
       total,
       paiement_mode: e.paiement,
       statut: obligatoire ? "attente_paiement" : "nouvelle",
@@ -520,7 +549,9 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   const commande: CommandeCreee = lireCommande(data as Record<string, unknown>);
 
   if (lien) {
+    const paiementId = crypto.randomUUID();
     const { error: erreurPaiement } = await supabase.from("restaurant_paiements").insert({
+      id: paiementId,
       gestionnaire_id: e.gestionnaireId,
       etablissement_id: e.etablissement.id,
       commande_id: commande.id,
@@ -537,6 +568,7 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
     });
     if (erreurPaiement) console.error("[restaurant] Paiement non enregistré", { commande: commande.id, code: erreurPaiement.code });
     commande.lien_paiement = {
+      id: erreurPaiement ? undefined : paiementId,
       url: lien.url,
       expire_le: lien.expireLe.toISOString(),
       minutes: e.etablissement.reglages.paiement.delai_lien_minutes,

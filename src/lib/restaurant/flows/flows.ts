@@ -1,0 +1,391 @@
+import { randomBytes } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import sharp from "sharp";
+import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
+import { urlApplication } from "@/lib/url-application";
+import { VERSION_GRAPH } from "@/lib/whatsapp/meta-inscription";
+import { construireArticle } from "@/lib/assistant/outils-restaurant";
+import { ajouterArticle, panierVide, type Panier } from "../commandes-commun";
+import { BUCKET_RESTAURANT, menuDisponible } from "../menu";
+import type { MenuCompact } from "../menu-commun";
+import { lireExperience } from "../experience-commun";
+import { chiffrerReponseFlow, dechiffrerRequeteFlow, ErreurDechiffrementFlow, genererClesFlow, type RequeteFlowChiffree } from "./chiffrement-flow";
+import {
+  construireFlowJson,
+  demandeDepuisFormulaire,
+  ecranCategories,
+  ecranPanier,
+  ecranProduit,
+  ecranProduits,
+  FLOW_VERSION,
+  type Miniatures,
+} from "./flow-commun";
+
+// ============================================================================
+// Menu WhatsApp (Flow) côté serveur — R1-d.
+//
+// Configuration chez Meta (doc « Flows API » et « Implementing endpoints ») :
+// 1. clé publique RSA du numéro : POST /{phone_number_id}/whatsapp_business_encryption ;
+// 2. Flow créé et publié dans le WABA du client : POST /{waba_id}/flows avec
+//    flow_json, endpoint_uri et publish = true ;
+// 3. suggestions de départ (ice breakers, 4 au plus, 80 caractères, sans
+//    emoji) : POST /{phone_number_id}/conversational_automation.
+// Ces appels demandent un jeton d'utilisateur système de l'entreprise AkilAI
+// (Tech Provider) ayant accès au WABA du client : META_SYSTEM_USER_TOKEN.
+// Sans lui, rien n'est appelé et le menu reste la liste interactive.
+//
+// Envoi dans la conversation : contenu Twilio « whatsapp/flows » (possible
+// en session sans approbation, flow_id et flow_token en variables), un jeton
+// neuf par envoi (restaurant_flow_sessions, 2 h).
+// ============================================================================
+
+const GRAPH = "https://graph.facebook.com";
+export const DUREE_SESSION_FLOW_MS = 2 * 3600_000;
+
+export class ErreurFlow extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ErreurFlow";
+  }
+}
+
+export type LigneFlow = {
+  id: string;
+  gestionnaire_id: string;
+  channel_account_id: string;
+  statut: "non_configure" | "en_cours" | "actif" | "erreur";
+  flow_id: string | null;
+  flow_version: number | null;
+  erreur: string | null;
+  cle_privee_chiffree: string | null;
+  suggestions: string[];
+  suggestions_appliquees_le: string | null;
+  suggestions_erreur: string | null;
+};
+
+export function jetonMetaDisponible() {
+  return !!process.env.META_SYSTEM_USER_TOKEN;
+}
+
+type DepsGraph = { fetch?: typeof fetch; jeton?: string };
+
+async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
+  const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
+  if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
+  const rep = await (deps.fetch ?? fetch)(`${GRAPH}/${VERSION_GRAPH}/${chemin}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jeton}`, "Content-Type": "application/json" },
+    body: JSON.stringify(corps),
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!rep.ok) {
+    const e = (json.error ?? {}) as { message?: string; code?: number; error_user_msg?: string };
+    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400));
+  }
+  return json;
+}
+
+export async function lireFlow(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string): Promise<LigneFlow | null> {
+  const { data } = await supabase.from("restaurant_flows").select("*").eq("gestionnaire_id", gestionnaireId).eq("channel_account_id", channelAccountId).maybeSingle();
+  return (data as LigneFlow | null) ?? null;
+}
+
+// Configure (ou reconfigure) le menu WhatsApp d'un numéro.
+export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string, deps: DepsGraph = {}) {
+  const { data: compte } = await supabase
+    .from("channel_accounts")
+    .select("id, waba_id, phone_number_id, canal, numero_interne")
+    .eq("id", channelAccountId)
+    .eq("gestionnaire_id", gestionnaireId)
+    .maybeSingle();
+  const c = compte as { id: string; waba_id: string | null; phone_number_id: string | null; canal: string; numero_interne: boolean | null } | null;
+  if (!c || c.canal !== "whatsapp" || c.numero_interne) throw new ErreurFlow("Numéro WhatsApp introuvable.");
+  if (!c.waba_id || !c.phone_number_id) throw new ErreurFlow("Ce numéro n'est pas encore relié à son compte WhatsApp Business chez Meta.");
+  if (!deps.jeton && !jetonMetaDisponible()) throw new ErreurFlow("Le menu WhatsApp n'est pas encore disponible : la configuration Meta d'AkilAI est en cours.");
+
+  const { publique, privee } = genererClesFlow();
+  const base = { gestionnaire_id: gestionnaireId, channel_account_id: c.id, updated_at: new Date().toISOString() };
+  await supabase.from("restaurant_flows").upsert({ ...base, statut: "en_cours", erreur: null }, { onConflict: "channel_account_id" });
+  try {
+    await appelGraph(`${c.phone_number_id}/whatsapp_business_encryption`, { business_public_key: publique }, deps);
+    const cree = await appelGraph(
+      `${c.waba_id}/flows`,
+      {
+        name: `AkilAI Menu ${c.id.slice(0, 8)} v${FLOW_VERSION}-${Date.now().toString(36)}`,
+        categories: ["OTHER"],
+        flow_json: JSON.stringify(construireFlowJson()),
+        endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}`,
+        publish: true,
+      },
+      deps
+    );
+    const flowId = typeof cree.id === "string" ? cree.id : null;
+    if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du menu.");
+    const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
+    if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
+    await supabase
+      .from("restaurant_flows")
+      .update({ ...base, statut: "actif", flow_id: flowId, flow_version: FLOW_VERSION, erreur: null, cle_publique: publique, cle_privee_chiffree: chiffrerCleApi(privee), cle_envoyee_le: new Date().toISOString(), publie_le: new Date().toISOString() })
+      .eq("channel_account_id", c.id);
+    return { flowId };
+  } catch (e) {
+    const message = e instanceof ErreurFlow ? e.message : "Configuration du menu WhatsApp impossible pour le moment.";
+    console.error("[restaurant] Configuration du Flow en échec", { compte: c.id, erreur: (e as Error)?.name });
+    await supabase.from("restaurant_flows").update({ ...base, statut: "erreur", erreur: message }).eq("channel_account_id", c.id);
+    throw new ErreurFlow(message);
+  }
+}
+
+// --- Suggestions de départ (ice breakers) ---------------------------------------------
+
+export const SUGGESTIONS_DEFAUT = ["Je veux commander", "Voir le menu", "Vos horaires et adresse"];
+
+export function validerSuggestions(v: unknown): { suggestions: string[] } | { erreur: string } {
+  if (!Array.isArray(v)) return { erreur: "Suggestions invalides." };
+  const liste = v.map((s) => (typeof s === "string" ? s.trim() : "")).filter(Boolean);
+  if (liste.length > 4) return { erreur: "4 suggestions au plus." };
+  for (const s of liste) {
+    if (s.length > 80) return { erreur: "80 caractères au plus par suggestion." };
+    if (/\p{Extended_Pictographic}/u.test(s)) return { erreur: "Les suggestions ne peuvent pas contenir d'emoji (règle de WhatsApp)." };
+  }
+  if (new Set(liste.map((s) => s.toLowerCase())).size !== liste.length) return { erreur: "Deux suggestions identiques." };
+  return { suggestions: liste };
+}
+
+export async function enregistrerSuggestions(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string, suggestions: string[], deps: DepsGraph = {}) {
+  const { data: compte } = await supabase.from("channel_accounts").select("id, phone_number_id, canal").eq("id", channelAccountId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const c = compte as { id: string; phone_number_id: string | null; canal: string } | null;
+  if (!c || c.canal !== "whatsapp") throw new ErreurFlow("Numéro WhatsApp introuvable.");
+  const maintenant = new Date().toISOString();
+  let appliquees: string | null = null;
+  let erreur: string | null = null;
+  if (!c.phone_number_id || (!deps.jeton && !jetonMetaDisponible())) erreur = "Enregistrées : elles seront appliquées sur WhatsApp dès que la configuration Meta d'AkilAI sera terminée.";
+  else {
+    try {
+      await appelGraph(`${c.phone_number_id}/conversational_automation`, { enable_welcome_message: false, prompts: suggestions }, deps);
+      appliquees = maintenant;
+    } catch (e) {
+      erreur = e instanceof ErreurFlow ? e.message : "Application sur WhatsApp impossible pour le moment.";
+    }
+  }
+  await supabase
+    .from("restaurant_flows")
+    .upsert({ gestionnaire_id: gestionnaireId, channel_account_id: c.id, suggestions, suggestions_appliquees_le: appliquees, suggestions_erreur: erreur, updated_at: maintenant }, { onConflict: "channel_account_id" });
+  return { appliquees: !!appliquees, erreur };
+}
+
+// --- Sessions ------------------------------------------------------------------
+
+export async function creerSessionFlow(
+  supabase: SupabaseClient,
+  e: { gestionnaireId: string; channelAccountId: string; conversationId: string; contactId: string; etablissementId: string },
+  maintenant = new Date()
+): Promise<string> {
+  const jeton = randomBytes(24).toString("base64url");
+  await supabase.from("restaurant_flow_sessions").insert({
+    jeton,
+    gestionnaire_id: e.gestionnaireId,
+    channel_account_id: e.channelAccountId,
+    conversation_id: e.conversationId,
+    contact_id: e.contactId,
+    etablissement_id: e.etablissementId,
+    expire_le: new Date(maintenant.getTime() + DUREE_SESSION_FLOW_MS).toISOString(),
+  });
+  return jeton;
+}
+
+type Session = { jeton: string; gestionnaire_id: string; channel_account_id: string; conversation_id: string; contact_id: string; etablissement_id: string; expire_le: string; termine_le: string | null };
+
+async function lireSession(supabase: SupabaseClient, jeton: string, channelAccountId: string, maintenant: Date): Promise<Session | null> {
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(jeton)) return null;
+  const { data } = await supabase.from("restaurant_flow_sessions").select("*").eq("jeton", jeton).eq("channel_account_id", channelAccountId).maybeSingle();
+  const s = data as Session | null;
+  if (!s || s.termine_le || new Date(s.expire_le).getTime() < maintenant.getTime()) return null;
+  return s;
+}
+
+// --- Panier de la conversation -----------------------------------------------------
+
+async function lirePanierSession(supabase: SupabaseClient, s: Session): Promise<Panier> {
+  const { data } = await supabase
+    .from("restaurant_paniers")
+    .select("*")
+    .eq("conversation_id", s.conversation_id)
+    .eq("gestionnaire_id", s.gestionnaire_id)
+    .eq("statut", "actif")
+    .maybeSingle();
+  const p = data as (Panier & { id: string }) | null;
+  return p && p.etablissement_id === s.etablissement_id ? { ...panierVide(s.etablissement_id), ...p } : panierVide(s.etablissement_id);
+}
+
+async function sauverPanierSession(supabase: SupabaseClient, s: Session, p: Panier, maintenant: Date) {
+  const ligne = {
+    gestionnaire_id: s.gestionnaire_id,
+    etablissement_id: s.etablissement_id,
+    conversation_id: s.conversation_id,
+    contact_id: s.contact_id,
+    statut: "actif",
+    articles: p.articles,
+    // Le panier change : le récapitulatif et la vente additionnelle sont à refaire.
+    recap_empreinte: null,
+    recap_le: null,
+    etablissement_choisi: true,
+    derniere_activite_le: maintenant.toISOString(),
+    rappel_envoye_le: null,
+    updated_at: maintenant.toISOString(),
+  };
+  if (p.id) await supabase.from("restaurant_paniers").update(ligne).eq("id", p.id).eq("gestionnaire_id", s.gestionnaire_id);
+  else {
+    const { data } = await supabase.from("restaurant_paniers").insert(ligne).select("id").single();
+    if (data) p.id = (data as { id: string }).id;
+  }
+}
+
+// --- Miniatures (images en base64 exigées par Meta) ------------------------------------
+
+const cacheImages = new Map<string, { b64: string; le: number }>();
+
+async function imageBase64(supabase: SupabaseClient, chemin: string, taille: number): Promise<string | null> {
+  const cle = `${taille}:${chemin}`;
+  const c = cacheImages.get(cle);
+  if (c && Date.now() - c.le < 30 * 60_000) return c.b64;
+  try {
+    const { data } = await supabase.storage.from(BUCKET_RESTAURANT).download(chemin);
+    if (!data) return null;
+    const jpeg = await sharp(Buffer.from(await data.arrayBuffer())).resize(taille, taille, { fit: "cover" }).jpeg({ quality: taille > 200 ? 75 : 65 }).toBuffer();
+    const b64 = jpeg.toString("base64");
+    if (cacheImages.size > 500) cacheImages.clear();
+    cacheImages.set(cle, { b64, le: Date.now() });
+    return b64;
+  } catch {
+    return null;
+  }
+}
+
+async function photosEtablissement(supabase: SupabaseClient, g: string, etablissementId: string): Promise<Record<string, string>> {
+  const [{ data: p }, { data: f }] = await Promise.all([
+    supabase.from("restaurant_produits").select("id, photo_chemin").eq("gestionnaire_id", g).eq("etablissement_id", etablissementId).not("photo_chemin", "is", null),
+    supabase.from("restaurant_formules").select("id, photo_chemin").eq("gestionnaire_id", g).eq("etablissement_id", etablissementId).not("photo_chemin", "is", null),
+  ]);
+  return Object.fromEntries([...(p ?? []), ...(f ?? [])].map((x) => [(x as { id: string }).id, (x as { photo_chemin: string }).photo_chemin]));
+}
+
+async function miniatures(supabase: SupabaseClient, photos: Record<string, string>, ids: string[]): Promise<Miniatures> {
+  const r: Miniatures = {};
+  await Promise.all(
+    ids.slice(0, 20).map(async (id) => {
+      if (!photos[id]) return;
+      const b = await imageBase64(supabase, photos[id], 120);
+      if (b) r[id] = b;
+    })
+  );
+  return r;
+}
+
+// --- Point de terminaison -------------------------------------------------------------
+
+export type ReponseEndpoint = { statut: number; corps: string; type: "text/plain" | "application/json" };
+
+export type DepsEndpoint = { maintenant?: () => Date; menu?: (s: SupabaseClient, g: string, e: string, i: Date) => Promise<MenuCompact>; images?: boolean };
+
+export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccountId: string, corps: RequeteFlowChiffree, deps: DepsEndpoint = {}): Promise<ReponseEndpoint> {
+  const { data: f } = await supabase.from("restaurant_flows").select("gestionnaire_id, cle_privee_chiffree").eq("channel_account_id", channelAccountId).maybeSingle();
+  const ligne = f as { gestionnaire_id: string; cle_privee_chiffree: string | null } | null;
+  if (!ligne?.cle_privee_chiffree) return { statut: 421, corps: "", type: "text/plain" };
+  let req: ReturnType<typeof dechiffrerRequeteFlow>;
+  try {
+    req = dechiffrerRequeteFlow(corps, dechiffrerCleApi(ligne.cle_privee_chiffree));
+  } catch (e) {
+    if (e instanceof ErreurDechiffrementFlow) return { statut: 421, corps: "", type: "text/plain" };
+    throw e;
+  }
+  const repondre = (r: unknown): ReponseEndpoint => ({ statut: 200, corps: chiffrerReponseFlow(r, req.cle, req.iv), type: "text/plain" });
+  const d = req.donnees as { action?: string; flow_token?: string; screen?: string; data?: Record<string, unknown> };
+  if (d.action === "ping") return repondre({ data: { status: "active" } });
+  if (d.data && typeof d.data === "object" && "error" in d.data) return repondre({ data: { acknowledged: true } });
+
+  const maintenant = (deps.maintenant ?? (() => new Date()))();
+  const session = await lireSession(supabase, String(d.flow_token ?? ""), channelAccountId, maintenant);
+  // Jeton inconnu ou expiré : 427 (WhatsApp affiche un message d'erreur générique).
+  if (!session || session.gestionnaire_id !== ligne.gestionnaire_id) return { statut: 427, corps: "", type: "text/plain" };
+
+  const [menu, panier, { data: etab }] = await Promise.all([
+    (deps.menu ?? menuDisponible)(supabase, session.gestionnaire_id, session.etablissement_id, maintenant),
+    lirePanierSession(supabase, session),
+    supabase.from("restaurant_etablissements").select("experience").eq("id", session.etablissement_id).eq("gestionnaire_id", session.gestionnaire_id).maybeSingle(),
+  ]);
+  const tutoiement = lireExperience((etab as { experience: unknown } | null)?.experience).ton === "tutoiement";
+  const photos = deps.images === false ? {} : await photosEtablissement(supabase, session.gestionnaire_id, session.etablissement_id);
+  const vignettesCategories = async () =>
+    miniatures(supabase, photos, [...menu.categories.map((c) => c.produits.find((p) => photos[p.id])?.id).filter((x): x is string => !!x), ...menu.formules.filter((x) => photos[x.id]).slice(0, 1).map((x) => x.id)]);
+  const menuEcran = async (message?: string) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message }));
+
+  if (d.action === "INIT" || d.action === "BACK") return menuEcran();
+  if (d.action !== "data_exchange") return menuEcran();
+  const charge = d.data ?? {};
+  const action = String(charge.action ?? "");
+
+  if (action === "categorie") {
+    const categorie = String(charge.categorie ?? "");
+    const ids = categorie === "formules" ? menu.formules.map((x) => x.id) : (menu.categories[Number(/^c(\d+)$/.exec(categorie)?.[1] ?? 0) - 1]?.produits.map((p) => p.id) ?? []);
+    const e = ecranProduits(menu, categorie, await miniatures(supabase, photos, ids));
+    return e ? repondre(e) : menuEcran();
+  }
+  if (action === "produit") {
+    const ref = String(charge.produit ?? "");
+    const id = [...menu.categories.flatMap((c) => c.produits), ...menu.formules].find((x) => x.ref === ref)?.id;
+    const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
+    const cat = menu.formules.some((x) => x.ref === ref) ? "formules" : `c${menu.categories.findIndex((c) => c.produits.some((p) => p.ref === ref)) + 1}`;
+    const e = ecranProduit(menu, ref, cat, image);
+    return e ? repondre(e) : menuEcran(tutoiement ? "Ce plat n'est plus disponible. Choisis-en un autre." : "Ce plat n'est plus disponible. Choisissez-en un autre.");
+  }
+  if (action === "ajouter") {
+    const demande = demandeDepuisFormulaire(charge);
+    const r = construireArticle(menu, demande);
+    if ("erreur" in r) {
+      const e = ecranProduit(menu, demande.ref, String(charge.categorie ?? "c1"), null, { erreur: r.erreur });
+      return e ? repondre(e) : menuEcran(r.erreur);
+    }
+    ajouterArticle(panier.articles, r.article);
+    await sauverPanierSession(supabase, session, panier, maintenant);
+    return repondre(ecranPanier(panier, menu.devise, { tutoiement }));
+  }
+  if (action === "panier" || action === "menu") {
+    const retirer = Array.isArray(charge.retirer) ? charge.retirer.filter((x): x is string => typeof x === "string") : [];
+    if (retirer.length) {
+      panier.articles = panier.articles.filter((a) => !retirer.includes(a.id));
+      await sauverPanierSession(supabase, session, panier, maintenant);
+    }
+    return action === "panier" ? repondre(ecranPanier(panier, menu.devise, { tutoiement })) : menuEcran();
+  }
+  return menuEcran();
+}
+
+// Fin du Flow (« Enregistrer ma commande », reçue dans la conversation) :
+// lignes retirées, session terminée. Renvoie vrai si le jeton est valable
+// pour cette conversation.
+export async function terminerFlow(supabase: SupabaseClient, g: string, conversationId: string, reponse: { jeton: string; retirer: string[] }, maintenant = new Date()): Promise<boolean> {
+  const { data } = await supabase.from("restaurant_flow_sessions").select("*").eq("jeton", reponse.jeton).eq("gestionnaire_id", g).maybeSingle();
+  const s = data as Session | null;
+  if (!s || s.conversation_id !== conversationId) return false;
+  if (!s.termine_le) {
+    await supabase.from("restaurant_flow_sessions").update({ termine_le: maintenant.toISOString() }).eq("jeton", s.jeton).is("termine_le", null);
+    if (reponse.retirer.length) {
+      const p = await lirePanierSession(supabase, s);
+      if (p.id) {
+        p.articles = p.articles.filter((a) => !reponse.retirer.includes(a.id));
+        await sauverPanierSession(supabase, s, p, maintenant);
+      }
+    }
+  }
+  return true;
+}
+
+// Flow actif pour ce numéro (identifiant Meta), ou null.
+export async function flowActif(supabase: SupabaseClient, g: string, channelAccountId: string): Promise<string | null> {
+  const { data } = await supabase.from("restaurant_flows").select("statut, flow_id").eq("gestionnaire_id", g).eq("channel_account_id", channelAccountId).maybeSingle();
+  const f = data as { statut: string; flow_id: string | null } | null;
+  return f?.statut === "actif" && f.flow_id ? f.flow_id : null;
+}

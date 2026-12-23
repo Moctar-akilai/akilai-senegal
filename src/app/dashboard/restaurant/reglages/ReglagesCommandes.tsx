@@ -17,7 +17,7 @@ import { MESSAGE_CAISSE_NON_CONNECTEE, MESSAGE_NUMERO_REQUIS, messageDoubleCours
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
 // l'assistant, modes, retrait, cadence ; livraison ; paiement.
 
-function useEnregistrer(etablissementId: string, section: "commande" | "livraison" | "paiement") {
+export function useEnregistrer(etablissementId: string, section: "commande" | "livraison" | "paiement" | "experience") {
   const router = useRouter();
   const [occupe, setOccupe] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
@@ -41,7 +41,7 @@ function Retour({ message }: { message: { ok: boolean; texte: string } | null })
   );
 }
 
-function Case({ coche, onChange, children, aide, disabled }: { coche: boolean; onChange: (v: boolean) => void; children: React.ReactNode; aide?: string; disabled?: boolean }) {
+export function Case({ coche, onChange, children, aide, disabled }: { coche: boolean; onChange: (v: boolean) => void; children: React.ReactNode; aide?: string; disabled?: boolean }) {
   return (
     <label className={`flex items-start gap-3 rounded-lg border border-bordure p-3 ${disabled ? "opacity-60" : "cursor-pointer hover:border-bordure-forte"}`}>
       <input type="checkbox" className="mt-0.5 h-4 w-4 accent-encre" checked={coche} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
@@ -53,7 +53,7 @@ function Case({ coche, onChange, children, aide, disabled }: { coche: boolean; o
   );
 }
 
-function BarreEnregistrer({ occupe, message, onClick }: { occupe: boolean; message: { ok: boolean; texte: string } | null; onClick: () => void }) {
+export function BarreEnregistrer({ occupe, message, onClick }: { occupe: boolean; message: { ok: boolean; texte: string } | null; onClick: () => void }) {
   return (
     <div className="sticky bottom-[var(--hauteur-barre-basse)] z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
       <Bouton onClick={onClick} disabled={occupe}>

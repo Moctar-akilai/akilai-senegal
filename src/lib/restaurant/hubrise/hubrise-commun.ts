@@ -435,7 +435,7 @@ export type CorrespondanceProduit = {
 export type EntreeCorpsCommande = {
   commande: Pick<
     Commande,
-    "id" | "numero" | "mode" | "table_nom" | "creneau" | "adresse" | "articles" | "remarque" | "nom_client" | "telephone_client" | "devise" | "frais_livraison" | "total" | "paiement_mode" | "paiement_statut" | "paiement_fournisseur" | "paiement_moyen" | "paiement_reference" | "canal"
+    "id" | "numero" | "mode" | "table_nom" | "creneau" | "adresse" | "articles" | "remarque" | "nom_client" | "telephone_client" | "devise" | "frais_livraison" | "frais_service" | "remises" | "total" | "paiement_mode" | "paiement_statut" | "paiement_fournisseur" | "paiement_moyen" | "paiement_reference" | "canal"
   >;
   correspondances: Record<string, CorrespondanceProduit>; // par ref_id (produit AkilAI)
   fuseau: string;
@@ -525,6 +525,12 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
     const nomCharge = c.frais_livraison > 0 ? (e.chargeLivraison?.nom ?? "Livraison") : "Livraison offerte";
     corps.charges = [{ name: nomCharge, ...(e.chargeLivraison?.ref ? { ref: e.chargeLivraison.ref } : {}), price: montantHubrise(c.frais_livraison, c.devise) }];
   }
+  // R1-d : frais de service en charge, remises en « discounts » (price_off).
+  if ((c.frais_service ?? 0) > 0) {
+    corps.charges = [...((corps.charges as unknown[]) ?? []), { name: "Frais de service", price: montantHubrise(c.frais_service ?? 0, c.devise) }];
+  }
+  const remisesHubrise = (c.remises ?? []).filter((r) => r.montant > 0);
+  if (remisesHubrise.length) corps.discounts = remisesHubrise.map((r) => ({ name: r.libelle.slice(0, 100), price_off: montantHubrise(r.montant, c.devise) }));
   // Sans paiement : la commande est à régler (doc HubRise, Order Payments).
   if (payee) {
     corps.payments = [

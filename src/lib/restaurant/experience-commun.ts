@@ -1,0 +1,195 @@
+// ============================================================================
+// Module Restaurant, R1-d : expérience de commande (sans dépendance serveur).
+// Ton de l'assistant, frais de service par mode, offres (remise de bienvenue,
+// produit offert dès un montant, codes promo). Tous les montants sont
+// calculés ici, par le serveur, jamais par l'IA.
+// ============================================================================
+
+import type { Devise } from "./menu-commun";
+import { lirePrix } from "./menu-commun";
+
+export type ModeExperience = "sur_place" | "a_emporter" | "livraison";
+export type Ton = "tutoiement" | "vouvoiement";
+export type TypeMontant = "montant" | "pourcentage";
+export type FraisService = { type: TypeMontant; valeur: number } | null;
+export type CodePromo = { code: string; type: TypeMontant; valeur: number; minimum: number; actif: boolean };
+export type ReglagesExperience = {
+  ton: Ton;
+  frais_service: Record<ModeExperience, FraisService>;
+  offres: {
+    bienvenue: { actif: boolean; type: TypeMontant; valeur: number; minimum: number };
+    produit_offert: { actif: boolean; seuil: number; produit_id: string | null };
+    codes: CodePromo[];
+  };
+};
+export type Remise = { type: "bienvenue" | "code" | "produit_offert"; libelle: string; montant: number; code?: string };
+
+export const MODES_EXPERIENCE: ModeExperience[] = ["sur_place", "a_emporter", "livraison"];
+export const LIMITES_EXPERIENCE = { codes: 20, longueurCode: 20, pourcentage: 90 };
+
+export const EXPERIENCE_DEFAUT: ReglagesExperience = {
+  ton: "tutoiement",
+  frais_service: { sur_place: null, a_emporter: null, livraison: null },
+  offres: {
+    bienvenue: { actif: false, type: "pourcentage", valeur: 10, minimum: 0 },
+    produit_offert: { actif: false, seuil: 0, produit_id: null },
+    codes: [],
+  },
+};
+
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const nombre = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const typeMontant = (v: unknown): TypeMontant => (v === "montant" ? "montant" : "pourcentage");
+
+export function lireExperience(v: unknown): ReglagesExperience {
+  const o = objet(v);
+  const fs = objet(o.frais_service);
+  const of = objet(o.offres);
+  const b = objet(of.bienvenue);
+  const po = objet(of.produit_offert);
+  const frais = (x: unknown): FraisService => {
+    const f = objet(x);
+    const valeur = nombre(f.valeur);
+    return valeur > 0 ? { type: typeMontant(f.type), valeur } : null;
+  };
+  return {
+    ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement",
+    frais_service: { sur_place: frais(fs.sur_place), a_emporter: frais(fs.a_emporter), livraison: frais(fs.livraison) },
+    offres: {
+      bienvenue: { actif: b.actif === true, type: typeMontant(b.type), valeur: nombre(b.valeur, 10), minimum: nombre(b.minimum) },
+      produit_offert: { actif: po.actif === true, seuil: nombre(po.seuil), produit_id: typeof po.produit_id === "string" ? po.produit_id : null },
+      codes: (Array.isArray(of.codes) ? of.codes : []).map((c) => {
+        const x = objet(c);
+        return { code: String(x.code ?? ""), type: typeMontant(x.type), valeur: nombre(x.valeur), minimum: nombre(x.minimum), actif: x.actif !== false };
+      }).filter((c) => c.code && c.valeur > 0),
+    },
+  };
+}
+
+export const normaliserCode = (c: string) => c.trim().toUpperCase().replace(/\s+/g, "");
+
+// Validation des réglages saisis dans Restaurant → Réglages → Expérience.
+export function validerExperience(v: unknown, devise: Devise): ReglagesExperience | string {
+  const o = objet(v);
+  const prix = (x: unknown) => (x === "" || x === null || x === undefined ? 0 : lirePrix(x, devise));
+  const valeurType = (type: TypeMontant, x: unknown, quoi: string): number | string => {
+    if (type === "pourcentage") {
+      const n = Number(x);
+      if (!Number.isFinite(n) || n <= 0 || n > LIMITES_EXPERIENCE.pourcentage) return `${quoi} : pourcentage invalide (1 à ${LIMITES_EXPERIENCE.pourcentage} %).`;
+      return Math.round(n * 100) / 100;
+    }
+    const p = prix(x);
+    if (p === null || p <= 0) return `${quoi} : montant invalide.`;
+    return p;
+  };
+  const fs = objet(o.frais_service);
+  const frais: Record<ModeExperience, FraisService> = { sur_place: null, a_emporter: null, livraison: null };
+  for (const m of MODES_EXPERIENCE) {
+    const f = objet(fs[m]);
+    if (f.valeur === "" || f.valeur === null || f.valeur === undefined || Number(f.valeur) === 0) continue;
+    const t = typeMontant(f.type);
+    const val = valeurType(t, f.valeur, "Frais de service");
+    if (typeof val === "string") return val;
+    frais[m] = { type: t, valeur: val };
+  }
+  const of = objet(o.offres);
+  const b = objet(of.bienvenue);
+  const bType = typeMontant(b.type);
+  let bienvenue = { ...EXPERIENCE_DEFAUT.offres.bienvenue, actif: false, type: bType };
+  if (b.actif === true) {
+    const val = valeurType(bType, b.valeur, "Remise de bienvenue");
+    if (typeof val === "string") return val;
+    const min = prix(b.minimum);
+    if (min === null) return "Remise de bienvenue : minimum invalide.";
+    bienvenue = { actif: true, type: bType, valeur: val, minimum: min };
+  }
+  const po = objet(of.produit_offert);
+  let produit_offert = { actif: false, seuil: 0, produit_id: null as string | null };
+  if (po.actif === true) {
+    const seuil = prix(po.seuil);
+    if (seuil === null || seuil <= 0) return "Produit offert : montant à partir duquel il est offert invalide.";
+    if (typeof po.produit_id !== "string" || !/^[0-9a-f-]{36}$/i.test(po.produit_id)) return "Produit offert : choisissez le plat offert.";
+    produit_offert = { actif: true, seuil, produit_id: po.produit_id };
+  }
+  const codes: CodePromo[] = [];
+  const brut = Array.isArray(of.codes) ? of.codes : [];
+  if (brut.length > LIMITES_EXPERIENCE.codes) return `${LIMITES_EXPERIENCE.codes} codes promo au plus.`;
+  for (const c of brut) {
+    const x = objet(c);
+    const code = normaliserCode(String(x.code ?? ""));
+    if (!code) continue;
+    if (!/^[A-Z0-9_-]{2,20}$/.test(code)) return `Code promo « ${code.slice(0, 20)} » invalide (2 à 20 lettres, chiffres, - ou _).`;
+    if (codes.some((k) => k.code === code)) return `Le code promo « ${code} » est en double.`;
+    const t = typeMontant(x.type);
+    const val = valeurType(t, x.valeur, `Code ${code}`);
+    if (typeof val === "string") return val;
+    const min = prix(x.minimum);
+    if (min === null) return `Code ${code} : minimum invalide.`;
+    codes.push({ code, type: t, valeur: val, minimum: min, actif: x.actif !== false });
+  }
+  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes } };
+}
+
+export function arrondir(v: number, devise: Devise) {
+  return devise === "XOF" ? Math.round(v) : Math.round(v * 100) / 100;
+}
+
+const appliquer = (base: number, type: TypeMontant, valeur: number, devise: Devise) =>
+  arrondir(type === "pourcentage" ? (base * valeur) / 100 : valeur, devise);
+
+export function calculerFraisService(sousTotal: number, mode: ModeExperience | null, exp: ReglagesExperience, devise: Devise): number {
+  if (!mode) return 0;
+  const f = exp.frais_service[mode];
+  return f ? appliquer(sousTotal, f.type, f.valeur, devise) : 0;
+}
+
+export type ResultatOffres = { remises: Remise[]; remise: number; produitOffert: { id: string; nom: string } | null; erreurCode: string | null };
+
+// Remises : bienvenue (première commande du contact) et code promo ne se
+// cumulent pas : la plus avantageuse est retenue. Le produit offert s'ajoute.
+export function calculerOffres(entree: {
+  sousTotal: number;
+  exp: ReglagesExperience;
+  devise: Devise;
+  premiereCommande: boolean;
+  code: string | null;
+  produits: { id: string; nom: string; disponible: boolean }[];
+}): ResultatOffres {
+  const { sousTotal: st, exp, devise } = entree;
+  const candidates: Remise[] = [];
+  let erreurCode: string | null = null;
+  const b = exp.offres.bienvenue;
+  if (b.actif && entree.premiereCommande && st >= b.minimum) {
+    candidates.push({ type: "bienvenue", libelle: b.type === "pourcentage" ? `Bienvenue (-${b.valeur} %)` : "Bienvenue", montant: Math.min(st, appliquer(st, b.type, b.valeur, devise)) });
+  }
+  if (entree.code) {
+    const code = normaliserCode(entree.code);
+    const c = exp.offres.codes.find((k) => k.code === code && k.actif);
+    if (!c) erreurCode = `Le code « ${code} » n'est pas valable.`;
+    else if (st < c.minimum) erreurCode = `Le code ${code} est valable à partir de ${c.minimum} ${devise === "XOF" ? "F CFA" : "€"} de commande.`;
+    else candidates.push({ type: "code", code, libelle: c.type === "pourcentage" ? `Code ${code} (-${c.valeur} %)` : `Code ${code}`, montant: Math.min(st, appliquer(st, c.type, c.valeur, devise)) });
+  }
+  const meilleure = candidates.sort((x, y) => y.montant - x.montant)[0];
+  const remises = meilleure && meilleure.montant > 0 ? [meilleure] : [];
+  let produitOffert: ResultatOffres["produitOffert"] = null;
+  const po = exp.offres.produit_offert;
+  if (po.actif && po.produit_id && st >= po.seuil) {
+    const p = entree.produits.find((x) => x.id === po.produit_id && x.disponible);
+    if (p) {
+      produitOffert = { id: p.id, nom: p.nom };
+      remises.push({ type: "produit_offert", libelle: `${p.nom} offert`, montant: 0 });
+    }
+  }
+  return { remises, remise: arrondir(remises.reduce((s, r) => s + r.montant, 0), devise), produitOffert, erreurCode };
+}
+
+export function totalCommande(e: { sousTotal: number; fraisLivraison: number; fraisService: number; remise: number }, devise: Devise) {
+  return Math.max(0, arrondir(e.sousTotal + e.fraisLivraison + e.fraisService - e.remise, devise));
+}
+
+// Seuil du produit offert pas encore atteint : montant manquant (pour la
+// proposition de vente additionnelle).
+export function manquePourProduitOffert(st: number, exp: ReglagesExperience): number | null {
+  const po = exp.offres.produit_offert;
+  return po.actif && po.produit_id && st < po.seuil ? po.seuil - st : null;
+}
