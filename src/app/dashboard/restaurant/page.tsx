@@ -7,9 +7,9 @@ import { calculerPeriodes } from "@/lib/statistiques/statistiques-commun";
 import { etablissementsCommande } from "@/lib/restaurant/commandes";
 import { comptesPaiement } from "@/lib/restaurant/paiements/paiements";
 import { nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
-import { lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
+import { lireStatistiquesFidelisation, lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
 import { aDesCommandes } from "@/lib/restaurant/statistiques-restaurant";
-import { IndicateursRestaurant } from "../statistiques/SectionRestaurant";
+import { IndicateursFidelisation, IndicateursRestaurant } from "../statistiques/SectionRestaurant";
 import { exigerModuleRestaurant } from "./donnees";
 
 // Arrivée de la rubrique Restaurant (R1-c) : résumé des 7 derniers jours,
@@ -20,12 +20,13 @@ export default async function RestaurantApercu() {
   await exigerModuleRestaurant(supabase, user.id);
   const fuseau = await lireFuseau(supabase, user.id);
   const periodes = calculerPeriodes("7j", new Date(), fuseau);
-  const [stats, etablissements, comptes, { count: nouvelles }, { count: aRembourser }] = await Promise.all([
+  const [stats, etablissements, comptes, { count: nouvelles }, { count: aRembourser }, fidelisation] = await Promise.all([
     lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau),
     etablissementsCommande(supabase, user.id),
     comptesPaiement(supabase, user.id),
     supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("statut", "nouvelle"),
     supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("paiement_statut", "a_rembourser"),
+    lireStatistiquesFidelisation(supabase, user.id, periodes.courante),
   ]);
   const a = stats.actuelles;
 
@@ -78,6 +79,21 @@ export default async function RestaurantApercu() {
           <p className="rounded-lg border border-dashed border-bordure-forte px-4 py-8 text-center text-sm text-texte-secondaire">Pas encore de commande sur cette période.</p>
         )}
       </Carte>
+
+      {fidelisation.clients > 0 && (
+        <Carte>
+          <EnTeteCarte
+            titre="Fidélisation"
+            description="Sur les 7 derniers jours."
+            action={
+              <Link href="/dashboard/restaurant/fidelisation" className="text-sm font-medium text-bleu-texte hover:underline">
+                Avis et relances
+              </Link>
+            }
+          />
+          <IndicateursFidelisation f={fidelisation} />
+        </Carte>
+      )}
 
       <Carte>
         <EnTeteCarte titre="Établissements" description="Prise de commande par l'assistant et paiement en ligne." />

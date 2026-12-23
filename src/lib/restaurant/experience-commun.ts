@@ -13,7 +13,9 @@ export type ModeExperience = "sur_place" | "a_emporter" | "livraison";
 export type Ton = "tutoiement" | "vouvoiement";
 export type TypeMontant = "montant" | "pourcentage";
 export type FraisService = { type: TypeMontant; valeur: number } | null;
-export type CodePromo = { code: string; type: TypeMontant; valeur: number; minimum: number; actif: boolean };
+// R4 : usage_unique = une seule fois par client ; expire_le = dernier
+// instant de validité ; relance = code créé pour une campagne de relance.
+export type CodePromo = { code: string; type: TypeMontant; valeur: number; minimum: number; actif: boolean; usage_unique?: boolean; expire_le?: string | null; relance?: boolean };
 export type ReglagesExperience = {
   ton: Ton;
   frais_service: Record<ModeExperience, FraisService>;
@@ -64,12 +66,23 @@ export function lireExperience(v: unknown): ReglagesExperience {
       produit_offert: { actif: po.actif === true, seuil: nombre(po.seuil), produit_id: typeof po.produit_id === "string" ? po.produit_id : null },
       codes: (Array.isArray(of.codes) ? of.codes : []).map((c) => {
         const x = objet(c);
-        return { code: String(x.code ?? ""), type: typeMontant(x.type), valeur: nombre(x.valeur), minimum: nombre(x.minimum), actif: x.actif !== false };
+        return { code: String(x.code ?? ""), type: typeMontant(x.type), valeur: nombre(x.valeur), minimum: nombre(x.minimum), actif: x.actif !== false, ...optionsCode(x) };
       }).filter((c) => c.code && c.valeur > 0),
     },
     messages: lireMessagesSuivi(o.messages),
   };
 }
+
+// Options R4 d'un code (usage unique, date de fin, code de relance).
+function optionsCode(x: Record<string, unknown>): Pick<CodePromo, "usage_unique" | "expire_le" | "relance"> {
+  const r: Pick<CodePromo, "usage_unique" | "expire_le" | "relance"> = {};
+  if (x.usage_unique === true) r.usage_unique = true;
+  if (typeof x.expire_le === "string" && !Number.isNaN(new Date(x.expire_le).getTime())) r.expire_le = new Date(x.expire_le).toISOString();
+  if (x.relance === true) r.relance = true;
+  return r;
+}
+
+export const codeExpire = (c: Pick<CodePromo, "expire_le">, maintenant: Date) => !!c.expire_le && new Date(c.expire_le).getTime() < maintenant.getTime();
 
 export const normaliserCode = (c: string) => c.trim().toUpperCase().replace(/\s+/g, "");
 
@@ -130,7 +143,7 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
     if (typeof val === "string") return val;
     const min = prix(x.minimum);
     if (min === null) return `Code ${code} : minimum invalide.`;
-    codes.push({ code, type: t, valeur: val, minimum: min, actif: x.actif !== false });
+    codes.push({ code, type: t, valeur: val, minimum: min, actif: x.actif !== false, ...optionsCode(x) });
   }
   const messages = validerMessagesSuivi(o.messages);
   if (typeof messages === "string") return messages;
@@ -161,6 +174,9 @@ export function calculerOffres(entree: {
   premiereCommande: boolean;
   code: string | null;
   produits: { id: string; nom: string; disponible: boolean }[];
+  // R4 : codes déjà utilisés par ce client (commandes valides), instant.
+  codesUtilises?: string[];
+  maintenant?: Date;
 }): ResultatOffres {
   const { sousTotal: st, exp, devise } = entree;
   const candidates: Remise[] = [];
@@ -173,6 +189,8 @@ export function calculerOffres(entree: {
     const code = normaliserCode(entree.code);
     const c = exp.offres.codes.find((k) => k.code === code && k.actif);
     if (!c) erreurCode = `Le code « ${code} » n'est pas valable.`;
+    else if (codeExpire(c, entree.maintenant ?? new Date())) erreurCode = `Le code ${code} n'est plus valable.`;
+    else if (c.usage_unique && (entree.codesUtilises ?? []).map(normaliserCode).includes(code)) erreurCode = `Le code ${code} a déjà été utilisé : il est valable une seule fois.`;
     else if (st < c.minimum) erreurCode = `Le code ${code} est valable à partir de ${c.minimum} ${devise === "XOF" ? "F CFA" : "€"} de commande.`;
     else candidates.push({ type: "code", code, libelle: c.type === "pourcentage" ? `Code ${code} (-${c.valeur} %)` : `Code ${code}`, montant: Math.min(st, appliquer(st, c.type, c.valeur, devise)) });
   }

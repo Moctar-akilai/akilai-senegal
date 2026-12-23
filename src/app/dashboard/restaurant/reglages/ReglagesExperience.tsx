@@ -55,7 +55,7 @@ export function ReglagesExperienceVue({
   const [bienvenue, setBienvenue] = useState({ actif: b.actif, montant: { type: b.type, valeur: String(b.valeur) } as Saisie, minimum: b.minimum ? String(b.minimum) : "" });
   const po = experience.offres.produit_offert;
   const [offert, setOffert] = useState({ actif: po.actif, seuil: po.seuil ? String(po.seuil) : "", produit_id: po.produit_id ?? "" });
-  const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif })));
+  const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif, usage_unique: !!c.usage_unique, expire_le: c.expire_le ?? null, relance: !!c.relance })));
   const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
@@ -67,7 +67,7 @@ export function ReglagesExperienceVue({
       offres: {
         bienvenue: { actif: bienvenue.actif, type: bienvenue.montant.type, valeur: nombre(bienvenue.montant.valeur), minimum: nombre(bienvenue.minimum) },
         produit_offert: { actif: offert.actif, seuil: nombre(offert.seuil), produit_id: offert.produit_id || null },
-        codes: codes.map((c) => ({ code: c.code, type: c.montant.type, valeur: nombre(c.montant.valeur), minimum: nombre(c.minimum), actif: c.actif })),
+        codes: codes.map((c) => ({ code: c.code, type: c.montant.type, valeur: nombre(c.montant.valeur), minimum: nombre(c.minimum), actif: c.actif, usage_unique: c.usage_unique, expire_le: c.expire_le, relance: c.relance })),
       },
       messages,
     };
@@ -161,10 +161,26 @@ export function ReglagesExperienceVue({
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
                 </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:col-span-5">
+                  <label className="flex items-center gap-1.5 text-sm text-encre">
+                    <input type="checkbox" className="h-4 w-4 accent-encre" checked={c.usage_unique} onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, usage_unique: e.target.checked } : x)))} />
+                    Une fois par client
+                  </label>
+                  <label className="flex items-center gap-1.5 text-sm text-encre">
+                    Jusqu&apos;au
+                    <input
+                      type="date"
+                      className="rounded-md border border-bordure bg-carte px-2 py-1 text-sm"
+                      value={c.expire_le ? c.expire_le.slice(0, 10) : ""}
+                      onChange={(e) => setCodes(codes.map((x, j) => (j === i ? { ...x, expire_le: e.target.value ? `${e.target.value}T23:59:59.000Z` : null } : x)))}
+                    />
+                  </label>
+                  {c.relance && <span className="text-xs text-texte-secondaire">Code créé pour une relance</span>}
+                </div>
               </div>
             ))}
             {codes.length < LIMITES_EXPERIENCE.codes && (
-              <Bouton variante="secondaire" onClick={() => setCodes([...codes, { code: "", montant: { type: "pourcentage", valeur: "10" }, minimum: "", actif: true }])}>
+              <Bouton variante="secondaire" onClick={() => setCodes([...codes, { code: "", montant: { type: "pourcentage", valeur: "10" }, minimum: "", actif: true, usage_unique: false, expire_le: null, relance: false }])}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Ajouter un code
               </Bouton>

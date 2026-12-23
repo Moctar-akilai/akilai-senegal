@@ -12,7 +12,7 @@ import {
   reprendreCampagne,
   supprimerBrouillon,
 } from "@/lib/campagnes/campagnes";
-import { compterMotifs, evaluerSegment, validerFiltres, MAX_TELEPHONES_LISTE, type FiltresSegment } from "@/lib/campagnes/segments";
+import { compterMotifs, evaluerSegment, validerFiltres, MAX_TELEPHONES_LISTE, MESSAGE_SEGMENT_AUTOMATIQUE, type FiltresSegment } from "@/lib/campagnes/segments";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { enregistrerConfigRappel, ErreurRappel } from "@/lib/automatiques/rappels";
 import { estFuseau } from "@/lib/fuseau";
@@ -143,8 +143,9 @@ export async function traiterActionCampagnes(
         // Segment statique : seuls le nom et la description changent ; ses
         // contacts sont ajoutés depuis la liste des contacts.
         if (typeof body.id === "string" && body.id) {
-          const { data: existant } = await supabase.from("segments_contacts").select("type").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+          const { data: existant } = await supabase.from("segments_contacts").select("type, automatique").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
           if (!existant) return erreur("Segment introuvable.", 404);
+          if (existant.automatique) return erreur(MESSAGE_SEGMENT_AUTOMATIQUE, 409);
           if (existant.type === "statique") {
             const { error } = await supabase
               .from("segments_contacts")
@@ -188,6 +189,8 @@ export async function traiterActionCampagnes(
 
       case "segment.supprimer": {
         if (typeof body.id !== "string") return erreur("Requête invalide.");
+        const { data: auto } = await supabase.from("segments_contacts").select("automatique").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+        if (auto?.automatique) return erreur(MESSAGE_SEGMENT_AUTOMATIQUE, 409);
         const { count } = await supabase
           .from("campagnes")
           .select("id", { count: "exact", head: true })

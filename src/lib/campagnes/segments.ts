@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contactDansSegment, MAX_CONTACTS_SEGMENT, validerFiltres, type FicheSegment, type FiltresSegment, type MotifExclusion } from "./segments-commun";
+import { contactsDuCritere, type CommandeFidelite, type FiltreRestaurant } from "@/lib/restaurant/fidelisation-commun";
 
 export * from "./segments-commun";
 
@@ -113,6 +114,30 @@ export async function contactsAvecRendezVous(supabase: SupabaseClient, gestionna
   return { aVenir, passes };
 }
 
+// Commandes d'un établissement (segments du Restaurant, R4), toutes dates.
+export async function commandesFidelite(supabase: SupabaseClient, gestionnaireId: string, etablissementId: string): Promise<CommandeFidelite[]> {
+  const lignes: CommandeFidelite[] = [];
+  for (let debut = 0; ; debut += PAGE) {
+    const { data, error } = await supabase
+      .from("restaurant_commandes")
+      .select("contact_id, etablissement_id, statut, total, created_at")
+      .eq("gestionnaire_id", gestionnaireId)
+      .eq("etablissement_id", etablissementId)
+      .not("contact_id", "is", null)
+      .order("id", { ascending: true })
+      .range(debut, debut + PAGE - 1);
+    if (error) throw new Error(`Lecture des commandes impossible (${error.code ?? "?"})`);
+    const page = ((data ?? []) as CommandeFidelite[]).map((c) => ({ ...c, total: Number(c.total) }));
+    lignes.push(...page);
+    if (page.length < PAGE || lignes.length >= 100_000) break;
+  }
+  return lignes;
+}
+
+export async function contactsRestaurant(supabase: SupabaseClient, gestionnaireId: string, f: FiltreRestaurant, maintenant: Date) {
+  return contactsDuCritere(await commandesFidelite(supabase, gestionnaireId, f.etablissementId), f, maintenant);
+}
+
 // Membres d'un segment statique.
 export async function membresSegment(supabase: SupabaseClient, gestionnaireId: string, segmentId: string) {
   const ids: string[] = [];
@@ -142,17 +167,19 @@ export async function segmentsDuContact(
   contact: FicheSegment & { etiquettes?: string[] | null },
   maintenant: Date = new Date()
 ): Promise<{ id: string; nom: string; type: string }[]> {
-  const [{ data: segments }, { data: conversations }, { data: membres }, { data: rdv }] = await Promise.all([
+  const [{ data: segments }, { data: conversations }, { data: membres }, { data: rdv }, { data: commandes }] = await Promise.all([
     supabase.from("segments_contacts").select("id, nom, type, filtres").eq("gestionnaire_id", gestionnaireId).order("nom", { ascending: true }).limit(100),
     supabase.from("conversations").select("etiquettes").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(50),
     supabase.from("segments_membres").select("segment_id").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).limit(200),
     supabase.from("rendez_vous").select("debut").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).neq("statut", "annule").limit(200),
+    supabase.from("restaurant_commandes").select("etablissement_id, statut, total, created_at").eq("gestionnaire_id", gestionnaireId).eq("contact_id", contactId).order("created_at", { ascending: false }).limit(500),
   ]);
   const etiquettes = [...new Set([...(contact.etiquettes ?? []), ...((conversations ?? []) as { etiquettes: string[] | null }[]).flatMap((c) => c.etiquettes ?? [])])];
   const debuts = ((rdv ?? []) as { debut: string }[]).map((r) => new Date(r.debut).getTime());
   const infos = {
     membreDe: ((membres ?? []) as { segment_id: string }[]).map((m) => m.segment_id),
     rendezVous: { aVenir: debuts.some((t) => t >= maintenant.getTime()), passe: debuts.some((t) => t < maintenant.getTime()) },
+    commandes: ((commandes ?? []) as { etablissement_id: string; statut: string; total: number; created_at: string }[]).map((c) => ({ ...c, total: Number(c.total) })),
   };
   return ((segments ?? []) as { id: string; nom: string; type: string | null; filtres: unknown }[])
     .filter((s) => {
@@ -227,6 +254,10 @@ export async function evaluerSegment(
   }
 
   let selection = contacts;
+  if (filtres.restaurant) {
+    const ids = await contactsRestaurant(supabase, gestionnaireId, filtres.restaurant, maintenant);
+    selection = selection.filter((c) => ids.has(c.id));
+  }
   if (filtres.etiquettes?.length) {
     const ids = await contactsAvecEtiquettes(supabase, gestionnaireId, filtres.etiquettes);
     selection = selection.filter((c) => ids.has(c.id));

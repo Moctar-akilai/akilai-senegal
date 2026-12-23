@@ -231,7 +231,7 @@ describe("restaurant : brouillon d'import et module", () => {
     expect(estModule("restaurant")).toBe(true);
     expect(rubriquesVisibles([]).some((r) => r.id === "restaurant")).toBe(false);
     const r = rubriquesVisibles(["restaurant"]).find((x) => x.id === "restaurant");
-    expect(r?.liens.map((l) => l.label)).toEqual(["Aperçu", "Menu", "Commandes", "Réglages"]);
+    expect(r?.liens.map((l) => l.label)).toEqual(["Aperçu", "Menu", "Commandes", "Fidélisation", "Réglages"]);
     expect(actionAutorisee("linkedin", "restaurant.produit.enregistrer")).toBe(false);
     expect(pageAutorisee("linkedin", "/dashboard/restaurant/menu")).toBe(false);
     // Libellés des examinateurs inchangés.

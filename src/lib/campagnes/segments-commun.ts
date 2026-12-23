@@ -1,5 +1,9 @@
 // Segments de contacts : types et validation sans dépendance serveur.
 
+import { contactsDuCritere, LIBELLE_CRITERE, validerFiltreRestaurant, type CommandeFidelite, type FiltreRestaurant } from "@/lib/restaurant/fidelisation-commun";
+
+export const MESSAGE_SEGMENT_AUTOMATIQUE = "Ce segment est tenu à jour automatiquement par le module Restaurant : réglez ses seuils dans Restaurant → Fidélisation.";
+
 export const CANAUX_SEGMENT = ["whatsapp", "messenger", "facebook", "instagram"] as const;
 export const STATUTS_SEGMENT = ["prospect", "contacte", "client", "inactif"] as const;
 export const CONSENTEMENTS_SEGMENT = ["oui", "non", "inconnu"] as const;
@@ -57,6 +61,9 @@ export type FiltresSegment = {
   // Segment statique : contacts de segments_membres. Posé par le serveur
   // seulement (jamais accepté du navigateur, voir validerFiltres).
   membresSegment?: string;
+  // Module Restaurant (R4) : clients selon leurs commandes dans un
+  // établissement (nouveaux, habitués, inactifs, gros paniers).
+  restaurant?: FiltreRestaurant;
 };
 
 function sousEnsemble<T extends string>(v: unknown, autorises: readonly T[]): T[] | undefined {
@@ -98,6 +105,7 @@ export function validerFiltres(entree: unknown): FiltresSegment {
   if (typeof e.rendezVous === "string" && (RENDEZ_VOUS_SEGMENT as readonly string[]).includes(e.rendezVous)) {
     f.rendezVous = e.rendezVous as (typeof RENDEZ_VOUS_SEGMENT)[number];
   }
+  f.restaurant = validerFiltreRestaurant(e.restaurant);
   for (const k of Object.keys(f) as (keyof FiltresSegment)[]) if (f[k] === undefined) delete f[k];
   return f;
 }
@@ -105,6 +113,7 @@ export function validerFiltres(entree: unknown): FiltresSegment {
 // Résumé lisible des filtres (liste des segments).
 export function resumeFiltres(f: FiltresSegment): string {
   const parties: string[] = [];
+  if (f.restaurant) parties.push(`Restaurant : ${LIBELLE_CRITERE[f.restaurant.critere].titre.toLowerCase()} (${LIBELLE_CRITERE[f.restaurant.critere].description(f.restaurant).toLowerCase()})`);
   if (f.telephones?.length) parties.push(`liste de ${f.telephones.length} numéro${f.telephones.length > 1 ? "s" : ""}`);
   if (f.etiquettes?.length) parties.push(`étiquettes : ${f.etiquettes.join(", ")}`);
   if (f.consentement?.length) parties.push(`accord : ${f.consentement.map((c) => LIBELLE_CONSENTEMENT_SEGMENT[c].toLowerCase()).join(", ")}`);
@@ -135,7 +144,7 @@ export type FicheSegment = {
   derniere_interaction: string | null;
 };
 
-export type InfosSegment = { rendezVous?: { aVenir: boolean; passe: boolean }; membreDe?: string[] };
+export type InfosSegment = { rendezVous?: { aVenir: boolean; passe: boolean }; membreDe?: string[]; commandes?: Omit<CommandeFidelite, "contact_id">[] };
 
 export function contactDansSegment(
   c: FicheSegment,
@@ -145,6 +154,7 @@ export function contactDansSegment(
   infos: InfosSegment = {}
 ): boolean {
   if (f.membresSegment && !(infos.membreDe ?? []).includes(f.membresSegment)) return false;
+  if (f.restaurant && !contactsDuCritere((infos.commandes ?? []).map((c) => ({ ...c, contact_id: "contact" })), f.restaurant, maintenant).size) return false;
   if (f.rendezVous) {
     const r = infos.rendezVous ?? { aVenir: false, passe: false };
     if (f.rendezVous === "a_venir" && !r.aVenir) return false;

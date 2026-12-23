@@ -13,6 +13,7 @@ import {
 import { GraphiqueHeures, GraphiqueParJour, Repartition } from "./Graphiques";
 import { BoutonExport } from "./BoutonExport";
 import { Indicateur, PasDeDonnees } from "./elements";
+import type { StatistiquesFidelisation } from "@/lib/restaurant/fidelisation-commun";
 
 // Statistiques du module Restaurant (R1-c) : vraies commandes de la période,
 // comparées à la période précédente. Utilisée par la page Statistiques et,
@@ -56,7 +57,27 @@ export function IndicateursRestaurant({ a, b, complet = true }: { a: Statistique
   );
 }
 
-export function SectionRestaurant({ a, b, jours, nomPeriode }: { a: StatistiquesRestaurant; b: StatistiquesRestaurant | null; jours: string[]; nomPeriode: string }) {
+// R4 : fidélisation (clients qui reviennent, relances, codes, avis).
+export function IndicateursFidelisation({ f }: { f: StatistiquesFidelisation }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Indicateur
+        libelle="Clients qui reviennent"
+        aide="Part des clients de la période qui avaient déjà commandé avant, ou qui ont commandé plusieurs fois sur la période."
+        valeur={f.tauxRetour === null ? "—" : `${f.tauxRetour} % · ${nombre(f.revenants)} / ${nombre(f.clients)}`}
+      />
+      <Indicateur libelle="Commandes issues d'une relance" aide="Commandes passées dans les 7 jours qui suivent une relance « Ça fait longtemps ! » reçue." valeur={nombre(f.commandesRelance)} />
+      <Indicateur
+        libelle="Codes promo utilisés"
+        aide={f.codes.length ? f.codes.map((c) => `${c.code} : ${c.nombre}`).join(" · ") : undefined}
+        valeur={nombre(f.codesUtilises)}
+      />
+      <Indicateur libelle="Avis demandés" aide="Demandes d'avis Google envoyées, et clics sur le lien." valeur={`${nombre(f.avisDemandes)} · ${nombre(f.avisClics)} clic${f.avisClics > 1 ? "s" : ""}`} />
+    </div>
+  );
+}
+
+export function SectionRestaurant({ a, b, jours, nomPeriode, fidelisation }: { a: StatistiquesRestaurant; b: StatistiquesRestaurant | null; jours: string[]; nomPeriode: string; fidelisation?: StatistiquesFidelisation | null }) {
   const { entete, lignes } = lignesCsvRestaurant(a, b);
   const modes = Object.entries(a.parMode)
     .map(([m, n]) => ({ libelle: libelleMode(m), valeur: n }))
@@ -73,6 +94,12 @@ export function SectionRestaurant({ a, b, jours, nomPeriode }: { a: Statistiques
       ) : (
         <div className="space-y-6">
           <IndicateursRestaurant a={a} b={b} />
+          {fidelisation && (
+            <div>
+              <h3 className="mb-2 text-sm font-medium text-encre">Fidélisation</h3>
+              <IndicateursFidelisation f={fidelisation} />
+            </div>
+          )}
           {a.ventes.acceptees > 0 && <p className="text-xs text-texte-secondaire">Ventes additionnelles acceptées : {montants(a.ventes.montant)} ajoutés aux commandes.</p>}
           <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <div className="min-w-0">

@@ -47,6 +47,7 @@ import {
   texteRecapitulatif,
   zonePour,
   type ArticlePanier,
+  type AdresseLivraison,
   type Langue,
   type ModeCommande,
   type ModePaiement,
@@ -68,6 +69,8 @@ import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
 import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
+import { estChoixRecommander } from "@/lib/restaurant/fidelisation-commun";
+import { attribuerRelance, derniereCommandeValide } from "@/lib/restaurant/fidelisation";
 
 // ============================================================================
 // Outils de l'assistant pour le module Restaurant (R1-b, migration 045) :
@@ -117,6 +120,8 @@ export type ContexteRestaurant = {
   tutoiement?: boolean;
   // Première commande du contact (remise de bienvenue).
   premiereCommande?: boolean;
+  // Codes promo déjà utilisés par le contact (codes à usage unique, R4).
+  codesUtilises?: string[];
   // Plusieurs établissements sur ce numéro : candidats et choix du client.
   candidats?: CandidatEtablissement[];
   // Commande de cette conversation qui attend son paiement obligatoire.
@@ -275,7 +280,7 @@ export async function chargerContexteRestaurant(
 
   // Panier en cours (expiré après 2 h d'inactivité), commande en attente de
   // paiement, commandes passées et menu WhatsApp : lus ensemble.
-  const [{ data: ligne }, { data: enAttente }, { count: commandesPassees }, flowId] = await Promise.all([
+  const [{ data: ligne }, { data: enAttente }, { data: passees }, flowId] = await Promise.all([
     supabase
       .from("restaurant_paniers")
       .select("*")
@@ -294,12 +299,16 @@ export async function chargerContexteRestaurant(
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    // Commandes passées du contact : première commande (remise de
+    // bienvenue) et codes promo déjà utilisés (codes à usage unique, R4).
     supabase
       .from("restaurant_commandes")
-      .select("id", { count: "exact", head: true })
+      .select("remises")
       .eq("gestionnaire_id", entree.gestionnaireId)
       .eq("contact_id", entree.conversation.contact_id)
-      .not("statut", "in", "(refusee,annulee)"),
+      .not("statut", "in", "(refusee,annulee)")
+      .order("created_at", { ascending: false })
+      .limit(200),
     flowActif(supabase, entree.gestionnaireId, entree.conversation.channel_account_id).catch(() => null),
   ]);
   let existant = ligne as (Panier & { id: string; derniere_activite_le: string }) | null;
@@ -392,7 +401,8 @@ export async function chargerContexteRestaurant(
     ajoutsMessage,
     panierAbandonne,
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
-    premiereCommande: (commandesPassees ?? 0) === 0,
+    premiereCommande: (passees ?? []).length === 0,
+    codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => r.type === "code" && r.code).map((r) => r.code as string)),
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
     flowTermine,
@@ -1391,6 +1401,8 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           interventionHumaine: typeof humains === "number" ? humains > 0 : null,
           email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
         });
+        // R4 : commande issue d'une relance reçue dans les 7 jours.
+        await attribuerRelance(supabase, { id: commande.id, gestionnaire_id: ctx.gestionnaireId, etablissement_id: ctx.etablissement.id, contact_id: ctx.contactId }, maintenant);
         await sauverPanier(supabase, ctx, maintenant, "valide");
         pieces.validee = true;
         pieces.commande = { numero: numeroCourt(commande.numero), total: prix(commande.total) };
@@ -1986,6 +1998,7 @@ export function offresPanier(ctx: ContexteRestaurant, code: string | null = ctx.
     devise: e.devise,
     premiereCommande: !!ctx.premiereCommande,
     code,
+    codesUtilises: ctx.codesUtilises ?? [],
     produits: ctx.menu.categories.flatMap((c) => c.produits.map((p) => ({ id: p.id, nom: p.nom, disponible: true }))),
   });
 }
@@ -2160,6 +2173,70 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
   return null;
 }
 
+// Panier refait depuis la dernière commande du client : chaque plat est
+// recherché dans le menu actuel (disponible maintenant, prix actuel, mêmes
+// options si elles existent encore) ; les plats absents sont signalés.
+export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[]): { articles: ArticlePanier[]; absents: string[] } {
+  const retenus: ArticlePanier[] = [];
+  const absents: string[] = [];
+  const refProduit = (id: string) => menu.categories.flatMap((c) => c.produits).find((p) => p.id === id)?.ref;
+  for (const a of articles) {
+    if (a.prix_unitaire === 0 && / \(offert\)$/.test(a.nom)) continue;
+    const ref = a.type === "formule" ? menu.formules.find((f) => f.id === a.ref_id)?.ref : refProduit(a.ref_id);
+    if (!ref) {
+      absents.push(a.nom);
+      continue;
+    }
+    const r = construireArticle(menu, {
+      ref,
+      quantite: a.quantite,
+      options: a.options.map((o) => o.nom),
+      choix: a.choix.map((c) => refProduit(c.produit_id)).filter((x): x is string => !!x),
+      remarque: a.remarque,
+    });
+    if ("erreur" in r) absents.push(a.nom);
+    else retenus.push(r.article);
+  }
+  return { articles: retenus, absents };
+}
+
+async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant, supabase } = x;
+  const T = ton(ctx, pieces.langue);
+  const derniere = ctx.contactId ? await derniereCommandeValide(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id) : null;
+  const articles = Array.isArray(derniere?.articles) ? (derniere!.articles as ArticlePanier[]) : [];
+  const refait = panierDepuisCommande(ctx.menu, articles);
+  if (!derniere || !refait.articles.length) {
+    await run.exec("consulter_menu");
+    return run.fin(
+      derniere
+        ? T("Les plats de ta dernière commande ne sont pas disponibles en ce moment. Voici notre menu :", "Les plats de votre dernière commande ne sont pas disponibles en ce moment. Voici notre menu :", "The dishes from your last order are not available right now. Here is our menu:")
+        : T("Je ne retrouve pas ta dernière commande. Voici notre menu :", "Je ne retrouve pas votre dernière commande. Voici notre menu :", "I can't find your last order. Here is our menu:")
+    );
+  }
+  const p = ctx.panier;
+  p.articles = refait.articles;
+  const modes = ctx.etablissement.reglages.modes;
+  // Même mode que la dernière fois (sauf sur place : la table change), même
+  // adresse de livraison, à confirmer de nouveau ; frais recalculés.
+  p.mode = derniere.mode !== "sur_place" && (modes as string[]).includes(derniere.mode) ? (derniere.mode as ModeCommande) : null;
+  if (p.mode === "livraison" && derniere.adresse && typeof derniere.adresse === "object") {
+    const ad = derniere.adresse as AdresseLivraison;
+    p.adresse = { texte: ad.texte ?? null, quartier: ad.quartier ?? null, code_postal: ad.code_postal ?? null, ville: ad.ville ?? null, latitude: ad.latitude ?? null, longitude: ad.longitude ?? null, zone: null };
+  }
+  // Récapitulatif direct : pas de vente additionnelle.
+  p.vente_additionnelle = "aucune";
+  p.recap_empreinte = null;
+  p.recap_le = null;
+  await sauverPanier(supabase, ctx, maintenant);
+  run.outils.push("gerer_panier");
+  noterAction(pieces, ctx, maintenant, "ajouter");
+  const absents = refait.absents.length
+    ? T(` (${refait.absents.join(", ")} : plus disponible pour l'instant)`, ` (${refait.absents.join(", ")} : plus disponible pour l'instant)`, ` (${refait.absents.join(", ")}: not available right now)`)
+    : "";
+  return suiteCommande(x, T(`C'est noté, je reprends ta dernière commande${absents}.`, `C'est noté, je reprends votre dernière commande${absents}.`, `Sure, I've added your last order${absents}.`), run);
+}
+
 export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant } = x;
   const choix = ctx.choix;
@@ -2173,6 +2250,9 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   const { exec, fin } = run;
   const continuer = (prefixe: string) => suiteCommande(x, prefixe, run);
 
+  // R4 : « Recommander pareil » (bouton de la relance) : la dernière commande
+  // du client, plats encore disponibles et prix actuels, puis la suite.
+  if (estChoixRecommander(choix)) return recommanderPareil(x, run);
   if (choix === "MENU") {
     await exec("consulter_menu");
     if (!pieces.interactif) return null;

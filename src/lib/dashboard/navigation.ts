@@ -92,6 +92,7 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/restaurant", label: "Aperçu" },
       { href: "/dashboard/restaurant/menu", label: "Menu" },
       { href: "/dashboard/restaurant/commandes", label: "Commandes" },
+      { href: "/dashboard/restaurant/fidelisation", label: "Fidélisation" },
       { href: "/dashboard/restaurant/reglages", label: "Réglages" },
     ],
   },

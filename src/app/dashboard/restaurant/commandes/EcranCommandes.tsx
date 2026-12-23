@@ -193,6 +193,7 @@ export function EcranCommandes({
     onCreerCourse: () => action("restaurant.commande.creerCourse", { id: c.id }),
     onAnnulerCourse: () => action("restaurant.commande.annulerCourse", { id: c.id }),
     onLivreur: (v: { nom: string; telephone: string }) => action("restaurant.commande.livreur", { id: c.id, ...v }),
+    onReclamation: () => action("restaurant.commande.reclamation", { id: c.id, reclamation: !c.reclamation_le }),
   });
 
   useEffect(() => {
@@ -566,6 +567,7 @@ function CarteCommande({
   onCreerCourse,
   onAnnulerCourse,
   onLivreur,
+  onReclamation,
 }: {
   c: Commande;
   fuseau: string;
@@ -583,6 +585,7 @@ function CarteCommande({
   onCreerCourse: () => void;
   onAnnulerCourse: () => void;
   onLivreur: (v: { nom: string; telephone: string }) => void;
+  onReclamation: () => void;
 }) {
   const [copie, setCopie] = useState(false);
   const Icone = ICONES_MODE[c.mode];
@@ -901,6 +904,12 @@ function CarteCommande({
             onClick={onPayee}
           >
             Payée
+          </Bouton>
+        )}
+        {/* R4 : une réclamation empêche la demande d'avis Google. */}
+        {!nouvelle && !["refusee", "annulee"].includes(c.statut) && (
+          <Bouton variante="discret" taille="petit" disabled={occupe} onClick={onReclamation} title={c.reclamation_le ? "Retirer la réclamation" : "Le client se plaint : aucune demande d'avis ne lui sera envoyée pour cette commande."}>
+            {c.reclamation_le ? "Réclamation signalée · retirer" : "Réclamation"}
           </Bouton>
         )}
       </div>

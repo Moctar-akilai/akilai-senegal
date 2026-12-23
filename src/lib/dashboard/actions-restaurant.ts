@@ -1,5 +1,6 @@
 import { lireEtablissementCommande } from "@/lib/restaurant/commandes";
 import { assurerModelesSuivi } from "@/lib/restaurant/modeles-suivi";
+import { enregistrerFidelisation, ErreurFidelisation, preparerRelance, signalerReclamation } from "@/lib/restaurant/fidelisation";
 import { MESSAGE_NUMERO_REQUIS } from "@/lib/restaurant/commandes-commun";
 import { configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { after, NextResponse } from "next/server";
@@ -84,6 +85,7 @@ export async function traiterActionRestaurant(action: string, body: Record<strin
   try {
     return await traiter(action, body, gestionnaireId, supabase);
   } catch (e) {
+    if (e instanceof ErreurFidelisation) return erreur(e.message, e.statut);
     if (e instanceof ErreurMenu || e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurConnexionHubrise || e instanceof ErreurCompteUber || e instanceof ErreurCompteStuart || e instanceof ErreurCourse) return erreur(e.message, e.status);
     console.error("[restaurant] Action en échec", { action, erreur: (e as Error)?.name });
     return erreur("Action impossible pour le moment.", 500);
@@ -106,6 +108,26 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       }
       return ok(undefined);
     }
+    // R4 : fidélisation (avis Google, seuils des segments automatiques,
+    // relance des clients inactifs, réclamation sur une commande).
+    case "restaurant.fidelisation.enregistrer": {
+      const r = await enregistrerFidelisation(supabase, g, body);
+      // Demande d'avis activée : modèles au ton de l'établissement créés et
+      // soumis (repli hors fenêtre de 24 h).
+      if (r.fidelisation.avis.actif && r.etablissement.channel_account_id) {
+        const channelAccountId = r.etablissement.channel_account_id;
+        after(async () => {
+          const e = await lireEtablissementCommande(supabase, g, r.etablissement.id).catch(() => null);
+          await assurerModelesSuivi(supabase, { gestionnaireId: g, channelAccountId, tutoiement: e?.reglages.experience.ton !== "vouvoiement", avis: true }).catch(() => undefined);
+        });
+      }
+      return ok(undefined);
+    }
+    case "restaurant.relance.preparer":
+      return ok(await preparerRelance(supabase, g, body));
+    case "restaurant.commande.reclamation":
+      await signalerReclamation(supabase, g, body);
+      return ok(undefined);
     // R1-d : menu WhatsApp (Flow) et suggestions de départ du numéro de
     // l'établissement.
     case "restaurant.flow.configurer": {

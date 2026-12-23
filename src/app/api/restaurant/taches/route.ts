@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
 import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
 import { diagnostiquerFlow } from "@/lib/restaurant/flows/flows";
+import { traiterAvis } from "@/lib/restaurant/fidelisation";
 
 // Tâches automatiques du module Restaurant (pg_cron « akilai-restaurant »,
 // chaque minute, seulement si restaurant_a_traiter()) : refus automatique des
@@ -51,7 +52,13 @@ async function traiter(request: NextRequest) {
     if (bilan.refusees || bilan.rappels || bilan.expires) console.info("[restaurant] Tâches traitées", bilan);
     const paiements = await traiterPaiementsEnAttente(supabase);
     if (paiements.payes || paiements.rappels || paiements.expires) console.info("[restaurant] Paiements en attente traités", paiements);
-    return NextResponse.json({ ok: true, data: { ...bilan, paiements } });
+    // R4 : demandes d'avis Google dont le délai est écoulé.
+    const avis = await traiterAvis(supabase).catch((erreur) => {
+      console.error("[restaurant] Demandes d'avis impossibles", { erreur: (erreur as Error)?.name });
+      return { envoyes: 0, ignores: 0, echecs: 0 };
+    });
+    if (avis.envoyes || avis.ignores || avis.echecs) console.info("[restaurant] Demandes d'avis traitées", avis);
+    return NextResponse.json({ ok: true, data: { ...bilan, paiements, avis } });
   } catch (erreur) {
     console.error("[restaurant] Tâches impossibles", { erreur: (erreur as Error)?.name });
     return NextResponse.json({ ok: false, error: "Erreur" }, { status: 500 });

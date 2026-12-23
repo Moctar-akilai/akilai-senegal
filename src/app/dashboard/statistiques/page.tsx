@@ -5,7 +5,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { Carte, EnTeteCarte, EnTetePage } from "@/components/ui";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { lireReglagesPublication, modulesActifs } from "@/lib/publication/modules";
-import { lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
+import { lireStatistiquesFidelisation, lireStatistiquesRestaurant } from "@/lib/restaurant/statistiques-serveur";
 import { lireStatistiques } from "@/lib/statistiques/statistiques";
 import {
   LIBELLE_CANAL_STAT,
@@ -60,7 +60,9 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
   const [fuseau, reglages, modules] = await Promise.all([lireFuseau(supabase, user.id), lireReglagesPublication(supabase, user.id), modulesActifs(supabase, user.id)]);
   const { periodes, actuelles: a, precedentes: b } = await lireStatistiques(supabase, user.id, periode, fuseau);
   // Module Restaurant (R1-c) : section affichée seulement s'il est actif.
-  const resto = modules.includes("restaurant") ? await lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau) : null;
+  const [resto, fidelisation] = modules.includes("restaurant")
+    ? await Promise.all([lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau), lireStatistiquesFidelisation(supabase, user.id, periodes.courante)])
+    : [null, null];
   const v = (f: (s: StatistiquesBrutes) => number | null) => (b ? variation(f(a), f(b)) : null);
 
   const formatDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: fuseau });
@@ -236,7 +238,7 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
         </Section>
       )}
 
-      {resto && <SectionRestaurant a={resto.actuelles} b={resto.precedentes} jours={periodes.jours} nomPeriode={periode} />}
+      {resto && <SectionRestaurant a={resto.actuelles} b={resto.precedentes} jours={periodes.jours} nomPeriode={periode} fidelisation={fidelisation} />}
 
       <Section titre="Crédits consommés" description="Crédits débités moins les remboursements (messages non livrés), par type d'usage." section="credits" a={a} b={b} nomPeriode={periode}>
         {credits.length === 0 ? (

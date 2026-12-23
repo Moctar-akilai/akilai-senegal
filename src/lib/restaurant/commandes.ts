@@ -1070,6 +1070,74 @@ export function optionsSuivi(ligne: { experience?: unknown; livraison?: unknown 
 // livraison_en_route avec le lien de suivi, livraison_effectuee,
 // commande_refusee).
 // Ne lève jamais : le résultat est gardé dans suivi_client.
+// Envoi d'un modèle utilitaire approuvé du numéro de la conversation, hors
+// fenêtre de 24 h (suivi de commande, demande d'avis) : STOP respecté,
+// premier modèle approuvé de la liste `noms`, crédits du module Restaurant
+// débités (rendus si l'envoi échoue). Lève si Twilio refuse l'envoi.
+export async function envoyerModeleRestaurant(
+  supabase: SupabaseClient,
+  e: {
+    conversation: Conversation;
+    telephone: string | null;
+    noms: string[];
+    valeurs: (modele: Modele) => Record<string, string> | null;
+    reference: string;
+    motif: string;
+    motifRemboursement: string;
+    metadonnees: Record<string, unknown>;
+    referenceType?: string;
+  },
+  deps: DependancesSuivi = {}
+): Promise<{ ok: true; modele: string } | { ok: false; raison: string }> {
+  const { conversation, telephone: tel } = e;
+  if (conversation.canal !== "whatsapp" || !e.noms.length) return { ok: false, raison: "Le client n'a pas écrit depuis plus de 24 h" };
+  if (!tel || !conversation.channel_account_id) return { ok: false, raison: "Numéro introuvable" };
+  const { data: exclusion } = await supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", conversation.gestionnaire_id).eq("telephone", tel).maybeSingle();
+  if (exclusion) return { ok: false, raison: "Contact désinscrit (STOP)" };
+  const { data: modeles } = await supabase
+    .from("modeles_whatsapp")
+    .select(COLONNES_MODELE)
+    .eq("gestionnaire_id", conversation.gestionnaire_id)
+    .eq("channel_account_id", conversation.channel_account_id)
+    .in("nom", e.noms)
+    .eq("statut", "approuve");
+  const utilisables = ((modeles ?? []) as Modele[]).filter((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
+  const modele = e.noms.map((n) => utilisables.find((m) => m.nom === n)).find(Boolean);
+  if (!modele) return { ok: false, raison: `Fenêtre de 24 h fermée et aucun modèle « ${e.noms[0]} » approuvé` };
+  const valeurs = e.valeurs(modele);
+  if (!valeurs) return { ok: false, raison: "Une variable du modèle n'a pas de valeur" };
+  const { data: compte } = await supabase.from("channel_accounts").select("id, numero_e164, twilio_sous_compte_sid, statut, canal, numero_interne, gestionnaire_id").eq("id", conversation.channel_account_id).maybeSingle();
+  if (!compte || !(compte as { numero_e164: string | null }).numero_e164) return { ok: false, raison: "Numéro WhatsApp hors ligne" };
+  const estimation = estimerModeles(await lireTarifs(supabase, ACTION_MESSAGE_MODELE), "utilitaire", [tel]);
+  const referenceType = e.referenceType ?? "commande_restaurant";
+  const debit = await debiterCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, montant: estimation.credits, motif: e.motif, module: "restaurant", action: ACTION_MESSAGE_MODELE, referenceType, referenceId: e.reference });
+  if (!debit.autorise) return { ok: false, raison: "Solde de crédits insuffisant" };
+  const compteTwilio = compteTwilioDuNumero(compte as Parameters<typeof compteTwilioDuNumero>[0]);
+  try {
+    const r = await envoyerModeleWhatsApp(
+      {
+        supabase,
+        compte: compteTwilio,
+        conversationId: conversation.id,
+        from: `whatsapp:${(compte as { numero_e164: string }).numero_e164}`,
+        to: `whatsapp:${tel}`,
+        contentSid: modele.twilio_content_sid!,
+        variables: variablesTwilio(modele.corps, valeurs),
+        contenu: remplirCorps(modele.corps, valeurs),
+        auteur: "systeme",
+        metadonnees: { ...e.metadonnees, modele: { id: modele.id, nom: modele.nom, categorie: "utilitaire" } },
+      },
+      deps
+    );
+    const coutId = await enregistrerCout(supabase, { gestionnaireId: conversation.gestionnaire_id, messageId: r.messageId, modeleId: modele.id, nature: "modele", categorie: "utilitaire", messageSid: r.messageSid, compte: compteTwilio, telephone: tel, estimation: { montant: estimation.cout || null, devise: estimation.devise } });
+    await lierCoutAuDebit(supabase, debit.mouvementId, coutId);
+    return { ok: true, modele: modele.nom };
+  } catch (erreur) {
+    await rembourserCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, referenceType, referenceId: e.reference, motif: e.motifRemboursement }).catch(() => undefined);
+    throw erreur;
+  }
+}
+
 export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, type: TypeSuivi, deps: DependancesSuivi = {}) {
   const enregistrer = async (moyen: "session" | "modele" | "aucun", erreur: string | null) => {
     const suivi = { ...c.suivi_client, [type]: { le: new Date().toISOString(), moyen, erreur } };
@@ -1096,53 +1164,23 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     }
     if (conversation.canal !== "whatsapp") return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
     if (!MODELES_SUIVI[type].length && !modelesPourSuivi(type, c, options.tutoiement).length) return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
-    const tel = (contact as { nom: string | null; telephone: string | null } | null)?.telephone;
-    if (!tel || !conversation.channel_account_id) return await enregistrer("aucun", "Numéro introuvable");
-    const { data: exclusion } = await supabase.from("exclusions_whatsapp").select("id").eq("gestionnaire_id", conversation.gestionnaire_id).eq("telephone", tel).maybeSingle();
-    if (exclusion) return await enregistrer("aucun", "Contact désinscrit (STOP)");
+    const tel = (contact as { nom: string | null; telephone: string | null } | null)?.telephone ?? null;
     const noms = modelesPourSuivi(type, c, options.tutoiement);
-    const { data: modeles } = await supabase
-      .from("modeles_whatsapp")
-      .select(COLONNES_MODELE)
-      .eq("gestionnaire_id", conversation.gestionnaire_id)
-      .eq("channel_account_id", conversation.channel_account_id)
-      .in("nom", noms)
-      .eq("statut", "approuve");
-    const utilisables = ((modeles ?? []) as Modele[]).filter((m) => m.twilio_content_sid && categorieEffective(m) === "utilitaire");
-    const modele = noms.map((n) => utilisables.find((m) => m.nom === n)).find(Boolean);
-    if (!modele) return await enregistrer("aucun", `Fenêtre de 24 h fermée et aucun modèle « ${noms[0]} » approuvé`);
-    const valeurs = valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau, instantSuivi(type, c, maintenant, options.delaiLivraisonMinutes) ?? (c.pret_estime_le ? new Date(c.pret_estime_le) : null));
-    if (!valeurs) return await enregistrer("aucun", "Une variable du modèle n'a pas de valeur");
-    const { data: compte } = await supabase.from("channel_accounts").select("id, numero_e164, twilio_sous_compte_sid, statut, canal, numero_interne, gestionnaire_id").eq("id", conversation.channel_account_id).maybeSingle();
-    if (!compte || !(compte as { numero_e164: string | null }).numero_e164) return await enregistrer("aucun", "Numéro WhatsApp hors ligne");
-    const estimation = estimerModeles(await lireTarifs(supabase, ACTION_MESSAGE_MODELE), "utilitaire", [tel]);
-    const reference = `${c.id}:${type}`;
-    const debit = await debiterCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, montant: estimation.credits, motif: `Suivi de commande ${numeroCourt(c.numero)}`, module: "restaurant", action: ACTION_MESSAGE_MODELE, referenceType: "commande_restaurant", referenceId: reference });
-    if (!debit.autorise) return await enregistrer("aucun", "Solde de crédits insuffisant");
-    const compteTwilio = compteTwilioDuNumero(compte as Parameters<typeof compteTwilioDuNumero>[0]);
-    try {
-      const r = await envoyerModeleWhatsApp(
-        {
-          supabase,
-          compte: compteTwilio,
-          conversationId: conversation.id,
-          from: `whatsapp:${(compte as { numero_e164: string }).numero_e164}`,
-          to: `whatsapp:${tel}`,
-          contentSid: modele.twilio_content_sid!,
-          variables: variablesTwilio(modele.corps, valeurs),
-          contenu: remplirCorps(modele.corps, valeurs),
-          auteur: "systeme",
-          metadonnees: { ...metadonnees, modele: { id: modele.id, nom: modele.nom, categorie: "utilitaire" } },
-        },
-        deps
-      );
-      const coutId = await enregistrerCout(supabase, { gestionnaireId: conversation.gestionnaire_id, messageId: r.messageId, modeleId: modele.id, nature: "modele", categorie: "utilitaire", messageSid: r.messageSid, compte: compteTwilio, telephone: tel, estimation: { montant: estimation.cout || null, devise: estimation.devise } });
-      await lierCoutAuDebit(supabase, debit.mouvementId, coutId);
-      return await enregistrer("modele", null);
-    } catch (erreur) {
-      await rembourserCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, referenceType: "commande_restaurant", referenceId: reference, motif: "Suivi de commande non envoyé : crédits rendus" }).catch(() => undefined);
-      throw erreur;
-    }
+    const r = await envoyerModeleRestaurant(
+      supabase,
+      {
+        conversation,
+        telephone: tel,
+        noms,
+        valeurs: (modele) => valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau, instantSuivi(type, c, maintenant, options.delaiLivraisonMinutes) ?? (c.pret_estime_le ? new Date(c.pret_estime_le) : null)),
+        reference: `${c.id}:${type}`,
+        motif: `Suivi de commande ${numeroCourt(c.numero)}`,
+        motifRemboursement: "Suivi de commande non envoyé : crédits rendus",
+        metadonnees,
+      },
+      deps
+    );
+    return await enregistrer(r.ok ? "modele" : "aucun", r.ok ? null : r.raison);
   } catch (erreur) {
     console.error("[restaurant] Suivi client non envoyé", { commande: c.id, type, erreur: (erreur as Error)?.name });
     await enregistrer("aucun", "Envoi impossible").catch(() => undefined);

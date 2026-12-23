@@ -221,6 +221,7 @@ export type Database = {
           demarree_le: string | null
           dernier_lot_le: string | null
           devise: string | null
+          etablissement_id: string | null
           fuseau_horaire: string
           gestionnaire_id: string
           id: string
@@ -234,6 +235,7 @@ export type Database = {
           nb_lus: number
           nb_reponses: number
           nom: string
+          origine: string | null
           pause_detail: string | null
           pause_le: string | null
           pause_raison: string | null
@@ -264,6 +266,7 @@ export type Database = {
           demarree_le?: string | null
           dernier_lot_le?: string | null
           devise?: string | null
+          etablissement_id?: string | null
           fuseau_horaire?: string
           gestionnaire_id: string
           id?: string
@@ -277,6 +280,7 @@ export type Database = {
           nb_lus?: number
           nb_reponses?: number
           nom: string
+          origine?: string | null
           pause_detail?: string | null
           pause_le?: string | null
           pause_raison?: string | null
@@ -306,6 +310,7 @@ export type Database = {
           demarree_le?: string | null
           dernier_lot_le?: string | null
           devise?: string | null
+          etablissement_id?: string | null
           fuseau_horaire?: string
           gestionnaire_id?: string
           id?: string
@@ -319,6 +324,7 @@ export type Database = {
           nb_lus?: number
           nb_reponses?: number
           nom?: string
+          origine?: string | null
           pause_detail?: string | null
           pause_le?: string | null
           pause_raison?: string | null
@@ -340,6 +346,13 @@ export type Database = {
             columns: ["channel_account_id"]
             isOneToOne: false
             referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "campagnes_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
             referencedColumns: ["id"]
           },
           {
@@ -3342,6 +3355,84 @@ export type Database = {
           },
         ]
       }
+      restaurant_avis: {
+        Row: {
+          clic_le: string | null
+          commande_id: string
+          contact_id: string | null
+          created_at: string
+          envoye_le: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          jeton: string | null
+          motif: string | null
+          moyen: string | null
+          nb_clics: number
+          statut: string
+        }
+        ComputedFields: never
+        Insert: {
+          clic_le?: string | null
+          commande_id: string
+          contact_id?: string | null
+          created_at?: string
+          envoye_le?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          jeton?: string | null
+          motif?: string | null
+          moyen?: string | null
+          nb_clics?: number
+          statut: string
+        }
+        Update: {
+          clic_le?: string | null
+          commande_id?: string
+          contact_id?: string | null
+          created_at?: string
+          envoye_le?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          jeton?: string | null
+          motif?: string | null
+          moyen?: string | null
+          nb_clics?: number
+          statut?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_avis_commande_id_fkey"
+            columns: ["commande_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_commandes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_avis_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_avis_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_avis_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_categories: {
         Row: {
           created_at: string
@@ -3400,6 +3491,7 @@ export type Database = {
           adresse: Json | null
           annulee_le: string | null
           articles: NonNullable<Json>
+          campagne_id: string | null
           canal: string
           contact_id: string | null
           conversation_id: string | null
@@ -3469,6 +3561,7 @@ export type Database = {
           payee_le: string | null
           pret_estime_le: string | null
           prete_le: string | null
+          reclamation_le: string | null
           recue_le: string | null
           refus_automatique: boolean
           refusee_le: string | null
@@ -3493,6 +3586,7 @@ export type Database = {
           adresse?: Json | null
           annulee_le?: string | null
           articles: NonNullable<Json>
+          campagne_id?: string | null
           canal: string
           contact_id?: string | null
           conversation_id?: string | null
@@ -3562,6 +3656,7 @@ export type Database = {
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          reclamation_le?: string | null
           recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
@@ -3585,6 +3680,7 @@ export type Database = {
           adresse?: Json | null
           annulee_le?: string | null
           articles?: NonNullable<Json>
+          campagne_id?: string | null
           canal?: string
           contact_id?: string | null
           conversation_id?: string | null
@@ -3654,6 +3750,7 @@ export type Database = {
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          reclamation_le?: string | null
           recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
@@ -3673,6 +3770,13 @@ export type Database = {
           vente_additionnelle?: Json | null
         }
         Relationships: [
+          {
+            foreignKeyName: "restaurant_commandes_campagne_id_fkey"
+            columns: ["campagne_id"]
+            isOneToOne: false
+            referencedRelation: "campagnes"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "restaurant_commandes_contact_id_fkey"
             columns: ["contact_id"]
@@ -3821,6 +3925,7 @@ export type Database = {
           dernier_numero_commande: number
           devise: string
           experience: NonNullable<Json>
+          fidelisation: NonNullable<Json>
           gestionnaire_id: string
           horaires_commande: NonNullable<Json>
           horaires_mode: string
@@ -3849,6 +3954,7 @@ export type Database = {
           dernier_numero_commande?: number
           devise?: string
           experience?: NonNullable<Json>
+          fidelisation?: NonNullable<Json>
           gestionnaire_id: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
@@ -3876,6 +3982,7 @@ export type Database = {
           dernier_numero_commande?: number
           devise?: string
           experience?: NonNullable<Json>
+          fidelisation?: NonNullable<Json>
           gestionnaire_id?: string
           horaires_commande?: NonNullable<Json>
           horaires_mode?: string
@@ -3996,11 +4103,15 @@ export type Database = {
           cle_privee_chiffree: string | null
           cle_publique: string | null
           created_at: string
+          diagnostic_le: string | null
           erreur: string | null
+          erreur_code: number | null
+          flow_brouillon_id: string | null
           flow_id: string | null
           flow_version: number | null
           gestionnaire_id: string
           id: string
+          meta_diagnostic: Json | null
           publie_le: string | null
           statut: string
           suggestions: NonNullable<Json>
@@ -4015,11 +4126,15 @@ export type Database = {
           cle_privee_chiffree?: string | null
           cle_publique?: string | null
           created_at?: string
+          diagnostic_le?: string | null
           erreur?: string | null
+          erreur_code?: number | null
+          flow_brouillon_id?: string | null
           flow_id?: string | null
           flow_version?: number | null
           gestionnaire_id: string
           id?: string
+          meta_diagnostic?: Json | null
           publie_le?: string | null
           statut?: string
           suggestions?: NonNullable<Json>
@@ -4033,11 +4148,15 @@ export type Database = {
           cle_privee_chiffree?: string | null
           cle_publique?: string | null
           created_at?: string
+          diagnostic_le?: string | null
           erreur?: string | null
+          erreur_code?: number | null
+          flow_brouillon_id?: string | null
           flow_id?: string | null
           flow_version?: number | null
           gestionnaire_id?: string
           id?: string
+          meta_diagnostic?: Json | null
           publie_le?: string | null
           statut?: string
           suggestions?: NonNullable<Json>
@@ -4517,8 +4636,8 @@ export type Database = {
           derniere_activite_le?: string
           etablissement_choisi?: boolean
           etablissement_id: string
-          etape_attendue: string | null
-          etape_posee_le: string | null
+          etape_attendue?: string | null
+          etape_posee_le?: string | null
           gestionnaire_id: string
           id?: string
           livraison_devis?: Json | null
@@ -4913,6 +5032,7 @@ export type Database = {
       }
       segments_contacts: {
         Row: {
+          automatique: string | null
           calcule_le: string | null
           created_at: string
           description: string | null
@@ -4926,6 +5046,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          automatique?: string | null
           calcule_le?: string | null
           created_at?: string
           description?: string | null
@@ -4938,6 +5059,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          automatique?: string | null
           calcule_le?: string | null
           created_at?: string
           description?: string | null
