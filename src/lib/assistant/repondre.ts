@@ -2,7 +2,7 @@ import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/con
 import { intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
 import { contraintesDepuisMessage, contraintesPourCommandesEnCours, texteAllergieClient } from "@/lib/restaurant/allergie-commande-commun";
 import { signalerAllergieCommandes } from "@/lib/restaurant/allergie-commande";
-import { lireReponseReception } from "@/lib/restaurant/fidelisation";
+import { traiterReclamation } from "@/lib/restaurant/reclamations";
 import { lireExperience } from "@/lib/restaurant/experience-commun";
 import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -100,7 +100,7 @@ export type DemandeReponse = {
   chargerRestaurant?: typeof chargerContexteRestaurant;
   oublierContact?: typeof oublierInformationsContact;
   signalerAllergie?: typeof signalerAllergieCommandes;
-  lireReponseReception?: typeof lireReponseReception;
+  traiterReclamation?: typeof traiterReclamation;
   // Injectables (tests).
   chargerModule?: typeof chargerContexteModule;
   preparerPhoto?: typeof preparerPhotoPourEnvoi;
@@ -234,33 +234,40 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     }
   }
 
-  // Réponse au message de bonne réception (migration 059) : un problème
-  // signalé → commande « Réclamation », conversation transférée à l'équipe.
-  if (!demande.commentairePublic && dernierEntrant?.contenu) {
-    const reclamation = await (demande.lireReponseReception ?? lireReponseReception)(supabase, {
+  // Réclamation après une commande (migrations 059-060) : réponse au message
+  // de bonne réception ou plainte juste après une commande. Déroulé écrit par
+  // le serveur selon le mode de l'établissement (équipe, mixte, assistant) ;
+  // l'IA ne peut ni inventer un geste ni promettre un remboursement.
+  if (!demande.commentairePublic && dernierEntrant && (dernierEntrant.contenu || dernierEntrant.type === "image")) {
+    const choixBrut = (dernierEntrant.metadonnees as Record<string, unknown> | null)?.interactif_choix;
+    const choix = typeof choixBrut === "string" ? (choixBrut.match(/\(([^()]+)\)\s*$/)?.[1] ?? null) : null;
+    const reclamation = await (demande.traiterReclamation ?? traiterReclamation)(supabase, {
       gestionnaireId: automatisation.gestionnaire_id,
       conversationId: conversation.id,
-      texte: dernierEntrant.contenu,
+      contactId: conversation.contact_id,
+      message: { texte: dernierEntrant.contenu, choix, image: dernierEntrant.type === "image", le: dernierEntrant.created_at ?? maintenant.toISOString() },
       maintenant,
     }).catch((erreur) => {
-      console.error("[assistant] Réponse à la bonne réception non lue", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+      console.error("[assistant] Réclamation non traitée", { conversation: conversation.id, erreur: (erreur as Error)?.name });
       return null;
     });
     if (reclamation) {
+      const metadonnees = { restaurant: { reclamation: reclamation.commandeId, issue: reclamation.issue } };
+      const envoi = reclamation.interactif && demande.envoyerInteractif
+        ? demande.envoyerInteractif(reclamation.texte, reclamation.interactif as Interactif, { ...metadonnees, interactif: { type: reclamation.interactif.type } })
+        : demande.envoyer(reclamation.interactif ? texteAvecChoix(reclamation.texte, reclamation.interactif as Interactif) : reclamation.texte, "ia", metadonnees);
+      if (reclamation.issue !== "transfert") {
+        await envoi;
+        return "reponse";
+      }
       await mettreIaEnPause(supabase, conversation, "transfert_outil", automatisation.delai_reprise_ia_minutes ?? 120, maintenant);
-      const transfert = { raison: "sujet_sensible" as const, resume: `Réclamation sur la commande ${reclamation.numero} : ${dernierEntrant.contenu.slice(0, 160)}` };
+      const transfert = { raison: "sujet_sensible" as const, resume: `Réclamation sur la commande ${reclamation.numero} : ${reclamation.resume}`.slice(0, 300) };
       await Promise.all([
         (async () => {
           await notifierTransfert(supabase, conversation, demande.contactNom, transfert);
           await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, { automatisation, conversation, extrait: transfert.resume });
         })().catch((erreur) => console.error("[assistant] Notification de réclamation impossible", { conversation: conversation.id, erreur: (erreur as Error)?.name })),
-        demande.envoyer(
-          reclamation.tutoiement
-            ? `Je suis désolé pour ce souci avec ta commande ${reclamation.numero}. Je préviens tout de suite l'équipe, qui revient vers toi ici très vite.`
-            : `Je suis désolé pour ce souci avec votre commande ${reclamation.numero}. Je préviens tout de suite l'équipe, qui revient vers vous ici très vite.`,
-          "ia",
-          { restaurant: { reclamation: reclamation.commandeId } }
-        ),
+        envoi,
       ]);
       return "transfert";
     }

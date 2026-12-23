@@ -14,6 +14,7 @@ import { GraphiqueHeures, GraphiqueParJour, Repartition } from "./Graphiques";
 import { BoutonExport } from "./BoutonExport";
 import { Indicateur, PasDeDonnees } from "./elements";
 import type { StatistiquesFidelisation } from "@/lib/restaurant/fidelisation-commun";
+import { LIBELLES_PROBLEME, TYPES_PROBLEME, type StatistiquesReclamations } from "@/lib/restaurant/reclamations-commun";
 
 // Statistiques du module Restaurant (R1-c) : vraies commandes de la période,
 // comparées à la période précédente. Utilisée par la page Statistiques et,
@@ -77,7 +78,22 @@ export function IndicateursFidelisation({ f }: { f: StatistiquesFidelisation }) 
   );
 }
 
-export function SectionRestaurant({ a, b, jours, nomPeriode, fidelisation }: { a: StatistiquesRestaurant; b: StatistiquesRestaurant | null; jours: string[]; nomPeriode: string; fidelisation?: StatistiquesFidelisation | null }) {
+// Migration 060 : réclamations (par type, gestes accordés et leur coût, part
+// traitée sans l'équipe).
+export function IndicateursReclamations({ r }: { r: StatistiquesReclamations }) {
+  const types = [...TYPES_PROBLEME.map((t) => ({ libelle: LIBELLES_PROBLEME[t], n: r.parType[t] })), { libelle: "Autre", n: r.parType.autre }].filter((x) => x.n > 0);
+  const cout = Object.fromEntries(r.cout.map((c) => [c.devise, c.montant])) as Partial<Record<Devise, number>>;
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Indicateur libelle="Réclamations" aide={types.length ? types.map((x) => `${x.libelle} : ${x.n}`).join(" · ") : undefined} valeur={nombre(r.total)} />
+      <Indicateur libelle="Gestes accordés" aide="Gestes acceptés par le client, proposés par l'assistant selon vos réglages." valeur={nombre(r.gestes)} />
+      <Indicateur libelle="Coût des gestes" aide="Estimé au moment du geste (montant du code, prix du plat ou frais de livraison)." valeur={montants(cout)} />
+      <Indicateur libelle="Traitées sans l'équipe" aide="Réclamations réglées par l'assistant avec un geste accepté, sans transfert." valeur={r.partSansEquipe === null ? "—" : `${r.partSansEquipe} % · ${nombre(r.sansEquipe)}`} />
+    </div>
+  );
+}
+
+export function SectionRestaurant({ a, b, jours, nomPeriode, fidelisation, reclamations }: { a: StatistiquesRestaurant; b: StatistiquesRestaurant | null; jours: string[]; nomPeriode: string; fidelisation?: StatistiquesFidelisation | null; reclamations?: StatistiquesReclamations | null }) {
   const { entete, lignes } = lignesCsvRestaurant(a, b);
   const modes = Object.entries(a.parMode)
     .map(([m, n]) => ({ libelle: libelleMode(m), valeur: n }))
@@ -98,6 +114,12 @@ export function SectionRestaurant({ a, b, jours, nomPeriode, fidelisation }: { a
             <div>
               <h3 className="mb-2 text-sm font-medium text-encre">Fidélisation</h3>
               <IndicateursFidelisation f={fidelisation} />
+            </div>
+          )}
+          {reclamations && reclamations.total > 0 && (
+            <div>
+              <h3 className="mb-2 text-sm font-medium text-encre">Réclamations</h3>
+              <IndicateursReclamations r={reclamations} />
             </div>
           )}
           {a.ventes.acceptees > 0 && <p className="text-xs text-texte-secondaire">Ventes additionnelles acceptées : {montants(a.ventes.montant)} ajoutés aux commandes.</p>}

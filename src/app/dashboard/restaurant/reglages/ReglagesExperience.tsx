@@ -10,6 +10,7 @@ import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type Typ
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
 import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
+import { LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATION, MODES_RECLAMATION, TYPES_PROBLEME, type GesteReglage, type ModeReclamation, type ReglagesReclamations, type TypeGeste, type TypeProbleme } from "@/lib/restaurant/reclamations-commun";
 
 // Restaurant → Réglages → Expérience (R1-d) : ton de l'assistant, frais de
 // service, offres, menu WhatsApp et suggestions de départ du numéro.
@@ -57,6 +58,7 @@ export function ReglagesExperienceVue({
   const [offert, setOffert] = useState({ actif: po.actif, seuil: po.seuil ? String(po.seuil) : "", produit_id: po.produit_id ?? "" });
   const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif, usage_unique: !!c.usage_unique, expire_le: c.expire_le ?? null, relance: !!c.relance })));
   const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
+  const [reclamations, setReclamations] = useState<SaisieReclamations>(versSaisieReclamations(experience.reclamations));
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
 
@@ -70,6 +72,7 @@ export function ReglagesExperienceVue({
         codes: codes.map((c) => ({ code: c.code, type: c.montant.type, valeur: nombre(c.montant.valeur), minimum: nombre(c.minimum), actif: c.actif, usage_unique: c.usage_unique, expire_le: c.expire_le, relance: c.relance })),
       },
       messages,
+      reclamations: depuisSaisieReclamations(reclamations, nombre),
     };
   }
 
@@ -190,6 +193,8 @@ export function ReglagesExperienceVue({
       </Carte>
 
       <MessagesSuivi ton={ton} modes={modes} messages={messages} onChange={setMessages} />
+
+      <Reclamations valeur={reclamations} onChange={setReclamations} devise={etablissement.devise} produits={produits} livraison={modes.includes("livraison")} />
 
       <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(valeurs())} />
 
@@ -323,6 +328,128 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
           {retour.texte}
         </p>
       )}
+    </Carte>
+  );
+}
+
+// --- Réclamations (migration 060) ------------------------------------------------------------
+
+type SaisieGeste = { type: TypeGeste; montant_type: "montant" | "pourcentage"; valeur: string; produit_id: string };
+type SaisieReclamations = { mode: ModeReclamation; gestes: Record<TypeProbleme, SaisieGeste>; plafond: string; periode_jours: string; validite_jours: string };
+
+function versSaisieReclamations(r: ReglagesReclamations): SaisieReclamations {
+  const geste = (g: GesteReglage): SaisieGeste => ({
+    type: g.type,
+    montant_type: g.type === "code" ? g.montant_type : "montant",
+    valeur: g.type === "code" ? String(g.valeur) : "",
+    produit_id: g.type === "plat_offert" ? g.produit_id : "",
+  });
+  return {
+    mode: r.mode,
+    gestes: Object.fromEntries(TYPES_PROBLEME.map((t) => [t, geste(r.gestes[t])])) as Record<TypeProbleme, SaisieGeste>,
+    plafond: r.plafond ? String(r.plafond) : "",
+    periode_jours: String(r.periode_jours),
+    validite_jours: String(r.validite_jours),
+  };
+}
+
+function depuisSaisieReclamations(s: SaisieReclamations, nombre: (v: string) => number | "") {
+  return {
+    mode: s.mode,
+    gestes: Object.fromEntries(
+      TYPES_PROBLEME.map((t) => {
+        const g = s.gestes[t];
+        if (g.type === "code") return [t, { type: "code", montant_type: g.montant_type, valeur: nombre(g.valeur) }];
+        if (g.type === "plat_offert") return [t, { type: "plat_offert", produit_id: g.produit_id }];
+        return [t, { type: g.type }];
+      })
+    ),
+    plafond: nombre(s.plafond),
+    periode_jours: Number(s.periode_jours),
+    validite_jours: Number(s.validite_jours),
+  };
+}
+
+function Reclamations({ valeur, onChange, devise, produits, livraison }: { valeur: SaisieReclamations; onChange: (v: SaisieReclamations) => void; devise: "XOF" | "EUR"; produits: { id: string; nom: string }[]; livraison: boolean }) {
+  const unite = devise === "XOF" ? "FCFA" : "€";
+  const majGeste = (t: TypeProbleme, g: Partial<SaisieGeste>) => onChange({ ...valeur, gestes: { ...valeur.gestes, [t]: { ...valeur.gestes[t], ...g } } });
+  const typesGeste: TypeGeste[] = ["aucun", "code", "plat_offert", ...(livraison ? (["livraison_offerte"] as TypeGeste[]) : [])];
+  return (
+    <Carte>
+      <EnTeteCarte
+        titre="Réclamations"
+        description="Ce que fait l'assistant quand un client signale un problème après sa commande. Dans tous les cas, la réclamation est enregistrée sur la commande et aucune demande d'avis n'est envoyée."
+      />
+      <div className="grid gap-2 lg:grid-cols-3">
+        {MODES_RECLAMATION.map((m) => (
+          <label key={m.code} className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3 hover:border-bordure-forte">
+            <input type="radio" name="mode_reclamation" className="mt-0.5 h-4 w-4 accent-encre" checked={valeur.mode === m.code} onChange={() => onChange({ ...valeur, mode: m.code })} />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-encre">
+                {m.libelle}
+                {m.code === "equipe" && <span className="ml-1 text-xs font-normal text-texte-secondaire">(par défaut)</span>}
+              </span>
+              <span className="block text-xs text-texte-secondaire">{m.aide}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+
+      {valeur.mode === "assistant" && (
+        <div className="mt-4 space-y-4">
+          <div>
+            <h3 className="text-sm font-medium text-encre">Geste proposé selon le problème</h3>
+            <p className="text-xs text-texte-secondaire">Le client reçoit un code personnel, valable une fois, appliqué tout seul à sa prochaine commande dans cet établissement. « Aucun geste » : l&apos;assistant recueille les détails puis transfère à votre équipe.</p>
+          </div>
+          {TYPES_PROBLEME.map((t) => {
+            const g = valeur.gestes[t];
+            return (
+              <fieldset key={t} className="grid gap-2 rounded-lg border border-bordure p-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <legend className="sr-only">{LIBELLES_PROBLEME[t]}</legend>
+                <p className="text-sm font-medium text-encre sm:pt-7">{LIBELLES_PROBLEME[t]}</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <ListeDeroulante label="Geste" value={g.type} onChange={(e) => majGeste(t, { type: e.target.value as TypeGeste })}>
+                    {typesGeste.map((x) => (
+                      <option key={x} value={x}>
+                        {LIBELLES_GESTE[x]}
+                      </option>
+                    ))}
+                  </ListeDeroulante>
+                  {g.type === "code" && (
+                    <div className="grid grid-cols-[1fr_6rem] gap-2">
+                      <Champ label="Réduction" inputMode="decimal" value={g.valeur} placeholder="0" onChange={(e) => majGeste(t, { valeur: e.target.value })} />
+                      <ListeDeroulante label="Unité" value={g.montant_type} onChange={(e) => majGeste(t, { montant_type: e.target.value as "montant" | "pourcentage" })}>
+                        <option value="montant">{unite}</option>
+                        <option value="pourcentage">%</option>
+                      </ListeDeroulante>
+                    </div>
+                  )}
+                  {g.type === "plat_offert" && (
+                    <ListeDeroulante label="Plat offert" value={g.produit_id} onChange={(e) => majGeste(t, { produit_id: e.target.value })}>
+                      <option value="">Choisir un plat</option>
+                      {produits.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nom}
+                        </option>
+                      ))}
+                    </ListeDeroulante>
+                  )}
+                </div>
+              </fieldset>
+            );
+          })}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Champ label={`Plafond d'un geste (${unite})`} inputMode="decimal" value={valeur.plafond} onChange={(e) => onChange({ ...valeur, plafond: e.target.value })} aide="Coût maximal ; plafonne aussi un code en %. Au-delà, transfert à l'équipe." />
+            <Champ label="Un geste par client tous les (jours)" inputMode="numeric" value={valeur.periode_jours} onChange={(e) => onChange({ ...valeur, periode_jours: e.target.value })} aide={`De ${LIMITES_RECLAMATION.periodeMin} à ${LIMITES_RECLAMATION.periodeMax} jours. Au-delà de la limite, transfert à l'équipe.`} />
+            <Champ label="Validité du code (jours)" inputMode="numeric" value={valeur.validite_jours} onChange={(e) => onChange({ ...valeur, validite_jours: e.target.value })} aide={`De ${LIMITES_RECLAMATION.validiteMin} à ${LIMITES_RECLAMATION.validiteMax} jours.`} />
+          </div>
+        </div>
+      )}
+
+      <div className="mt-4 rounded-lg bg-brume p-3 text-xs text-texte-secondaire">
+        <p className="font-medium text-encre">Toujours transmis à votre équipe, quel que soit le mode</p>
+        <p className="mt-1">Réaction allergique, malaise ou intoxication ; client très mécontent ou insultes ; menace d&apos;avis négatif ou de recours ; demande de remboursement (jamais automatique : la commande payée en ligne passe « À rembourser ») ; plafond ou limite dépassés ; geste refusé par le client.</p>
+      </div>
     </Carte>
   );
 }

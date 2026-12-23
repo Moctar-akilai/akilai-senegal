@@ -663,6 +663,13 @@ function CarteCommande({
           <p className="mt-0.5 text-xs">Aucune garantie d&apos;absence de traces : vérifiez la préparation.</p>
         </div>
       )}
+      {c.reclamation_resume && (
+        <div className="mt-2 rounded-md bg-attention-pastel px-2 py-1.5 text-xs text-attention-pastel-texte">
+          <p className="text-sm font-semibold">Réclamation</p>
+          <p>{c.reclamation_resume}</p>
+          {c.reclamation_geste ? <p className="mt-0.5 font-semibold">Geste accordé par l&apos;assistant : {c.reclamation_geste}</p> : <p className="mt-0.5">Transférée à votre équipe : répondez dans la boîte de réception.</p>}
+        </div>
+      )}
       <p className="mt-2 text-sm font-semibold text-encre">{lieu}</p>
       {c.pret_estime_le && !["terminee", "en_livraison"].includes(c.statut) && (
         <p className="text-xs text-texte-secondaire">

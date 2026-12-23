@@ -320,6 +320,8 @@ export async function lireReponseReception(
   const probleme = signaleProbleme(entree.texte);
   await supabase.from("restaurant_avis").update({ reponse_le: entree.maintenant.toISOString(), probleme_signale: probleme }).eq("id", a.id);
   if (!probleme) return null;
+  // Commande marquée « Réclamation » (bloque la demande d'avis) ; la suite
+  // (équipe, mode mixte, geste) est décidée par reclamations.ts.
   const { data: commande } = await supabase
     .from("restaurant_commandes")
     .update({ reclamation_le: entree.maintenant.toISOString() })
@@ -330,13 +332,6 @@ export async function lireReponseReception(
     .maybeSingle();
   const c = commande as { numero: number; etablissement_id: string } | null;
   if (!c) return null;
-  await supabase.from("notifications").insert({
-    gestionnaire_id: entree.gestionnaireId,
-    type: "reclamation_commande",
-    titre: `Réclamation sur la commande ${numeroCourt(c.numero)}`,
-    message: `Le client signale un problème après la commande ${numeroCourt(c.numero)}. La conversation vous est transférée.`,
-    lien: `/dashboard/messages?c=${entree.conversationId}`,
-  });
   console.info("[restaurant] Réclamation après le message de bonne réception", { commande: a.commande_id });
   const { data: e } = await supabase.from("restaurant_etablissements").select("experience").eq("id", c.etablissement_id).maybeSingle();
   return { commandeId: a.commande_id, numero: numeroCourt(c.numero), tutoiement: lireExperience((e as { experience?: unknown } | null)?.experience).ton !== "vouvoiement" };

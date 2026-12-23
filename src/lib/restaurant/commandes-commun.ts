@@ -950,6 +950,9 @@ export type Commande = {
   livreur_telephone?: string | null;
   // R4 : réclamation signalée par l'équipe (aucune demande d'avis ensuite).
   reclamation_le?: string | null;
+  // Migration 060 : résumé de la réclamation et geste accordé par l'assistant.
+  reclamation_resume?: string | null;
+  reclamation_geste?: string | null;
   // Migration 059 : allergies ou contraintes signalées après la commande.
   alertes_allergie?: { texte: string; le: string; plats: string[]; caisse: "incluse" | "deja_transmise" | null }[] | null;
   allergie_signalee_le?: string | null;
@@ -976,7 +979,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, alertes_allergie, allergie_signalee_le, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, reclamation_resume, reclamation_geste, alertes_allergie, allergie_signalee_le, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 

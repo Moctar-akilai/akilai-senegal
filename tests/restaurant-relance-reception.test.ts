@@ -231,7 +231,7 @@ describe("5. Message de bonne réception", () => {
     expect(texteMessageSuivi("reception", { numero: "#004", mode: "livraison", heure: null, lienAvis: null }, { tutoiement: true, perso })).toBe("Alors, c'était bon ? Dis-moi s'il y a un souci.");
   });
 
-  it("réponse avec un problème : commande « Réclamation », notification, transfert ; réponse positive : rien", async () => {
+  it("réponse avec un problème : commande « Réclamation » (suite dans tests/restaurant-reclamations) ; réponse positive : rien", async () => {
     expect(signaleProbleme("Il manque la boisson")).toBe(true);
     expect(signaleProbleme("c'était froid")).toBe(true);
     expect(signaleProbleme("toujours pas reçu")).toBe(true);
@@ -252,7 +252,8 @@ describe("5. Message de bonne réception", () => {
     const r = await lireReponseReception(b2.client(), { gestionnaireId: G, conversationId: CONV, texte: "Il manque la boisson", maintenant: min(5) });
     expect(r).toEqual({ commandeId: CMD, numero: "#004", tutoiement: true });
     expect(b2.table("restaurant_commandes")[0].reclamation_le).toBe(min(5).toISOString());
-    expect(b2.table("notifications").find((n) => n.type === "reclamation_commande")?.lien).toBe(`/dashboard/messages?c=${CONV}`);
+    // La suite (équipe, mixte, geste) est décidée par reclamations.ts (migration 060).
+    expect(b2.table("notifications").some((n) => n.type === "reclamation_commande")).toBe(false);
     // Une seule fois : la réponse suivante n'est plus lue.
     expect(await lireReponseReception(b2.client(), { gestionnaireId: G, conversationId: CONV, texte: "et c'était froid", maintenant: min(6) })).toBeNull();
   });

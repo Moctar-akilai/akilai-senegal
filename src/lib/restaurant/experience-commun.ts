@@ -8,6 +8,7 @@
 import type { Devise } from "./menu-commun";
 import { lirePrix } from "./menu-commun";
 import { lireMessagesSuivi, validerMessagesSuivi, type MessagesSuiviPerso } from "./suivi-messages-commun";
+import { lireReclamations, RECLAMATIONS_DEFAUT, validerReclamations, type GesteAccorde, type ReglagesReclamations } from "./reclamations-commun";
 
 export type ModeExperience = "sur_place" | "a_emporter" | "livraison";
 export type Ton = "tutoiement" | "vouvoiement";
@@ -26,8 +27,12 @@ export type ReglagesExperience = {
   };
   // Textes des messages de suivi de commande (vide = texte par défaut).
   messages: MessagesSuiviPerso;
+  // Réclamations après une commande (migration 060).
+  reclamations: ReglagesReclamations;
 };
-export type Remise = { type: "bienvenue" | "code" | "produit_offert"; libelle: string; montant: number; code?: string };
+export type Remise = { type: "bienvenue" | "code" | "produit_offert" | "geste"; libelle: string; montant: number; code?: string };
+// Geste accordé après une réclamation, encore valable pour ce client.
+export type GesteValable = Pick<GesteAccorde, "type" | "code" | "montant_type" | "valeur" | "plafond" | "produit_id" | "produit_nom" | "expire_le">;
 
 export const MODES_EXPERIENCE: ModeExperience[] = ["sur_place", "a_emporter", "livraison"];
 export const LIMITES_EXPERIENCE = { codes: 20, longueurCode: 20, pourcentage: 90 };
@@ -41,6 +46,7 @@ export const EXPERIENCE_DEFAUT: ReglagesExperience = {
     codes: [],
   },
   messages: {},
+  reclamations: RECLAMATIONS_DEFAUT,
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -70,6 +76,7 @@ export function lireExperience(v: unknown): ReglagesExperience {
       }).filter((c) => c.code && c.valeur > 0),
     },
     messages: lireMessagesSuivi(o.messages),
+    reclamations: lireReclamations(o.reclamations),
   };
 }
 
@@ -147,7 +154,9 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
   }
   const messages = validerMessagesSuivi(o.messages);
   if (typeof messages === "string") return messages;
-  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages };
+  const reclamations = validerReclamations(o.reclamations ?? RECLAMATIONS_DEFAUT, devise);
+  if (typeof reclamations === "string") return reclamations;
+  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages, reclamations };
 }
 
 export function arrondir(v: number, devise: Devise) {
@@ -177,6 +186,11 @@ export function calculerOffres(entree: {
   // R4 : codes déjà utilisés par ce client (commandes valides), instant.
   codesUtilises?: string[];
   maintenant?: Date;
+  // Migration 060 : geste accordé après une réclamation (appliqué tout seul
+  // à la commande suivante, une fois), et frais de livraison de la commande.
+  gestes?: GesteValable[];
+  fraisLivraison?: number;
+  livraison?: boolean;
 }): ResultatOffres {
   const { sousTotal: st, exp, devise } = entree;
   const candidates: Remise[] = [];
@@ -188,17 +202,48 @@ export function calculerOffres(entree: {
   if (entree.code) {
     const code = normaliserCode(entree.code);
     const c = exp.offres.codes.find((k) => k.code === code && k.actif);
-    if (!c) erreurCode = `Le code « ${code} » n'est pas valable.`;
+    // Code d'un geste de réclamation : appliqué plus bas, tout seul.
+    if (!c && (entree.gestes ?? []).some((g) => normaliserCode(g.code) === code)) erreurCode = null;
+    else if (!c) erreurCode = `Le code « ${code} » n'est pas valable.`;
     else if (codeExpire(c, entree.maintenant ?? new Date())) erreurCode = `Le code ${code} n'est plus valable.`;
     else if (c.usage_unique && (entree.codesUtilises ?? []).map(normaliserCode).includes(code)) erreurCode = `Le code ${code} a déjà été utilisé : il est valable une seule fois.`;
     else if (st < c.minimum) erreurCode = `Le code ${code} est valable à partir de ${c.minimum} ${devise === "XOF" ? "F CFA" : "€"} de commande.`;
     else candidates.push({ type: "code", code, libelle: c.type === "pourcentage" ? `Code ${code} (-${c.valeur} %)` : `Code ${code}`, montant: Math.min(st, appliquer(st, c.type, c.valeur, devise)) });
   }
+  // Geste valable : le premier qui s'applique à cette commande. Un code de
+  // réduction se compare aux autres remises (pas de cumul) ; livraison et
+  // plat offerts s'ajoutent.
+  const maintenantOffres = entree.maintenant ?? new Date();
+  const utilises = (entree.codesUtilises ?? []).map(normaliserCode);
+  const gestes = (entree.gestes ?? []).filter((g) => !utilises.includes(normaliserCode(g.code)) && new Date(g.expire_le).getTime() >= maintenantOffres.getTime());
+  let gesteAjoute: Remise | null = null;
+  let platGeste: ResultatOffres["produitOffert"] = null;
+  for (const g of gestes) {
+    if (g.type === "code" && g.valeur) {
+      let m = Math.min(st, appliquer(st, g.montant_type === "pourcentage" ? "pourcentage" : "montant", g.valeur, devise));
+      if (g.montant_type === "pourcentage" && g.plafond) m = Math.min(m, g.plafond);
+      if (m > 0) {
+        candidates.push({ type: "geste", code: g.code, libelle: `Geste ${g.code}`, montant: m });
+        break;
+      }
+    } else if (g.type === "livraison_offerte" && entree.livraison && (entree.fraisLivraison ?? 0) > 0) {
+      gesteAjoute = { type: "geste", code: g.code, libelle: `Livraison offerte (${g.code})`, montant: entree.fraisLivraison ?? 0 };
+      break;
+    } else if (g.type === "plat_offert" && g.produit_id) {
+      const p = entree.produits.find((x) => x.id === g.produit_id && x.disponible);
+      if (p) {
+        platGeste = { id: p.id, nom: p.nom };
+        gesteAjoute = { type: "geste", code: g.code, libelle: `${p.nom} offert (${g.code})`, montant: 0 };
+        break;
+      }
+    }
+  }
   const meilleure = candidates.sort((x, y) => y.montant - x.montant)[0];
   const remises = meilleure && meilleure.montant > 0 ? [meilleure] : [];
-  let produitOffert: ResultatOffres["produitOffert"] = null;
+  if (gesteAjoute) remises.push(gesteAjoute);
+  let produitOffert: ResultatOffres["produitOffert"] = platGeste;
   const po = exp.offres.produit_offert;
-  if (po.actif && po.produit_id && st >= po.seuil) {
+  if (!produitOffert && po.actif && po.produit_id && st >= po.seuil) {
     const p = entree.produits.find((x) => x.id === po.produit_id && x.disponible);
     if (p) {
       produitOffert = { id: p.id, nom: p.nom };

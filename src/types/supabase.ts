@@ -3591,7 +3591,9 @@ export type Database = {
           payee_le: string | null
           pret_estime_le: string | null
           prete_le: string | null
+          reclamation_geste: string | null
           reclamation_le: string | null
+          reclamation_resume: string | null
           recue_le: string | null
           refus_automatique: boolean
           refusee_le: string | null
@@ -3688,7 +3690,9 @@ export type Database = {
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          reclamation_geste?: string | null
           reclamation_le?: string | null
+          reclamation_resume?: string | null
           recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
@@ -3784,7 +3788,9 @@ export type Database = {
           payee_le?: string | null
           pret_estime_le?: string | null
           prete_le?: string | null
+          reclamation_geste?: string | null
           reclamation_le?: string | null
+          reclamation_resume?: string | null
           recue_le?: string | null
           refus_automatique?: boolean
           refusee_le?: string | null
@@ -4859,6 +4865,115 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_produits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_reclamations: {
+        Row: {
+          commande_id: string
+          contact_id: string | null
+          conversation_id: string | null
+          created_at: string
+          description: string
+          etablissement_id: string
+          etape: string | null
+          geste: Json | null
+          gestionnaire_id: string
+          id: string
+          maj_le: string
+          mode: string
+          motif_transfert: string | null
+          photos: string[]
+          plats: string[]
+          relances: number
+          remboursement_demande: boolean
+          resume: string
+          statut: string
+          traitee_sans_equipe: boolean
+          type: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          commande_id: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          description?: string
+          etablissement_id: string
+          etape?: string | null
+          geste?: Json | null
+          gestionnaire_id: string
+          id?: string
+          maj_le?: string
+          mode: string
+          motif_transfert?: string | null
+          photos?: string[]
+          plats?: string[]
+          relances?: number
+          remboursement_demande?: boolean
+          resume?: string
+          statut?: string
+          traitee_sans_equipe?: boolean
+          type?: string | null
+        }
+        Update: {
+          commande_id?: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          description?: string
+          etablissement_id?: string
+          etape?: string | null
+          geste?: Json | null
+          gestionnaire_id?: string
+          id?: string
+          maj_le?: string
+          mode?: string
+          motif_transfert?: string | null
+          photos?: string[]
+          plats?: string[]
+          relances?: number
+          remboursement_demande?: boolean
+          resume?: string
+          statut?: string
+          traitee_sans_equipe?: boolean
+          type?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_reclamations_commande_id_fkey"
+            columns: ["commande_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_commandes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_reclamations_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_reclamations_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_reclamations_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_reclamations_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"

@@ -69,7 +69,8 @@ import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from 
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
-import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
+import { calculerFraisService, calculerOffres, totalCommande, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
+import { gestesValables } from "@/lib/restaurant/reclamations";
 import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
 import { attribuerRelance, derniereCommandeValide, dernieresCommandesValides, type DerniereCommande } from "@/lib/restaurant/fidelisation";
 import { ajouterPreferencesContact, enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
@@ -130,6 +131,8 @@ export type ContexteRestaurant = {
   dernieresCommandes?: DerniereCommande[];
   // Codes promo déjà utilisés par le contact (codes à usage unique, R4).
   codesUtilises?: string[];
+  // Gestes de réclamation encore valables (migration 060).
+  gestes?: GesteValable[];
   // Plusieurs établissements sur ce numéro : candidats et choix du client.
   candidats?: CandidatEtablissement[];
   // Commande de cette conversation qui attend son paiement obligatoire.
@@ -342,7 +345,7 @@ export async function chargerContexteRestaurant(
   if (actifs.length === 1) panier.etablissement_choisi = true;
   else if (choisi) panier.etablissement_choisi = true;
   const memoireContact = lireMemoire(entree.contact.memoire);
-  const [candidats, creneaux, donnees, tables, adresse, recentes] = await Promise.all([
+  const [candidats, creneaux, donnees, tables, adresse, recentes, gestesLus] = await Promise.all([
     actifs.length > 1 ? candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : Promise.resolve(undefined),
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
     lireMenu(supabase, entree.gestionnaireId, etablissement),
@@ -352,6 +355,8 @@ export async function chargerContexteRestaurant(
     panier.articles.length === 0
       ? dernieresCommandesValides(supabase, entree.gestionnaireId, entree.conversation.contact_id, etablissement.id, memoireContact.oubli_le).catch(() => [] as DerniereCommande[])
       : Promise.resolve([] as DerniereCommande[]),
+    // Gestes accordés après une réclamation (migration 060), non expirés.
+    gestesValables(supabase, entree.gestionnaireId, entree.conversation.contact_id, etablissement.id, maintenant).catch(() => [] as GesteValable[]),
   ]);
   const dernieresCommandes = commandesDistinctes(recentes, 3);
   const derniereCommande = recentes[0] ?? null;
@@ -419,7 +424,8 @@ export async function chargerContexteRestaurant(
     premiereCommande: (passees ?? []).length === 0,
     derniereCommande,
     dernieresCommandes,
-    codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => r.type === "code" && r.code).map((r) => r.code as string)),
+    codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => (r.type === "code" || r.type === "geste") && r.code).map((r) => r.code as string)),
+    gestes: gestesLus,
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
     flowTermine,
@@ -2103,7 +2109,7 @@ export function listeEtablissements(classes: ReturnType<typeof classerParDistanc
 
 // --- R1-d : frais de service et offres (calculés par le serveur) ------------------
 
-export function offresPanier(ctx: ContexteRestaurant, code: string | null = ctx.panier.code_promo ?? null): ResultatOffres {
+export function offresPanier(ctx: ContexteRestaurant, code: string | null = ctx.panier.code_promo ?? null, fraisLivraison = 0): ResultatOffres {
   const e = ctx.etablissement;
   return calculerOffres({
     sousTotal: sousTotal(ctx.panier.articles),
@@ -2112,6 +2118,9 @@ export function offresPanier(ctx: ContexteRestaurant, code: string | null = ctx.
     premiereCommande: !!ctx.premiereCommande,
     code,
     codesUtilises: ctx.codesUtilises ?? [],
+    gestes: ctx.gestes ?? [],
+    fraisLivraison,
+    livraison: ctx.panier.mode === "livraison",
     produits: ctx.menu.categories.flatMap((c) => c.produits.map((p) => ({ id: p.id, nom: p.nom, disponible: true }))),
   });
 }
@@ -2120,7 +2129,7 @@ export function montantsPanier(ctx: ContexteRestaurant, fraisLivraison: number) 
   const e = ctx.etablissement;
   const st = sousTotal(ctx.panier.articles);
   const fraisService = calculerFraisService(st, ctx.panier.mode, e.reglages.experience, e.devise);
-  const offres = offresPanier(ctx);
+  const offres = offresPanier(ctx, ctx.panier.code_promo ?? null, ctx.panier.mode === "livraison" ? fraisLivraison : 0);
   return { sousTotal: st, fraisService, offres, total: totalCommande({ sousTotal: st, fraisLivraison: ctx.panier.mode === "livraison" ? fraisLivraison : 0, fraisService, remise: offres.remise }, e.devise) };
 }
 

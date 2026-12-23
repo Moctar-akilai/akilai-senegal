@@ -31,6 +31,7 @@ import { GraphiqueParJour, Repartition } from "./Graphiques";
 import { BoutonExport } from "./BoutonExport";
 import { Indicateur, PasDeDonnees } from "./elements";
 import { SectionRestaurant } from "./SectionRestaurant";
+import { lireStatistiquesReclamations } from "@/lib/restaurant/reclamations";
 
 // Statistiques (refonte, étape 7) : vraies données du compte seulement
 // (statistiques_tableau, migration 042), période choisie comparée à la
@@ -60,9 +61,9 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
   const [fuseau, reglages, modules] = await Promise.all([lireFuseau(supabase, user.id), lireReglagesPublication(supabase, user.id), modulesActifs(supabase, user.id)]);
   const { periodes, actuelles: a, precedentes: b } = await lireStatistiques(supabase, user.id, periode, fuseau);
   // Module Restaurant (R1-c) : section affichée seulement s'il est actif.
-  const [resto, fidelisation] = modules.includes("restaurant")
-    ? await Promise.all([lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau), lireStatistiquesFidelisation(supabase, user.id, periodes.courante)])
-    : [null, null];
+  const [resto, fidelisation, reclamations] = modules.includes("restaurant")
+    ? await Promise.all([lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau), lireStatistiquesFidelisation(supabase, user.id, periodes.courante), lireStatistiquesReclamations(supabase, user.id, periodes.courante)])
+    : [null, null, null];
   const v = (f: (s: StatistiquesBrutes) => number | null) => (b ? variation(f(a), f(b)) : null);
 
   const formatDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: fuseau });
@@ -238,7 +239,7 @@ export default async function StatistiquesPage({ searchParams }: { searchParams:
         </Section>
       )}
 
-      {resto && <SectionRestaurant a={resto.actuelles} b={resto.precedentes} jours={periodes.jours} nomPeriode={periode} fidelisation={fidelisation} />}
+      {resto && <SectionRestaurant a={resto.actuelles} b={resto.precedentes} jours={periodes.jours} nomPeriode={periode} fidelisation={fidelisation} reclamations={reclamations} />}
 
       <Section titre="Crédits consommés" description="Crédits débités moins les remboursements (messages non livrés), par type d'usage." section="credits" a={a} b={b} nomPeriode={periode}>
         {credits.length === 0 ? (

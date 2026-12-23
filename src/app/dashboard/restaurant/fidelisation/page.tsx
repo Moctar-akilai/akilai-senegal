@@ -10,7 +10,8 @@ import { CRITERES_RESTAURANT, filtresAutomatiques, LIBELLE_CRITERE, lireFidelisa
 import { lireExperience } from "@/lib/restaurant/experience-commun";
 import { formaterPrix, type Devise } from "@/lib/restaurant/menu-commun";
 import { lireStatistiquesFidelisation } from "@/lib/restaurant/statistiques-serveur";
-import { IndicateursFidelisation } from "../../statistiques/SectionRestaurant";
+import { IndicateursFidelisation, IndicateursReclamations } from "../../statistiques/SectionRestaurant";
+import { lireStatistiquesReclamations } from "@/lib/restaurant/reclamations";
 import { chargerEtablissement } from "../donnees";
 import { ChoixEtablissementFidelisation, ReglagesFidelisationVue, RelanceInactifs } from "./Fidelisation";
 
@@ -44,7 +45,7 @@ export default async function FidelisationPage({ searchParams }: { searchParams:
   const maintenant = new Date();
   const periodes = calculerPeriodes("30j", maintenant, fuseau);
   const nomsModeles = [modeleAvis(tutoiement).nom, modeleRelance(tutoiement).nom];
-  const [comptes, stats, { data: modeles }, { data: relances }] = await Promise.all([
+  const [comptes, stats, { data: modeles }, { data: relances }, statsReclamations] = await Promise.all([
     Promise.all(
       CRITERES_RESTAURANT.map(async (c) => {
         const r = await evaluerSegment(supabase, user.id, { restaurant: filtres[c] }, maintenant).catch(() => null);
@@ -63,6 +64,7 @@ export default async function FidelisationPage({ searchParams }: { searchParams:
       .eq("etablissement_id", courant.id)
       .order("created_at", { ascending: false })
       .limit(5),
+    lireStatistiquesReclamations(supabase, user.id, periodes.courante, courant.id),
   ]);
   const statutModele = (nom: string) => ((modeles ?? []) as { nom: string; statut: string }[]).find((m) => m.nom === nom)?.statut ?? null;
   const statutAvis = statutModele(nomsModeles[0]);
@@ -76,6 +78,12 @@ export default async function FidelisationPage({ searchParams }: { searchParams:
       <Carte>
         <EnTeteCarte titre="30 derniers jours" description={courant.nom} />
         <IndicateursFidelisation f={stats} />
+        {statsReclamations.total > 0 && (
+          <div className="mt-4">
+            <h3 className="mb-2 text-sm font-medium text-encre">Réclamations (30 jours)</h3>
+            <IndicateursReclamations r={statsReclamations} />
+          </div>
+        )}
       </Carte>
 
       <ReglagesFidelisationVue
