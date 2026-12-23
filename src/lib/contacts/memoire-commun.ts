@@ -244,7 +244,7 @@ export const PROMPT_RESUME = [
   "Écris le nouveau résumé : 2 lignes au plus, 300 caractères au plus, en français, phrases courtes, sans formule de politesse.",
   "Garde seulement ce qui sert pour la suite : demandes, habitudes (plats ou produits choisis, moments, mode de retrait ou de livraison), préférences, allergies alimentaires, ce qui reste à faire.",
   "Fusionne avec le résumé précédent : garde ce qui reste vrai, remplace ce qui a changé.",
-  "N'écris JAMAIS de donnée sensible : santé (sauf allergies et intolérances alimentaires), religion, opinions politiques, origine, vie sexuelle, situation financière, données bancaires, mots de passe, numéros de pièce d'identité. N'écris ni adresse, ni téléphone, ni e-mail (déjà gardés ailleurs).",
+  "N'écris JAMAIS de donnée sensible : santé (sauf allergies et intolérances alimentaires), religion, opinions politiques, origine, vie sexuelle, situation financière, données bancaires, mots de passe, numéros de pièce d'identité. N'écris ni adresse (même partielle : rue, quartier, code postal, ville de livraison), ni téléphone, ni e-mail, ni lien : ils sont déjà gardés ailleurs. Écris par exemple « commande en livraison », jamais où.",
   "N'invente rien. Si la conversation n'apporte rien d'utile, renvoie le résumé précédent tel quel (ou null s'il est vide).",
   'Réponds en JSON : {"resume": "…"} ou {"resume": null}.',
 ].join("\n");
@@ -272,12 +272,35 @@ export function transcriptionPourResume(messages: MessageResume[], max = 6000): 
 
 // Résumé renvoyé par le modèle : 2 lignes et 300 caractères au plus, sans
 // guillemets ni puces ; vide → null.
+// Coordonnées retirées côté serveur même si le modèle les recopie (vu en
+// production le 23/12 : « Adresse de livraison : 6 rue de la Pomme… ») :
+// toute phrase qui contient une adresse, un code postal, un téléphone, un
+// e-mail ou un lien est supprimée. L'adresse est déjà gardée à part
+// (memoire.adresse), effaçable par l'oubli.
+const COORDONNEES = [
+  /\badresse\b|\baddress\b|\bt[ée]l[ée]phone\b|\bphone\b|\bnum[ée]ro\s+(de\s+)?(t[ée]l|portable|mobile)/i,
+  /\b\d+\s*(bis|ter)?\s*,?\s*(rue|avenue|av\.?|bd|boulevard|all[ée]e|chemin|impasse|place|route|quai|cours|street|st\.?|road)\b/i,
+  /\b(rue|avenue|boulevard|all[ée]e|impasse|chemin|quai)\s+(de\s+la\s+|de\s+l['’]|du\s+|des\s+|de\s+)?[A-ZÀ-Ý]/,
+  /\b\d{5}\b/,
+  /\+?\d[\d .-]{7,}\d/,
+  /[^\s@]+@[^\s@]+\.[^\s@]+/,
+  /https?:\/\/|www\./i,
+];
+
+export function sansCoordonnees(texte: string): string {
+  return texte
+    .split(/(?<=[.;!?])\s+/)
+    .filter((phrase) => !COORDONNEES.some((r) => r.test(phrase)))
+    .join(" ")
+    .trim();
+}
+
 export function nettoyerResume(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const lignes = v
     .replace(/\r/g, "")
     .split("\n")
-    .map((l) => l.replace(/^[\s\-•*·"«]+|[\s"»]+$/g, "").trim())
+    .map((l) => sansCoordonnees(l.replace(/^[\s\-•*·"«]+|[\s"»]+$/g, "").trim()))
     .filter(Boolean)
     .slice(0, 2);
   const texte = lignes.join("\n").slice(0, LIMITES_MEMOIRE.resume).trim();

@@ -356,6 +356,11 @@ describe("6. Résumé client après une conversation terminée", () => {
     expect(nettoyerResume("- Commande souvent 2 burgers\n- Retrait vers 19h\n- Troisième ligne")).toBe("Commande souvent 2 burgers\nRetrait vers 19h");
     expect(nettoyerResume("x".repeat(500))?.length).toBe(300);
     expect(nettoyerResume("  ")).toBeNull();
+    // Cas réel du 23/12 : l'adresse recopiée par le modèle est retirée.
+    expect(nettoyerResume("Client commande souvent des plats en livraison. Adresse de livraison : 6 rue de la Pomme, 31000 Toulouse. Aime le Burger Royal sans oignon.")).toBe("Client commande souvent des plats en livraison. Aime le Burger Royal sans oignon.");
+    expect(nettoyerResume("Livré au 12 avenue Cheikh Anta Diop.\nJoignable au +221 77 123 45 67.")).toBeNull();
+    expect(nettoyerResume("Écrit depuis awa@exemple.sn. Commande le vendredi soir.")).toBe("Commande le vendredi soir.");
+    expect(nettoyerResume("Prend 2 menus pour 19h, paie à la livraison.")).toBe("Prend 2 menus pour 19h, paie à la livraison.");
     expect(nettoyerResume(null)).toBeNull();
     expect(transcriptionPourResume([{ direction: "entrant", contenu: "Bonjour" }, { direction: "sortant", auteur: "ia", contenu: "Salut" }, { direction: "sortant", auteur: "humain", contenu: "Je m'en occupe" }])).toBe("Client : Bonjour\nAssistant : Salut\nÉquipe : Je m'en occupe");
     expect(PROMPT_RESUME).toContain("2 lignes au plus");
