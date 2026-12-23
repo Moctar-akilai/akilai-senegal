@@ -1,0 +1,224 @@
+// Mémoire client (migration 057) : ce que l'assistant garde d'un contact
+// d'une conversation à l'autre, dans contacts.memoire. Sans dépendance
+// serveur : réutilisable par tous les modules (Restaurant d'abord).
+//
+// - nom : pré-rempli depuis le nom de profil WhatsApp s'il ressemble à un vrai
+//   prénom (prenomPlausible), sinon demandé une seule fois ;
+// - adresse : dernière adresse de livraison confirmée ;
+// - preferences : allergies et préférences dites par le client ;
+// - oubli_le : « oublie mes informations » : adresse et préférences effacées,
+//   commandes antérieures plus utilisées comme commande habituelle.
+
+export type AdresseMemoire = {
+  texte: string | null;
+  quartier: string | null;
+  code_postal: string | null;
+  ville?: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  enregistree_le?: string;
+};
+
+export type TypePreference = "allergie" | "preference";
+export type Preference = { texte: string; type: TypePreference; le: string };
+
+export type MemoireContact = {
+  adresse?: AdresseMemoire | null;
+  preferences?: Preference[];
+  nom_source?: "profil_whatsapp" | "client";
+  oubli_le?: string | null;
+};
+
+export const LIMITES_MEMOIRE = { preferences: 10, texte: 120, nom: 40 } as const;
+
+const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+export const normaliserMemoire = (t: string) => sansAccents(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+// Lecture tolérante de la colonne jsonb (valeurs inattendues ignorées).
+export function lireMemoire(v: unknown): MemoireContact {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const o = v as Record<string, unknown>;
+  const m: MemoireContact = {};
+  const a = o.adresse as Record<string, unknown> | null | undefined;
+  if (a && typeof a === "object" && typeof a.texte === "string" && a.texte.trim()) {
+    const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+    const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null);
+    m.adresse = { texte: a.texte.trim(), quartier: str(a.quartier), code_postal: str(a.code_postal), ville: str(a.ville), latitude: num(a.latitude), longitude: num(a.longitude), ...(typeof a.enregistree_le === "string" ? { enregistree_le: a.enregistree_le } : {}) };
+  }
+  if (Array.isArray(o.preferences)) {
+    m.preferences = o.preferences
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === "object" && typeof (p as Record<string, unknown>).texte === "string")
+      .map((p) => ({ texte: String(p.texte).slice(0, LIMITES_MEMOIRE.texte), type: p.type === "allergie" ? "allergie" : "preference", le: typeof p.le === "string" ? p.le : "" }) as Preference)
+      .slice(0, LIMITES_MEMOIRE.preferences);
+  }
+  if (o.nom_source === "profil_whatsapp" || o.nom_source === "client") m.nom_source = o.nom_source;
+  if (typeof o.oubli_le === "string") m.oubli_le = o.oubli_le;
+  return m;
+}
+
+// --- Nom ------------------------------------------------------------------------
+
+// Mots qui ne sont pas un prénom (surnoms de famille, mots d'affection,
+// noms génériques souvent mis en nom de profil).
+const PAS_UN_PRENOM = new Set(
+  [
+    "maman", "mama", "mamie", "mamy", "mami", "mom", "mum", "mother", "mere", "papa", "papy", "papi", "dad", "daddy", "father", "pere",
+    "cheri", "cherie", "cheri e", "bebe", "bb", "baby", "babe", "chou", "doudou", "amour", "mon amour", "my love", "love", "darling", "honey",
+    "tonton", "tata", "tantie", "tante", "oncle", "frere", "soeur", "sister", "brother", "bro", "sis", "cousin", "cousine", "fils", "fille",
+    "boss", "patron", "chef", "moi", "me", "myself", "admin", "client", "business", "pro", "officiel", "official", "user", "utilisateur",
+    "inconnu", "unknown", "anonyme", "whatsapp", "test", "personne", "quelqu un", "monsieur", "madame", "mr", "mme", "mlle",
+  ].map((m) => normaliserMemoire(m))
+);
+
+// Nom de profil WhatsApp ou réponse du client : renvoie un prénom présentable
+// s'il ressemble à un vrai prénom, sinon null (emoji seul, chiffres, lien,
+// « Maman », nom d'entreprise trop long…).
+export function prenomPlausible(brut: string | null | undefined): string | null {
+  if (!brut) return null;
+  // Emojis, symboles et ponctuation décorative retirés.
+  const nettoye = brut
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, " ")
+    .replace(/[^\p{L}\s'’-]/gu, (c) => (/\d/.test(c) ? "#" : " "))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!nettoye || nettoye.includes("#") || /https?|www|@/i.test(brut)) return null;
+  const lettres = nettoye.replace(/[^\p{L}]/gu, "");
+  if (lettres.length < 2 || nettoye.length > LIMITES_MEMOIRE.nom) return null;
+  const mots = nettoye.split(" ").filter(Boolean);
+  if (mots.length > 3) return null;
+  if (PAS_UN_PRENOM.has(normaliserMemoire(nettoye)) || mots.every((m) => PAS_UN_PRENOM.has(normaliserMemoire(m)))) return null;
+  // Chaque mot doit contenir une voyelle (« Xx », « Mrkt » refusés).
+  if (!mots.every((m) => /[aeiouyàâäéèêëîïôöùûüœæ]/i.test(m))) return null;
+  // Casse présentable : « moussa diop » → « Moussa Diop » ; une casse déjà
+  // choisie (« Jean-Marc », « N'Diaye ») est gardée.
+  const tout = nettoye === nettoye.toLowerCase() || nettoye === nettoye.toUpperCase();
+  return tout ? nettoye.toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (_, s: string, l: string) => s + l.toUpperCase()) : nettoye;
+}
+
+// Réponse à « À quel nom je mets la commande ? » : « c'est Awa », « au nom de
+// Moussa », « Awa Diop ».
+export function nomDepuisReponse(texte: string | null | undefined): string | null {
+  if (!texte) return null;
+  const t = texte
+    .trim()
+    .replace(/^(?:(?:alors|ok|oui|bah|euh|ben)[\s,]+)*/i, "")
+    .replace(/^(?:c['’]est|ce sera|ça sera|au nom de|a(?:u|ux) nom(?:s)? de|mettez|mets|je m['’]appelle|moi c['’]est|mon (?:pr[ée]nom|nom) (?:c['’]est|est)|my name is|it['’]?s|name:?)\s+/i, "")
+    .replace(/[.!]+$/, "")
+    .trim();
+  if (/\?/.test(t) || t.split(/\s+/).length > 3) return null;
+  return prenomPlausible(t);
+}
+
+// --- Préférences ----------------------------------------------------------------
+
+// Allergies écrites par le client : « je suis allergique aux arachides »,
+// « allergie au gluten », « allergic to nuts ».
+export function allergiesDepuisMessage(texte: string | null | undefined): string[] {
+  if (!texte) return [];
+  const r = /(?:allergi(?:que|e|es|c)|intol[ée]rant(?:e)?|intol[ée]rance)\s+(?:(?:aux|au|à|a|to|de la|du|des|de)\s+|l['’]\s*)*([^.,;!?\n]{2,40})/gi;
+  const res: string[] = [];
+  for (const m of texte.matchAll(r)) {
+    const v = m[1].replace(/\s+(?:et|and|svp|merci|stp|s'il vous pla[iî]t)\b.*$/i, "").trim();
+    if (v && !/^(rien|aucun|pas)/i.test(v)) res.push(v.toLowerCase());
+  }
+  return [...new Set(res)];
+}
+
+// Ajoute des préférences (dédoublonnées, 10 au plus, les plus récentes
+// gardées). Une allergie remplace une préférence au même texte.
+export function ajouterPreferences(memoire: MemoireContact, nouvelles: { texte: string; type: TypePreference }[], maintenant: Date): MemoireContact {
+  const liste = [...(memoire.preferences ?? [])];
+  for (const n of nouvelles) {
+    const texte = n.texte.replace(/\s+/g, " ").trim().slice(0, LIMITES_MEMOIRE.texte);
+    if (texte.length < 2) continue;
+    const cle = normaliserMemoire(texte);
+    const i = liste.findIndex((p) => normaliserMemoire(p.texte) === cle);
+    if (i >= 0) {
+      if (n.type === "allergie") liste[i] = { ...liste[i], type: "allergie" };
+      continue;
+    }
+    liste.push({ texte, type: n.type, le: maintenant.toISOString() });
+  }
+  return { ...memoire, preferences: liste.slice(-LIMITES_MEMOIRE.preferences) };
+}
+
+export const allergiesConnues = (m: MemoireContact) => (m.preferences ?? []).filter((p) => p.type === "allergie").map((p) => p.texte);
+
+// Remarque de la commande complétée par les allergies connues du client
+// (jamais en double).
+export function remarqueAvecAllergies(remarque: string | null | undefined, memoire: MemoireContact): string | null {
+  const allergies = allergiesConnues(memoire);
+  const base = (remarque ?? "").trim();
+  const n = normaliserMemoire(base);
+  const manquantes = allergies.filter((a) => !n.includes(normaliserMemoire(a)));
+  if (!manquantes.length) return base || null;
+  const ajout = `Allergie${manquantes.length > 1 ? "s" : ""} : ${manquantes.join(", ")}`;
+  return (base ? `${base} · ${ajout}` : ajout).slice(0, 300);
+}
+
+// Paragraphe du prompt système : ce que le client a dit lors d'échanges
+// précédents (aucun autre détail personnel).
+export function textePromptMemoire(memoire: MemoireContact): string {
+  const prefs = memoire.preferences ?? [];
+  if (!prefs.length) return "";
+  const allergies = prefs.filter((p) => p.type === "allergie").map((p) => p.texte);
+  const autres = prefs.filter((p) => p.type !== "allergie").map((p) => p.texte);
+  return [
+    "",
+    "Ce que ce client t'a dit lors d'échanges précédents (à respecter sans le lui réciter ; s'il dit que ce n'est plus vrai, tiens-en compte) :",
+    ...(allergies.length ? [`- Allergies : ${allergies.join(", ")}. Ne propose jamais un plat qui en contient d'après les informations du menu ; en cas de doute, dis-le et propose le transfert à l'équipe.`] : []),
+    ...(autres.length ? [`- Préférences : ${autres.join(" ; ")}. Quand c'est pertinent pour un plat commandé, ajoute-les en remarque de la ligne.`] : []),
+  ].join("\n");
+}
+
+// --- Adresse ------------------------------------------------------------------------
+
+export function adresseMemoireDepuis(a: { texte: string | null; quartier: string | null; code_postal: string | null; ville?: string | null; latitude: number | null; longitude: number | null }, maintenant: Date): AdresseMemoire | null {
+  if (!a.texte?.trim()) return null;
+  return { texte: a.texte.trim(), quartier: a.quartier ?? null, code_postal: a.code_postal ?? null, ville: a.ville ?? null, latitude: a.latitude ?? null, longitude: a.longitude ?? null, enregistree_le: maintenant.toISOString() };
+}
+
+const distanceM = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
+  const r = 6371000;
+  const dLat = ((b.latitude - a.latitude) * Math.PI) / 180;
+  const dLon = ((b.longitude - a.longitude) * Math.PI) / 180;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos((a.latitude * Math.PI) / 180) * Math.cos((b.latitude * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(x));
+};
+
+// Même adresse que l'adresse habituelle : même texte (rue et numéro) et même
+// code postal s'ils sont connus, ou moins de 40 m entre les deux positions.
+export function memeAdresse(a: { texte: string | null; code_postal?: string | null; latitude?: number | null; longitude?: number | null } | null | undefined, b: AdresseMemoire | null | undefined): boolean {
+  if (!a || !b || !a.texte || !b.texte) return false;
+  const rue = (t: string) => normaliserMemoire(t).replace(/\b\d{5}\b.*$/, "").replace(/\b(rue|avenue|av|bd|boulevard|allee|chemin|place|impasse)\b/g, (m) => m.slice(0, 2)).trim();
+  if (rue(a.texte) === rue(b.texte) && (!a.code_postal || !b.code_postal || a.code_postal.replace(/\s/g, "") === b.code_postal.replace(/\s/g, ""))) return true;
+  if (a.latitude != null && a.longitude != null && b.latitude != null && b.longitude != null) return distanceM({ latitude: a.latitude, longitude: a.longitude }, { latitude: b.latitude, longitude: b.longitude }) < 40;
+  return false;
+}
+
+// --- Oubli ------------------------------------------------------------------------
+
+// « Oublie mes informations », « supprimez mes données », « efface mon
+// adresse », « forget my data ».
+export function intentionOubli(texte: string | null | undefined): boolean {
+  if (!texte) return false;
+  const t = normaliserMemoire(texte);
+  if (t.length > 120) return false;
+  return (
+    /\b(oublie|oubliez|oublier|efface|effacez|effacer|supprime|supprimez|supprimer)\b.{0,25}\b(mes|mon|ma|toutes? mes)\b.{0,20}\b(info|infos|information|informations|donnees|coordonnees|adresse|preferences|historique)\b/.test(t) ||
+    /\b(forget|delete|erase|remove)\b.{0,20}\b(my)\b.{0,15}\b(info|information|data|details|address)\b/.test(t)
+  );
+}
+
+// Mémoire après « oublie mes informations » : seule la date reste (les
+// commandes antérieures ne servent plus de commande habituelle).
+export const memoireApresOubli = (maintenant: Date): MemoireContact => ({ oubli_le: maintenant.toISOString() });
+
+// tutoiement null : formule neutre (ton de l'entreprise inconnu).
+export function texteOubliConfirme(tutoiement: boolean | null, langue: "fr" | "en" = "fr"): string {
+  if (langue === "en") return "Done: I have erased your address, your preferences and your usual order. Orders you already placed stay on record with the business for their follow-up.";
+  if (tutoiement === null) return "C'est fait : adresse, préférences et commande habituelle effacées. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+  return tutoiement
+    ? "C'est fait : j'ai effacé ton adresse, tes préférences et ta commande habituelle. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi."
+    : "C'est fait : j'ai effacé votre adresse, vos préférences et votre commande habituelle. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+}

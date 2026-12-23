@@ -498,6 +498,10 @@ export type Panier = {
   // suivant est traité pour cette étape (migration 054).
   etape_attendue?: string | null;
   etape_posee_le?: string | null;
+  // Mémoire client (migration 057) : prénom demandé une seule fois,
+  // adresse habituelle refusée pour cette commande (« Autre adresse »).
+  nom_demande_le?: string | null;
+  adresse_habituelle_refusee?: boolean;
 };
 
 // Devis retenu au récapitulatif. quote_id : identifiant du devis chez Uber

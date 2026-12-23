@@ -1,3 +1,4 @@
+import { textePromptMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import { chronoActuel, mesurer } from "@/lib/mesures/chrono";
 import OpenAI from "openai";
@@ -34,6 +35,7 @@ import {
   ressembleRecapitulatif,
   texteIntroListe,
   demandeMenuSeule,
+  propositionHabituelle,
   intentionCommande,
   intentionAnnulation,
   messageAbandon,
@@ -262,6 +264,9 @@ export type ContexteAssistant = {
   // qu'un établissement prend les commandes par l'assistant.
   restaurant?: ContexteRestaurant;
   annulerNonPayee?: (supabase: SupabaseClient, gestionnaireId: string, commandeId: string) => Promise<number | null>;
+  // Mémoire client (migration 057) : préférences et allergies dites lors
+  // d'échanges précédents, rappelées au modèle (tous modules).
+  memoireContact?: MemoireContact;
 };
 
 // Message de l'historique tel que lu en base, pour compter les échecs
@@ -466,7 +471,7 @@ async function genererReponseInterne(
           contexte.commentairePublic ? undefined : contexte.module,
           contexte.commentairePublic ? undefined : contexte.restaurant
         ) +
-        (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : ""),
+        (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : textePromptMemoire(contexte.memoireContact ?? contexte.restaurant?.contact.memoire ?? {})),
     },
     ...messagesHistorique,
   ];
@@ -586,6 +591,18 @@ async function genererReponseInterne(
       const chrono = chronoActuel();
       if (chrono) chrono.chemin = `serveur:etape:${etapeEnCours ?? "aucune"}`;
       return avecTraces({ texte: r.texte });
+    }
+  }
+  // Client qui a déjà commandé et veut commander sans nommer de plat :
+  // « Comme la dernière fois ? » (mémoire client), boutons Oui / Voir le menu.
+  if (restaurant && restaurant.interactifs && !restaurant.choixApplique && !restaurant.choix && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
+    const habituelle = propositionHabituelle(restaurant, piecesResto.langue);
+    if (habituelle) {
+      piecesResto.interactif = habituelle.interactif;
+      traces.push({ outil: "commande_habituelle", succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:habituelle";
+      return avecTraces({ texte: habituelle.texte });
     }
   }
   if (restaurant && restaurant.interactifs && !restaurant.choixApplique && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {

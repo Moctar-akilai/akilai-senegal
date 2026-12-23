@@ -421,18 +421,22 @@ export async function attribuerRelance(supabase: SupabaseClient, c: { id: string
   }
 }
 
+export type DerniereCommande = { id: string; numero: number; articles: unknown; mode: string; adresse: unknown; table_nom: string | null };
+
 // Dernière commande valide du contact dans l'établissement (bouton
-// « Recommander pareil » de la relance).
-export async function derniereCommandeValide(supabase: SupabaseClient, gestionnaireId: string, contactId: string, etablissementId: string) {
-  const { data } = await supabase
+// « Recommander pareil » de la relance, commande habituelle proposée dans la
+// conversation). depuis : dernière demande « oublie mes informations » du
+// contact (contacts.memoire.oubli_le) : les commandes antérieures restent pour
+// l'entreprise mais ne servent plus de commande habituelle.
+export async function derniereCommandeValide(supabase: SupabaseClient, gestionnaireId: string, contactId: string, etablissementId: string, depuis?: string | null): Promise<DerniereCommande | null> {
+  let q = supabase
     .from("restaurant_commandes")
     .select("id, numero, articles, mode, adresse, table_nom")
     .eq("gestionnaire_id", gestionnaireId)
     .eq("contact_id", contactId)
     .eq("etablissement_id", etablissementId)
-    .in("statut", ["acceptee", "en_preparation", "prete", "en_livraison", "terminee"])
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return data as { id: string; numero: number; articles: unknown; mode: string; adresse: unknown; table_nom: string | null } | null;
+    .in("statut", ["acceptee", "en_preparation", "prete", "en_livraison", "terminee"]);
+  if (depuis) q = q.gt("created_at", depuis);
+  const { data } = await q.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data as DerniereCommande | null) ?? null;
 }

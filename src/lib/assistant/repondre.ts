@@ -1,3 +1,5 @@
+import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/contacts/memoire";
+import { allergiesDepuisMessage, intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
 import { urlApplication } from "@/lib/url-application";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
@@ -92,6 +94,7 @@ export type DemandeReponse = {
   // R1-d : carte de localisation (adresse de livraison à confirmer).
   envoyerPosition?: (p: { latitude: number; longitude: number; label: string; adresse: string }) => Promise<unknown>;
   chargerRestaurant?: typeof chargerContexteRestaurant;
+  oublierContact?: typeof oublierInformationsContact;
   // Injectables (tests).
   chargerModule?: typeof chargerContexteModule;
   preparerPhoto?: typeof preparerPhotoPourEnvoi;
@@ -157,8 +160,25 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id),
     demande.commentairePublic
       ? Promise.resolve(null)
-      : Promise.resolve(supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle()).then((r) => (r.data as { nom: string | null; telephone: string | null } | null) ?? null, () => null),
+      : Promise.resolve(supabase.from("contacts").select("nom, telephone, memoire").eq("id", conversation.contact_id).maybeSingle()).then((r) => (r.data as { nom: string | null; telephone: string | null; memoire?: unknown } | null) ?? null, () => null),
   ]);
+  // « Oublie mes informations » (mémoire client, migration 057) : adresse,
+  // préférences et commande habituelle effacées, confirmé sans OpenAI, même
+  // hors horaires. Les commandes restent pour l'entreprise.
+  const dernierEntrant = [...historique].reverse().find((m) => m.direction === "entrant");
+  if (!demande.commentairePublic && intentionOubli(dernierEntrant?.contenu)) {
+    await (demande.oublierContact ?? oublierInformationsContact)(supabase, automatisation.gestionnaire_id, conversation.contact_id, maintenant);
+    console.info("[assistant] Mémoire du contact effacée à sa demande", { conversation: conversation.id });
+    await demande.envoyer(texteOubliConfirme(null, /^\s*(please|forget|delete|erase)\b/i.test(dernierEntrant?.contenu ?? "") ? "en" : "fr"), "ia", { memoire_oubliee: true });
+    return "reponse";
+  }
+  let memoireContact = lireMemoire(contactLu?.memoire);
+  // Allergie écrite par le client (« je suis allergique aux arachides ») :
+  // gardée dans sa mémoire et rappelée aux réponses suivantes (tous modules).
+  const allergies = demande.commentairePublic ? [] : allergiesDepuisMessage(dernierEntrant?.contenu);
+  if (allergies.length) {
+    memoireContact = await ajouterPreferencesContact(supabase, automatisation.gestionnaire_id, conversation.contact_id, allergies.map((texte) => ({ texte, type: "allergie" as const })), maintenant).catch(() => memoireContact);
+  }
   const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);
   const prochaine = ouverture.ouvert ? null : libelleProchaineOuverture(ouverture.prochaine, maintenant, fuseau);
   if (!ouverture.ouvert && horaires?.mode_hors_horaires !== "assistant") {
@@ -216,7 +236,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
         (await (demande.chargerRestaurant ?? chargerContexteRestaurant)(supabase, {
           gestionnaireId: automatisation.gestionnaire_id,
           conversation,
-          contact: { nom: contactLu?.nom ?? demande.contactNom, telephone: contactLu?.telephone ?? null },
+          contact: { nom: contactLu?.nom ?? demande.contactNom, telephone: contactLu?.telephone ?? null, memoire: memoireContact },
           historique: historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null, created_at: m.created_at })),
           maintenant,
         })) ?? undefined
@@ -247,6 +267,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       module: contexteModule,
       supabase,
       restaurant: contexteRestaurant,
+      memoireContact,
     }
   );
   const resto = reponse.restaurant;

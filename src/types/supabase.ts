@@ -907,6 +907,7 @@ export type Database = {
           id: string
           identifiant_externe: string | null
           importe: boolean
+          memoire: NonNullable<Json>
           nom: string | null
           nom_utilisateur: string | null
           notes: string | null
@@ -929,6 +930,7 @@ export type Database = {
           id?: string
           identifiant_externe?: string | null
           importe?: boolean
+          memoire?: NonNullable<Json>
           nom?: string | null
           nom_utilisateur?: string | null
           notes?: string | null
@@ -950,6 +952,7 @@ export type Database = {
           id?: string
           identifiant_externe?: string | null
           importe?: boolean
+          memoire?: NonNullable<Json>
           nom?: string | null
           nom_utilisateur?: string | null
           notes?: string | null
@@ -4596,6 +4599,7 @@ export type Database = {
       restaurant_paniers: {
         Row: {
           adresse: Json | null
+          adresse_habituelle_refusee: boolean
           articles: NonNullable<Json>
           code_promo: string | null
           contact_id: string | null
@@ -4612,6 +4616,7 @@ export type Database = {
           livraison_devis: Json | null
           mode: string | null
           nom_client: string | null
+          nom_demande_le: string | null
           paiement: string | null
           rappel_envoye_le: string | null
           recap_empreinte: string | null
@@ -4627,6 +4632,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           adresse?: Json | null
+          adresse_habituelle_refusee?: boolean
           articles?: NonNullable<Json>
           code_promo?: string | null
           contact_id?: string | null
@@ -4643,6 +4649,7 @@ export type Database = {
           livraison_devis?: Json | null
           mode?: string | null
           nom_client?: string | null
+          nom_demande_le?: string | null
           paiement?: string | null
           rappel_envoye_le?: string | null
           recap_empreinte?: string | null
@@ -4657,6 +4664,7 @@ export type Database = {
         }
         Update: {
           adresse?: Json | null
+          adresse_habituelle_refusee?: boolean
           articles?: NonNullable<Json>
           code_promo?: string | null
           contact_id?: string | null
@@ -4673,6 +4681,7 @@ export type Database = {
           livraison_devis?: Json | null
           mode?: string | null
           nom_client?: string | null
+          nom_demande_le?: string | null
           paiement?: string | null
           rappel_envoye_le?: string | null
           recap_empreinte?: string | null

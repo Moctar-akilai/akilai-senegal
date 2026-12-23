@@ -1,0 +1,332 @@
+import { describe, expect, it, vi } from "vitest";
+import { BaseMemoire } from "./base-memoire";
+import {
+  adresseMemoireDepuis,
+  ajouterPreferences,
+  allergiesDepuisMessage,
+  intentionOubli,
+  lireMemoire,
+  memeAdresse,
+  nomDepuisReponse,
+  prenomPlausible,
+  remarqueAvecAllergies,
+  textePromptMemoire,
+  texteOubliConfirme,
+} from "@/lib/contacts/memoire-commun";
+import { enregistrerAdresseHabituelle, nommerContact, oublierInformationsContact } from "@/lib/contacts/memoire";
+import { derniereCommandeValide } from "@/lib/restaurant/fidelisation";
+import { genererReponseAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
+import {
+  appliquerChoix,
+  chargerContexteRestaurant,
+  executerOutilRestaurant,
+  piecesRestaurantVides,
+  prochaineEtape,
+  propositionHabituelle,
+  type ContexteRestaurant,
+} from "@/lib/assistant/outils-restaurant";
+import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
+import type { ArticlePanier } from "@/lib/restaurant/commandes-commun";
+
+// Mémoire client (migration 057) : nom depuis le profil WhatsApp ou demandé
+// une fois, adresse habituelle, commande habituelle (« Comme la dernière
+// fois ? », même code que « Recommander pareil »), préférences, oubli.
+
+const G = "26e63c82-5b7b-427d-99d2-c1ee71656dd1";
+const E = "025b7c2b-be24-44d7-a12d-b8dffab9d016";
+const NUMERO = "f4c694c7-9d07-4a70-8e37-8f0f6aefd0b9";
+const CONV = "4893f960-a000-4c28-96c9-45bfcfc5b868";
+const CONTACT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const CAT = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+const BURGER = "00000000-0000-4000-8000-0000000000a2";
+const COCA = "00000000-0000-4000-8000-0000000000a3";
+const T = new Date("2026-12-24T11:00:00Z");
+const ADRESSE = { texte: "6 rue de la Pomme", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.6, longitude: 1.44 };
+
+const PARAMETRES: ParametresAssistant = {
+  assistant_nom: "Assistant",
+  assistant_prompt: "Tu réponds aux clients du restaurant.",
+  assistant_ton: "amical",
+  outil_faq_actif: true,
+  outil_prise_rdv_actif: false,
+  outil_transfert_humain_actif: true,
+  outil_infos_pratiques_actif: false,
+  sujets_sensibles: [],
+};
+
+const article = (ref: string, nom: string, prix: number, quantite = 1): ArticlePanier => ({ id: `l-${ref}`, type: "produit", ref_id: ref, nom, quantite, prix_unitaire: prix, options: [], choix: [], remarque: null });
+
+function base(contact: { nom?: string | null; memoire?: Record<string, unknown> } = {}) {
+  const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
+  b.inserer("parametres_compte", { gestionnaire_id: G, modules_actifs: ["restaurant"], fuseau_horaire: "Europe/Paris" });
+  b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: contact.nom ?? null, telephone: "+33600000001", memoire: contact.memoire ?? {} });
+  b.inserer("restaurant_etablissements", {
+    id: E,
+    gestionnaire_id: G,
+    nom: "Restaurant test",
+    adresse_id: null,
+    devise: "EUR",
+    horaires_mode: "ouverture",
+    horaires_commande: {},
+    debut_service_soir: "16:00",
+    position: 0,
+    commandes_actives: true,
+    modes: ["a_emporter", "livraison"],
+    preparation_minutes: 20,
+    intervalle_retrait_minutes: 15,
+    delai_acceptation_minutes: 10,
+    cadence_max_par_creneau: null,
+    pause_jusqu_au: null,
+    livraison: { zones: [{ id: "z1", nom: "Zone 1", type: "codes_postaux", frais: 0, valeurs: ["31000"], rayon_km: null }], minimum: 0, livreurs: [], expedition: "livreurs", frais_mode: "zones", prestataire: null, delai_minutes: 30, seuil_gratuit: null },
+    paiement: {},
+    paiement_connecte: null,
+    channel_account_id: NUMERO,
+    menu_source: "akilai",
+  });
+  b.inserer("restaurant_categories", { id: CAT, gestionnaire_id: G, etablissement_id: E, nom: "Burger", description: null, position: 0 });
+  const plat = (id: string, nom: string, prix: number, position: number) =>
+    b.inserer("restaurant_produits", { id, gestionnaire_id: G, etablissement_id: E, categorie_id: CAT, nom, description: null, photo_chemin: null, prix, taux_tva: null, position, mentions: [], allergenes: [], service: "journee", jours: [1, 2, 3, 4, 5, 6, 7], statut: "en_vente", groupes_options: [], suggestions: [] });
+  plat(BURGER, "Burger Royal", 13, 0);
+  plat(COCA, "Coca-cola", 2.5, 1);
+  return b;
+}
+
+function ancienneCommande(b: BaseMemoire, creeLe: string, p: { prix?: number } = {}) {
+  b.inserer("restaurant_commandes", {
+    id: crypto.randomUUID(),
+    gestionnaire_id: G,
+    etablissement_id: E,
+    contact_id: CONTACT,
+    conversation_id: CONV,
+    numero: 7,
+    statut: "terminee",
+    mode: "livraison",
+    adresse: { ...ADRESSE, zone: "z1" },
+    table_nom: null,
+    articles: [article(BURGER, "Burger Royal", p.prix ?? 12.5, 2), article(COCA, "Coca-cola", 2.5)],
+    remises: [],
+    created_at: creeLe,
+  });
+}
+
+async function contexte(b: BaseMemoire, historique: (MessageHistorique & { created_at: string })[], maintenant = T) {
+  const c = b.table("contacts")[0] as { nom: string | null; memoire: unknown };
+  return (await chargerContexteRestaurant(b.client(), {
+    gestionnaireId: G,
+    conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO, dernier_entrant_le: maintenant.toISOString() },
+    contact: { nom: c.nom, telephone: "+33600000001", memoire: lireMemoire(c.memoire) },
+    historique,
+    maintenant,
+  })) as ContexteRestaurant;
+}
+
+describe("1. Nom : profil WhatsApp ou réponse du client", () => {
+  it("un vrai prénom est gardé, pas un emoji seul, « Maman », un numéro ou un nom d'entreprise", () => {
+    expect(prenomPlausible("Awa")).toBe("Awa");
+    expect(prenomPlausible("moussa diop")).toBe("Moussa Diop");
+    expect(prenomPlausible("Awa 🌸")).toBe("Awa");
+    expect(prenomPlausible("Jean-Marc")).toBe("Jean-Marc");
+    expect(prenomPlausible("N'Diaye")).toBe("N'Diaye");
+    for (const non of ["😍", "🌸🌸", "Maman ❤️", "Mon amour", "Papa", "Bébé", "0612345678", "Awa2024", "Boutique Diallo Mode Officielle", "Mrkt", "~", "www.resto.sn"]) {
+      expect(prenomPlausible(non), non).toBeNull();
+    }
+  });
+
+  it("réponse à « À quel nom je mets la commande ? »", () => {
+    expect(nomDepuisReponse("C'est Awa")).toBe("Awa");
+    expect(nomDepuisReponse("au nom de moussa")).toBe("Moussa");
+    expect(nomDepuisReponse("Awa Diop")).toBe("Awa Diop");
+    expect(nomDepuisReponse("pourquoi ?")).toBeNull();
+    expect(nomDepuisReponse("je préfère ne pas le dire du tout")).toBeNull();
+  });
+
+  it("profil WhatsApp : seulement si le contact n'a pas de nom ; le prénom donné par le client remplace le nom de profil, jamais un nom saisi par l'entreprise", async () => {
+    const b = base();
+    expect(await nommerContact(b.client(), G, CONTACT, "Maman 💕", "profil_whatsapp")).toBeNull();
+    expect((b.table("contacts")[0] as { nom: string | null }).nom).toBeNull();
+    expect(await nommerContact(b.client(), G, CONTACT, "awa", "profil_whatsapp")).toBe("Awa");
+    expect(await nommerContact(b.client(), G, CONTACT, "Fatou", "client")).toBe("Fatou");
+    expect(b.table("contacts")[0]).toMatchObject({ nom: "Fatou", memoire: { nom_source: "client" } });
+    // Nom saisi par l'entreprise : jamais écrasé.
+    const b2 = base({ nom: "Mme Sarr (cliente VIP)" });
+    expect(await nommerContact(b2.client(), G, CONTACT, "Khady", "client")).toBe("Mme Sarr (cliente VIP)");
+  });
+
+  it("prénom inconnu : demandé une seule fois, juste avant le récapitulatif, puis enregistré sur la fiche et dans la commande", async () => {
+    const b = base();
+    const historique: (MessageHistorique & { created_at: string })[] = [];
+    const tour = async (client: string, choix?: string, minute = 0) => {
+      const maintenant = new Date(T.getTime() + minute * 60_000);
+      historique.push({ direction: "entrant", contenu: client, metadonnees: choix ? { interactif_choix: choix } : {}, created_at: maintenant.toISOString() });
+      const ctx = await contexte(b, historique, maintenant);
+      const r = await genererReponseAssistant(PARAMETRES, ctx.contact.nom, historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx }, {
+        creerCompletion: async () => {
+          throw new Error("OpenAI ne doit pas être appelé");
+        },
+      });
+      historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(maintenant.getTime() + 5000).toISOString() });
+      return r;
+    };
+    await tour("Burger Royal", "Burger Royal (P1)");
+    const r = await tour("À emporter", "À emporter (MODE:a_emporter)", 1);
+    expect(r.texte).toContain("À quel nom je mets la commande ?");
+    const recap = await tour("C'est Awa", undefined, 2);
+    expect(recap.texte).toContain("Nom : Awa");
+    expect(b.table("contacts")[0]).toMatchObject({ nom: "Awa", memoire: { nom_source: "client" } });
+  });
+
+  it("le client ne donne pas son prénom : la commande continue, la question n'est pas reposée", async () => {
+    const b = base();
+    const historique: (MessageHistorique & { created_at: string })[] = [];
+    const tour = async (client: string, choix?: string, minute = 0) => {
+      const maintenant = new Date(T.getTime() + minute * 60_000);
+      historique.push({ direction: "entrant", contenu: client, metadonnees: choix ? { interactif_choix: choix } : {}, created_at: maintenant.toISOString() });
+      const ctx = await contexte(b, historique, maintenant);
+      const r = await genererReponseAssistant(PARAMETRES, ctx.contact.nom, historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx }, {
+        creerCompletion: async () => {
+          throw new Error("OpenAI ne doit pas être appelé");
+        },
+      });
+      historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(maintenant.getTime() + 5000).toISOString() });
+      return r;
+    };
+    await tour("Burger Royal", "Burger Royal (P1)");
+    await tour("À emporter", "À emporter (MODE:a_emporter)", 1);
+    const r = await tour("non merci c'est bon", undefined, 2);
+    expect(r.texte).toContain("Récapitulatif");
+    expect(r.texte).not.toContain("Nom :");
+    expect((b.table("contacts")[0] as { nom: string | null }).nom).toBeNull();
+  });
+});
+
+describe("2. Adresse habituelle", () => {
+  it("proposée avec deux boutons à la commande suivante ; acceptée sans nouvelle carte", async () => {
+    const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T) } });
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "Livraison", metadonnees: {}, created_at: T.toISOString() }]);
+    ctx.panier.articles = [article(BURGER, "Burger Royal", 13)];
+    ctx.panier.mode = "livraison";
+    const e = prochaineEtape(ctx, T);
+    expect(e.etape).toBe("adresse_habituelle");
+    expect(e.texte).toBe("Livrer au 6 rue de la Pomme, 31000 Toulouse ?");
+    expect(e.interactif).toEqual({ type: "boutons", boutons: [{ id: "ADRESSE_HABITUELLE", titre: "Oui, livrer ici" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }] });
+    appliquerChoix("ADRESSE_HABITUELLE", ctx.panier, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+    expect(ctx.panier.adresse).toMatchObject({ texte: "6 rue de la Pomme", code_postal: "31000", confirmee: true });
+    expect(["adresse", "confirmation_adresse", "adresse_habituelle"]).not.toContain(prochaineEtape(ctx, T).etape);
+  });
+
+  it("« Autre adresse » : l'adresse est demandée comme d'habitude", async () => {
+    const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T) } });
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "Livraison", metadonnees: {}, created_at: T.toISOString() }]);
+    ctx.panier.articles = [article(BURGER, "Burger Royal", 13)];
+    ctx.panier.mode = "livraison";
+    appliquerChoix("ADRESSE_AUTRE", ctx.panier, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+    expect(prochaineEtape(ctx, T).etape).toBe("adresse");
+  });
+
+  it("adresse écrite identique à l'adresse habituelle : pas de nouvelle carte de confirmation", async () => {
+    const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T) } });
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "6 rue de la pomme 31000 Toulouse", metadonnees: {}, created_at: T.toISOString() }]);
+    ctx.panier.articles = [article(BURGER, "Burger Royal", 13)];
+    ctx.panier.mode = "livraison";
+    const geocoder = vi.fn(async () => ({ latitude: 43.61, longitude: 1.45, adresse: "6 Rue de la Pomme, 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte" as const }));
+    const pieces = piecesRestaurantVides();
+    await executerOutilRestaurant("gerer_panier", JSON.stringify({ action: "preciser", adresse: "6 rue de la pomme 31000 Toulouse" }), { supabase: b.client(), ctx, pieces, maintenant: T, deps: { geocodage: true, geocoder } });
+    expect(geocoder).not.toHaveBeenCalled();
+    expect(ctx.panier.adresse?.confirmee).toBe(true);
+    expect(pieces.localisation ?? null).toBeNull();
+    expect(memeAdresse({ texte: "12 avenue Foch", code_postal: "31000" }, adresseMemoireDepuis(ADRESSE, T))).toBe(false);
+  });
+
+  it("la dernière adresse confirmée est enregistrée sur le contact", async () => {
+    const b = base();
+    await enregistrerAdresseHabituelle(b.client(), G, CONTACT, ADRESSE, T);
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).adresse).toMatchObject({ texte: "6 rue de la Pomme", code_postal: "31000", ville: "Toulouse" });
+  });
+});
+
+describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
+  it("« je voudrais commander » : dernière commande refaite au prix actuel, boutons Oui / Voir le menu, sans OpenAI ; « Oui » reprend le panier (code de « Recommander pareil »)", async () => {
+    const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T) } });
+    ancienneCommande(b, "2026-12-20T12:00:00Z");
+    const historique: (MessageHistorique & { created_at: string })[] = [{ direction: "entrant", contenu: "Je voudrais commander", metadonnees: {}, created_at: T.toISOString() }];
+    const ctx = await contexte(b, historique);
+    const r = await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: T, supabase: b.client(), restaurant: ctx }, {
+      creerCompletion: async () => {
+        throw new Error("OpenAI ne doit pas être appelé");
+      },
+    });
+    expect(r.texte.replace(/\s/g, " ")).toContain("Comme la dernière fois ? 2 × Burger Royal, 1 × Coca-cola, soit 28,50 € au prix actuel.");
+    expect(r.restaurant?.interactif).toEqual({ type: "boutons", boutons: [{ id: "recommander_pareil", titre: "Oui" }, { id: "MENU", titre: "Voir le menu" }] });
+
+    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
+    const t2 = new Date(T.getTime() + 30_000);
+    historique.push({ direction: "entrant", contenu: "Oui", metadonnees: { interactif_choix: "Oui (recommander_pareil)" }, created_at: t2.toISOString() });
+    const ctx2 = await contexte(b, historique, t2);
+    const r2 = await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t2, supabase: b.client(), restaurant: ctx2 }, {
+      creerCompletion: async () => {
+        throw new Error("OpenAI ne doit pas être appelé");
+      },
+    });
+    expect(ctx2.panier.articles.map((a) => [a.nom, a.quantite, a.prix_unitaire])).toEqual([["Burger Royal", 2, 13], ["Coca-cola", 1, 2.5]]);
+    expect(ctx2.panier.mode).toBe("livraison");
+    // Mode, adresse habituelle et prénom connus : récapitulatif direct.
+    expect(r2.texte).toContain("Récapitulatif");
+    expect(r2.texte).toContain("6 rue de la Pomme");
+    expect(r2.texte).toContain("Nom : Awa");
+  });
+
+  it("pas de proposition sans commande précédente, ni quand les plats ne sont plus disponibles", async () => {
+    const b = base({ nom: "Awa" });
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "Je voudrais commander", metadonnees: {}, created_at: T.toISOString() }]);
+    expect(propositionHabituelle(ctx, "fr")).toBeNull();
+    ctx.derniereCommande = { id: "x", numero: 1, articles: [article("00000000-0000-4000-8000-0000000000ff", "Plat retiré", 9)], mode: "a_emporter", adresse: null, table_nom: null };
+    expect(propositionHabituelle(ctx, "fr")).toBeNull();
+  });
+});
+
+describe("4. Préférences et allergies", () => {
+  it("allergies écrites reconnues, préférences dédoublonnées, rappelées au modèle et ajoutées en remarque", () => {
+    expect(allergiesDepuisMessage("Je suis allergique aux arachides")).toEqual(["arachides"]);
+    expect(allergiesDepuisMessage("allergie au gluten et merci")).toEqual(["gluten"]);
+    expect(allergiesDepuisMessage("Pas d'allergie")).toEqual([]);
+    let m = ajouterPreferences({}, [{ texte: "sans oignon", type: "preference" }, { texte: "arachides", type: "allergie" }], T);
+    m = ajouterPreferences(m, [{ texte: "Sans  oignon", type: "preference" }], T);
+    expect(m.preferences?.map((p) => [p.texte, p.type])).toEqual([["sans oignon", "preference"], ["arachides", "allergie"]]);
+    const prompt = textePromptMemoire(m);
+    expect(prompt).toContain("Allergies : arachides");
+    expect(prompt).toContain("Préférences : sans oignon");
+    expect(remarqueAvecAllergies("Bien cuit", m)).toBe("Bien cuit · Allergie : arachides");
+    expect(remarqueAvecAllergies("Allergie : arachides", m)).toBe("Allergie : arachides");
+  });
+
+  it("outil noter_preference : gardé sur la fiche du contact", async () => {
+    const b = base({ nom: "Awa" });
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "Toujours sans oignon pour moi", metadonnees: {}, created_at: T.toISOString() }]);
+    const r = JSON.parse(await executerOutilRestaurant("noter_preference", JSON.stringify({ texte: "sans oignon", type: "preference" }), { supabase: b.client(), ctx, pieces: piecesRestaurantVides(), maintenant: T }));
+    expect(r.succes).toBe(true);
+    expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).preferences?.[0]).toMatchObject({ texte: "sans oignon", type: "preference" });
+  });
+});
+
+describe("5. « Oublie mes informations »", () => {
+  it("demande reconnue (fr, en), pas une phrase ordinaire", () => {
+    for (const oui of ["Oublie mes informations", "Supprimez mes données svp", "efface mon adresse", "Please forget my data"]) expect(intentionOubli(oui), oui).toBe(true);
+    for (const non of ["J'ai oublié mon code promo", "Supprime le coca de ma commande", "Mes informations sont bonnes"]) expect(intentionOubli(non), non).toBe(false);
+    expect(texteOubliConfirme(true)).toContain("j'ai effacé ton adresse, tes préférences et ta commande habituelle");
+  });
+
+  it("adresse, préférences et commande habituelle effacées ; les commandes restent", async () => {
+    const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T), preferences: [{ texte: "arachides", type: "allergie", le: T.toISOString() }] } });
+    ancienneCommande(b, "2026-12-20T12:00:00Z");
+    await oublierInformationsContact(b.client(), G, CONTACT, T);
+    const m = lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire);
+    expect(m).toEqual({ oubli_le: T.toISOString() });
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(await derniereCommandeValide(b.client(), G, CONTACT, E, m.oubli_le)).toBeNull();
+    // Commande passée après l'oubli : de nouveau la commande habituelle.
+    ancienneCommande(b, "2026-12-24T12:00:00Z");
+    expect(await derniereCommandeValide(b.client(), G, CONTACT, E, m.oubli_le)).not.toBeNull();
+    const ctx = await contexte(b, [{ direction: "entrant", contenu: "Je voudrais commander", metadonnees: {}, created_at: T.toISOString() }]);
+    expect(ctx.contact.memoire?.adresse).toBeUndefined();
+  });
+});

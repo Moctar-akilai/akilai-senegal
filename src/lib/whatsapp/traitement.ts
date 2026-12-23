@@ -1,3 +1,5 @@
+import { nommerContact } from "@/lib/contacts/memoire";
+import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { envoyerCarteLocalisation } from "@/lib/localisation/localisation";
 import { envoyerIndicateurSaisie } from "./indicateur-saisie";
 import { avecChrono, Chrono, chronoActuel, mesurer } from "@/lib/mesures/chrono";
@@ -530,6 +532,12 @@ async function traiterMessageEntrant(
     compteCanalPourNumero(supabase, gestionnaireId, commun.cible.identifiantCompte),
     lireMessageParIdentifiant(supabase, messageSid),
   ]);
+  // Nom du contact pré-rempli depuis son nom de profil WhatsApp, s'il n'en a
+  // pas encore et que le profil ressemble à un vrai prénom (migration 057).
+  const nomProfil = typeof commun.metadonnees?.nom_profil === "string" ? commun.metadonnees.nom_profil : null;
+  if (!contact.nom && nomProfil && prenomPlausible(nomProfil)) {
+    contact.nom = (await nommerContact(supabase, gestionnaireId, contact.id, nomProfil, "profil_whatsapp").catch(() => null)) ?? null;
+  }
   // Surveillance du numéro : sans effet sur la réponse, attendue à la fin.
   const surveillance = channelAccountId ? noterEntrantTwilio(supabase, channelAccountId) : Promise.resolve();
 

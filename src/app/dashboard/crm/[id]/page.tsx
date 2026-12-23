@@ -25,6 +25,8 @@ import {
   type StatutEnvoiCampagne,
 } from "@/lib/campagnes/campagnes-commun";
 import { formaterDateHeure } from "@/lib/fuseau";
+import { lireMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { adresseComplete } from "@/lib/restaurant/commandes-commun";
 
 // Fiche contact simplifiée pour un contact Notion : lecture seule, pas de
 // section notes/statut modifiable (statut vient de Notion) ni d'historique
@@ -155,7 +157,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const { data: contact } = await supabase
     .from("contacts")
     .select(
-      "id, nom, telephone, email, statut, notes, consentement_marketing, consentement_le, consentement_source, consentement_preuve, canal_origine, importe, derniere_interaction, premiere_interaction, nom_utilisateur, identifiant_externe, etiquettes"
+      "id, nom, telephone, email, statut, notes, consentement_marketing, consentement_le, consentement_source, consentement_preuve, canal_origine, importe, derniere_interaction, premiere_interaction, nom_utilisateur, identifiant_externe, etiquettes, memoire"
     )
     .eq("id", id)
     .eq("gestionnaire_id", user.id)
@@ -297,6 +299,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           <Carte>
             <EnTeteCarte titre="Statut et notes" />
             <ContactInfoForm contactId={contact.id} statutInitial={contact.statut as StatutContact} notesInitial={contact.notes ?? ""} />
+            <MemoireAssistant memoire={lireMemoire((contact as { memoire?: unknown }).memoire)} fuseau={fuseau} />
           </Carte>
         </div>
 
@@ -407,6 +410,53 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           </Carte>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Ce que l'assistant garde de ce contact (mémoire client, migration 057) :
+// adresse habituelle, allergies et préférences dites par le client. Effacé
+// quand le client écrit « oublie mes informations ».
+function MemoireAssistant({ memoire, fuseau }: { memoire: MemoireContact; fuseau: string }) {
+  const prefs = memoire.preferences ?? [];
+  const allergies = prefs.filter((p) => p.type === "allergie");
+  const autres = prefs.filter((p) => p.type !== "allergie");
+  return (
+    <div className="mt-4 border-t border-bordure pt-4 text-sm">
+      <p className="font-medium text-encre">Retenu par l&apos;assistant</p>
+      {!memoire.adresse && prefs.length === 0 ? (
+        <p className="mt-1 text-texte-secondaire">
+          Rien pour l&apos;instant. L&apos;assistant garde la dernière adresse de livraison confirmée et les allergies ou préférences dites par le client.
+          {memoire.oubli_le ? ` Le client a demandé l'effacement de ses informations le ${new Date(memoire.oubli_le).toLocaleDateString("fr-FR", { timeZone: fuseau })}.` : ""}
+        </p>
+      ) : (
+        <dl className="mt-2 space-y-2">
+          {memoire.adresse && (
+            <div>
+              <dt className="text-texte-secondaire">Adresse habituelle</dt>
+              <dd className="break-words text-encre">{adresseComplete(memoire.adresse)}</dd>
+            </div>
+          )}
+          {allergies.length > 0 && (
+            <div>
+              <dt className="text-texte-secondaire">Allergies</dt>
+              <dd className="flex flex-wrap gap-1.5 pt-0.5">
+                {allergies.map((p) => (
+                  <Pastille key={p.texte} ton="erreur">
+                    {p.texte}
+                  </Pastille>
+                ))}
+              </dd>
+            </div>
+          )}
+          {autres.length > 0 && (
+            <div>
+              <dt className="text-texte-secondaire">Préférences</dt>
+              <dd className="break-words text-encre">{autres.map((p) => p.texte).join(" · ")}</dd>
+            </div>
+          )}
+        </dl>
+      )}
     </div>
   );
 }

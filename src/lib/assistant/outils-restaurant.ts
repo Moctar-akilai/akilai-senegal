@@ -23,6 +23,7 @@ import {
 import {
   EXPIRATION_PANIER_MS,
   ajouterArticle,
+  regrouperArticles,
   separerAdresse,
   distanceKm,
   adresseComplete,
@@ -69,8 +70,10 @@ import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
 import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
-import { estChoixRecommander } from "@/lib/restaurant/fidelisation-commun";
-import { attribuerRelance, derniereCommandeValide } from "@/lib/restaurant/fidelisation";
+import { estChoixRecommander, ID_BOUTON_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
+import { attribuerRelance, derniereCommandeValide, type DerniereCommande } from "@/lib/restaurant/fidelisation";
+import { ajouterPreferencesContact, enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
+import { lireMemoire, memeAdresse, nomDepuisReponse, remarqueAvecAllergies, type MemoireContact } from "@/lib/contacts/memoire-commun";
 
 // ============================================================================
 // Outils de l'assistant pour le module Restaurant (R1-b, migration 045) :
@@ -84,14 +87,14 @@ import { attribuerRelance, derniereCommandeValide } from "@/lib/restaurant/fidel
 // récapitulatif et sans changement du panier.
 // ============================================================================
 
-export const NOMS_OUTILS_RESTAURANT = new Set(["consulter_menu", "gerer_panier", "proposer_vente_additionnelle", "valider_commande", "choisir_etablissement"]);
+export const NOMS_OUTILS_RESTAURANT = new Set(["consulter_menu", "gerer_panier", "proposer_vente_additionnelle", "valider_commande", "choisir_etablissement", "noter_preference"]);
 
 export type ContexteRestaurant = {
   gestionnaireId: string;
   conversationId: string;
   canal: string;
   contactId: string;
-  contact: { nom: string | null; telephone: string | null };
+  contact: { nom: string | null; telephone: string | null; memoire?: MemoireContact };
   dernierEntrantLe: string | null;
   etablissement: EtablissementCommande;
   creneaux: ContexteCreneaux;
@@ -120,6 +123,9 @@ export type ContexteRestaurant = {
   tutoiement?: boolean;
   // Première commande du contact (remise de bienvenue).
   premiereCommande?: boolean;
+  // Dernière commande valide du contact dans l'établissement depuis sa
+  // dernière demande d'oubli (commande habituelle, « Recommander pareil »).
+  derniereCommande?: DerniereCommande | null;
   // Codes promo déjà utilisés par le contact (codes à usage unique, R4).
   codesUtilises?: string[];
   // Plusieurs établissements sur ce numéro : candidats et choix du client.
@@ -256,7 +262,7 @@ export async function chargerContexteRestaurant(
   entree: {
     gestionnaireId: string;
     conversation: { id: string; canal: string; contact_id: string; channel_account_id: string | null; dernier_entrant_le: string | null };
-    contact: { nom: string | null; telephone: string | null };
+    contact: { nom: string | null; telephone: string | null; memoire?: MemoireContact };
     historique: MessageHisto[];
     maintenant: Date;
   }
@@ -333,12 +339,17 @@ export async function chargerContexteRestaurant(
   const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
   if (actifs.length === 1) panier.etablissement_choisi = true;
   else if (choisi) panier.etablissement_choisi = true;
-  const [candidats, creneaux, donnees, tables, adresse] = await Promise.all([
+  const memoireContact = lireMemoire(entree.contact.memoire);
+  const [candidats, creneaux, donnees, tables, adresse, derniereCommande] = await Promise.all([
     actifs.length > 1 ? candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : Promise.resolve(undefined),
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
     lireMenu(supabase, entree.gestionnaireId, etablissement),
     listerTables(supabase, entree.gestionnaireId, etablissement.id),
     adresseEtablissement(supabase, entree.gestionnaireId, etablissement),
+    // Commande habituelle (mémoire client) : seulement pour un panier vide.
+    panier.articles.length === 0
+      ? derniereCommandeValide(supabase, entree.gestionnaireId, entree.conversation.contact_id, etablissement.id, memoireContact.oubli_le).catch(() => null)
+      : Promise.resolve(null),
   ]);
   const evaluation = evaluerCreneaux(etablissement, creneaux, maintenant, null);
   const instantMenu = evaluation.ouvert ? maintenant : evaluation.premier ?? maintenant;
@@ -362,7 +373,7 @@ export async function chargerContexteRestaurant(
   let choixApplique: ContexteRestaurant["choixApplique"] = null;
   const ajoutsMessage: string[] = [];
   if (choix && !dejaTraite && !tableDetectee) {
-    choixApplique = appliquerChoix(choix, panier, etablissement, menu);
+    choixApplique = appliquerChoix(choix, panier, etablissement, menu, memoireContact);
     const ref = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(choix)?.[1];
     if (choixApplique?.succes && ref) ajoutsMessage.push(ref.toUpperCase());
   }
@@ -382,7 +393,7 @@ export async function chargerContexteRestaurant(
     conversationId: entree.conversation.id,
     canal: entree.conversation.canal,
     contactId: entree.conversation.contact_id,
-    contact: entree.contact,
+    contact: { ...entree.contact, memoire: memoireContact },
     dernierEntrantLe: entree.conversation.dernier_entrant_le,
     etablissement,
     creneaux,
@@ -402,6 +413,7 @@ export async function chargerContexteRestaurant(
     panierAbandonne,
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
     premiereCommande: (passees ?? []).length === 0,
+    derniereCommande,
     codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => r.type === "code" && r.code).map((r) => r.code as string)),
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
@@ -438,7 +450,21 @@ export function choixInteractif(metadonnees: Record<string, unknown> | null | un
 
 // Applique un choix de liste ou de bouton au panier : plat ou formule
 // ajouté (quantité 1, sans option obligatoire à choisir), ou mode.
-export function appliquerChoix(id: string, panier: Panier, etablissement: EtablissementCommande, menu: MenuCompact): ContexteRestaurant["choixApplique"] {
+export function appliquerChoix(id: string, panier: Panier, etablissement: EtablissementCommande, menu: MenuCompact, memoire: MemoireContact = {}): ContexteRestaurant["choixApplique"] {
+  // Adresse habituelle (mémoire client) : reprise telle quelle, déjà
+  // confirmée lors d'une commande précédente (pas de nouvelle carte).
+  if (id === "ADRESSE_HABITUELLE" && memoire.adresse?.texte) {
+    const h = memoire.adresse;
+    panier.adresse = { texte: h.texte, quartier: h.quartier, code_postal: h.code_postal, ville: h.ville ?? null, latitude: h.latitude, longitude: h.longitude, zone: null, confirmee: true };
+    panier.recap_empreinte = null;
+    panier.recap_le = null;
+    return { type: "adresse", succes: true, texte: `Adresse habituelle choisie par le client : ${adresseComplete(panier.adresse)}` };
+  }
+  if (id === "ADRESSE_AUTRE") {
+    panier.adresse_habituelle_refusee = true;
+    panier.adresse = null;
+    return { type: "adresse", succes: false, texte: "Le client veut être livré à une autre adresse : demande-la (numéro, rue, code postal et ville)." };
+  }
   // Confirmation de l'adresse trouvée par le géocodage (carte envoyée).
   if (id === "ADRESSE_OK" && panier.adresse && panier.adresse.confirmee === false) {
     panier.adresse.confirmee = true;
@@ -515,6 +541,8 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     code_promo: p.code_promo ?? null,
     etape_attendue: p.etape_attendue ?? null,
     etape_posee_le: p.etape_posee_le ?? null,
+    nom_demande_le: p.nom_demande_le ?? null,
+    adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
@@ -739,6 +767,23 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
     {
       type: "function",
       function: {
+        name: "noter_preference",
+        description:
+          "Garde sur la fiche du client une allergie ou une préférence durable qu'il vient de dire (« je suis allergique aux arachides », « toujours sans oignon », « pas trop épicé »), pour ses prochaines commandes. Pas pour une demande ponctuelle de cette commande seulement (utilise alors une remarque).",
+        parameters: {
+          type: "object",
+          properties: {
+            texte: { type: "string", description: "La préférence en quelques mots, telle que dite par le client (ex. « sans oignon »)." },
+            type: { type: "string", enum: ["allergie", "preference"] },
+          },
+          required: ["texte", "type"],
+          additionalProperties: false,
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "valider_commande",
         description:
           "Enregistre et transmet la commande au restaurant. Seulement après le récapitulatif (gerer_panier action recapitulatif) ET une confirmation explicite du client dans son message suivant (« oui », « je confirme », bouton Valider).",
@@ -821,6 +866,7 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   else if (ctx.choixApplique && !ctx.choixApplique.succes) lignes.push(`- Le choix du client n'a pas pu être ajouté automatiquement : ${ctx.choixApplique.texte} Demande-lui ce qui manque puis utilise gerer_panier.`);
   const st = sousTotal(ctx.panier.articles);
   if (ctx.panier.articles.length > 0) lignes.push(`- Panier en cours : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
+  lignes.push("- Allergie ou préférence durable dite par le client (« je suis allergique à… », « toujours sans oignon ») : appelle noter_preference pour la garder pour ses prochaines commandes.");
   return lignes;
 }
 
@@ -975,6 +1021,10 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     p.vente_additionnelle = "aucune";
     p.vente_detail = { type: "aucune", ref_id: null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((a) => a.id) };
   }
+  // Mémoire client : nom de la fiche (profil WhatsApp ou réponse
+  // précédente) et allergies connues ajoutées à la remarque de la commande.
+  if (!p.nom_client && ctx.contact.nom) p.nom_client = ctx.contact.nom;
+  if (ctx.contact.memoire) p.remarque = remarqueAvecAllergies(p.remarque, ctx.contact.memoire);
   let a = analyserPanier(ctx, maintenant);
   if (a.manquant.length) return { succes: false, erreur: "Panier incomplet : demande au client ce qui manque.", a_completer: a.manquant };
   if (p.vente_additionnelle === null) return { succes: false, erreur: "Appelle d'abord proposer_vente_additionnelle (une fois)." };
@@ -1262,8 +1312,13 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         // R1-d : adresse saisie (sans position partagée) géocodée par le
         // serveur, puis confirmée par le client sur une carte avant le calcul
         // des frais. Position partagée : déjà exacte, rien à confirmer.
+        const habituelle = ctx.contact.memoire?.adresse;
         if (p.adresse && ctx.positionClient && p.adresse.latitude === ctx.positionClient.latitude) p.adresse.confirmee = true;
-        else if (p.adresse && (adresse || code || ville) && (p.mode === "livraison" || p.mode === null) && (x.deps?.geocodage ?? geocodageDisponible())) {
+        // Adresse identique à l'adresse habituelle (déjà confirmée sur la
+        // carte lors d'une commande précédente) : pas de nouvelle carte.
+        else if (p.adresse && habituelle && memeAdresse(p.adresse, habituelle)) {
+          p.adresse = { ...p.adresse, code_postal: p.adresse.code_postal ?? habituelle.code_postal, ville: p.adresse.ville ?? habituelle.ville ?? null, quartier: p.adresse.quartier ?? habituelle.quartier, latitude: habituelle.latitude ?? p.adresse.latitude, longitude: habituelle.longitude ?? p.adresse.longitude, confirmee: true };
+        } else if (p.adresse && (adresse || code || ville) && (p.mode === "livraison" || p.mode === null) && (x.deps?.geocodage ?? geocodageDisponible())) {
           const g = await (x.deps?.geocoder ?? geocoderAdresse)(adresseComplete(p.adresse), { pays: paysEtablissement(ctx.origine, devise), langue: pieces.langue });
           if (g) {
             p.adresse = { ...p.adresse, latitude: g.latitude, longitude: g.longitude, code_postal: p.adresse.code_postal ?? g.code_postal, ville: p.adresse.ville ?? g.ville, adresse_geocodee: g.adresse, confirmee: false };
@@ -1304,7 +1359,12 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         const possibles = paiementsPossibles(p.mode, r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison));
         if (p.mode && !p.paiement && possibles.length === 1) p.paiement = possibles[0];
         const nomClient = texte(args.nom_client, 80);
-        if (nomClient) p.nom_client = nomClient;
+        if (nomClient) {
+          p.nom_client = nomClient;
+          // Prénom donné par le client : gardé sur sa fiche (mémoire client).
+          const nom = nomDepuisReponse(nomClient) ?? nomClient;
+          if (ctx.contactId && nom !== ctx.contact.nom) ctx.contact.nom = (await nommerContact(supabase, ctx.gestionnaireId, ctx.contactId, nom, "client").catch(() => null)) ?? ctx.contact.nom;
+        }
         const codePromo = texte(args.code_promo, 30);
         if (codePromo) {
           const o = offresPanier(ctx, codePromo);
@@ -1325,6 +1385,15 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       }
       if (action === "recapitulatif") return sortie(await faireRecapitulatif(x, false));
       return sortie({ succes: false, erreur: "Action inconnue." });
+    }
+
+    case "noter_preference": {
+      const t = texte(args.texte, 120);
+      if (!t || !ctx.contactId) return sortie({ succes: false, erreur: "Préférence vide." });
+      const type = args.type === "allergie" ? "allergie" : "preference";
+      const memoire = await ajouterPreferencesContact(supabase, ctx.gestionnaireId, ctx.contactId, [{ texte: t, type }], maintenant);
+      ctx.contact.memoire = memoire;
+      return sortie({ succes: true, consigne: "Préférence gardée pour les prochaines commandes. Si elle concerne un plat du panier, ajoute-la aussi en remarque de la ligne." });
     }
 
     case "proposer_vente_additionnelle": {
@@ -1401,6 +1470,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           interventionHumaine: typeof humains === "number" ? humains > 0 : null,
           email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
         });
+        // Mémoire client : la dernière adresse de livraison confirmée devient
+        // l'adresse habituelle du contact.
+        if (p.mode === "livraison" && p.adresse?.texte && p.adresse.confirmee !== false && ctx.contactId) {
+          await enregistrerAdresseHabituelle(supabase, ctx.gestionnaireId, ctx.contactId, p.adresse, maintenant).catch(() => undefined);
+        }
         // R4 : commande issue d'une relance reçue dans les 7 jours.
         await attribuerRelance(supabase, { id: commande.id, gestionnaire_id: ctx.gestionnaireId, etablissement_id: ctx.etablissement.id, contact_id: ctx.contactId }, maintenant);
         await sauverPanier(supabase, ctx, maintenant, "valide");
@@ -1524,6 +1598,7 @@ export type EtapeCommande =
   | "code_postal"
   | "quartier"
   | "hors_zone"
+  | "adresse_habituelle"
   | "position"
   | "confirmation_adresse"
   | "telephone"
@@ -1531,13 +1606,14 @@ export type EtapeCommande =
   | "creneau"
   | "sur_place_ferme"
   | "paiement"
+  | "nom"
   | "recapitulatif"
   | "confirmation";
 // Étape attendue gardée au panier : une étape de la commande, ou la vente
 // additionnelle proposée par le serveur.
 export type EtapeAttendue = EtapeCommande | "vente";
 export const ETAPES_ATTENDUES: readonly EtapeAttendue[] = [
-  "articles", "mode", "adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse", "telephone", "minimum", "creneau", "sur_place_ferme", "paiement", "recapitulatif", "confirmation", "vente",
+  "articles", "mode", "adresse_habituelle", "nom", "adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse", "telephone", "minimum", "creneau", "sur_place_ferme", "paiement", "recapitulatif", "confirmation", "vente",
 ];
 // Une étape posée il y a plus de 30 min n'est plus attendue.
 export const ETAPE_VALIDITE_MS = 30 * 60_000;
@@ -1604,6 +1680,24 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
   }
   if (p.mode === "livraison") {
     const exempleCp = r.livraison.zones.find((z) => z.type === "codes_postaux")?.valeurs[0] ?? null;
+    // Adresse habituelle (dernière adresse confirmée, mémoire client) :
+    // proposée avec deux boutons, sans nouvelle carte si le client l'accepte.
+    const habituelle = ctx.contact.memoire?.adresse;
+    if (!p.adresse?.texte && habituelle?.texte && !p.adresse_habituelle_refusee) {
+      const adr = adresseComplete(habituelle);
+      const livrer = /^\d/.test(adr) ? `Livrer au ${adr} ?` : `Livrer à l'adresse ${adr} ?`;
+      return q(
+        "adresse_habituelle",
+        en ? `Deliver to ${adr}?` : livrer,
+        T(`Il me manque juste l'adresse : ${livrer.charAt(0).toLowerCase() + livrer.slice(1)}`, `Il me manque juste l'adresse : ${livrer.charAt(0).toLowerCase() + livrer.slice(1)}`, `I just need the address: deliver to ${adr}?`),
+        T(
+          `La dernière fois, tu as été livré au ${adr}. Touche « Oui, livrer ici » pour la même adresse, ou « Autre adresse » pour en donner une nouvelle.`,
+          `La dernière fois, vous avez été livré au ${adr}. Touchez « Oui, livrer ici » pour la même adresse, ou « Autre adresse » pour en donner une nouvelle.`,
+          `Last time we delivered to ${adr}. Tap "Yes, deliver here" for the same address, or "Other address".`
+        ),
+        boutons([{ id: "ADRESSE_HABITUELLE", titre: en ? "Yes, deliver here" : "Oui, livrer ici" }, { id: "ADRESSE_AUTRE", titre: en ? "Other address" : "Autre adresse" }])
+      );
+    }
     if (!p.adresse?.texte) {
       const question = questionAdresse(r.livraison, ctx.canal, !!ctx.tutoiement).question;
       return q(
@@ -1705,6 +1799,16 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
       T(`Il me manque juste le paiement : ${liste} ?`, `Il me manque juste le paiement : ${liste} ?`, `I just need the payment method: ${liste}?`),
       T(`Dis-moi comment tu vas payer ta commande : touche un des boutons ci-dessous (${liste}).`, `Dites-moi comment vous allez payer votre commande : touchez un des boutons ci-dessous (${liste}).`, `Tell me how you will pay: tap one of the buttons below (${liste}).`),
       boutons(a.paiements.map((m) => ({ id: `PAIEMENT:${m}`, titre: couper(libellePaiement(m), 20) })))
+    );
+  }
+  // Prénom inconnu (ni profil WhatsApp plausible, ni réponse précédente) :
+  // demandé une seule fois, juste avant le récapitulatif.
+  if (a.manquant.length === 0 && !p.nom_client && !ctx.contact.nom && !p.nom_demande_le) {
+    return q(
+      "nom",
+      T("À quel nom je mets la commande ?", "À quel nom dois-je mettre la commande ?", "What name should I put the order under?"),
+      T("Il me manque juste ton prénom pour la commande.", "Il me manque juste votre prénom pour la commande.", "I just need your first name for the order."),
+      T("Écris simplement ton prénom, par exemple « Awa » : il sera noté sur la commande.", "Écrivez simplement votre prénom, par exemple « Awa » : il sera noté sur la commande.", 'Just type your first name, e.g. "Awa": it goes on the order.')
     );
   }
   const boutonsRecap = boutons([{ id: "CONFIRMER", titre: b.confirmer }, { id: "MODIFIER", titre: b.modifier }]);
@@ -2173,6 +2277,28 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
   return null;
 }
 
+// Commande habituelle (mémoire client) : le client qui a déjà commandé et
+// écrit « je voudrais commander » se voit proposer sa dernière commande,
+// refaite avec le menu actuel (panierDepuisCommande : plats encore
+// disponibles, prix actuels). « Oui » = bouton « Recommander pareil » de la
+// relance R4 (même identifiant, même traitement), « Voir le menu » = MENU.
+export function propositionHabituelle(ctx: ContexteRestaurant, langue: Langue): { texte: string; interactif: Interactif } | null {
+  const d = ctx.derniereCommande;
+  if (!d || ctx.panier.articles.length > 0) return null;
+  const refait = panierDepuisCommande(ctx.menu, Array.isArray(d.articles) ? (d.articles as ArticlePanier[]) : []);
+  if (!refait.articles.length) return null;
+  const T = ton(ctx, langue);
+  const contenu = regrouperArticles(refait.articles)
+    .map((a) => `${a.quantite} × ${a.nom}${a.options.length ? ` (${a.options.map((o) => o.nom).join(", ")})` : ""}`)
+    .join(", ");
+  const total = formaterPrix(sousTotal(refait.articles), ctx.etablissement.devise);
+  const absents = refait.absents.length ? T(` ${refait.absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${refait.absents.join(", ")} n'est plus disponible pour l'instant.`, ` ${refait.absents.join(", ")} is not available right now.`) : "";
+  return {
+    texte: T(`Comme la dernière fois ? ${contenu}, soit ${total} au prix actuel.${absents}`, `Comme la dernière fois ? ${contenu}, soit ${total} au prix actuel.${absents}`, `Same as last time? ${contenu}, ${total} at today's prices.${absents}`),
+    interactif: { type: "boutons", boutons: [{ id: ID_BOUTON_RECOMMANDER, titre: langue === "en" ? "Yes" : "Oui" }, { id: "MENU", titre: langue === "en" ? "See the menu" : "Voir le menu" }] },
+  };
+}
+
 // Panier refait depuis la dernière commande du client : chaque plat est
 // recherché dans le menu actuel (disponible maintenant, prix actuel, mêmes
 // options si elles existent encore) ; les plats absents sont signalés.
@@ -2203,7 +2329,7 @@ export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[
 async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant, supabase } = x;
   const T = ton(ctx, pieces.langue);
-  const derniere = ctx.contactId ? await derniereCommandeValide(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id) : null;
+  const derniere = ctx.derniereCommande ?? (ctx.contactId ? await derniereCommandeValide(supabase, ctx.gestionnaireId, ctx.contactId, ctx.etablissement.id, ctx.contact.memoire?.oubli_le) : null);
   const articles = Array.isArray(derniere?.articles) ? (derniere!.articles as ArticlePanier[]) : [];
   const refait = panierDepuisCommande(ctx.menu, articles);
   if (!derniere || !refait.articles.length) {
@@ -2322,6 +2448,16 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     run.outils.push("gerer_panier");
     noterAction(pieces, ctx, maintenant, "adresse");
     return continuer(en ? "Address confirmed." : "Adresse confirmée.");
+  }
+  if (choix === "ADRESSE_HABITUELLE") {
+    if (!ap?.succes) return null;
+    run.outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "adresse");
+    return continuer(en ? "Delivery to your usual address, noted." : "Livraison à l'adresse habituelle, c'est noté.");
+  }
+  if (choix === "ADRESSE_AUTRE") {
+    await sauverPanier(x.supabase, ctx, maintenant);
+    return fin(joindre(en ? "No problem." : "Pas de souci.", poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
   }
   if (choix === "ADRESSE_KO") {
     p.adresse = null;
@@ -2534,6 +2670,46 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
       if (!p.adresse?.texte && !r.succes) return rappel();
       return apresAdresse();
     }
+    case "adresse_habituelle": {
+      if (p.mode !== "livraison") return rappel();
+      const h = ctx.contact.memoire?.adresse;
+      if (reponseOui(msg) && h?.texte && !ressembleAdresse(msg)) {
+        appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+        await sauverPanier(x.supabase, ctx, maintenant);
+        run.outils.push("gerer_panier");
+        noterAction(pieces, ctx, maintenant, "adresse");
+        pieces.interactif = null;
+        return suiteCommande(x, en ? "Delivery to your usual address, noted." : "Livraison à l'adresse habituelle, c'est noté.", run);
+      }
+      if (ressembleAdresse(msg)) {
+        p.adresse_habituelle_refusee = true;
+        await preciser({ adresse: msg });
+        return apresAdresse();
+      }
+      if (reponseNon(msg)) {
+        appliquerChoix("ADRESSE_AUTRE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+        await sauverPanier(x.supabase, ctx, maintenant);
+        return fin(joindre(en ? "No problem." : "Pas de souci.", poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
+      }
+      return hors ? null : rappel();
+    }
+    case "nom": {
+      const nom = nomDepuisReponse(msg);
+      if (!nom) {
+        if (hors) return null;
+        // Prénom demandé une seule fois : la commande continue sans.
+        p.nom_demande_le = p.nom_demande_le ?? maintenant.toISOString();
+        await sauverPanier(x.supabase, ctx, maintenant);
+        return suiteCommande(x, "", run);
+      }
+      p.nom_client = nom;
+      p.recap_empreinte = null;
+      p.recap_le = null;
+      await sauverPanier(x.supabase, ctx, maintenant);
+      if (ctx.contactId) ctx.contact.nom = (await nommerContact(x.supabase, ctx.gestionnaireId, ctx.contactId, nom, "client").catch(() => null)) ?? nom;
+      run.outils.push("gerer_panier");
+      return suiteCommande(x, en ? `Thanks ${nom}.` : `Merci ${nom}.`, run);
+    }
     case "adresse":
     case "hors_zone":
     case "position": {
@@ -2617,7 +2793,13 @@ export async function memoriserEtape(supabase: SupabaseClient, ctx: ContexteRest
   if (!etape && !p.etape_attendue) return;
   p.etape_attendue = etape;
   p.etape_posee_le = etape ? maintenant.toISOString() : null;
-  await supabase.from("restaurant_paniers").update({ etape_attendue: p.etape_attendue, etape_posee_le: p.etape_posee_le }).eq("id", p.id).eq("gestionnaire_id", ctx.gestionnaireId);
+  // Prénom : demandé une seule fois par commande.
+  if (etape === "nom" && !p.nom_demande_le) p.nom_demande_le = maintenant.toISOString();
+  await supabase
+    .from("restaurant_paniers")
+    .update({ etape_attendue: p.etape_attendue, etape_posee_le: p.etape_posee_le, ...(etape === "nom" ? { nom_demande_le: p.nom_demande_le } : {}) })
+    .eq("id", p.id)
+    .eq("gestionnaire_id", ctx.gestionnaireId);
 }
 
 // Réponse écrite par le serveur juste après les outils, sans nouvel appel à
