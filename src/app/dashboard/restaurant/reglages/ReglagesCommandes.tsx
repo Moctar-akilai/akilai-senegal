@@ -358,6 +358,17 @@ export function ReglagesLivraisonVue({
             </div>
           ))}
         </div>
+        <p className="mt-3 text-xs text-texte-secondaire">
+          Les adresses de vos clients sont localisées par l&apos;API Adresse de l&apos;État (France) ou, ailleurs, par{" "}
+          <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer" className="underline">
+            Powered by Geoapify
+          </a>{" "}
+          et{" "}
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="underline">
+            © les contributeurs d&apos;OpenStreetMap
+          </a>
+          .
+        </p>
       </Carte>
       )}
 

@@ -6,7 +6,6 @@ import { calculerFraisService, calculerOffres, EXPERIENCE_DEFAUT, totalCommande,
 import { validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { intentionAnnulation, messageAbandon } from "@/lib/assistant/outils-restaurant";
 import { definitionContenu, texteAvecChoix } from "@/lib/restaurant/interactifs";
-import { lireReponseGoogle } from "@/lib/restaurant/geocodage";
 import { panierVide } from "@/lib/restaurant/commandes-commun";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
 
@@ -168,22 +167,5 @@ describe("suggestions de départ, abandon avant paiement, géocodage", () => {
     expect(intentionAnnulation("je veux un burger")).toBe(false);
     expect(messageAbandon(true, "fr")).toBe("Pas de souci, ta commande n'est pas payée, donc rien n'est parti en cuisine.");
     expect(messageAbandon(false, "fr")).toBe("Pas de souci, votre commande n'est pas payée, donc rien n'est parti en cuisine.");
-  });
-  it("géocodage Google : adresse précise reconnue, réponse vide refusée", () => {
-    const r = lireReponseGoogle({
-      status: "OK",
-      results: [
-        {
-          formatted_address: "6 Rue de la Pomme, 31000 Toulouse, France",
-          geometry: { location: { lat: 43.6, lng: 1.44 }, location_type: "ROOFTOP" },
-          address_components: [
-            { long_name: "31000", short_name: "31000", types: ["postal_code"] },
-            { long_name: "Toulouse", short_name: "Toulouse", types: ["locality"] },
-          ],
-        },
-      ],
-    });
-    expect(r).toMatchObject({ latitude: 43.6, longitude: 1.44, code_postal: "31000", ville: "Toulouse", precision: "exacte" });
-    expect(lireReponseGoogle({ status: "ZERO_RESULTS", results: [] })).toBeNull();
   });
 });

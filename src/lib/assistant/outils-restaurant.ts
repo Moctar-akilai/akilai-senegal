@@ -61,7 +61,7 @@ import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/course
 import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
-import { geocodageDisponible, geocoderAdresse } from "@/lib/restaurant/geocodage";
+import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
 import { calculerFraisService, calculerOffres, totalCommande, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 
 // ============================================================================
@@ -956,7 +956,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       const brut = texte(args.adresse, 200);
       let point: { latitude: number; longitude: number } | null = ctx.positionClient;
       if (!point && brut && (x.deps?.geocodage ?? geocodageDisponible())) {
-        const g = await (x.deps?.geocoder ?? geocoderAdresse)(brut, { region: devise === "XOF" ? "sn" : "fr", langue: pieces.langue });
+        const g = await (x.deps?.geocoder ?? geocoderAdresse)(brut, { pays: paysEtablissement(ctx.origine, devise), langue: pieces.langue });
         if (g) point = { latitude: g.latitude, longitude: g.longitude };
       }
       const classes = classerParDistance(candidats, point);
@@ -1148,7 +1148,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         // des frais. Position partagée : déjà exacte, rien à confirmer.
         if (p.adresse && ctx.positionClient && p.adresse.latitude === ctx.positionClient.latitude) p.adresse.confirmee = true;
         else if (p.adresse && (adresse || code || ville) && (p.mode === "livraison" || p.mode === null) && (x.deps?.geocodage ?? geocodageDisponible())) {
-          const g = await (x.deps?.geocoder ?? geocoderAdresse)(adresseComplete(p.adresse), { region: devise === "XOF" ? "sn" : "fr", langue: pieces.langue });
+          const g = await (x.deps?.geocoder ?? geocoderAdresse)(adresseComplete(p.adresse), { pays: paysEtablissement(ctx.origine, devise), langue: pieces.langue });
           if (g) {
             p.adresse = { ...p.adresse, latitude: g.latitude, longitude: g.longitude, code_postal: p.adresse.code_postal ?? g.code_postal, ville: p.adresse.ville ?? g.ville, adresse_geocodee: g.adresse, confirmee: false };
             pieces.localisation = { latitude: g.latitude, longitude: g.longitude, label: pieces.langue === "en" ? "Delivery address" : "Adresse de livraison", adresse: g.adresse };
