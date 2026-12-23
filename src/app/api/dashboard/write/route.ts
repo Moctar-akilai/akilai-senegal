@@ -33,6 +33,7 @@ import { estActionEntreprise, traiterActionEntreprise } from "@/lib/dashboard/ac
 import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashboard/actions-reponses-rapides";
 import { estActionContacts, traiterActionContacts } from "@/lib/dashboard/actions-contacts";
 import { estActionModule, traiterActionModule } from "@/lib/dashboard/actions-module";
+import { MESSAGE_ROLE_REQUIS, roleSensible, type RoleSensible } from "@/lib/auth/roles";
 import { estActionRestaurant, traiterActionRestaurant } from "@/lib/dashboard/actions-restaurant";
 
 // Indexation de la base de connaissances lancée après la réponse (after()).
@@ -157,7 +158,18 @@ export async function POST(request: Request) {
   // Réponses rapides de la boîte de réception (migration 040).
   if (estActionReponseRapide(action)) return traiterActionReponseRapide(action, body, gestionnaire.id, supabase);
   // Contacts : coordonnées, étiquettes, actions groupées, export (migration 041).
-  if (estActionContacts(action)) return traiterActionContacts(action, body, gestionnaire.id, supabase);
+  if (estActionContacts(action)) {
+    // Suppression d'un contact : propriétaire du compte ou administrateur
+    // seulement, journalisée (qui, quand, quel contact).
+    let acteur: { id: string; role: RoleSensible } | undefined;
+    if (action === "contact.supprimer") {
+      const { data: profil } = await supabase.from("profils").select("est_admin").eq("id", gestionnaire.utilisateurId).maybeSingle();
+      const role = roleSensible(gestionnaire.utilisateurId, gestionnaire.id, (profil as { est_admin?: boolean } | null)?.est_admin === true);
+      if (!role) return erreur(MESSAGE_ROLE_REQUIS, 403);
+      acteur = { id: gestionnaire.utilisateurId, role };
+    }
+    return traiterActionContacts(action, body, gestionnaire.id, supabase, acteur);
+  }
   // Module général : connaissances, demandes, horaires, adresses (migration 043).
   if (estActionModule(action)) return traiterActionModule(action, body, gestionnaire.id, supabase);
   // Module Restaurant : menu, options, formules, imports (migration 044).

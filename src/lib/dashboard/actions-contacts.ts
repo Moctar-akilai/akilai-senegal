@@ -71,7 +71,7 @@ async function supprimerMediasContact(supabase: SupabaseClient, g: string, conta
   }
 }
 
-export async function traiterActionContacts(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient) {
+export async function traiterActionContacts(action: string, body: Record<string, unknown>, gestionnaireId: string, supabase: SupabaseClient, acteur?: { id: string; role: "proprietaire" | "administrateur" }) {
   try {
     switch (action) {
       // --- Coordonnées de la fiche ---------------------------------------------
@@ -84,6 +84,8 @@ export async function traiterActionContacts(action: string, body: Record<string,
       // rendez-vous et demandes sont gardés sans lien vers le contact ; un STOP
       // reste enregistré par numéro.
       case "contact.supprimer": {
+        // Rôle vérifié par la route (propriétaire ou administrateur).
+        if (!acteur) return erreur("Seuls le propriétaire du compte et les administrateurs peuvent supprimer un contact.", 403);
         if (typeof body.id !== "string") return erreur("Requête invalide.");
         const { data: contact } = await supabase.from("contacts").select("id").eq("id", body.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
         if (!contact) return erreur("Contact introuvable.", 404);
@@ -96,6 +98,9 @@ export async function traiterActionContacts(action: string, body: Record<string,
           console.error("[contacts] Suppression impossible", { contact: body.id }, error);
           return erreur("Suppression impossible.", 500);
         }
+        // Journal d'activité : qui, quand, quel contact (identifiant seul).
+        const { error: errJournal } = await supabase.from("journal_activite").insert({ gestionnaire_id: gestionnaireId, utilisateur_id: acteur.id, role: acteur.role, action: "contact.supprimer", cible_type: "contact", cible_id: body.id });
+        if (errJournal) console.error("[contacts] Journal d'activité non écrit", { contact: body.id }, errJournal);
         return ok({ supprime: true });
       }
 

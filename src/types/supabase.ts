@@ -2011,6 +2011,39 @@ export type Database = {
           },
         ]
       }
+      journal_activite: {
+        Row: {
+          action: string
+          cible_id: string | null
+          cible_type: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          role: string
+          utilisateur_id: string
+        }
+        Insert: {
+          action: string
+          cible_id?: string | null
+          cible_type: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          role: string
+          utilisateur_id: string
+        }
+        Update: {
+          action?: string
+          cible_id?: string | null
+          cible_type?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          role?: string
+          utilisateur_id?: string
+        }
+        Relationships: []
+      }
       integrations: {
         Row: {
           cle_api_chiffree: string | null

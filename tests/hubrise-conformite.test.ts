@@ -374,14 +374,25 @@ describe("Suppression d'un contact du CRM", () => {
     b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Awa" });
     b.inserer("restaurant_hubrise_clients", { id: "m1", gestionnaire_id: G, etablissement_id: E, contact_id: CONTACT, customer_list_id: "cl-1", customer_id: "cu-1", anonymise_le: null });
     const echec = vi.spyOn(globalThis, "fetch").mockResolvedValue(reponse(500, {}));
-    const r1 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client());
+    const acteur = { id: G, role: "proprietaire" as const };
+    expect((await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client()))?.status).toBe(403);
+    const r1 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client(), acteur);
     expect(r1?.status).toBe(502);
     expect(b.table("contacts")).toHaveLength(1);
     echec.mockResolvedValue(reponse(200, {}));
-    const r2 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client());
+    const r2 = await traiterActionContacts("contact.supprimer", { id: CONTACT }, G, b.client(), acteur);
     expect(r2?.status).toBe(200);
     expect(String(echec.mock.calls.at(-1)?.[0])).toBe("https://api.hubrise.com/v1/customer_lists/cl-1/customers/cu-1/anonymise");
     expect(b.table("contacts")).toHaveLength(0);
+    expect(b.table("journal_activite")).toEqual([expect.objectContaining({ gestionnaire_id: G, utilisateur_id: G, role: "proprietaire", action: "contact.supprimer", cible_type: "contact", cible_id: CONTACT })]);
+    expect(Object.keys(b.table("journal_activite")[0])).not.toContain("nom");
     echec.mockRestore();
+  });
+
+  it("rôles : propriétaire ou administrateur seulement", async () => {
+    const { roleSensible } = await import("@/lib/auth/roles");
+    expect(roleSensible(G, G, false)).toBe("proprietaire");
+    expect(roleSensible("autre", G, true)).toBe("administrateur");
+    expect(roleSensible("autre", G, false)).toBeNull();
   });
 });

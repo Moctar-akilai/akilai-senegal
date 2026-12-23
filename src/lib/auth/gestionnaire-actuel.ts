@@ -23,5 +23,7 @@ export async function getGestionnaireActuel() {
 
   // parcoursExamen : compte de démonstration limité (app_metadata, réglé
   // côté serveur seulement).
-  return { id: user.id, parcoursExamen: parcoursExamenDe(user) };
+  // utilisateurId : la personne connectée (aujourd'hui toujours le
+  // propriétaire du compte ; distinct de id quand les équipes arriveront).
+  return { id: user.id, utilisateurId: user.id, parcoursExamen: parcoursExamenDe(user) };
 }

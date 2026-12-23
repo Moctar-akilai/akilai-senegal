@@ -10,6 +10,7 @@ import { ConsentementForm } from "./ConsentementForm";
 import { CoordonneesForm } from "./CoordonneesForm";
 import { EtiquettesContact } from "./EtiquettesContact";
 import { SupprimerContact } from "./SupprimerContact";
+import { roleSensible } from "@/lib/auth/roles";
 import { IconesCanaux } from "../IconesCanaux";
 import { LIBELLE_CONSENTEMENT, LIBELLE_SOURCE, type Consentement, type SourceConsentement } from "@/lib/whatsapp/consentement-libelles";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
@@ -413,7 +414,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         </div>
       </div>
 
-      {!user.parcoursExamen && <SupprimerContact contactId={contact.id} nom={contact.nom || "Contact sans nom"} />}
+      {!user.parcoursExamen && roleSensible(user.utilisateurId, user.id, false) && <SupprimerContact contactId={contact.id} nom={contact.nom || "Contact sans nom"} />}
     </div>
   );
 }
