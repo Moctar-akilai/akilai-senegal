@@ -455,6 +455,8 @@ export type AdresseLivraison = {
   texte: string | null;
   quartier: string | null;
   code_postal: string | null;
+  // Ville (saisie ou lue par le géocodage) : affichée dans le récapitulatif.
+  ville?: string | null;
   latitude: number | null;
   longitude: number | null;
   zone: string | null;
@@ -506,6 +508,54 @@ const arrondir = (n: number) => Math.round(n * 100) / 100;
 // Comparaison sans accents ni casse.
 export function normaliser(t: string) {
   return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Deux lignes identiques (même plat ou formule, mêmes options, choix et
+// remarque) : regroupées en une seule avec la somme des quantités.
+export function memeArticle(a: ArticlePanier, b: ArticlePanier) {
+  const cle = (x: ArticlePanier) =>
+    JSON.stringify([x.type, x.ref_id, x.options.map((o) => o.nom).sort(), x.choix.map((c) => `${c.etape ?? ""}:${c.produit_id}`).sort(), (x.remarque ?? "").trim().toLowerCase()]);
+  return cle(a) === cle(b);
+}
+
+export function regrouperArticles(articles: ArticlePanier[]): ArticlePanier[] {
+  const sortie: ArticlePanier[] = [];
+  for (const a of articles) {
+    const meme = sortie.find((x) => memeArticle(x, a) && x.prix_unitaire === a.prix_unitaire);
+    if (meme) meme.quantite = Math.min(LIMITES_COMMANDE.quantite, meme.quantite + a.quantite);
+    else sortie.push({ ...a });
+  }
+  return sortie;
+}
+
+// Ajoute un article au panier : une ligne identique voit sa quantité augmenter
+// (jamais deux lignes « 1 × Burger Royal »).
+export function ajouterArticle(articles: ArticlePanier[], a: ArticlePanier): ArticlePanier {
+  const meme = articles.find((x) => memeArticle(x, a) && x.prix_unitaire === a.prix_unitaire);
+  if (meme) {
+    meme.quantite = Math.min(LIMITES_COMMANDE.quantite, meme.quantite + a.quantite);
+    return meme;
+  }
+  articles.push(a);
+  return a;
+}
+
+// « 6 rue de la pomme 31000 Toulouse » → adresse, code postal et ville.
+export function separerAdresse(texte: string): { texte: string; code_postal: string | null; ville: string | null } {
+  const t = texte.replace(/\s+/g, " ").trim();
+  const m = /^(.*?)[,\s]+(\d{5})(?:[,\s]+([A-Za-zÀ-ÿ'’ -]{2,50}?))?[\s,.]*$/.exec(t);
+  if (!m || !m[1].trim()) return { texte: t, code_postal: null, ville: null };
+  return { texte: m[1].replace(/[,\s]+$/, "").trim(), code_postal: m[2], ville: m[3]?.trim() || null };
+}
+
+// Adresse complète affichée : rue, code postal et ville, quartier.
+export function adresseComplete(a: Pick<AdresseLivraison, "texte" | "quartier" | "code_postal"> & { ville?: string | null } | null | undefined) {
+  if (!a) return "";
+  const base = (a.texte ?? "").trim();
+  const n = normaliser(base);
+  const cpVille = [a.code_postal && !n.includes(normaliser(a.code_postal)) ? a.code_postal : null, a.ville && !n.includes(normaliser(a.ville)) ? a.ville : null].filter(Boolean).join(" ");
+  const quartier = a.quartier && !n.includes(normaliser(a.quartier)) ? a.quartier : null;
+  return [base || null, cpVille || null, quartier].filter(Boolean).join(", ");
 }
 
 // Empreinte du contenu du panier (récapitulatif validé = même empreinte).
@@ -750,7 +800,7 @@ export function texteRecapitulatif(
   const m = MOTS[l];
   const prix = (v: number) => formaterPrix(v, entree.devise);
   const st = sousTotal(p.articles);
-  const lignes = [`*${m.titre}*`, ...p.articles.map((a) => ligneArticle(a, entree.devise)), ""];
+  const lignes = [`*${m.titre}*`, ...regrouperArticles(p.articles).map((a) => ligneArticle(a, entree.devise)), ""];
   lignes.push(`${m.sousTotal} : ${prix(st)}`);
   if (p.mode === "livraison") lignes.push(`${m.frais} : ${entree.frais > 0 ? prix(entree.frais) : m.offerte}`);
   lignes.push(`*${m.total} : ${prix(st + (p.mode === "livraison" ? entree.frais : 0))}*`, "");
@@ -760,7 +810,7 @@ export function texteRecapitulatif(
     const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : m.asap;
     lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
   }
-  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${p.adresse.texte}${p.adresse.quartier && !normaliser(p.adresse.texte).includes(normaliser(p.adresse.quartier)) ? `, ${p.adresse.quartier}` : ""}`);
+  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
   if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}${p.paiement === "en_ligne" && l !== "en" ? " (lien envoyé après votre confirmation)" : ""}`);
   if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
   if (p.remarque) lignes.push(`${m.remarque} : ${p.remarque}`);
@@ -857,10 +907,10 @@ export const COLONNES_COMMANDE =
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
-export function lienMaps(adresse: Pick<AdresseLivraison, "texte" | "quartier" | "latitude" | "longitude"> | null) {
+export function lienMaps(adresse: (Pick<AdresseLivraison, "texte" | "quartier" | "latitude" | "longitude"> & { code_postal?: string | null; ville?: string | null }) | null) {
   if (!adresse) return null;
   if (adresse.latitude != null && adresse.longitude != null) return `https://www.google.com/maps/search/?api=1&query=${adresse.latitude},${adresse.longitude}`;
-  const q = [adresse.texte, adresse.quartier].filter(Boolean).join(", ");
+  const q = adresseComplete({ texte: adresse.texte, quartier: adresse.quartier, code_postal: adresse.code_postal ?? null, ville: adresse.ville ?? null });
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
 }
 
@@ -874,7 +924,7 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
   const lignes = [
     `Course — commande ${numeroCourt(c.numero)} (${etablissement.nom})`,
     `Retrait : ${etablissement.adresse ?? etablissement.nom}`,
-    `Livraison : ${[c.adresse?.texte, c.adresse?.quartier].filter(Boolean).join(", ") || "—"}`,
+    `Livraison : ${adresseComplete(c.adresse) || "—"}`,
   ];
   const lien = c.adresse?.lien_maps ?? lienMaps(c.adresse);
   if (lien) lignes.push(`Itinéraire : ${lien}`);

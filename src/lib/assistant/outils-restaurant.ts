@@ -19,6 +19,8 @@ import {
 } from "@/lib/restaurant/commandes";
 import {
   EXPIRATION_PANIER_MS,
+  ajouterArticle,
+  separerAdresse,
   empreintePanier,
   fraisAuTarifPrestataire,
   parPrestataire,
@@ -92,6 +94,15 @@ export type ContexteRestaurant = {
   interactifs: boolean;
   // Choix de liste ou de bouton déjà appliqué par le serveur pour ce message.
   choixApplique?: { type: "article" | "mode"; succes: boolean; texte: string } | null;
+  // Dernier message du client (quantités explicites, intention de commande).
+  dernierMessage?: string | null;
+  // Références déjà ajoutées pour CE message (choix de liste, appel
+  // précédent) : jamais ajoutées une seconde fois sans quantité explicite.
+  ajoutsMessage?: string[];
+  // Panier précédent laissé de côté (nouvelle commande) dans ce message.
+  panierAbandonne?: boolean;
+  // Ton de l'assistant pour les messages du serveur (réglage B8).
+  tutoiement?: boolean;
 };
 
 export type PiecesRestaurant = {
@@ -109,10 +120,12 @@ export type PiecesRestaurant = {
   actions: string[];
   // Liste du menu envoyée dans ce tour (accueil = menu complet).
   listeMenu: "accueil" | "plats" | null;
+  // Commande enregistrée qui attend le paiement en ligne obligatoire.
+  paiementObligatoire: boolean;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {
-  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false, lienPaiement: null, actions: [], listeMenu: null };
+  return { interactif: null, recap: null, commande: null, langue: "fr", venteCeTour: false, validee: false, lienPaiement: null, actions: [], listeMenu: null, paiementObligatoire: false };
 }
 
 type MessageHisto = { direction: string; contenu: string | null; metadonnees?: Record<string, unknown> | null; created_at?: string | null };
@@ -147,8 +160,16 @@ export async function chargerContexteRestaurant(
     .eq("statut", "actif")
     .maybeSingle();
   let existant = ligne as (Panier & { id: string; derniere_activite_le: string }) | null;
-  if (existant && maintenant.getTime() - new Date(existant.derniere_activite_le).getTime() >= EXPIRATION_PANIER_MS) {
+  const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
+  const inactif = existant ? maintenant.getTime() - new Date(existant.derniere_activite_le).getTime() : 0;
+  // Panier expiré (2 h), ou laissé de côté depuis 20 min et le client
+  // recommence (« je voudrais commander ») : nouvelle commande, panier vide.
+  // (Test réel du 23/12 : le panier du test précédent, 40 min plus tôt,
+  // contenait déjà un Burger Royal : la commande en a eu deux.)
+  let panierAbandonne = false;
+  if (existant && (inactif >= EXPIRATION_PANIER_MS || (inactif >= PANIER_ABANDONNE_MS && intentionCommande(dernier?.contenu)))) {
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id);
+    panierAbandonne = inactif < EXPIRATION_PANIER_MS && existant.articles?.length > 0;
     existant = null;
   }
   const etablissement = actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
@@ -165,7 +186,6 @@ export async function chargerContexteRestaurant(
   const menu = construireMenuDisponible(donnees, etatCommande(etablissement, creneaux.horaires, creneaux.fermetures, instantMenu, creneaux.fuseau));
 
   // QR code de table : le dernier message du client nomme une table connue.
-  const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
   const tableDetectee = etablissement.reglages.modes.includes("sur_place") ? tableDepuisMessage(dernier?.contenu, tables.map((t) => t.nom)) : null;
   if (tableDetectee) {
     panier.mode = "sur_place";
@@ -181,7 +201,12 @@ export async function chargerContexteRestaurant(
   const choix = choixInteractif(dernier?.metadonnees);
   const dejaTraite = !!existant && !!dernier?.created_at && Date.parse(dernier.created_at) <= Date.parse(existant.derniere_activite_le);
   let choixApplique: ContexteRestaurant["choixApplique"] = null;
-  if (choix && !dejaTraite && !tableDetectee) choixApplique = appliquerChoix(choix, panier, etablissement, menu);
+  const ajoutsMessage: string[] = [];
+  if (choix && !dejaTraite && !tableDetectee) {
+    choixApplique = appliquerChoix(choix, panier, etablissement, menu);
+    const ref = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(choix)?.[1];
+    if (choixApplique?.succes && ref) ajoutsMessage.push(ref.toUpperCase());
+  }
 
   // Dernière position partagée par le client (WhatsApp), 2 h au plus.
   let positionClient: ContexteRestaurant["positionClient"] = null;
@@ -213,6 +238,9 @@ export async function chargerContexteRestaurant(
     positionClient,
     interactifs: entree.conversation.canal === "whatsapp",
     choixApplique,
+    dernierMessage: dernier?.contenu ?? null,
+    ajoutsMessage,
+    panierAbandonne,
   };
   if (tableDetectee || choixApplique?.succes) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
@@ -242,10 +270,10 @@ export function appliquerChoix(id: string, panier: Panier, etablissement: Etabli
     const r = construireArticle(menu, { ref: m[1] });
     if ("erreur" in r) return { type: "article", succes: false, texte: r.erreur };
     if (panier.articles.length >= LIMITES_COMMANDE.articles) return { type: "article", succes: false, texte: "Panier plein (30 lignes)." };
-    panier.articles.push(r.article);
+    const ligne = ajouterArticle(panier.articles, r.article);
     panier.recap_empreinte = null;
     panier.recap_le = null;
-    return { type: "article", succes: true, texte: `1 × ${r.article.nom} (ligne ${panier.articles.length})` };
+    return { type: "article", succes: true, texte: `1 × ${r.article.nom} ajouté (ligne ${panier.articles.indexOf(ligne) + 1} : ${ligne.quantite} × ${ligne.nom})` };
   }
   const mode = /^MODE:(sur_place|a_emporter|livraison)$/i.exec(id)?.[1]?.toLowerCase() as ModeCommande | undefined;
   if (mode) {
@@ -459,6 +487,7 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
             adresse: { type: "string", description: "Adresse de livraison complète." },
             quartier: { type: "string" },
             code_postal: { type: "string" },
+            ville: { type: "string" },
             paiement: { type: "string", enum: r.paiement_connecte ? ["sur_place", "livraison", "lien", "en_ligne"] : ["sur_place", "livraison", "lien"] },
             nom_client: { type: "string" },
             ...(parPrestataire(r.livraison) && ctx.canal !== "whatsapp" ? { telephone: { type: "string", description: "Numéro de téléphone du client au format international (demandé pour le livreur)." } } : {}),
@@ -818,24 +847,43 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         const demandes: DemandeArticle[] = Array.isArray(args.articles) && args.articles.length > 0 ? (args.articles as unknown[]).slice(0, 10).map((v) => (v && typeof v === "object" ? (v as DemandeArticle) : {})) : [args];
         const ajoutes: string[] = [];
         const erreurs: string[] = [];
+        const dejaAjoutes: string[] = [];
+        // Quantité 1 par défaut : une quantité plus grande exige un nombre
+        // écrit par le client dans son message.
+        const explicite = ctx.dernierMessage == null ? true : quantiteExplicite(ctx.dernierMessage);
+        const vus = ctx.ajoutsMessage ?? (ctx.ajoutsMessage = []);
         for (const d of demandes) {
           if (p.articles.length >= LIMITES_COMMANDE.articles) {
             erreurs.push("Panier plein (30 lignes).");
             break;
           }
-          const r = construireArticle(ctx.menu, d);
+          const ref = typeof d.ref === "string" ? d.ref.trim().toUpperCase() : "";
+          // Même plat déjà ajouté pour ce message (choix de liste appliqué par
+          // le serveur, ou appel précédent) : pas de second ajout.
+          if (ref && vus.includes(ref) && !explicite) {
+            dejaAjoutes.push(ref);
+            continue;
+          }
+          const demande = !explicite && Number(d.quantite) > 1 ? { ...d, quantite: 1 } : d;
+          const r = construireArticle(ctx.menu, demande);
           if ("erreur" in r) erreurs.push(r.erreur);
           else {
-            p.articles.push(r.article);
+            ajouterArticle(p.articles, r.article);
             ajoutes.push(ligneArticle(r.article, devise));
+            if (ref) vus.push(ref);
           }
+        }
+        if (ajoutes.length === 0 && dejaAjoutes.length > 0) {
+          noterAction(pieces, ctx, maintenant, "ajouter");
+          if (ctx.interactifs) pieces.interactif = boutonsApresAjout(pieces.langue);
+          return sortie({ succes: true, deja_ajoute: dejaAjoutes, consigne: "Ce plat est déjà dans le panier pour ce message (choix de la liste) : ne l'ajoute pas une seconde fois.", panier: etatPanier(ctx, maintenant) });
         }
         if (ajoutes.length === 0) return sortie({ succes: false, erreur: erreurs.join(" "), plus_disponible: ctx.menu.ruptures });
         changer();
         await sauverPanier(supabase, ctx, maintenant);
         noterAction(pieces, ctx, maintenant, "ajouter");
         if (ctx.interactifs) pieces.interactif = boutonsApresAjout(pieces.langue);
-        return sortie({ succes: true, ajoutes, ...(erreurs.length ? { non_ajoutes: erreurs } : {}), panier: etatPanier(ctx, maintenant) });
+        return sortie({ succes: true, ajoutes, ...(erreurs.length ? { non_ajoutes: erreurs } : {}), ...(dejaAjoutes.length ? { deja_ajoute: dejaAjoutes } : {}), panier: etatPanier(ctx, maintenant) });
       }
       if (action === "modifier" || action === "retirer") {
         const i = Number(args.ligne) - 1;
@@ -895,14 +943,19 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             else p.creneau = c.creneau;
           }
         }
-        const adresse = texte(args.adresse, 200);
+        // « 6 rue de la pomme 31000 Toulouse » : code postal et ville lus
+        // par le serveur dans l'adresse.
+        const lue = texte(args.adresse, 200) ? separerAdresse(texte(args.adresse, 200)) : null;
+        const adresse = lue?.texte ?? "";
         const quartier = texte(args.quartier, 60);
-        const code = texte(args.code_postal, 10);
-        if (adresse || quartier || code) {
+        const code = texte(args.code_postal, 10) || lue?.code_postal || "";
+        const ville = texte(args.ville, 60) || lue?.ville || "";
+        if (adresse || quartier || code || ville) {
           p.adresse = {
             texte: adresse || p.adresse?.texte || ctx.positionClient?.adresse || null,
             quartier: quartier || p.adresse?.quartier || null,
             code_postal: code || p.adresse?.code_postal || null,
+            ville: ville || p.adresse?.ville || null,
             latitude: ctx.positionClient?.latitude ?? p.adresse?.latitude ?? null,
             longitude: ctx.positionClient?.longitude ?? p.adresse?.longitude ?? null,
             zone: null,
@@ -949,7 +1002,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (p.mode && typeof args.mode === "string" && p.mode === args.mode) noterAction(pieces, ctx, maintenant, "mode");
         if (table && p.table_nom) noterAction(pieces, ctx, maintenant, "table", "mode");
         if (typeof args.creneau === "string" && p.creneau) noterAction(pieces, ctx, maintenant, "creneau");
-        if ((adresse || quartier || code) && p.adresse) noterAction(pieces, ctx, maintenant, "adresse");
+        if ((adresse || quartier || code || ville) && p.adresse) noterAction(pieces, ctx, maintenant, "adresse");
         if (p.paiement && typeof args.paiement === "string" && p.paiement === args.paiement) noterAction(pieces, ctx, maintenant, "paiement");
         noterAction(pieces, ctx, maintenant);
         return sortie({ succes: erreurs.length === 0, ...(erreurs.length ? { erreurs } : {}), panier: etatPanier(ctx, maintenant), ...(p.paiement === "lien" ? { paiement: r.paiement.lien_texte } : {}) });
@@ -1028,6 +1081,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         pieces.commande = { numero: numeroCourt(commande.numero), total: prix(commande.total) };
         pieces.interactif = null;
         const lp = commande.lien_paiement;
+        pieces.paiementObligatoire = !!lp?.obligatoire;
         if (lp) pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: prix(commande.total), minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, langue: pieces.langue });
         return sortie({
           succes: true,
@@ -1246,4 +1300,96 @@ export function contenuAvecChoix(contenu: string | null, metadonnees: Record<str
   const choix = typeof metadonnees?.interactif_choix === "string" ? metadonnees.interactif_choix : null;
   if (!choix) return contenu;
   return `${contenu ?? ""} [choix WhatsApp : ${choix}]`.trim();
+}
+
+
+// --- Partie A du 23/12 : intention, quantités, menu recopié, formules -------------
+
+// Panier laissé de côté depuis 20 min : une nouvelle demande de commande
+// repart d'un panier vide.
+export const PANIER_ABANDONNE_MS = 20 * 60_000;
+
+// Le client veut commander ou voir le menu.
+export function intentionCommande(t: string | null | undefined): boolean {
+  if (!t) return false;
+  const x = normaliser(t);
+  return /\b(commander|passer (une |ma )?commande|faire (une )?commande|je (veux|voudrais|souhaite|souhaiterais) (commander|manger)|voir (le |la |votre )?(menu|carte)|le menu|la carte|votre menu|votre carte|qu est ce que vous (avez|proposez)|vous avez quoi|order|see the menu|the menu|your menu)\b/.test(x);
+}
+
+// Demande d'affichage du menu seulement (« voir le menu », « je voudrais
+// commander ») sans plat nommé : le serveur envoie lui-même le menu.
+export function demandeMenuSeule(t: string | null | undefined, menu: MenuCompact): boolean {
+  if (!intentionCommande(t)) return false;
+  return !nommeUnPlat(t, menu) && !quantiteExplicite(t);
+}
+
+export function nommeUnPlat(t: string | null | undefined, menu: MenuCompact): boolean {
+  if (!t) return false;
+  const x = ` ${normaliser(t)} `;
+  const noms = [...menu.categories.flatMap((c) => c.produits.map((p) => p.nom)), ...menu.formules.map((f) => f.nom)];
+  return noms.some((n) => {
+    const mots = normaliser(n).split(" ").filter((m) => m.length >= 4);
+    const complet = normaliser(n);
+    return (complet.length >= 3 && x.includes(` ${complet} `)) || (mots.length > 0 && mots.every((m) => x.includes(` ${m}`)));
+  });
+}
+
+// Le client a-t-il écrit une quantité (« 2 Burger », « deux », « x3 ») ?
+export function quantiteExplicite(t: string | null | undefined): boolean {
+  if (!t) return false;
+  const x = normaliser(t);
+  if (/\b\d{5}\b/.test(x) && !/\b\d{1,2}\b(?! ?\d)/.test(x.replace(/\b\d{5}\b/g, ""))) return false;
+  return /(^|\s)(x ?)?\d{1,2}( ?x)?(\s|$)/.test(x.replace(/\b\d{3,}\b/g, "")) || /\b(deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze|une douzaine|two|three|four|five|six|seven|eight|nine|ten|dozen|autre|encore|un de plus|une de plus|another|one more)\b/.test(x);
+}
+
+// L'IA recopie-t-elle le menu (au moins deux plats cités, ou des prix en
+// liste) au lieu de laisser le serveur envoyer le menu interactif ?
+export function recopieMenu(contenu: string, menu: MenuCompact): boolean {
+  if (!contenu.trim()) return false;
+  const n = ` ${normaliser(contenu)} `;
+  const noms = menu.categories.flatMap((c) => c.produits.map((p) => normaliser(p.nom))).filter((t) => t.length >= 3);
+  const cites = noms.filter((t) => n.includes(` ${t} `)).length;
+  const lignesPrix = contenu.split("\n").filter((l) => /^\s*[-•*\d]/.test(l) && /\d+(?:[.,]\d{1,2})?\s*(?:€|eur\b|f\s?cfa|xof)/i.test(l)).length;
+  return cites >= 2 || lignesPrix >= 2;
+}
+
+// Formules de politesse liées à l'heure (« bonne journée ») retirées quand
+// elles ne correspondent pas à l'heure locale de l'établissement.
+export function retirerFormuleHoraire(texte: string, maintenant: Date, fuseau: string): string {
+  const heure = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: fuseau }).formatToParts(maintenant).find((x) => x.type === "hour")?.value ?? "12") % 24;
+  const formules: { rx: RegExp; ok: boolean }[] = [
+    { rx: /(?:bonne|excellente|belle|agréable)\s+(?:fin de\s+)?journée/i, ok: heure >= 5 && heure < 18 },
+    { rx: /(?:bonne|excellente|belle)\s+matinée/i, ok: heure >= 5 && heure < 12 },
+    { rx: /(?:bon|excellent)\s+après-midi/i, ok: heure >= 12 && heure < 18 },
+    { rx: /(?:bonne|excellente|belle|agréable)\s+soirée/i, ok: heure >= 17 && heure < 24 },
+    { rx: /bonne\s+nuit/i, ok: heure >= 21 || heure < 5 },
+    { rx: /have a (?:nice|great|good) day/i, ok: heure >= 5 && heure < 18 },
+    { rx: /have a (?:nice|great|good) evening/i, ok: heure >= 17 },
+  ];
+  let t = texte;
+  for (const f of formules) {
+    if (f.ok) continue;
+    // Retire la phrase qui contient la formule.
+    t = t.replace(new RegExp(`[^.!?\\n]*${f.rx.source}[^.!?\\n]*[.!?]*\\s*(?:[\\p{Extended_Pictographic}\\uFE0F]\\s*)*`, "giu"), "");
+  }
+  return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim() || texte.trim();
+}
+
+// Message du serveur après valider_commande (jamais « confirmée » : le
+// restaurant doit encore l'accepter).
+export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoire: boolean; langue: Langue; tutoiement?: boolean }): string {
+  const tu = !!opts.tutoiement;
+  if (opts.langue === "en") {
+    return opts.paiementObligatoire
+      ? `Your order ${numero} is saved. It will be sent to the restaurant as soon as it is paid.`
+      : `Your order ${numero} has been sent to the restaurant. I'll let you know as soon as they accept it.`;
+  }
+  if (opts.paiementObligatoire) {
+    return tu
+      ? `Ta commande ${numero} est enregistrée. Elle part au restaurant dès que tu l'as payée.`
+      : `Votre commande ${numero} est enregistrée. Elle part au restaurant dès que vous l'avez payée.`;
+  }
+  return tu
+    ? `Ta commande ${numero} est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.`
+    : `Votre commande ${numero} est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.`;
 }

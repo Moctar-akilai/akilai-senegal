@@ -10,10 +10,14 @@ import {
   questionAdresse,
   ressembleRecapitulatif,
   texteIntroListe,
+  demandeMenuSeule,
+  messageCommandeEnvoyee,
+  quantiteExplicite,
+  retirerFormuleHoraire,
   type ContexteRestaurant,
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
-import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
+import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
 import type { EtablissementCommande } from "@/lib/restaurant/commandes";
 
 // Rejeu du test réel du 22 décembre 2026 (vers 23 h 42 UTC) : mêmes messages
@@ -129,11 +133,12 @@ const impose = (req: Requete) => (req as { tool_choice?: { function?: { name?: s
 
 type Tour = { client: string; choix?: string; script: Script };
 
-async function rejouer(tours: Tour[]) {
+async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void } = {}) {
   const b = base();
+  options.preparer?.(b);
   const historique: (MessageHistorique & { created_at: string })[] = [];
   const resultats: { texte: string; interactif: unknown; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
-  let instant = DEBUT.getTime();
+  let instant = (options.debut ?? DEBUT).getTime();
   for (const tour of tours) {
     instant += 20_000;
     const maintenant = new Date(instant);
@@ -265,7 +270,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     expect(codePostal.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
 
     // Confirmation : commande créée.
-    expect(confirmation.texte).toMatch(/commande #001 est enregistrée/);
+    expect(confirmation.texte).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ mode: "livraison", total: 12.5, frais_livraison: 0, paiement_mode: "livraison", statut: "nouvelle", canal: "whatsapp" });
@@ -404,5 +409,168 @@ describe("garde-fous du texte de l'IA", () => {
       "Voici notre menu : choisissez dans la liste ci-dessous.\nVous pouvez aussi écrire votre commande en une phrase, par exemple « 2 Tiramisu et 1 Burger Royal »."
     );
     expect(texteIntroListe("Voici nos burgers :", liste, "plats", menu, "fr")).toBe("Voici nos burgers :");
+  });
+});
+
+// Rejeu du test réel du 23 décembre 2026 (vers 00 h 24 UTC) : le panier du
+// test précédent (1 × Burger Royal, 40 min plus tôt) était resté actif ; un
+// seul appel de gerer_panier a donné « 2 × Burger Royal ».
+describe("rejeu de la conversation du 23 décembre (doublon, récapitulatif, message final)", () => {
+  const DEBUT_23 = new Date("2026-12-23T00:23:25Z");
+  const ancienPanier = (b: BaseMemoire) =>
+    b.inserer("restaurant_paniers", {
+      id: "99999999-9999-4999-8999-999999999999",
+      gestionnaire_id: G,
+      etablissement_id: E,
+      conversation_id: CONV,
+      contact_id: CONTACT,
+      statut: "actif",
+      articles: [{ id: "kjmekcl5", nom: "Burger Royal", type: "produit", choix: [], ref_id: "00000000-0000-4000-8000-0000000000a2", options: [], quantite: 1, remarque: null, prix_unitaire: 12.5 }],
+      mode: null,
+      table_nom: null,
+      creneau: null,
+      adresse: null,
+      paiement: null,
+      nom_client: null,
+      remarque: null,
+      vente_additionnelle: null,
+      recap_empreinte: null,
+      recap_le: null,
+      derniere_activite_le: "2026-12-22T23:46:55Z",
+    });
+
+  const TOURS_23: Tour[] = [
+    // L'IA écrivait le menu en texte sans consulter_menu : le serveur envoie
+    // lui-même le menu interactif (aucun appel au modèle).
+    {
+      client: "Bonjour je voudrais commander",
+      script: () => texteIA("Bonjour Mohamed ! Voici quelques options de notre menu :\n\n- Burger Royal : 12,50 €\n- Tiramisu : 5,00 €\n- Coca-cola : 2,50 €\n\nVous pouvez me dire le plat que vous désirez !"),
+    },
+    { client: "Burger royal", script: (r, n) => (n === 0 ? appelIA("gerer_panier", { action: "ajouter", ref: "P2", quantite: 2 }) : texteIA("Votre panier contient désormais 1 × Burger Royal. Livraison, à emporter ou sur place ?")) },
+    { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: () => texteIA("Pouvez-vous m'indiquer si vous souhaitez être livré, prendre votre commande sur place ou l'emporter vous-même ?") },
+    {
+      client: "Livre au 6 rue de la pomme 31000 Toulouse",
+      script: (r, n) => {
+        if (n === 0) return appelIA("gerer_panier", { action: "preciser", mode: "livraison", adresse: "6 rue de la pomme 31000 Toulouse" });
+        if (n === 1) return appelIA("proposer_vente_additionnelle", {});
+        if (n === 2) return dernierResultat(r).proposition && (dernierResultat(r).proposition as { type: string }).type !== "aucune" ? texteIA("Souhaitez-vous ajouter un dessert ?") : appelIA("gerer_panier", { action: "recapitulatif" });
+        return texteIA("Voici le récapitulatif.");
+      },
+    },
+    { client: "Non merci", choix: "Non merci (VALIDER)", script: (_r, n) => (n === 0 ? appelIA("gerer_panier", { action: "recapitulatif" }) : texteIA("Voici le récapitulatif.")) },
+    {
+      client: "Je confirme",
+      choix: "Je confirme (CONFIRMER)",
+      script: (r, n) =>
+        n === 0
+          ? appelIA("valider_commande", { confirmation_client: true })
+          : texteIA("Merci beaucoup, Mohamed ! Votre commande est confirmée avec le numéro #001. Passez une excellente journée ! 😊🍔"),
+    },
+  ];
+
+  it("1 × Burger Royal, adresse complète, message « bien envoyée au restaurant »", async () => {
+    const { b, resultats } = await rejouer(TOURS_23, { debut: DEBUT_23, preparer: ancienPanier });
+    const [menu, ajout, , adresse, recap, fin] = resultats;
+
+    // A1 : menu interactif du serveur, sans appel au modèle.
+    expect(menu.requetes).toHaveLength(0);
+    expect(menu.interactif).toMatchObject({ type: "liste" });
+    expect(menu.texte).not.toMatch(/12,50/);
+    // L'ancien panier est laissé de côté.
+    expect(b.table("restaurant_paniers").find((x) => x.id === "99999999-9999-4999-8999-999999999999")?.statut).toBe("expire");
+
+    // A2 : un seul Burger Royal (quantité 2 envoyée par l'IA sans nombre
+    // écrit par le client → 1).
+    const panier = b.table("restaurant_paniers").find((x) => x.statut === "actif" || x.statut === "valide")!;
+    expect(menu.ctx?.panierAbandonne).toBe(true);
+    expect(ajout.ctx?.panier.articles).toHaveLength(1);
+    expect((panier.articles as { quantite: number }[]).map((a) => a.quantite)).toEqual([1]);
+
+    // A3 : récapitulatif avec l'adresse complète (code postal et ville).
+    const texteRecap = [adresse.texte, recap.texte].find((t) => t.includes("Récapitulatif"))!;
+    expect(texteRecap).toMatch(/1 × Burger Royal : 12,50\s€/);
+    expect(texteRecap.match(/Burger Royal/g)).toHaveLength(1);
+    expect(texteRecap).toContain("Adresse : 6 rue de la pomme, 31000 Toulouse");
+
+    // A4 : message du serveur après validation, sans « bonne journée » à 1 h.
+    expect(fin.texte).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
+    const commandes = b.table("restaurant_commandes");
+    expect(commandes).toHaveLength(1);
+    expect(commandes[0]).toMatchObject({ total: 12.5, sous_total: 12.5 });
+    expect((commandes[0].articles as { quantite: number }[]).map((a) => a.quantite)).toEqual([1]);
+    expect(commandes[0].adresse).toMatchObject({ texte: "6 rue de la pomme", code_postal: "31000", ville: "Toulouse", zone: "Zone 1" });
+  });
+
+  it("choix P2 dans la liste puis gerer_panier ajouter P2 dans le même message : un seul ajout", async () => {
+    const { b } = await rejouer([
+      { client: "P2", choix: "Burger Royal (P2)", script: (r, n) => (n === 0 ? appelIA("gerer_panier", { action: "ajouter", ref: "P2" }) : texteIA("Burger Royal ajouté à votre panier.")) },
+    ]);
+    expect((b.table("restaurant_paniers")[0].articles as { quantite: number }[]).map((a) => a.quantite)).toEqual([1]);
+  });
+
+  it("« 2 Burger Royal » écrit par le client : quantité 2 gardée ; deux ajouts du même plat = une ligne", async () => {
+    const { b } = await rejouer([
+      { client: "2 Burger Royal", script: (r, n) => (n === 0 ? appelIA("gerer_panier", { action: "ajouter", ref: "P2", quantite: 2 }) : texteIA("Ajouté à votre panier.")) },
+      { client: "Et un autre Burger Royal", script: (r, n) => (n === 0 ? appelIA("gerer_panier", { action: "ajouter", ref: "P2" }) : texteIA("Ajouté à votre panier.")) },
+    ]);
+    const articles = b.table("restaurant_paniers")[0].articles as { quantite: number; nom: string }[];
+    expect(articles.map((a) => `${a.quantite} × ${a.nom}`)).toEqual(["3 × Burger Royal"]);
+  });
+
+  it("menu recopié par l'IA en réponse à une autre question : liste du serveur à la place", async () => {
+    const { resultats } = await rejouer([
+      {
+        client: "Qu'avez-vous de bon ce soir ?",
+        script: () => texteIA("Nous avons :\n- Burger Royal : 12,50 €\n- Tiramisu : 5,00 €\n- Coca-cola : 2,50 €"),
+      },
+    ]);
+    expect(resultats[0].interactif).toMatchObject({ type: "liste" });
+    expect(resultats[0].texte).not.toMatch(/12,50/);
+  });
+});
+
+describe("récapitulatif et formules (partie A)", () => {
+  it("lignes identiques regroupées, adresse complète", () => {
+    const art = { id: "a", nom: "Burger Royal", type: "produit" as const, choix: [], ref_id: "x", options: [], quantite: 1, remarque: null, prix_unitaire: 12.5 };
+    const t = texteRecapitulatif(
+      { ...panierVide(E), articles: [art, { ...art, id: "b" }], mode: "livraison", adresse: { texte: "6 rue de la pomme", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: null, longitude: null, zone: "Zone 1" }, paiement: "livraison" },
+      { devise: "EUR", frais: 0, zoneOfferte: true, creneau: null, paiementTexte: null, maintenant: DEBUT, fuseau: "Europe/Paris" }
+    );
+    expect(t).toMatch(/2 × Burger Royal : 25,00\s€/);
+    expect(t.match(/Burger Royal/g)).toHaveLength(1);
+    expect(t).toContain("Adresse : 6 rue de la pomme, 31000 Toulouse");
+    expect(regrouperArticles([art, { ...art, id: "b" }, { ...art, id: "c", remarque: "sans oignon" }]).map((a) => a.quantite)).toEqual([2, 1]);
+  });
+
+  it("adresse découpée : code postal et ville", () => {
+    expect(separerAdresse("6 rue de la pomme 31000 Toulouse")).toEqual({ texte: "6 rue de la pomme", code_postal: "31000", ville: "Toulouse" });
+    expect(separerAdresse("12 avenue Bourguiba, Dakar")).toEqual({ texte: "12 avenue Bourguiba, Dakar", code_postal: null, ville: null });
+  });
+
+  it("quantité explicite ou non", () => {
+    expect(quantiteExplicite("Burger royal")).toBe(false);
+    expect(quantiteExplicite("31000")).toBe(false);
+    expect(quantiteExplicite("2 Burger Royal et 1 Coca")).toBe(true);
+    expect(quantiteExplicite("deux burgers")).toBe(true);
+    expect(quantiteExplicite("Livre au 6 rue de la pomme 31000 Toulouse")).toBe(true);
+  });
+
+  it("intention de commande et demande de menu seule", () => {
+    const menu = { categories: [{ nom: "Burger", produits: [{ nom: "Burger Royal" }, { nom: "Tiramisu" }] }], formules: [] } as never;
+    expect(demandeMenuSeule("Bonjour je voudrais commander", menu)).toBe(true);
+    expect(demandeMenuSeule("Je peux voir le menu ?", menu)).toBe(true);
+    expect(demandeMenuSeule("Je voudrais commander un burger royal", menu)).toBe(false);
+    expect(demandeMenuSeule("Bonjour", menu)).toBe(false);
+  });
+
+  it("« bonne journée » retiré à 1 h du matin, gardé à midi", () => {
+    const t = "Merci beaucoup ! Votre commande est enregistrée. Passez une excellente journée ! 😊🍔";
+    expect(retirerFormuleHoraire(t, new Date("2026-12-23T00:25:54Z"), "Europe/Paris")).toBe("Merci beaucoup ! Votre commande est enregistrée.");
+    expect(retirerFormuleHoraire(t, new Date("2026-12-23T11:00:00Z"), "Europe/Paris")).toBe(t);
+  });
+
+  it("message après validation", () => {
+    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr" })).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
+    expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr", tutoiement: true })).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
   });
 });

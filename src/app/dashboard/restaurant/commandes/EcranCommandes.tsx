@@ -29,6 +29,7 @@ import {
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
 import { DEFINITIONS_PAIEMENT, nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import {
+  adresseComplete,
   COLONNES_CUISINE,
   libellePaiement,
   libelleStatutCommande,
@@ -649,7 +650,7 @@ function CarteCommande({
         <p className="mt-1 flex items-start gap-1 text-xs text-encre">
           <MapPin className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="min-w-0">
-            {[c.adresse.texte, c.adresse.quartier].filter(Boolean).join(", ")}
+            {adresseComplete(c.adresse)}
             {c.adresse.zone ? ` (${c.adresse.zone})` : ""}
           </span>
         </p>

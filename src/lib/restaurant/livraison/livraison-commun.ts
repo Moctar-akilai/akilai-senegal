@@ -156,7 +156,9 @@ export const apercuIdentifiant = (id: string) => (id.length <= 8 ? "••••
 // Adresse en texte libre (même forme pour le devis et la course).
 export type AdresseCourse = { texte: string | null; quartier: string | null; code_postal: string | null; latitude: number | null; longitude: number | null };
 export function adresseTexteCourse(a: AdresseCourse) {
-  const parts = [a.texte, a.quartier && !(a.texte ?? "").toLowerCase().includes(a.quartier.toLowerCase()) ? a.quartier : null, a.code_postal && !(a.texte ?? "").includes(a.code_postal) ? a.code_postal : null];
+  const ville = (a as { ville?: string | null }).ville ?? null;
+  const cpVille = [a.code_postal && !(a.texte ?? "").includes(a.code_postal) ? a.code_postal : null, ville && !(a.texte ?? "").toLowerCase().includes(ville.toLowerCase()) ? ville : null].filter(Boolean).join(" ");
+  const parts = [a.texte, cpVille || null, a.quartier && !(a.texte ?? "").toLowerCase().includes(a.quartier.toLowerCase()) ? a.quartier : null];
   return parts.filter(Boolean).join(", ").slice(0, 400);
 }
 

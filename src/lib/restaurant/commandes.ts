@@ -34,6 +34,7 @@ import {
   paiementsPossibles,
   EXPIRATION_PANIER_MS,
   LIMITES_COMMANDE,
+  adresseComplete,
   lienMaps,
   lireReglages,
   messageSuivi,
@@ -945,7 +946,7 @@ export async function envoyerCourseLivreurs(supabase: SupabaseClient, gestionnai
   const valeurs = {
     restaurant: nettoyerValeurVariable(e.nom, 60) || "—",
     numero: numeroCourt(c.numero),
-    adresse: nettoyerValeurVariable([c.adresse?.texte, c.adresse?.quartier].filter(Boolean).join(", "), 150) || "—",
+    adresse: nettoyerValeurVariable(adresseComplete(c.adresse), 150) || "—",
     lien: c.adresse?.lien_maps ?? lienMaps(c.adresse) ?? "—",
     telephone: c.telephone_client ?? "—",
     montant: montantAEncaisser(c) > 0 ? formaterPrix(montantAEncaisser(c), c.devise) : "rien, déjà payée",

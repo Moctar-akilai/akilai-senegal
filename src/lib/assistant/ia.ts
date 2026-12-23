@@ -26,6 +26,10 @@ import {
   questionPourManquant,
   ressembleRecapitulatif,
   texteIntroListe,
+  demandeMenuSeule,
+  messageCommandeEnvoyee,
+  recopieMenu,
+  retirerFormuleHoraire,
   contenuAvecChoix,
   definitionsOutilsRestaurant,
   executerOutilRestaurant,
@@ -432,6 +436,21 @@ export async function genererReponseAssistant(
   const transfertRendezVous = (motif: string): ReponseAssistant =>
     avecTraces({ texte: MESSAGE_RDV_EQUIPE, transfert: { raison: "hors_competence", resume: `Demande de rendez-vous à confirmer : ${motif}` } });
 
+  // Menu interactif envoyé par le serveur dès que le client veut commander
+  // ou voir le menu (sans plat nommé) : jamais de menu recopié en texte.
+  const envoyerMenuServeur = async (): Promise<ReponseAssistant | null> => {
+    if (!restaurant || !contexte.supabase) return null;
+    const r = JSON.parse(await executerResto("consulter_menu", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant })) as { succes?: boolean };
+    if (!r.succes || !piecesResto.interactif || !piecesResto.listeMenu) return null;
+    traces.push({ outil: "consulter_menu", succes: true });
+    return avecTraces({ texte: texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue) });
+  };
+  const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant");
+  if (restaurant && restaurant.interactifs && !restaurant.choixApplique && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
+    const menuServeur = await envoyerMenuServeur();
+    if (menuServeur) return menuServeur;
+  }
+
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
   // texte finale (ou MAX_TOURS_OUTILS atteint, garde-fou contre une boucle).
@@ -541,6 +560,13 @@ export async function genererReponseAssistant(
     }
     // Récapitulatif de commande : texte écrit par le serveur, envoyé tel quel.
     if (restaurant && piecesResto.recap) return avecTraces({ texte: piecesResto.recap });
+    // Commande enregistrée : message fixe du serveur (envoyée au restaurant,
+    // pas encore acceptée).
+    if (restaurant && piecesResto.validee && piecesResto.commande) {
+      return avecTraces({
+        texte: messageCommandeEnvoyee(piecesResto.commande.numero, { paiementObligatoire: piecesResto.paiementObligatoire, langue: piecesResto.langue, tutoiement: restaurant.tutoiement }),
+      });
+    }
     if (restaurant && !piecesResto.validee) {
       // Récapitulatif envoyé par le serveur à la place d'une annonce de
       // commande enregistrée ou d'un récapitulatif écrit par l'IA ; panier
@@ -560,6 +586,12 @@ export async function genererReponseAssistant(
       if (annonceCommande(contenu)) {
         const r = await recapServeur("Commande annoncée sans succès de valider_commande");
         return piecesResto.recap ? r : avecTraces({ texte: `${MESSAGE_COMMANDE_NON_ENREGISTREE_COURT} ${r.texte}` });
+      }
+      // Menu recopié en texte par l'IA : le serveur envoie le menu interactif.
+      if (!piecesResto.listeMenu && restaurant.interactifs && recopieMenu(contenu, restaurant.menu) && piecesResto.actions.length === 0) {
+        console.warn("[assistant] Menu recopié par l'IA : menu interactif du serveur à la place", { contact: contexte.contactId });
+        const menuServeur = await envoyerMenuServeur();
+        if (menuServeur) return menuServeur;
       }
       // Ajout, modification, mode, adresse ou frais annoncés sans succès de
       // gerer_panier dans ce tour : nouvel essai avec l'outil imposé, puis
@@ -601,7 +633,7 @@ export async function genererReponseAssistant(
       });
       return transfertRendezVous("l'assistant allait l'annoncer sans l'avoir enregistré dans l'agenda.");
     }
-    return repondre(contenu || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
+    return repondre(restaurant && contenu ? retirerFormuleHoraire(contenu, maintenant, restaurant.creneaux.fuseau) : contenu || "Désolé, je n'ai pas bien compris. Pouvez-vous reformuler ?");
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");

@@ -545,6 +545,7 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
     if (c.adresse.texte) client.address_1 = c.adresse.texte.slice(0, 255);
     if (c.adresse.quartier) client.address_2 = c.adresse.quartier.slice(0, 255);
     if (c.adresse.code_postal) client.postal_code = c.adresse.code_postal;
+    if (c.adresse.ville) client.city = c.adresse.ville.slice(0, 255);
     if (c.adresse.latitude != null && c.adresse.longitude != null) {
       client.latitude = String(c.adresse.latitude);
       client.longitude = String(c.adresse.longitude);
