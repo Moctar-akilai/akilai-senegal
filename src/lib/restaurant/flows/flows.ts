@@ -195,6 +195,8 @@ export async function diagnostiquerFlow(supabase: SupabaseClient, channelAccount
 export function messageFlowPourClient(code: number | null | undefined, erreur: string | null): string | null {
   if (!erreur) return null;
   const liste = " En attendant, vos clients reçoivent le menu sous forme de liste cliquable : la prise de commande fonctionne normalement.";
+  if (code === 139000)
+    return `Meta bloque pour l'instant la publication du menu WhatsApp sur ce compte WhatsApp Business (contrôle d'intégrité du compte, souvent lié à la vérification de l'entreprise). L'équipe AkilAI suit la demande auprès de Meta.${liste}`;
   if (code === 139002)
     return `Meta n'a pas encore validé le menu WhatsApp de ce numéro (contrôle d'intégrité). L'équipe AkilAI suit la demande : vous pouvez réessayer la publication plus tard.${liste}`;
   if (code === 139001) return `Meta n'a pas pu joindre le menu d'AkilAI pendant la publication. Réessayez dans quelques minutes.${liste}`;

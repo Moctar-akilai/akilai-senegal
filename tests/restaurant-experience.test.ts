@@ -182,5 +182,6 @@ describe("menu WhatsApp non publié", () => {
     expect(m).toContain("liste cliquable");
     expect(m).not.toContain("139002");
     expect(messageFlowPourClient(null, null)).toBeNull();
+    expect(messageFlowPourClient(139000, "Integrity requirements not met.")).toContain("vérification de l'entreprise");
   });
 });
