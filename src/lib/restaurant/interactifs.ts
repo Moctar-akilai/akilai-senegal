@@ -1,3 +1,4 @@
+import { mesurer } from "@/lib/mesures/chrono";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { compteEmetteur, envoyerTexteLibreWhatsApp, type DependancesEnvoi } from "@/lib/whatsapp/envoi";
@@ -138,12 +139,12 @@ async function envoyerInteractifSimple(
     .maybeSingle();
   let contentSid = (data as { content_sid: string } | null)?.content_sid;
   if (!contentSid) {
-    contentSid = await (deps.creerContenu ?? creerContenuBrut)(compte, {
+    contentSid = await mesurer("twilio:contenu", () => (deps.creerContenu ?? creerContenuBrut)(compte, {
       friendly_name: `akilai_resto_${empreinte.slice(0, 16)}`,
       language: "fr",
       variables: entree.interactif.type === "cta" || entree.interactif.type === "flow" ? { "1": "Bonjour", "2": "exemple" } : { "1": "Bonjour" },
       types,
-    });
+    }));
     await supabase.from("restaurant_contenus_interactifs").upsert(
       { gestionnaire_id: entree.gestionnaireId, compte_cle: cle, empreinte, content_sid: contentSid },
       { onConflict: "compte_cle,empreinte" }
@@ -195,7 +196,7 @@ export async function envoyerLocalisationWhatsApp(
   const { data } = await supabase.from("restaurant_contenus_interactifs").select("content_sid").eq("compte_cle", cle).eq("empreinte", empreinte).maybeSingle();
   let contentSid = (data as { content_sid: string } | null)?.content_sid;
   if (!contentSid) {
-    contentSid = await (deps.creerContenu ?? creerContenuBrut)(compte, { friendly_name: `akilai_resto_loc_${empreinte.slice(0, 12)}`, language: "fr", types });
+    contentSid = await mesurer("twilio:contenu", () => (deps.creerContenu ?? creerContenuBrut)(compte, { friendly_name: `akilai_resto_loc_${empreinte.slice(0, 12)}`, language: "fr", types }));
     await supabase.from("restaurant_contenus_interactifs").upsert({ gestionnaire_id: entree.gestionnaireId, compte_cle: cle, empreinte, content_sid: contentSid }, { onConflict: "compte_cle,empreinte" });
   }
   return envoyerTexteLibreWhatsApp(

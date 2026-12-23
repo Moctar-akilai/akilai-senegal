@@ -123,6 +123,9 @@ export type ContexteRestaurant = {
   flowTermine?: boolean;
   // Photos des plats et formules (id → chemin dans le bucket restaurant).
   photos?: Record<string, string>;
+  // Identifiant du bouton ou de l'élément de liste touché par le client pour
+  // CE message (non encore traité) : traité par le serveur sans l'IA.
+  choix?: string | null;
 };
 
 export type CandidatEtablissement = {
@@ -180,8 +183,10 @@ export async function chargerContexteRestaurant(
   // établissement reçoivent les outils de commande (jamais Facebook,
   // Instagram, un autre numéro, ni un établissement sans numéro).
   if (entree.conversation.canal !== "whatsapp" || !entree.conversation.channel_account_id) return null;
-  if (!(await modulesActifs(supabase, entree.gestionnaireId)).includes("restaurant")) return null;
-  const actifs = etablissementsPourConversation(await etablissementsCommande(supabase, entree.gestionnaireId), entree.conversation);
+  // Lectures indépendantes lancées ensemble (moins d'allers-retours).
+  const [modules, etablissementsLus] = await Promise.all([modulesActifs(supabase, entree.gestionnaireId), etablissementsCommande(supabase, entree.gestionnaireId)]);
+  if (!modules.includes("restaurant")) return null;
+  const actifs = etablissementsPourConversation(etablissementsLus, entree.conversation);
   if (actifs.length === 0) return null;
   const { maintenant } = entree;
 
@@ -191,14 +196,34 @@ export async function chargerContexteRestaurant(
   const reponseFlow = lireReponseFlow(dernierEntrant?.metadonnees?.flow_reponse);
   const flowTermine = reponseFlow ? await terminerFlow(supabase, entree.gestionnaireId, entree.conversation.id, reponseFlow, maintenant) : false;
 
-  // Panier en cours (expiré après 2 h d'inactivité).
-  const { data: ligne } = await supabase
-    .from("restaurant_paniers")
-    .select("*")
-    .eq("conversation_id", entree.conversation.id)
-    .eq("gestionnaire_id", entree.gestionnaireId)
-    .eq("statut", "actif")
-    .maybeSingle();
+  // Panier en cours (expiré après 2 h d'inactivité), commande en attente de
+  // paiement, commandes passées et menu WhatsApp : lus ensemble.
+  const [{ data: ligne }, { data: enAttente }, { count: commandesPassees }, flowId] = await Promise.all([
+    supabase
+      .from("restaurant_paniers")
+      .select("*")
+      .eq("conversation_id", entree.conversation.id)
+      .eq("gestionnaire_id", entree.gestionnaireId)
+      .eq("statut", "actif")
+      .maybeSingle(),
+    supabase
+      .from("restaurant_commandes")
+      .select("id, numero")
+      .eq("gestionnaire_id", entree.gestionnaireId)
+      .eq("conversation_id", entree.conversation.id)
+      .eq("statut", "attente_paiement")
+      .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("restaurant_commandes")
+      .select("id", { count: "exact", head: true })
+      .eq("gestionnaire_id", entree.gestionnaireId)
+      .eq("contact_id", entree.conversation.contact_id)
+      .not("statut", "in", "(refusee,annulee)"),
+    flowActif(supabase, entree.gestionnaireId, entree.conversation.channel_account_id).catch(() => null),
+  ]);
   let existant = ligne as (Panier & { id: string; derniere_activite_le: string }) | null;
   const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
   const inactif = existant ? maintenant.getTime() - new Date(existant.derniere_activite_le).getTime() : 0;
@@ -221,25 +246,8 @@ export async function chargerContexteRestaurant(
   const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
   if (actifs.length === 1) panier.etablissement_choisi = true;
   else if (choisi) panier.etablissement_choisi = true;
-  const candidats = actifs.length > 1 ? await candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : undefined;
-  const { data: enAttente } = await supabase
-    .from("restaurant_commandes")
-    .select("id, numero")
-    .eq("gestionnaire_id", entree.gestionnaireId)
-    .eq("conversation_id", entree.conversation.id)
-    .eq("statut", "attente_paiement")
-    .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS).toISOString())
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const { count: commandesPassees } = await supabase
-    .from("restaurant_commandes")
-    .select("id", { count: "exact", head: true })
-    .eq("gestionnaire_id", entree.gestionnaireId)
-    .eq("contact_id", entree.conversation.contact_id)
-    .not("statut", "in", "(refusee,annulee)");
-
-  const [creneaux, donnees, tables, adresse] = await Promise.all([
+  const [candidats, creneaux, donnees, tables, adresse] = await Promise.all([
+    actifs.length > 1 ? candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : Promise.resolve(undefined),
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
     lireMenu(supabase, entree.gestionnaireId, etablissement),
     listerTables(supabase, entree.gestionnaireId, etablissement.id),
@@ -307,12 +315,13 @@ export async function chargerContexteRestaurant(
     panierAbandonne,
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
     premiereCommande: (commandesPassees ?? 0) === 0,
-    flowId: await flowActif(supabase, entree.gestionnaireId, entree.conversation.channel_account_id).catch(() => null),
+    flowId,
     channelAccountId: entree.conversation.channel_account_id,
     flowTermine,
     commandeEnAttente: (enAttente as { id: string; numero: number } | null) ?? null,
     photos: Object.fromEntries([...donnees.produits, ...donnees.formules].filter((x) => x.photo_chemin).map((x) => [x.id, x.photo_chemin as string])),
     candidats,
+    choix: choix && !dejaTraite && !tableDetectee ? choix : null,
   };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
   if (tableDetectee || choixApplique?.succes || choisi) await sauverPanier(supabase, ctx, maintenant);
@@ -1335,7 +1344,30 @@ export function infoZoneManquante(adresse: { texte: string | null; quartier: str
 
 // Question d'adresse adaptée aux zones de livraison réglées : code postal,
 // quartier ou adresse complète (rayon : position WhatsApp).
-export function questionAdresse(livraison: ReglagesCommande["livraison"], canal: string): { consigne: string; question: string } {
+export function questionAdresse(livraison: ReglagesCommande["livraison"], canal: string, tutoiement = false): { consigne: string; question: string } {
+  const r = questionAdresseVous(livraison, canal);
+  return tutoiement ? { ...r, question: auTutoiement(r.question) } : r;
+}
+
+// Passe une question du serveur au tutoiement (phrases connues seulement).
+export function auTutoiement(t: string): string {
+  return t
+    .replace(/Pouvez-vous m'indiquer/g, "Peux-tu m'indiquer")
+    .replace(/Pouvez-vous partager votre localisation/g, "Peux-tu partager ta localisation")
+    .replace(/Pouvez-vous me préciser votre commande/g, "Peux-tu me préciser ta commande")
+    .replace(/Que souhaitez-vous commander \?/g, "Qu'est-ce que tu veux commander ?")
+    .replace(/Souhaitez-vous votre commande/g, "Tu veux ta commande")
+    .replace(/Souhaitez-vous/g, "Tu préfères")
+    .replace(/Comment souhaitez-vous payer/g, "Comment veux-tu payer")
+    .replace(/Pour quelle heure souhaitez-vous votre commande/g, "Pour quelle heure veux-tu ta commande")
+    .replace(/Vous pouvez aussi venir chercher votre commande/g, "Tu peux aussi venir chercher ta commande")
+    .replace(/Vous pouvez aussi partager votre localisation/g, "Tu peux aussi partager ta localisation")
+    .replace(/Vous pouvez écrire votre commande/g, "Tu peux écrire ta commande")
+    .replace(/Quelle est votre adresse/g, "Quelle est ton adresse")
+    .replace(/vérifier que nous livrons chez vous/g, "vérifier que nous livrons chez toi");
+}
+
+function questionAdresseVous(livraison: ReglagesCommande["livraison"], canal: string): { consigne: string; question: string } {
   if (fraisAuTarifPrestataire(livraison)) {
     return { consigne: "adresse complète : numéro, rue, code postal et ville", question: "Quelle est l'adresse de livraison complète (numéro, rue, code postal et ville) ?" };
   }
@@ -1361,6 +1393,11 @@ export function questionAdresse(livraison: ReglagesCommande["livraison"], canal:
 
 // Réponse neutre qui redemande la première information manquante du panier.
 export function questionPourManquant(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
+  const q = questionPourManquantVous(ctx, maintenant);
+  return ctx.tutoiement ? { ...q, texte: auTutoiement(q.texte) } : q;
+}
+
+function questionPourManquantVous(ctx: ContexteRestaurant, maintenant: Date): { texte: string; interactif: Interactif | null } {
   const p = ctx.panier;
   const r = ctx.etablissement.reglages;
   const a = analyserPanier(ctx, maintenant);
@@ -1714,4 +1751,195 @@ export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRest
       boutons: [{ id: `AJOUTER:${x.ref}`, titre: langue === "en" ? "Add" : "Ajouter" }, { id: "VALIDER", titre: langue === "en" ? "No thanks" : "Non merci" }],
     }));
   return cartes.length >= 2 ? { type: "carrousel", cartes, repli } : null;
+}
+
+// --- Clics et choix traités par le serveur, sans l'IA ----------------------------
+//
+// Boutons et éléments de liste WhatsApp (« Voir le menu », un plat, « Ajouter
+// autre chose », « Voir le panier », « Valider la commande », « Non merci »,
+// « Je confirme », « Modifier », le mode, la confirmation d'adresse) : leur
+// suite est entièrement déterminée par le panier, le serveur l'écrit et
+// l'envoie sans appel à OpenAI (moins de 5 s). Renvoie null quand la suite
+// demande l'IA (option obligatoire à choisir, devis de livraison refusé…).
+
+export type ReponseServeur = { texte: string; outils: string[] };
+
+// Phrase de vente additionnelle écrite par le serveur (la proposition est
+// choisie par propositionVente).
+export function texteVente(prop: ReturnType<typeof propositionVente>, ctx: ContexteRestaurant, langue: Langue): string | null {
+  const tu = !!ctx.tutoiement;
+  const devise = ctx.etablissement.devise;
+  const en = langue === "en";
+  switch (prop.type) {
+    case "suggestion":
+    case "boisson_dessert":
+      return en
+        ? `Would you like to add ${prop.nom} (${formaterPrix(prop.prix, devise)})?`
+        : prop.type === "suggestion"
+          ? `${prop.nom} (${formaterPrix(prop.prix, devise)}) va très bien avec ${tu ? "ta" : "votre"} commande. ${tu ? "Je te l'ajoute ?" : "Je vous l'ajoute ?"}`
+          : `${tu ? "Tu veux" : "Souhaitez-vous"} ajouter ${prop.nom} (${formaterPrix(prop.prix, devise)}) pour accompagner ?`;
+    case "formule":
+      return en
+        ? `Tip: as the ${prop.nom} combo you would save ${formaterPrix(prop.economie, devise)}. Shall I switch?`
+        : `Bon plan : en formule ${prop.nom}, ${tu ? "tu économises" : "vous économisez"} ${formaterPrix(prop.economie, devise)}. ${tu ? "Je fais le changement ?" : "Je fais le changement ?"}`;
+    case "livraison_offerte":
+      return en
+        ? `Only ${formaterPrix(prop.manque, devise)} more and delivery is free. Add something?`
+        : `Plus que ${formaterPrix(prop.manque, devise)} et la livraison est offerte. ${tu ? "Tu veux ajouter quelque chose ?" : "Souhaitez-vous ajouter quelque chose ?"}`;
+    default:
+      return null;
+  }
+}
+
+function joindre(...parties: (string | null | undefined)[]) {
+  return parties.filter((x) => x && x.trim()).join(" ");
+}
+
+export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant } = x;
+  const choix = ctx.choix;
+  if (!choix || !ctx.interactifs || /^ETAB:/i.test(choix)) return null;
+  const p = ctx.panier;
+  const tu = !!ctx.tutoiement;
+  const en = pieces.langue === "en";
+  const b = BOUTONS[pieces.langue];
+  const outils: string[] = [];
+  const exec = async (nom: string, args: Record<string, unknown> = {}) => {
+    outils.push(nom);
+    return JSON.parse(await executerOutilRestaurant(nom, JSON.stringify(args), x)) as Record<string, unknown>;
+  };
+  const fin = (texte: string): ReponseServeur => ({ texte, outils });
+
+  // Suite de la commande : vente additionnelle (une fois), information
+  // manquante, puis récapitulatif complet.
+  const continuer = async (prefixe: string): Promise<ReponseServeur | null> => {
+    if (p.articles.length === 0) {
+      const q = questionPourManquant(ctx, maintenant);
+      pieces.interactif = q.interactif ?? { type: "boutons", boutons: [{ id: "MENU", titre: b.menu }] };
+      return fin(joindre(prefixe, q.texte));
+    }
+    if (p.vente_additionnelle === null) {
+      const r = await exec("proposer_vente_additionnelle");
+      const prop = r.proposition as ReturnType<typeof propositionVente> | undefined;
+      const texteProp = r.succes && prop ? texteVente(prop, ctx, pieces.langue) : null;
+      if (texteProp) {
+        if (!pieces.interactif) pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "VALIDER", titre: en ? "No thanks" : "Non merci" }] };
+        return fin(joindre(prefixe, texteProp));
+      }
+    }
+    // Un seul moyen de paiement possible pour ce mode : choisi d'office (il
+    // figure au récapitulatif que le client confirme).
+    if (p.mode && !p.paiement) {
+      const possibles = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, !!ctx.etablissement.reglages.paiement_connecte, parPrestataire(ctx.etablissement.reglages.livraison));
+      if (possibles.length === 1) p.paiement = possibles[0];
+    }
+    const a = analyserPanier(ctx, maintenant);
+    if (a.manquant.length) {
+      const q = questionPourManquant(ctx, maintenant);
+      pieces.interactif = q.interactif;
+      if (p.paiement) await sauverPanier(x.supabase, ctx, maintenant);
+      return fin(joindre(prefixe, q.texte));
+    }
+    outils.push("gerer_panier");
+    const r = await faireRecapitulatif(x, true);
+    if (r.succes && pieces.recap) return fin(pieces.recap);
+    return null;
+  };
+
+  if (choix === "MENU") {
+    await exec("consulter_menu");
+    if (!pieces.interactif) return null;
+    return fin(en ? "Here is our menu: choose from the list below." : tu ? "Voici notre menu : choisis dans la liste ci-dessous." : "Voici notre menu : choisissez dans la liste ci-dessous.");
+  }
+  const categorie = /^CAT:(\d+)$/i.exec(choix);
+  if (categorie) {
+    const c = ctx.menu.categories[Number(categorie[1]) - 1];
+    if (!c) return null;
+    await exec("consulter_menu", { categorie: c.nom });
+    if (!pieces.interactif) return null;
+    return fin(en ? `${c.nom}: choose from the list below.` : `${c.nom} : ${tu ? "choisis" : "choisissez"} dans la liste ci-dessous.`);
+  }
+  const ap = ctx.choixApplique;
+  if (/^(?:AJOUTER:)?[PF]\d+$/i.test(choix)) {
+    if (!ap?.succes) return null;
+    outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "ajouter");
+    const nom = /^1 × (.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
+    const ajout = en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${tu ? "ton" : "votre"} panier.`;
+    // Vente additionnelle acceptée : la commande continue.
+    const ref = /([PF]\d+)$/i.exec(choix)?.[1]?.toUpperCase();
+    const refId = ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === ref)?.id ?? ctx.menu.formules.find((f) => f.ref === ref)?.id;
+    if (/^AJOUTER:/i.test(choix) && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId) {
+      pieces.interactif = null;
+      return continuer(ajout);
+    }
+    pieces.interactif = boutonsApresAjout(pieces.langue);
+    return fin(joindre(ajout, en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
+  }
+  if (choix === "PANIER") {
+    const r = await exec("gerer_panier", { action: "voir" });
+    const panier = r.panier as { lignes?: string[]; sous_total?: string } | undefined;
+    if (!p.articles.length || !panier?.lignes?.length) {
+      pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: b.menu }] };
+      return fin(en ? "Your cart is empty." : tu ? "Ton panier est vide." : "Votre panier est vide.");
+    }
+    const lignes = p.articles.map((a) => `• ${ligneArticle(a, ctx.etablissement.devise)}`);
+    return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
+  }
+  if (choix === "VALIDER") return continuer("");
+  if (choix === "CONFIRMER") {
+    const r = await exec("valider_commande", { confirmation_client: true });
+    if (pieces.validee && pieces.commande) {
+      return fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement }));
+    }
+    if (r.recap_envoye && pieces.recap) return fin(pieces.recap);
+    return null;
+  }
+  if (choix === "MODIFIER") {
+    pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: en ? "Add a dish" : "Ajouter un plat" }, { id: "PANIER", titre: b.panier }] };
+    return fin(
+      en
+        ? "What would you like to change? You can add or remove a dish, or change the mode, address or time."
+        : tu
+          ? "Qu'est-ce que tu veux modifier ? Tu peux ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure."
+          : "Que souhaitez-vous modifier ? Vous pouvez ajouter ou retirer un plat, changer le mode, l'adresse ou l'heure."
+    );
+  }
+  if (/^MODE:/i.test(choix)) {
+    if (!ap?.succes) return null;
+    outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "mode");
+    return continuer(en ? `${ap.texte}, noted.` : `${ap.texte}, c'est noté.`);
+  }
+  if (choix === "ADRESSE_OK") {
+    if (!ap?.succes) return null;
+    outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "adresse");
+    return continuer(en ? "Address confirmed." : "Adresse confirmée.");
+  }
+  if (choix === "ADRESSE_KO") {
+    return fin(questionAdresse(ctx.etablissement.reglages.livraison, ctx.canal, tu).question);
+  }
+  return null;
+}
+
+// Réponse écrite par le serveur juste après les outils, sans nouvel appel à
+// OpenAI, quand le résultat la détermine entièrement : récapitulatif,
+// commande enregistrée, liste du menu, plats ajoutés (message sans question).
+export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: PiecesRestaurant, appels: { nom: string; succes: boolean; action?: string }[]): string | null {
+  if (pieces.recap) return pieces.recap;
+  if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement });
+  const question = /\?/.test(ctx.dernierMessage ?? "");
+  if (question || appels.some((a) => !a.succes)) return null;
+  const tu = !!ctx.tutoiement;
+  const en = pieces.langue === "en";
+  if (pieces.listeMenu === "accueil" && pieces.interactif && appels.every((a) => a.nom === "consulter_menu")) {
+    return en ? "Here is our menu: choose from the list below." : tu ? "Voici notre menu : choisis dans la liste ci-dessous." : "Voici notre menu : choisissez dans la liste ci-dessous.";
+  }
+  if (appels.length > 0 && appels.every((a) => a.nom === "gerer_panier" && a.action === "ajouter") && ctx.panier.articles.length > 0) {
+    pieces.interactif = boutonsApresAjout(pieces.langue);
+    const lignes = ctx.panier.articles.map((a) => `• ${a.quantite} × ${a.nom}`).join("\n");
+    return en ? `Added. Your cart:\n${lignes}\nAnything else?` : `C'est ajouté. ${tu ? "Ton" : "Votre"} panier :\n${lignes}\n${tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"}`;
+  }
+  return null;
 }

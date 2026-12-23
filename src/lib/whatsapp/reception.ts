@@ -64,7 +64,7 @@ export function urlPubliqueRequete(request: Request) {
 export type DependancesReception = {
   supabase: () => SupabaseClient;
   planifier: (tache: () => Promise<unknown>) => void;
-  traiter: (evenementId: string) => Promise<unknown>;
+  traiter: (evenementId: string, recuA?: number) => Promise<unknown>;
   // Identification du compte et lecture du jeton d'un sous-compte
   // (remplaçables dans les tests).
   resoudreCompte: (
@@ -77,7 +77,7 @@ export type DependancesReception = {
 const dependancesParDefaut: DependancesReception = {
   supabase: () => createServiceClient(),
   planifier: (tache) => after(tache),
-  traiter: (id) => traiterEvenementWebhook(id),
+  traiter: (id, recuA) => traiterEvenementWebhook(id, {}, recuA),
   resoudreCompte: resoudreCompteWebhook,
   lireJetonSousCompte: lireAuthTokenSousCompte,
 };
@@ -91,6 +91,8 @@ export async function recevoirWebhookTwilio(
   depsPartielles: Partial<DependancesReception> = {}
 ): Promise<Response> {
   const deps = { ...dependancesParDefaut, ...depsPartielles };
+  // Heure d'arrivée du webhook : point zéro du chronométrage du traitement.
+  const recuA = Date.now();
 
   let params: Record<string, string>;
   try {
@@ -160,6 +162,8 @@ export async function recevoirWebhookTwilio(
     return twimlVide();
   }
 
-  deps.planifier(() => deps.traiter(evenementId));
+  // Traitement lancé tout de suite après la réponse 200 (after()), jamais
+  // en attente du job de reprise (qui ne reprend que les échecs).
+  deps.planifier(() => deps.traiter(evenementId, recuA));
   return twimlVide();
 }

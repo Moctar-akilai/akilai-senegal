@@ -1,4 +1,5 @@
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
+import { chronoActuel, mesurer } from "@/lib/mesures/chrono";
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
@@ -37,6 +38,8 @@ import {
   contenuAvecChoix,
   definitionsOutilsRestaurant,
   executerOutilRestaurant,
+  reponseChoixServeur,
+  reponseDirecteApresOutils,
   NOMS_OUTILS_RESTAURANT,
   piecesRestaurantVides,
   type ContexteRestaurant,
@@ -51,6 +54,26 @@ import {
 // ============================================================================
 
 const MODEL = "gpt-4o";
+// Modèle rapide pour les étapes simples (prise de commande courte, salutation).
+export const MODELE_RAPIDE = "gpt-4o-mini";
+
+// Message complexe : GPT-4o (réclamation, allergie, question longue…).
+const MOTS_COMPLEXES =
+  /allerg|intol[ée]ran|gluten|halal|casher|vegan|v[ée]g[ée]tarien|r[ée]clamation|plainte|rembours|probl[èe]me|erreur|retard|pas re[çc]u|jamais re[çc]u|annul|humain|une personne|responsable|g[ée]rant|devis|rendez-vous|rdv|r[ée]server|r[ée]servation|facture|livr[ée]e? froid|mauvais|d[ée][çc]u/i;
+const SALUTATION_SIMPLE = /^(bonjour|bonsoir|salut|hello|hi|coucou|merci( beaucoup)?|ok(ay)?|d'accord|super|parfait|top|oui|non)[\s!.,]*$/i;
+
+// Choix du modèle pour un tour : GPT-4o-mini pour les messages courts du
+// module Restaurant et les salutations, GPT-4o pour le reste et pour la
+// relance d'un garde-fou.
+export function choisirModele(dernierMessage: string | null | undefined, opts: { restaurant: boolean; relance: boolean }): string {
+  if (opts.relance) return MODEL;
+  const t = (dernierMessage ?? "").trim();
+  if (!t) return MODEL;
+  if (SALUTATION_SIMPLE.test(t)) return MODELE_RAPIDE;
+  if (!opts.restaurant) return MODEL;
+  if (t.length > 160 || MOTS_COMPLEXES.test(t) || (t.match(/\?/g) ?? []).length > 1) return MODEL;
+  return MODELE_RAPIDE;
+}
 const MAX_TOURS_OUTILS = 5; // garde-fou contre une boucle d'appels d'outils
 
 // Le client n'est instancié qu'au premier appel réel (jamais au chargement
@@ -495,29 +518,48 @@ export async function genererReponseAssistant(
     const debut = `${n} article${n > 1 ? "s" : ""} dans ${restaurant.tutoiement ? "ton" : "votre"} panier.`;
     return avecTraces({ texte: `${debut} ${q.texte}` });
   }
+  // Clic sur un bouton ou choix dans une liste : suite écrite par le
+  // serveur, sans appel à OpenAI.
+  if (restaurant?.choix && contexte.supabase) {
+    const choixId = restaurant.choix;
+    const r = await mesurer("serveur:choix", () => reponseChoixServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant }));
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = `serveur:${choixId.replace(/[^A-Z_:]/gi, "").slice(0, 20)}`;
+      return avecTraces({ texte: r.texte });
+    }
+  }
   if (restaurant && restaurant.interactifs && !restaurant.choixApplique && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
     const menuServeur = await envoyerMenuServeur();
-    if (menuServeur) return menuServeur;
+    if (menuServeur) {
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:menu";
+      return menuServeur;
+    }
   }
 
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
   // texte finale (ou MAX_TOURS_OUTILS atteint, garde-fou contre une boucle).
   const maxTours = restaurant ? MAX_TOURS_OUTILS + 4 : MAX_TOURS_OUTILS;
+  const chrono = chronoActuel();
   for (let tour = 0; tour < maxTours; tour++) {
     let completion;
+    const modele = choisirModele(dernierClient?.contenu, { restaurant: !!restaurant, relance: relanceFaite });
+    if (chrono) chrono.chemin = chrono.chemin?.startsWith("ia:") && !chrono.chemin.endsWith(modele) ? `${chrono.chemin}+${modele}` : chrono.chemin?.startsWith("ia:") ? chrono.chemin : `ia:${modele}`;
     try {
-      completion = await creerCompletion({
-        model: MODEL,
+      completion = await mesurer(`openai:${modele}`, () => creerCompletion({
+        model: modele,
         max_tokens: 500,
         messages,
         ...(outilsDisponibles ? { tools: outilsDisponibles } : {}),
         ...(outilsDisponibles && outilImpose ? { tool_choice: { type: "function" as const, function: { name: outilImpose } } } : {}),
-      });
+      }));
       outilImpose = null;
     } catch (erreur) {
       console.error("[assistant] Échec de l'appel OpenAI", {
-        modele: MODEL,
+        modele,
         nb_messages_historique: messagesHistorique.length,
         erreur: erreur instanceof Error ? erreur.name : "inconnue",
         statut: (erreur as { status?: number } | null)?.status,
@@ -543,11 +585,13 @@ export async function genererReponseAssistant(
       messages.push(choix.message);
       let panneAgenda = false;
       let outilEnEchec: string | null = null;
+      const appelsResto: { nom: string; succes: boolean; action?: string }[] = [];
+      let autresOutils = false;
       for (const appel of appelsOutils) {
         if (appel.type !== "function") continue;
         const estModule = NOMS_OUTILS_MODULE.has(appel.function.name);
         const estResto = NOMS_OUTILS_RESTAURANT.has(appel.function.name);
-        const resultat =
+        const resultat = await mesurer(`outil:${appel.function.name}`, async () =>
           estResto && restaurant && contexte.supabase
             ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant })
             : estModule && contexte.module && contexte.supabase
@@ -563,8 +607,20 @@ export async function genererReponseAssistant(
                 gestionnaireId: contexte.gestionnaireId,
                 contactId: contexte.contactId,
                 maintenant,
-              });
+              }));
         const trace = tracerOutil(appel.function.name, appel.function.arguments, resultat);
+        if (estResto) {
+          let action: string | undefined;
+          let partiel = false;
+          try {
+            action = (JSON.parse(appel.function.arguments) as { action?: string }).action;
+            // Une partie seulement ajoutée : l'IA explique ce qui manque.
+            partiel = !!(JSON.parse(resultat) as { non_ajoutes?: unknown }).non_ajoutes;
+          } catch {
+            action = undefined;
+          }
+          appelsResto.push({ nom: appel.function.name, succes: trace.trace.succes && !partiel, action });
+        } else autresOutils = true;
         traces.push(trace.trace);
         console.info("[assistant] Outil appelé", { contact: contexte.contactId, ...trace.trace });
         if (trace.technique) panneAgenda = true;
@@ -589,6 +645,16 @@ export async function genererReponseAssistant(
           texte: MESSAGE_ECHEC_OUTIL,
           transfert: { raison: "hors_competence", resume: `Demande de rendez-vous à traiter : l'outil ${outilEnEchec} a échoué ${MAX_ECHECS_OUTIL} fois de suite.` },
         });
+      }
+      // Résultat qui détermine toute la réponse (récapitulatif, commande
+      // enregistrée, menu, plats ajoutés) : texte du serveur, sans nouvel
+      // appel à OpenAI.
+      if (restaurant && !autresOutils && appelsResto.length > 0) {
+        const direct = reponseDirecteApresOutils(restaurant, piecesResto, appelsResto);
+        if (direct) {
+          if (chrono) chrono.chemin = `${chrono.chemin ?? "ia"}+serveur`;
+          return avecTraces({ texte: direct });
+        }
       }
       continue;
     }
@@ -661,7 +727,11 @@ export async function genererReponseAssistant(
         const q = questionPourManquant(restaurant, maintenant);
         piecesResto.interactif = q.interactif;
         return avecTraces({
-          texte: sansAction.includes("panier") ? `Je n'ai pas pu mettre à jour votre panier. ${restaurant.panier.articles.length ? "Pouvez-vous me redire ce que vous souhaitez changer ?" : q.texte}` : q.texte,
+          texte: sansAction.includes("panier")
+            ? restaurant.tutoiement
+              ? `Je n'ai pas pu mettre à jour ton panier. ${restaurant.panier.articles.length ? "Peux-tu me redire ce que tu veux changer ?" : q.texte}`
+              : `Je n'ai pas pu mettre à jour votre panier. ${restaurant.panier.articles.length ? "Pouvez-vous me redire ce que vous souhaitez changer ?" : q.texte}`
+            : q.texte,
         });
       }
       // L'IA ne rédige jamais de récapitulatif elle-même (après

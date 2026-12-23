@@ -8,6 +8,7 @@ import {
 } from "./twilio";
 import { enregistrerMessage, lireConversation } from "@/lib/canaux/conversations";
 import type { StatutLivraison } from "@/lib/canaux/types";
+import { chronoActuel, mesurer } from "@/lib/mesures/chrono";
 
 // ============================================================================
 // Envoi WhatsApp sortant — point de passage UNIQUE pour tout message envoyé
@@ -121,7 +122,7 @@ export type ParametresEnvoiTwilio = {
 
 // Appel brut à l'API Messages de Twilio, pour le compte demandé.
 export async function envoyerMessageTwilio(compte: CompteTwilio, params: ParametresEnvoiTwilio) {
-  const message = await getClientTwilio(compte).messages.create({
+  const message = await mesurer("twilio:envoi", () => getClientTwilio(compte).messages.create({
     from: numeroAvecPrefixeWhatsApp(params.from),
     to: numeroAvecPrefixeWhatsApp(params.to),
     ...(params.contentSid ? { contentSid: params.contentSid } : params.corps ? { body: params.corps } : {}),
@@ -130,7 +131,8 @@ export async function envoyerMessageTwilio(compte: CompteTwilio, params: Paramet
       ? { contentVariables: JSON.stringify(params.contentVariables) }
       : {}),
     ...(params.statusCallback ? { statusCallback: params.statusCallback } : {}),
-  });
+  }));
+  chronoActuel()?.envoiFait();
   return { sid: message.sid, statut: message.status as string };
 }
 
@@ -191,9 +193,23 @@ function codeErreur(erreur: unknown) {
 
 // Compte Twilio propriétaire d'un numéro WhatsApp : le sous-compte du client
 // si le numéro est connecté via channel_accounts, sinon le compte principal.
+// Gardé 5 min en mémoire : lu à chaque envoi d'une même réponse (texte,
+// boutons, carte), il ne change qu'à la connexion d'un numéro.
+const cacheCompteEmetteur = new Map<string, { compte: CompteTwilio; expire: number }>();
+const DUREE_CACHE_COMPTE_MS = 5 * 60_000;
+
 export async function compteEmetteur(supabase: SupabaseClient, numero: string): Promise<CompteTwilio> {
   const e164 = numeroSansPrefixeWhatsApp(numero.trim());
   if (!e164) return COMPTE_PRINCIPAL;
+  if (process.env.VITEST) return lireCompteEmetteur(supabase, e164);
+  const enCache = cacheCompteEmetteur.get(e164);
+  if (enCache && enCache.expire > Date.now()) return enCache.compte;
+  const compte = await lireCompteEmetteur(supabase, e164);
+  cacheCompteEmetteur.set(e164, { compte, expire: Date.now() + DUREE_CACHE_COMPTE_MS });
+  return compte;
+}
+
+async function lireCompteEmetteur(supabase: SupabaseClient, e164: string): Promise<CompteTwilio> {
   const { data, error } = await supabase
     .from("channel_accounts")
     .select("twilio_sous_compte_sid")

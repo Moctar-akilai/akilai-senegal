@@ -148,12 +148,19 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     return "inactif";
   }
 
-  // 3. Horaires d'ouverture de l'entreprise (dans son fuseau).
-  const fuseau = await lireFuseau(supabase, automatisation.gestionnaire_id);
-  const { horaires, fermetures } = await lireHorairesEntreprise(supabase, automatisation.gestionnaire_id);
+  // 3. Horaires d'ouverture de l'entreprise (dans son fuseau). Lectures
+  // indépendantes lancées ensemble (un seul aller-retour au lieu de cinq).
+  const [fuseau, { horaires, fermetures }, historique, googleCalendarConnecte, contactLu] = await Promise.all([
+    lireFuseau(supabase, automatisation.gestionnaire_id),
+    lireHorairesEntreprise(supabase, automatisation.gestionnaire_id),
+    historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE),
+    demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id),
+    demande.commentairePublic
+      ? Promise.resolve(null)
+      : Promise.resolve(supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle()).then((r) => (r.data as { nom: string | null; telephone: string | null } | null) ?? null, () => null),
+  ]);
   const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);
   const prochaine = ouverture.ouvert ? null : libelleProchaineOuverture(ouverture.prochaine, maintenant, fuseau);
-  const historique = await historiqueConversation(supabase, conversation.id, NB_MESSAGES_CONTEXTE);
   if (!ouverture.ouvert && horaires?.mode_hors_horaires !== "assistant") {
     if (demande.commentairePublic) return "hors_horaires";
     const dejaPrevenu = historique.some(
@@ -169,7 +176,6 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   }
 
   // 4. Réponse de l'IA.
-  const googleCalendarConnecte = await demande.googleCalendarConnecte(supabase, automatisation.gestionnaire_id);
   // Prise de rendez-vous activée mais agenda absent ou en erreur : l'outil
   // n'est pas proposé au modèle et l'entreprise est prévenue (24 h au plus).
   if (automatisation.outil_prise_rdv_actif && !googleCalendarConnecte && !demande.commentairePublic) {
@@ -181,10 +187,11 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     localisation: automatisation.outil_localisation_actif === true,
     demandes: automatisation.outil_demandes_actif === true,
   };
-  let contexteModule: ContexteModule | undefined;
-  if (!demande.commentairePublic && (Object.values(outilsModule).some(Boolean) || !ouverture.ouvert)) {
+  // Contextes du module général et du module Restaurant : chargés ensemble.
+  const chargementModule = async (): Promise<ContexteModule | undefined> => {
+    if (demande.commentairePublic || !(Object.values(outilsModule).some(Boolean) || !ouverture.ouvert)) return undefined;
     try {
-      contexteModule = await (demande.chargerModule ?? chargerContexteModule)(supabase, {
+      return await (demande.chargerModule ?? chargerContexteModule)(supabase, {
         gestionnaireId: automatisation.gestionnaire_id,
         automatisationId: automatisation.id,
         conversationId: conversation.id,
@@ -197,28 +204,31 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       });
     } catch (erreur) {
       console.error("[assistant] Contexte du module illisible : réponse sans ces outils", { erreur: (erreur as Error)?.name });
+      return undefined;
     }
-  }
+  };
   // Module Restaurant : prise de commande si le module est actif et qu'un
   // établissement prend les commandes par l'assistant.
-  let contexteRestaurant: ContexteRestaurant | undefined;
-  if (!demande.commentairePublic) {
+  const chargementRestaurant = async (): Promise<ContexteRestaurant | undefined> => {
+    if (demande.commentairePublic) return undefined;
     try {
-      const { data: contact } = await supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle();
-      contexteRestaurant =
+      return (
         (await (demande.chargerRestaurant ?? chargerContexteRestaurant)(supabase, {
           gestionnaireId: automatisation.gestionnaire_id,
           conversation,
-          contact: { nom: (contact as { nom: string | null } | null)?.nom ?? demande.contactNom, telephone: (contact as { telephone: string | null } | null)?.telephone ?? null },
+          contact: { nom: contactLu?.nom ?? demande.contactNom, telephone: contactLu?.telephone ?? null },
           historique: historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null, created_at: m.created_at })),
           maintenant,
-        })) ?? undefined;
+        })) ?? undefined
+      );
     } catch (erreur) {
       console.error("[assistant] Contexte Restaurant illisible : réponse sans prise de commande", { erreur: (erreur as Error)?.name });
+      return undefined;
     }
-  }
-  // R1-d : « en train d'écrire » pendant que l'assistant prépare la réponse
-  // (conversations du module Restaurant seulement).
+  };
+  const [contexteModule, contexteRestaurant] = await Promise.all([chargementModule(), chargementRestaurant()]);
+  // « En train d'écrire » : envoyé dès la réception par le connecteur
+  // WhatsApp ; ici seulement pour un canal qui le fournit autrement.
   if (contexteRestaurant && demande.indiquerSaisie) void demande.indiquerSaisie().catch(() => undefined);
   const generer = demande.genererReponse ?? genererReponseAssistant;
   const reponse: ReponseAssistant = await generer(
@@ -296,22 +306,29 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     automatisation.delai_reprise_ia_minutes ?? 120,
     maintenant
   );
-  await notifierTransfert(supabase, conversation, demande.contactNom, reponse.transfert);
   const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant")?.contenu ?? null;
-  await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, {
-    automatisation,
-    conversation,
-    extrait: reponse.transfert.resume || dernierClient,
-  });
   console.info("[assistant] Conversation transférée à un humain", {
     conversation: conversation.id,
     raison: reponse.transfert.raison,
   });
-  if (!demande.commentairePublic) {
-    // Entreprise fermée : le contact sait quand l'équipe reprendra.
-    const texte = ouverture.ouvert ? reponse.texte : `${reponse.texte} ${phraseTransfertFerme(prochaine)}`;
-    await demande.envoyer(texte, "ia", metadonnees);
-  }
+  // Notifications de l'équipe et phrase au client : en parallèle (l'ordre ne
+  // compte pas) ; l'équipe est prévenue même si l'envoi au client échoue.
+  const transfert = reponse.transfert;
+  const notifications = (async () => {
+    await notifierTransfert(supabase, conversation, demande.contactNom, transfert);
+    await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, {
+      automatisation,
+      conversation,
+      extrait: transfert.resume || dernierClient,
+    });
+  })();
+  // Entreprise fermée : le contact sait quand l'équipe reprendra.
+  const envoiClient = demande.commentairePublic
+    ? Promise.resolve()
+    : demande.envoyer(ouverture.ouvert ? reponse.texte : `${reponse.texte} ${phraseTransfertFerme(prochaine)}`, "ia", metadonnees);
+  const [n, e] = await Promise.allSettled([notifications, envoiClient]);
+  if (n.status === "rejected") throw n.reason;
+  if (e.status === "rejected") throw e.reason;
   return "transfert";
 }
 
@@ -322,9 +339,18 @@ async function envoyerPieces(demande: DemandeReponse, reponse: ReponseAssistant)
   if (!pieces) return;
   const { supabase, conversation } = demande;
   if (demande.envoyerMedia) {
-    for (const photo of pieces.photos.slice(0, 3)) {
+    // Photos préparées en parallèle (copie + URL signée), envoyées dans l'ordre.
+    const photos = pieces.photos.slice(0, 3);
+    const preparees = photos.map((photo) =>
+      (demande.preparerPhoto ?? preparerPhotoPourEnvoi)(supabase, conversation.gestionnaire_id, conversation.id, photo).then(
+        (media) => ({ media, erreur: null as unknown }),
+        (erreur: unknown) => ({ media: null, erreur })
+      )
+    );
+    for (const [i, photo] of photos.entries()) {
       try {
-        const media = await (demande.preparerPhoto ?? preparerPhotoPourEnvoi)(supabase, conversation.gestionnaire_id, conversation.id, photo);
+        const { media, erreur: erreurPreparation } = await preparees[i];
+        if (!media) throw erreurPreparation;
         await demande.envoyerMedia(media, photo.titre, { connaissance: { photo_id: photo.id, titre: photo.titre } });
       } catch (erreur) {
         console.error("[assistant] Photo non envoyée", { conversation: conversation.id, photo: photo.id, erreur: (erreur as Error)?.message?.slice(0, 80) });

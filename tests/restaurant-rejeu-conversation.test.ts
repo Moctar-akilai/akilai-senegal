@@ -247,7 +247,9 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
 
     // Choix P2 : ajouté par le serveur, puis les trois boutons.
     expect(choix.ctx?.choixApplique).toMatchObject({ type: "article", succes: true });
-    expect(choix.texte).toContain("ajouté à votre panier");
+    expect(choix.texte).toBe("Burger Royal : c'est ajouté à ton panier. Tu veux autre chose ?");
+    // Clic traité par le serveur : aucun appel à OpenAI.
+    expect(choix.requetes).toHaveLength(0);
     expect(choix.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "MENU", titre: "Ajouter autre chose" }, { id: "PANIER", titre: "Voir le panier" }, { id: "VALIDER", titre: "Valider la commande" }] });
 
     // Le panier n'est plus vide au moment de la vente additionnelle.
@@ -295,11 +297,14 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
       },
     ]);
     expect(ok.b.table("restaurant_paniers")[0].articles).toHaveLength(1);
-    expect(ok.resultats[0].texte).toBe("C'est ajouté à votre panier. Autre chose ?");
+    // Plat ajouté par la relance : confirmation écrite par le serveur, sans
+    // troisième appel à OpenAI.
+    expect(ok.resultats[0].texte).toBe("C'est ajouté. Ton panier :\n• 1 × Burger Royal\nTu veux autre chose ?");
+    expect(ok.resultats[0].requetes).toHaveLength(2);
 
     // L'IA insiste sans outil : réponse neutre, rien d'annoncé.
     const ko = await rejouer([{ client: "Un burger royal svp", script: () => texteIA("Le Burger Royal a été ajouté à votre panier !") }]);
-    expect(ko.resultats[0].texte).toMatch(/^Je n'ai pas pu mettre à jour votre panier\. Que souhaitez-vous commander \?/);
+    expect(ko.resultats[0].texte).toMatch(/^Je n'ai pas pu mettre à jour ton panier\. Qu'est-ce que tu veux commander \?/);
     expect(ko.resultats[0].requetes).toHaveLength(2);
   });
 
@@ -573,5 +578,70 @@ describe("récapitulatif et formules (partie A)", () => {
   it("message après validation", () => {
     expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr" })).toBe("Votre commande #001 est bien envoyée au restaurant. Je vous préviens dès qu'il l'accepte.");
     expect(messageCommandeEnvoyee("#001", { paiementObligatoire: false, langue: "fr", tutoiement: true })).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+  });
+});
+
+// Performance (24/12) : clics et choix traités par le serveur, sans OpenAI.
+describe("clics et choix sans IA", () => {
+  const sansIA: Script = (_r) => {
+    throw new Error(`OpenAI ne doit pas être appelé pour un clic (${String([..._r.messages].reverse().find((m) => m.role === "user")?.content)})`);
+  };
+  it("menu, plat, panier, valider, non merci, mode, je confirme : aucune requête OpenAI, commande créée", async () => {
+    const { b, resultats } = await rejouer([
+      { client: "Je veux commander", script: sansIA },
+      { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
+      { client: "Ajouter autre chose", choix: "Ajouter autre chose (MENU)", script: sansIA },
+      { client: "Coca-cola", choix: "Coca-cola (P3)", script: sansIA },
+      { client: "Voir le panier", choix: "Voir le panier (PANIER)", script: sansIA },
+      { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+      { client: "Non merci", choix: "Non merci (VALIDER)", script: sansIA },
+      { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
+      { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+    ]);
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [menu, plat, autre, , panier, valider, nonMerci, mode, confirme] = resultats;
+    expect(menu.interactif).toMatchObject({ type: "liste" });
+    expect(plat.texte).toBe("Burger Royal : c'est ajouté à ton panier. Tu veux autre chose ?");
+    expect(autre.interactif).toMatchObject({ type: "liste" });
+    expect(panier.texte).toContain("1 × Burger Royal");
+    expect(panier.texte).toContain("1 × Coca-cola");
+    expect(panier.texte).toContain("Sous-total : 15,00");
+    // Valider : vente additionnelle (une seule) ou question suivante.
+    expect(valider.texte.length).toBeGreaterThan(5);
+    expect(nonMerci.interactif).toMatchObject({ type: "boutons", boutons: expect.arrayContaining([{ id: "MODE:sur_place", titre: "Sur place" }]) });
+    expect(nonMerci.texte).toMatch(/^Tu veux ta commande/);
+    expect(mode.texte).toContain("Burger Royal");
+    expect(mode.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(confirme.texte).toBe("Ta commande #001 est bien envoyée au restaurant. Je te préviens dès qu'il l'accepte.");
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "sur_place", total: 15 });
+  });
+
+  it("modifier et adresse à corriger : réponses du serveur", async () => {
+    const { resultats } = await rejouer([
+      { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
+      { client: "Modifier", choix: "Modifier (MODIFIER)", script: sansIA },
+      { client: "Livraison", choix: "Livraison (MODE:livraison)", script: sansIA },
+    ]);
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    expect(resultats[1].texte).toMatch(/^Qu'est-ce que tu veux modifier \?/);
+    expect(resultats[2].texte).toMatch(/^Livraison, c'est noté\./);
+  });
+
+  it("choix d'un plat à option obligatoire : l'IA reprend la main", async () => {
+    let appels = 0;
+    const { resultats } = await rejouer(
+      [{ client: "Burger Royal", choix: "Burger Royal (P2)", script: () => (appels++, texteIA("Quelle cuisson ?")) }],
+      {
+        preparer: (b) => {
+          const g = "99999999-9999-4999-8999-999999999999";
+          b.inserer("restaurant_groupes_options", { id: g, gestionnaire_id: G, etablissement_id: null, nom: "Cuisson", choix: "unique", obligatoire: true, minimum: 1, maximum: 1, options: [{ nom: "Saignant", prix: 0 }, { nom: "À point", prix: 0 }], position: 0, hubrise_cle: null, created_at: "2026-12-01T00:00:00Z" });
+          const p = b.table("restaurant_produits").find((x) => x.nom === "Burger Royal")!;
+          p.groupes_options = [g];
+        },
+      }
+    );
+    expect(appels).toBe(1);
+    expect(resultats[0].texte).toBe("Quelle cuisson ?");
   });
 });

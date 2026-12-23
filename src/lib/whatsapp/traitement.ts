@@ -1,5 +1,6 @@
 import { envoyerCarteLocalisation } from "@/lib/localisation/localisation";
 import { envoyerIndicateurSaisie } from "./indicateur-saisie";
+import { avecChrono, Chrono, chronoActuel, mesurer } from "@/lib/mesures/chrono";
 import { envoyerInteractifWhatsApp, envoyerLocalisationWhatsApp } from "@/lib/restaurant/interactifs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -15,7 +16,9 @@ import {
   enregistrerMessage,
   lireMessageParIdentifiant,
   obtenirConversation,
+  repriseEchue,
   signalerMessageHumain,
+  type Conversation,
 } from "@/lib/canaux/conversations";
 import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
 import {
@@ -156,7 +159,49 @@ export const TAILLE_MAX_MEDIA_ENTRANT = 16 * 1024 * 1024;
 // dans webhook_events (traite / echec + derniere_erreur).
 export async function traiterEvenementWebhook(
   evenementId: string,
-  depsPartielles: Partial<DependancesTraitement> = {}
+  depsPartielles: Partial<DependancesTraitement> = {},
+  // Heure de réception du webhook (ms), pour le chronométrage ; absente
+  // pour une reprise par le job.
+  recuA?: number | null
+): Promise<"traite" | "echec" | "non_reserve"> {
+  const chrono = new Chrono(recuA);
+  const resultat = await avecChrono(chrono, () => traiterEvenementChronometre(evenementId, depsPartielles));
+  await enregistrerMesures(chrono, evenementId, depsPartielles.supabase);
+  return resultat;
+}
+
+// Mesures du traitement d'un message entrant : journal + metadonnees.mesures
+// du message reçu (écrit après les envois, sans effet sur le délai).
+async function enregistrerMesures(chrono: Chrono, evenementId: string, supabaseFourni?: SupabaseClient) {
+  const entrant = chrono.messageEntrant;
+  if (!entrant) return;
+  const r = chrono.resume();
+  console.info("[mesures] Message traité", {
+    evenement: evenementId,
+    message: entrant.id,
+    total_ms: r.total_ms,
+    attente_ms: r.attente_ms,
+    premier_envoi_ms: r.premier_envoi_ms,
+    supabase: r.supabase,
+    openai: r.openai,
+    twilio: r.twilio,
+    outils: r.outils,
+    chemin: chrono.chemin,
+  });
+  try {
+    const supabase = supabaseFourni ?? createServiceClient();
+    await supabase
+      .from("messages")
+      .update({ metadonnees: { ...(entrant.metadonnees ?? {}), mesures: { ...r, chemin: chrono.chemin } } })
+      .eq("id", entrant.id);
+  } catch (erreur) {
+    console.warn("[mesures] Mesures non enregistrées", { message: entrant.id, erreur: (erreur as Error)?.name });
+  }
+}
+
+async function traiterEvenementChronometre(
+  evenementId: string,
+  depsPartielles: Partial<DependancesTraitement>
 ): Promise<"traite" | "echec" | "non_reserve"> {
   const deps = completerDependances(depsPartielles);
   const { supabase } = deps;
@@ -411,14 +456,17 @@ async function traiterMessage(
   const messageSid = params.MessageSid ?? evenement.identifiant_fournisseur;
 
   // 1. Écho de coexistence : l'expéditeur est un de nos numéros.
-  const automatisationEmettrice = await automatisationPourNumero(deps.supabase, from);
+  // (Les deux lectures partent ensemble : un aller-retour de moins.)
+  const [automatisationEmettrice, automatisation] = await Promise.all([
+    automatisationPourNumero(deps.supabase, from),
+    automatisationPourNumero(deps.supabase, to),
+  ]);
   if (automatisationEmettrice) {
     await enregistrerEcho(automatisationEmettrice, params, messageSid, deps.supabase);
     return "echo";
   }
 
   // 2. Message entrant d'un client vers un de nos numéros.
-  const automatisation = await automatisationPourNumero(deps.supabase, to);
   if (!automatisation) {
     console.info("[webhook] Numéro destinataire non configuré : message ignoré", { evenement: evenement.id });
     return "autre";
@@ -473,15 +521,21 @@ async function traiterMessageEntrant(
   const gestionnaireId = automatisation.gestionnaire_id;
   const commun = messageCommunDepuisTwilio({ ...params, MessageSid: messageSid });
   if (!commun) throw new ErreurTraitement("Message sans expéditeur");
+  const contactTelephone = commun.cible.identifiantContact;
 
-  const contact = await trouverOuCreerContact(supabase, gestionnaireId, commun.cible.identifiantContact);
-  const channelAccountId = await compteCanalPourNumero(supabase, gestionnaireId, commun.cible.identifiantCompte);
-  if (channelAccountId) await noterEntrantTwilio(supabase, channelAccountId);
+  // Contact, numéro connecté et message déjà enregistré (reprise) : lus en
+  // parallèle.
+  const [contact, channelAccountId, dejaEnregistre] = await Promise.all([
+    trouverOuCreerContact(supabase, gestionnaireId, commun.cible.identifiantContact),
+    compteCanalPourNumero(supabase, gestionnaireId, commun.cible.identifiantCompte),
+    lireMessageParIdentifiant(supabase, messageSid),
+  ]);
+  // Surveillance du numéro : sans effet sur la réponse, attendue à la fin.
+  const surveillance = channelAccountId ? noterEntrantTwilio(supabase, channelAccountId) : Promise.resolve();
 
   // Reprise : le message a-t-il déjà été enregistré lors d'une tentative
   // précédente ? Si une réponse est déjà partie, il n'y a plus rien à faire.
-  const dejaEnregistre = await lireMessageParIdentifiant(supabase, messageSid);
-  let conversation;
+  let conversation: Conversation;
   if (dejaEnregistre) {
     const { count, error } = await supabase
       .from("messages")
@@ -491,7 +545,10 @@ async function traiterMessageEntrant(
       .gte("created_at", dejaEnregistre.created_at)
       .or("statut_livraison.is.null,statut_livraison.neq.echec");
     if (error) throw new ErreurTraitement("Lecture des réponses impossible", error.code);
-    if ((count ?? 0) > 0) return;
+    if ((count ?? 0) > 0) {
+      await surveillance;
+      return;
+    }
   }
 
   conversation = await obtenirConversation(supabase, {
@@ -501,22 +558,41 @@ async function traiterMessageEntrant(
     channelAccountId,
   });
 
+  // « En train d'écrire » dès la réception, quand l'assistant va répondre
+  // (actif, IA non en pause) : jamais pendant qu'un humain a la main.
+  const motCleRecu = commun.type === "texte" ? motCleConsentement(commun.contenu) : null;
+  const iaRepondra = automatisation.statut === "actif" && !motCleRecu && (conversation.ia_active || repriseEchue(conversation));
+  const saisie = iaRepondra && deps.envoyer === envoyerMessageTwilio
+    ? mesurer("twilio:saisie", () => envoyerIndicateurSaisie(supabase, { numeroEntreprise: params.To ?? "", messageSid })).catch(() => undefined)
+    : Promise.resolve();
+
+  let campagne: Promise<unknown> = Promise.resolve();
   if (!dejaEnregistre) {
     const message = await completerMedia(evenement, gestionnaireId, contact.id, commun, messageSid, deps);
-    await enregistrerMessage(supabase, conversation, message);
+    const enregistre = await enregistrerMessage(supabase, conversation, message);
+    const chrono = chronoActuel();
+    if (chrono && enregistre.id) chrono.messageEntrant = { id: enregistre.id, metadonnees: message.metadonnees ?? null };
     // Réponse à une campagne récente : envoi « répondu » + étiquette (un
-    // STOP compte comme désinscription, pas comme réponse).
-    if (!(commun.type === "texte" && motCleConsentement(commun.contenu))) {
-      await noterReponseCampagne(supabase, { gestionnaireId, contactId: contact.id, conversationId: conversation.id });
+    // STOP compte comme désinscription, pas comme réponse). En parallèle de
+    // la réponse : sans effet sur elle.
+    if (!motCleRecu) {
+      campagne = noterReponseCampagne(supabase, { gestionnaireId, contactId: contact.id, conversationId: conversation.id });
     }
-    // Récapitulatif à jour (dernier entrant) pour la fenêtre de 24 h.
-    conversation = await obtenirConversation(supabase, {
-      gestionnaireId,
-      contactId: contact.id,
-      canal: "whatsapp",
-      channelAccountId,
-    });
+    // Récapitulatif à jour (dernier entrant) pour la fenêtre de 24 h : le
+    // message vient d'être enregistré, inutile de relire la conversation.
+    conversation = {
+      ...conversation,
+      dernier_entrant_le: enregistre.date,
+      ...(conversation.statut === "resolu" ? { statut: "ouvert" } : {}),
+    };
   }
+  try {
+    await traiterApresEnregistrement();
+  } finally {
+    await Promise.all([surveillance, campagne, saisie]);
+  }
+
+  async function traiterApresEnregistrement() {
 
   // Le compte Twilio émetteur est déduit du numéro (envoi.ts) : sous-compte
   // du client pour ses numéros, compte principal pour AkilAI et la sandbox.
@@ -524,12 +600,12 @@ async function traiterMessageEntrant(
 
   // STOP / ARRÊT / UNSUBSCRIBE et START : accord marketing mis à jour,
   // courte confirmation, et pas de réponse de l'IA.
-  const motCle = commun.type === "texte" ? motCleConsentement(commun.contenu) : null;
+  const motCle = motCleRecu;
   if (motCle) {
     await appliquerMotCle(supabase, {
       gestionnaireId,
       contactId: contact.id,
-      telephone: commun.cible.identifiantContact,
+      telephone: contactTelephone,
       motCle,
     });
     if (motCle === "stop") await noterDesinscriptionCampagne(supabase, { gestionnaireId, contactId: contact.id });
@@ -568,7 +644,6 @@ async function traiterMessageEntrant(
       ),
     envoyerLocalisation: (adresse) =>
       envoyerCarteLocalisation(supabase, { conversationId, from: params.To ?? "", to: params.From ?? "", adresse }, { envoyer: deps.envoyer }),
-    indiquerSaisie: deps.envoyer !== envoyerMessageTwilio ? undefined : () => envoyerIndicateurSaisie(supabase, { numeroEntreprise: params.To ?? "", messageSid }),
     envoyerPosition: (p) =>
       envoyerLocalisationWhatsApp(supabase, { gestionnaireId, conversationId, from: params.To ?? "", to: params.From ?? "", ...p }, { envoyer: deps.envoyer }),
     envoyerInteractif: (corps, interactif, metadonnees) =>
@@ -578,6 +653,7 @@ async function traiterMessageEntrant(
         { envoyer: deps.envoyer }
       ),
   });
+  }
 }
 
 // Vocal : téléchargé chez Twilio, stocké (bucket audios-whatsapp) et transcrit
