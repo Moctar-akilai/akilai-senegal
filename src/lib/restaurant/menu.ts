@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { TAILLE_MAX_IMAGE_HUBRISE } from "./hubrise/hubrise-commun";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { debiterCredits, lireTarifs, rembourserCredits, tarifPour } from "@/lib/credits/credits";
@@ -564,6 +565,12 @@ export async function attribuerPhoto(supabase: SupabaseClient, gestionnaireId: s
       .flatten({ background: "#ffffff" })
       .jpeg({ quality: 85 })
       .toBuffer();
+    // Plafond de 1 Mo (limite des images de HubRise et des envois WhatsApp
+    // légers) : qualité réduite si besoin.
+    for (const q of [75, 65, 55]) {
+      if (jpeg.length <= TAILLE_MAX_IMAGE_HUBRISE) break;
+      jpeg = await sharp(jpeg).jpeg({ quality: q }).toBuffer();
+    }
   } catch {
     await supabase.storage.from(BUCKET_RESTAURANT).remove([chemin]);
     throw new ErreurMenu("Image illisible : choisissez une photo JPEG, PNG ou WebP.");

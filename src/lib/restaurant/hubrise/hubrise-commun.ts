@@ -20,18 +20,29 @@ export const URL_API_HUBRISE = "https://api.hubrise.com/v1";
 export const CHEMIN_RETOUR_HUBRISE = "/api/auth/hubrise/callback";
 export const CHEMIN_CALLBACK_HUBRISE = "/api/hubrise/callback";
 
-// Permissions minimales (niveau point de vente) : écrire les commandes, lire
-// le catalogue choisi et l'inventaire (ruptures). Pas de liste de clients :
-// les commandes sont des « guest orders » (client décrit dans la commande).
-export const SCOPE_HUBRISE = "location[orders.write,catalog.read,inventory.read]";
+// Permissions recommandées par l'Integration Guide de HubRise pour une
+// solution de commande en ligne (niveau point de vente), rien de plus :
+// écrire les commandes et les clients, lire le catalogue choisi.
+export const SCOPE_HUBRISE = "location[orders.write,customer_list.write,catalog.read]";
 
-// Événements écoutés (un seul callback par connexion) : nos propres commandes
-// modifiées dans la caisse, catalogue et inventaire.
-export const EVENEMENTS_CALLBACK_HUBRISE = {
-  own_order: ["update"],
-  catalog: ["update"],
-  inventory: ["update", "patch"],
-} as const;
+// Événements du callback actif (un seul par connexion) : mises à jour des
+// commandes (« order »: ["update"], conseil du guide) et, si le restaurant a
+// choisi l'import automatique, mises à jour du catalogue.
+export function evenementsCallbackHubrise(importAuto: boolean): Record<string, string[]> {
+  return importAuto ? { order: ["update"], catalog: ["update"] } : { order: ["update"] };
+}
+
+// Limites d'appels de HubRise (par connexion) : 500/min, 2 500/h, 10 000/jour,
+// et 10/min pour les requêtes lourdes (GET /catalogs/:id…). AkilAI relit un
+// catalogue au plus une fois par minute et s'arrête après un 429.
+export const LIMITES_HUBRISE = { parMinute: 500, parHeure: 2500, parJour: 10_000, lourdesParMinute: 10 };
+export const INTERVALLE_MIN_CATALOGUE_MS = 60_000;
+export const PAUSE_APRES_429_MS = 60_000;
+// Alerte quand une commande reste au statut « new » chez HubRise (guide :
+// « typically five minutes within business hours »).
+export const DELAI_ALERTE_NEW_MS = 5 * 60_000;
+// Taille maximale d'une image échangée avec HubRise (guide : 1 Mo).
+export const TAILLE_MAX_IMAGE_HUBRISE = 1024 * 1024;
 
 export const INTERVALLE_SYNCHRO_MS = 15 * 60_000;
 // Nouvel essai d'envoi d'une commande : après 1, 2 puis 5 minutes ; ensuite
@@ -43,7 +54,7 @@ export const CHANNEL_HUBRISE = "AkilAI";
 export type SourceMenu = "akilai" | "hubrise";
 export const SOURCES_MENU: { code: SourceMenu; libelle: string; description: string }[] = [
   { code: "akilai", libelle: "AkilAI", description: "Vous gérez vos plats, prix et options dans AkilAI." },
-  { code: "hubrise", libelle: "Caisse via HubRise", description: "Le menu est importé de votre caisse et mis à jour automatiquement." },
+  { code: "hubrise", libelle: "Caisse via HubRise", description: "Le menu est importé de votre caisse, automatiquement ou à la demande." },
 ];
 
 export const CHAMPS_GERES = ["nom", "prix", "categorie", "options", "tva", "description", "allergenes"] as const;
@@ -212,6 +223,7 @@ export type PlanCatalogue = {
   groupes: PlanGroupe[];
   produits: PlanProduit[];
   charge_livraison: { ref: string | null; nom: string } | null;
+  charge_service: { ref: string | null; nom: string } | null;
   avertissements: string[];
 };
 export type EntreeInventaire = { sku_ref?: string | null; option_ref?: string | null; stock?: string | null; expires_at?: string | null };
@@ -349,11 +361,15 @@ export function planDepuisCatalogue(catalogue: unknown, devise: Devise, inventai
   if (liste(data.deals).length > 0) avertissements.push("Les formules (deals) de la caisse ne sont pas encore importées.");
 
   const livraison = liste(data.charges).find((c) => c.type === "delivery");
+  const service = liste(data.charges).find((c) => c.type !== "delivery" && /service/i.test(String(c.name ?? "")));
+  const sansRef = produits.filter((p) => !p.sku_ref).length;
+  if (sansRef) avertissements.push(`${sansRef} plat${sansRef > 1 ? "s" : ""} sans code de référence (ref) dans la caisse : ajoutez-les dans votre caisse, beaucoup de caisses refusent les plats sans référence.`);
   return {
     categories,
     groupes,
     produits,
     charge_livraison: livraison ? { ref: chaine(livraison.ref), nom: texte(livraison.name, 120) ?? "Livraison" } : null,
+    charge_service: service ? { ref: chaine(service.ref), nom: texte(service.name, 120) ?? "Frais de service" } : null,
     avertissements,
   };
 }
@@ -441,6 +457,10 @@ export type EntreeCorpsCommande = {
   fuseau: string;
   maintenant: Date;
   chargeLivraison: { ref: string | null; nom: string } | null;
+  chargeService?: { ref: string | null; nom: string } | null;
+  // Client HubRise (liste de clients) créé ou mis à jour juste avant la
+  // commande ; sans lui, commande « invité » (client décrit dans la commande).
+  customerId?: string | null;
   // Mode d'expédition de l'établissement : « caisse » = la caisse organise la
   // livraison (migration 050) ; uber_direct / stuart = le livreur est déjà
   // commandé par AkilAI (la caisse ne doit pas en commander un second).
@@ -527,21 +547,41 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
   }
   // R1-d : frais de service en charge, remises en « discounts » (price_off).
   if ((c.frais_service ?? 0) > 0) {
-    corps.charges = [...((corps.charges as unknown[]) ?? []), { name: "Frais de service", price: montantHubrise(c.frais_service ?? 0, c.devise) }];
+    corps.charges = [
+      ...((corps.charges as unknown[]) ?? []),
+      { name: e.chargeService?.nom ?? "Frais de service", ...(e.chargeService?.ref ? { ref: e.chargeService.ref } : {}), price: montantHubrise(c.frais_service ?? 0, c.devise) },
+    ];
   }
   const remisesHubrise = (c.remises ?? []).filter((r) => r.montant > 0);
   if (remisesHubrise.length) corps.discounts = remisesHubrise.map((r) => ({ name: r.libelle.slice(0, 100), price_off: montantHubrise(r.montant, c.devise) }));
-  // Sans paiement : la commande est à régler (doc HubRise, Order Payments).
-  if (payee) {
-    corps.payments = [
-      {
-        name: c.paiement_mode === "en_ligne" ? `En ligne${c.paiement_moyen ? ` (${c.paiement_moyen})` : ""}`.slice(0, 120) : "Réglé",
-        ref: c.paiement_mode === "en_ligne" ? `AKILAI_${(c.paiement_fournisseur ?? "EN_LIGNE").toUpperCase()}` : "AKILAI_REGLE",
-        amount: montantHubrise(c.total, c.devise),
-        ...(c.paiement_reference ? { info: { reference: c.paiement_reference, ...(c.paiement_fournisseur ? { prestataire: c.paiement_fournisseur } : {}) } } : {}),
-      },
-    ];
+  // Toujours au moins un paiement (Integration Guide) : en ligne une fois
+  // confirmé, sinon le moyen prévu (sur place, à la livraison, lien).
+  corps.payments = [paiementHubrise(c)];
+  const client = clientHubrise(c, parCaisse);
+  // Client de la liste de clients (créé ou mis à jour juste avant), ou client
+  // « invité » décrit dans la commande : les deux ne se combinent pas.
+  if (e.customerId) corps.customer_id = e.customerId;
+  else if (Object.keys(client).length) corps.customer = client;
+  return corps;
+}
+
+const NOMS_PAIEMENT: Record<string, string> = { sur_place: "À régler sur place", livraison: "À régler à la livraison", lien: "Lien de paiement du restaurant" };
+
+export function paiementHubrise(c: Pick<Commande, "paiement_mode" | "paiement_statut" | "paiement_moyen" | "paiement_fournisseur" | "paiement_reference" | "total" | "devise">) {
+  if (c.paiement_statut === "payee" && c.paiement_mode === "en_ligne") {
+    return {
+      name: `En ligne${c.paiement_moyen ? ` (${c.paiement_moyen})` : ""}`.slice(0, 120),
+      ref: `AKILAI_${(c.paiement_fournisseur ?? "EN_LIGNE").toUpperCase()}`,
+      amount: montantHubrise(c.total, c.devise),
+      ...(c.paiement_reference ? { info: { reference: c.paiement_reference, ...(c.paiement_fournisseur ? { prestataire: c.paiement_fournisseur } : {}) } } : {}),
+    };
   }
+  const nom = NOMS_PAIEMENT[c.paiement_mode] ?? "À régler";
+  return { name: c.paiement_statut === "payee" ? `${nom} (réglé)` : nom, ref: `AKILAI_${(c.paiement_mode || "A_REGLER").toUpperCase()}`, amount: montantHubrise(c.total, c.devise) };
+}
+
+// Coordonnées du client au format HubRise (commande invité ou fiche client).
+export function clientHubrise(c: Pick<Commande, "nom_client" | "telephone_client" | "mode" | "adresse" | "remarque">, parCaisse: boolean): Record<string, unknown> {
   const nom = separerNom(c.nom_client);
   const client: Record<string, unknown> = {};
   if (nom.first_name) client.first_name = nom.first_name;
@@ -563,8 +603,7 @@ export function corpsCommandeHubrise(e: EntreeCorpsCommande): Record<string, unk
     const instructions = [c.remarque, c.adresse?.zone ? `Zone : ${c.adresse.zone}` : null].filter(Boolean).join(" — ");
     if (instructions) client.delivery_notes = instructions.slice(0, 500);
   }
-  if (Object.keys(client).length) corps.customer = client;
-  return corps;
+  return client;
 }
 
 // Message d'erreur HubRise lisible (sans donnée du client).

@@ -1,8 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chercherCommandeParRef, creerCommandeHubrise, ErreurHubrise, lireCommandeHubrise, modifierStatutHubrise, type DependancesHubrise } from "./api";
-import { connexionAvecJeton, marquerHubriseFonctionnel, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
+import { connexionAvecJeton, enPauseLimite, marquerHubriseFonctionnel, noterLimiteHubrise, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
+import { clientPourCommande } from "./clients";
 import {
   changementPossible,
+  clientHubrise,
   corpsCommandeHubrise,
   DELAIS_ESSAIS_MS,
   isoAvecDecalage,
@@ -75,9 +77,18 @@ export async function correspondancesCommande(supabase: SupabaseClient, g: strin
 
 // Appelé quand une commande est annoncée au restaurant : la marque « à
 // envoyer » si l'établissement est connecté, puis tente l'envoi tout de suite.
+export const envoiCaissePermis = (c: { paiement_mode: string; paiement_statut: string; statut: string }) =>
+  c.statut !== "attente_paiement" && c.statut !== "refusee" && c.statut !== "annulee" && (c.paiement_mode !== "en_ligne" || c.paiement_statut === "payee");
+
 export async function preparerEnvoiCaisse(supabase: SupabaseClient, g: string, commandeId: string, etablissementId: string, deps: DependancesCaisse = {}) {
   const { data: cx } = await supabase.from("restaurant_hubrise").select("id, envoyer_commandes").eq("etablissement_id", etablissementId).eq("gestionnaire_id", g).maybeSingle();
   if (!cx || !(cx as { envoyer_commandes: boolean }).envoyer_commandes) return;
+  // Paiement en ligne : la commande part à la caisse seulement une fois le
+  // paiement confirmé (Integration Guide HubRise), même quand le paiement en
+  // ligne n'est qu'un choix du client.
+  const { data: cmd } = await supabase.from("restaurant_commandes").select("paiement_mode, paiement_statut, statut").eq("id", commandeId).eq("gestionnaire_id", g).maybeSingle();
+  const p = cmd as { paiement_mode: string; paiement_statut: string; statut: string } | null;
+  if (!p || !envoiCaissePermis(p)) return;
   const { data } = await supabase
     .from("restaurant_commandes")
     .update({ hubrise_statut: "a_envoyer", hubrise_tentatives: 0, hubrise_prochain_essai_le: new Date().toISOString() })
@@ -105,18 +116,28 @@ export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId
 
   const cx = await connexionAvecJeton(supabase, { etablissementId: c.etablissement_id, gestionnaireId: c.gestionnaire_id });
   if (!cx) return finEchec(supabase, c, "HubRise n'est plus connecté.", maintenant);
+  // Pause après un 429 : la commande attend la fin de la pause, sans compter d'essai.
+  if (enPauseLimite(cx, maintenant)) {
+    await supabase.from("restaurant_commandes").update({ hubrise_statut: "erreur", hubrise_tentatives: c.hubrise_tentatives, hubrise_prochain_essai_le: cx.limite_jusqu_au }).eq("id", c.id);
+    return "erreur";
+  }
   try {
     let resultat = tentative > 1 ? await chercherCommandeParRef(cx.jeton, c.id, deps) : null;
     if (!resultat) {
       const { data: etab } = await supabase.from("restaurant_etablissements").select("livraison").eq("id", c.etablissement_id).eq("gestionnaire_id", c.gestionnaire_id).maybeSingle();
       const expedition = (etab as { livraison?: { expedition?: unknown } | null } | null)?.livraison?.expedition;
+      const exp = typeof expedition === "string" ? expedition : undefined;
+      // Client HubRise créé ou mis à jour juste avant la commande (guide).
+      const customerId = await clientPourCommande(supabase, cx, c.contact_id, clientHubrise(c, c.mode === "livraison" && exp === "caisse"), deps);
       const corps = corpsCommandeHubrise({
         commande: c,
         correspondances: await correspondancesCommande(supabase, c.gestionnaire_id, c),
         fuseau: cx.fuseau ?? FUSEAU_PAR_DEFAUT,
         maintenant,
         chargeLivraison: cx.charge_livraison_ref || cx.charge_livraison_nom ? { ref: cx.charge_livraison_ref, nom: cx.charge_livraison_nom ?? "Livraison" } : null,
-        expedition: typeof expedition === "string" ? expedition : undefined,
+        chargeService: cx.charge_service_ref || cx.charge_service_nom ? { ref: cx.charge_service_ref, nom: cx.charge_service_nom ?? "Frais de service" } : null,
+        customerId,
+        expedition: exp,
       });
       resultat = await creerCommandeHubrise(cx.jeton, corps, deps);
     }
@@ -139,6 +160,15 @@ export async function envoyerCommandeCaisse(supabase: SupabaseClient, commandeId
     const message = erreur instanceof ErreurHubrise ? erreur.message : "Envoi à la caisse impossible.";
     if (erreur instanceof ErreurHubrise && erreur.status === 401) await signalerEchecHubrise(supabase, cx, erreur);
     console.error("[hubrise] Envoi de commande", { commande: c.id, tentative, status: erreur instanceof ErreurHubrise ? erreur.status : undefined });
+    // 429 (limite d'appels) : nouvel essai après la pause, sans compter l'essai.
+    if (erreur instanceof ErreurHubrise && erreur.status === 429) {
+      await noterLimiteHubrise(supabase, cx.id, erreur, maintenant);
+      await supabase
+        .from("restaurant_commandes")
+        .update({ hubrise_statut: "erreur", hubrise_tentatives: c.hubrise_tentatives, hubrise_erreur: message.slice(0, 300), hubrise_prochain_essai_le: new Date(maintenant.getTime() + (erreur.reessayerApresMs ?? 60_000)).toISOString() })
+        .eq("id", c.id);
+      return "erreur";
+    }
     // 422 : la caisse refuse le contenu, un nouvel essai ne changera rien.
     const definitif = erreur instanceof ErreurHubrise && erreur.status === 422;
     if (definitif || tentative >= MAX_ESSAIS_ENVOI) return finEchec(supabase, c, message, maintenant);

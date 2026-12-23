@@ -105,7 +105,7 @@ describe("HubRise : formats", () => {
     expect(isoAvecDecalage(new Date("2026-12-22T12:30:00Z"), "Africa/Dakar")).toBe("2026-12-22T12:30:00+00:00");
   });
   it("portée minimale", () => {
-    expect(SCOPE_HUBRISE).toBe("location[orders.write,catalog.read,inventory.read]");
+    expect(SCOPE_HUBRISE).toBe("location[orders.write,customer_list.write,catalog.read]");
   });
   it("erreurs lisibles", () => {
     expect(messageErreurHubrise(401, {})).toContain("reconnectez");
@@ -209,7 +209,7 @@ const COMMANDE: Commande = {
 describe("HubRise : commande AkilAI → commande HubRise", () => {
   const correspondances = { p1: { produit_nom: "Poulet", sku_nom: "Moyen", sku_ref: "POULET-M", options: { Sauce: { Mafé: "S2" }, Suppléments: { Œuf: "X1" } } } };
 
-  it("livraison à régler : références, options, frais, client, sans paiement", () => {
+  it("livraison à régler : références, options, frais, client, paiement « à la livraison »", () => {
     const corps = corpsCommandeHubrise({ commande: COMMANDE, correspondances, fuseau: "Africa/Dakar", maintenant: new Date("2026-12-22T18:05:00Z"), chargeLivraison: { ref: "LIV", nom: "Frais de livraison" } });
     expect(corps).toMatchObject({
       private_ref: COMMANDE.id,
@@ -221,7 +221,7 @@ describe("HubRise : commande AkilAI → commande HubRise", () => {
       charges: [{ name: "Frais de livraison", ref: "LIV", price: "3.00 EUR" }],
       customer: { first_name: "Awa", last_name: "Diop Ndiaye", phone: "+221770000000", address_1: "12 rue Carnot", address_2: "Plateau", latitude: "14.67", longitude: "-17.43" },
     });
-    expect(corps.payments).toBeUndefined();
+    expect(corps.payments).toEqual([{ name: "À régler à la livraison", ref: "AKILAI_LIVRAISON", amount: "26.00 EUR" }]);
     expect(String(corps.customer_notes)).toContain("à régler à la livraison");
     const item = (corps.items as Record<string, unknown>[])[0];
     expect(item).toMatchObject({ product_name: "Poulet", sku_name: "Moyen", sku_ref: "POULET-M", price: "9.00 EUR", quantity: "2", customer_notes: "Sans piment" });

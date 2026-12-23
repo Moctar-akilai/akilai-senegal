@@ -4,6 +4,7 @@ import { lireFuseau } from "@/lib/campagnes/campagnes";
 import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
 import { formaterPrix } from "../menu-commun";
 import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, numeroCourt, type Commande } from "../commandes-commun";
+import { preparerEnvoiCaisse } from "../hubrise/commandes-caisse";
 import { annoncerCommande, envoyerTexteConversation, ErreurHorsFenetre, lireCommande, optionsSuivi, signalerARembourser, type DependancesSuivi } from "../commandes";
 import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
@@ -140,7 +141,16 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
   }
 
   const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "payee" }).eq("id", c.id).eq("paiement_statut", "a_payer").select(COLONNES_COMMANDE).maybeSingle();
-  if (data) await prevenirClient(supabase, lireCommande(data as Record<string, unknown>), "paiement_recu", `Paiement de ${montant} reçu pour votre commande ${numeroCourt(c.numero)}. Merci !`, deps);
+  if (data) {
+    const cm = lireCommande(data as Record<string, unknown>);
+    // Commande payée en ligne au choix du client : envoyée à la caisse maintenant.
+    try {
+      await preparerEnvoiCaisse(supabase, p.gestionnaire_id, cm.id, cm.etablissement_id, deps.caisse);
+    } catch (erreur) {
+      console.error("[paiements] Envoi à la caisse", { commande: cm.id, erreur: (erreur as Error)?.name });
+    }
+    await prevenirClient(supabase, cm, "paiement_recu", `Paiement de ${montant} reçu pour votre commande ${numeroCourt(c.numero)}. Merci !`, deps);
+  }
   return "payee" as const;
 }
 

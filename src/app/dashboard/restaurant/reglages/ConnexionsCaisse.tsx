@@ -25,6 +25,9 @@ export type ConnexionAffichee = {
   synchro_erreur: string | null;
   synchro_resume: { categories?: number; produits?: number; groupes?: number; avertissements?: string[] };
   derniere_synchro_le: string | null;
+  import_auto: boolean;
+  limite_jusqu_au: string | null;
+  clients_erreur: string | null;
   created_at: string;
 };
 
@@ -66,6 +69,7 @@ export function ConnexionsCaisse({
   retour: { etat: string | null; raison: string | null };
 }) {
   const router = useRouter();
+  const [ouvertLe] = useState(() => Date.now());
   const [occupe, setOccupe] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ton: "succes" | "erreur" | "neutre"; texte: string } | null>(() => {
     if (!retour.etat) return null;
@@ -115,7 +119,7 @@ export function ConnexionsCaisse({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               {connexion.statut === "connecte" ? <Pastille ton="succes">Connecté</Pastille> : <Pastille ton="erreur">À reconnecter</Pastille>}
-              {connexion.callback_actif ? <Pastille ton="neutre">Mises à jour en direct</Pastille> : <Pastille ton="attention">Mises à jour toutes les 15 min</Pastille>}
+              {connexion.callback_actif ? <Pastille ton="neutre">Statuts des commandes en direct</Pastille> : <Pastille ton="attention">Statuts relus régulièrement</Pastille>}
               <span className="text-xs text-texte-secondaire">depuis le {formaterDateHeure(connexion.created_at, fuseau)}</span>
             </div>
             {connexion.statut === "a_reconnecter" && (
@@ -129,6 +133,15 @@ export function ConnexionsCaisse({
               <Ligne libelle="Catalogue" nom={connexion.catalog_name} id={connexion.catalog_id} />
               <Ligne libelle="Liste de clients" nom={connexion.customer_list_name} id={connexion.customer_list_id} />
             </dl>
+            {connexion.clients_erreur && <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{connexion.clients_erreur}</p>}
+            {connexion.limite_jusqu_au && Date.parse(connexion.limite_jusqu_au) > ouvertLe && (
+              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">HubRise limite momentanément le nombre de demandes : les envois reprennent automatiquement dans quelques instants.</p>
+            )}
+            {source === "akilai" && connexion.envoyer_commandes && (
+              <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+                Votre menu est géré dans AkilAI : ses plats n&apos;ont pas de code de référence de votre caisse, et beaucoup de caisses refusent les plats sans référence. Choisissez « Caisse via HubRise » comme source du menu ci-dessous pour envoyer des commandes avec les références de la caisse.
+              </p>
+            )}
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3">
               <input
                 type="checkbox"
@@ -204,8 +217,30 @@ export function ConnexionsCaisse({
                   ))}
                 </ul>
               )}
+              <fieldset className="grid gap-2 sm:grid-cols-2">
+                <legend className="mb-1 text-sm font-medium text-encre">Import du catalogue</legend>
+                {[
+                  { auto: true, libelle: "Automatique", aide: "À chaque modification du catalogue dans HubRise, et au moins toutes les 15 minutes." },
+                  { auto: false, libelle: "Manuel", aide: "Seulement quand vous touchez « Synchroniser maintenant »." },
+                ].map((m) => (
+                  <label key={m.libelle} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${connexion.import_auto === m.auto ? "border-encre" : "border-bordure"}`}>
+                    <input
+                      type="radio"
+                      name="import-catalogue"
+                      className="mt-0.5 h-4 w-4 accent-encre"
+                      checked={connexion.import_auto === m.auto}
+                      disabled={occupe !== null}
+                      onChange={() => action("restaurant.hubrise.importCatalogue", { auto: m.auto }, m.auto ? "Import automatique activé." : "Import manuel activé.")}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-encre">{m.libelle}</span>
+                      <span className="block text-xs text-texte-secondaire">{m.aide}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
               <p className="text-xs text-texte-secondaire">
-                Le menu se met à jour à chaque changement dans la caisse (et au moins toutes les 15 minutes). Noms, prix, catégories et options sont gérés par votre caisse ; photos, mentions, suggestions, ruptures, et descriptions ou allergènes absents de la caisse restent modifiables dans AkilAI.
+                Les codes de référence (ref) des plats, options et frais de la caisse sont gardés et renvoyés dans chaque commande. Noms, prix, catégories et options sont gérés par votre caisse ; photos, mentions, suggestions, ruptures, et descriptions ou allergènes absents de la caisse restent modifiables dans AkilAI.
               </p>
             </div>
           )}

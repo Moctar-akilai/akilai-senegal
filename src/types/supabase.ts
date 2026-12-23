@@ -4365,6 +4365,9 @@ export type Database = {
           catalogue_empreinte: string | null
           charge_livraison_nom: string | null
           charge_livraison_ref: string | null
+          charge_service_nom: string | null
+          charge_service_ref: string | null
+          clients_erreur: string | null
           created_at: string
           customer_list_id: string | null
           customer_list_name: string | null
@@ -4377,8 +4380,10 @@ export type Database = {
           fuseau: string | null
           gestionnaire_id: string
           id: string
+          import_auto: boolean
           inventaire_empreinte: string | null
           jeton_chiffre: string
+          limite_jusqu_au: string | null
           location_id: string
           location_name: string | null
           prochaine_synchro_le: string | null
@@ -4398,6 +4403,9 @@ export type Database = {
           catalogue_empreinte?: string | null
           charge_livraison_nom?: string | null
           charge_livraison_ref?: string | null
+          charge_service_nom?: string | null
+          charge_service_ref?: string | null
+          clients_erreur?: string | null
           created_at?: string
           customer_list_id?: string | null
           customer_list_name?: string | null
@@ -4410,8 +4418,10 @@ export type Database = {
           fuseau?: string | null
           gestionnaire_id: string
           id?: string
+          import_auto?: boolean
           inventaire_empreinte?: string | null
           jeton_chiffre: string
+          limite_jusqu_au?: string | null
           location_id: string
           location_name?: string | null
           prochaine_synchro_le?: string | null
@@ -4430,6 +4440,9 @@ export type Database = {
           catalogue_empreinte?: string | null
           charge_livraison_nom?: string | null
           charge_livraison_ref?: string | null
+          charge_service_nom?: string | null
+          charge_service_ref?: string | null
+          clients_erreur?: string | null
           created_at?: string
           customer_list_id?: string | null
           customer_list_name?: string | null
@@ -4442,8 +4455,10 @@ export type Database = {
           fuseau?: string | null
           gestionnaire_id?: string
           id?: string
+          import_auto?: boolean
           inventaire_empreinte?: string | null
           jeton_chiffre?: string
+          limite_jusqu_au?: string | null
           location_id?: string
           location_name?: string | null
           prochaine_synchro_le?: string | null
@@ -4463,6 +4478,65 @@ export type Database = {
           },
           {
             foreignKeyName: "restaurant_hubrise_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_hubrise_clients: {
+        Row: {
+          anonymise_le: string | null
+          contact_id: string
+          created_at: string
+          customer_id: string
+          customer_list_id: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          maj_le: string
+        }
+        ComputedFields: never
+        Insert: {
+          anonymise_le?: string | null
+          contact_id: string
+          created_at?: string
+          customer_id: string
+          customer_list_id: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          maj_le?: string
+        }
+        Update: {
+          anonymise_le?: string | null
+          contact_id?: string
+          created_at?: string
+          customer_id?: string
+          customer_list_id?: string
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          maj_le?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_hubrise_clients_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_hubrise_clients_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restaurant_hubrise_clients_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"

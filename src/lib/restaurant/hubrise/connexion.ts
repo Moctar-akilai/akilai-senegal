@@ -102,11 +102,14 @@ export type ConnexionPublique = {
   synchro_erreur: string | null;
   synchro_resume: { categories?: number; produits?: number; groupes?: number; avertissements?: string[] };
   derniere_synchro_le: string | null;
+  import_auto: boolean;
+  limite_jusqu_au: string | null;
+  clients_erreur: string | null;
   created_at: string;
 };
 
 const COLONNES_PUBLIQUES =
-  "etablissement_id, account_id, account_name, location_id, location_name, catalog_id, catalog_name, customer_list_id, customer_list_name, statut, echec_le, derniere_erreur, callback_actif, envoyer_commandes, synchro_statut, synchro_erreur, synchro_resume, derniere_synchro_le, created_at";
+  "etablissement_id, account_id, account_name, location_id, location_name, catalog_id, catalog_name, customer_list_id, customer_list_name, statut, echec_le, derniere_erreur, callback_actif, envoyer_commandes, synchro_statut, synchro_erreur, synchro_resume, derniere_synchro_le, import_auto, limite_jusqu_au, clients_erreur, created_at";
 
 export async function connexionsHubrise(supabase: SupabaseClient, gestionnaireId: string): Promise<Record<string, ConnexionPublique>> {
   const { data } = await supabase.from("restaurant_hubrise").select(COLONNES_PUBLIQUES).eq("gestionnaire_id", gestionnaireId).limit(20);
@@ -123,12 +126,14 @@ export type ConnexionAvecJeton = ConnexionPublique & {
   inventaire_empreinte: string | null;
   charge_livraison_ref: string | null;
   charge_livraison_nom: string | null;
+  charge_service_ref: string | null;
+  charge_service_nom: string | null;
 };
 
 export async function connexionAvecJeton(supabase: SupabaseClient, filtre: { etablissementId?: string; locationId?: string; gestionnaireId?: string }): Promise<ConnexionAvecJeton | null> {
   let q = supabase
     .from("restaurant_hubrise")
-    .select(`id, gestionnaire_id, jeton_chiffre, devise, fuseau, catalogue_empreinte, inventaire_empreinte, charge_livraison_ref, charge_livraison_nom, ${COLONNES_PUBLIQUES}`);
+    .select(`id, gestionnaire_id, jeton_chiffre, devise, fuseau, catalogue_empreinte, inventaire_empreinte, charge_livraison_ref, charge_livraison_nom, charge_service_ref, charge_service_nom, ${COLONNES_PUBLIQUES}`);
   if (filtre.etablissementId) q = q.eq("etablissement_id", filtre.etablissementId);
   if (filtre.locationId) q = q.eq("location_id", filtre.locationId);
   if (filtre.gestionnaireId) q = q.eq("gestionnaire_id", filtre.gestionnaireId);
@@ -211,10 +216,11 @@ export async function enregistrerConnexionHubrise(
   // Reconnexion : l'ancien jeton est révoqué s'il diffère.
   const ancienne = await connexionAvecJeton(supabase, { etablissementId, gestionnaireId });
   if (ancienne && ancienne.jeton !== jeton.access_token) await revoquerJeton(ancienne.jeton, deps).catch(() => undefined);
+  const importAuto = ancienne?.import_auto ?? true;
 
   let callback = false;
   try {
-    await enregistrerCallback(jeton.access_token, deps);
+    await enregistrerCallback(jeton.access_token, importAuto, deps);
     callback = true;
   } catch (erreur) {
     console.error("[hubrise] Callback non enregistré", { etablissement: etablissementId, status: erreur instanceof ErreurHubrise ? erreur.status : undefined });
@@ -241,7 +247,9 @@ export async function enregistrerConnexionHubrise(
     callback_actif: callback,
     catalogue_empreinte: null,
     inventaire_empreinte: null,
-    prochaine_synchro_le: maintenant,
+    limite_jusqu_au: null,
+    clients_erreur: null,
+    prochaine_synchro_le: importAuto ? maintenant : null,
     updated_at: maintenant,
   };
   const { data, error } = await supabase.from("restaurant_hubrise").upsert(ligne, { onConflict: "etablissement_id" }).select(COLONNES_PUBLIQUES).single();
@@ -317,3 +325,37 @@ export async function changerEnvoiCommandes(supabase: SupabaseClient, gestionnai
     .select("id");
   if (!data?.length) throw new ErreurConnexionHubrise("Connectez d'abord HubRise.", 409);
 }
+
+// Import du catalogue : automatique (callback catalog.update + relecture
+// régulière) ou manuel (bouton « Synchroniser maintenant » seulement), au
+// choix du restaurant. Le callback est réenregistré avec les bons événements.
+export async function changerImportCatalogue(supabase: SupabaseClient, gestionnaireId: string, etablissementId: unknown, auto: unknown, deps: DependancesHubrise = {}) {
+  if (typeof etablissementId !== "string" || typeof auto !== "boolean") throw new ErreurConnexionHubrise("Requête invalide.");
+  const cx = await connexionAvecJeton(supabase, { etablissementId, gestionnaireId });
+  if (!cx) throw new ErreurConnexionHubrise("Connectez d'abord HubRise.", 409);
+  let callback = cx.callback_actif;
+  try {
+    await enregistrerCallback(cx.jeton, auto, deps);
+    callback = true;
+  } catch (erreur) {
+    console.error("[hubrise] Callback non mis à jour", { etablissement: etablissementId, status: erreur instanceof ErreurHubrise ? erreur.status : undefined });
+    if (erreur instanceof ErreurHubrise && erreur.status === 401) await signalerEchecHubrise(supabase, cx, erreur);
+    throw new ErreurConnexionHubrise(erreur instanceof ErreurHubrise ? erreur.message : "HubRise est injoignable pour le moment.", 502);
+  }
+  await supabase
+    .from("restaurant_hubrise")
+    .update({ import_auto: auto, callback_actif: callback, prochaine_synchro_le: auto ? new Date().toISOString() : null, updated_at: new Date().toISOString() })
+    .eq("id", cx.id);
+  return auto;
+}
+
+// Après un 429 : plus aucun appel non urgent avant la fin de la pause.
+export async function noterLimiteHubrise(supabase: SupabaseClient, id: string, erreur: unknown, maintenant = new Date()) {
+  if (!(erreur instanceof ErreurHubrise) || erreur.status !== 429) return false;
+  const fin = new Date(maintenant.getTime() + (erreur.reessayerApresMs ?? 60_000)).toISOString();
+  await supabase.from("restaurant_hubrise").update({ limite_jusqu_au: fin }).eq("id", id);
+  console.warn("[hubrise] Limite d'appels atteinte (429)", { connexion: id, jusqu_au: fin });
+  return true;
+}
+
+export const enPauseLimite = (cx: Pick<ConnexionPublique, "limite_jusqu_au">, maintenant = new Date()) => !!cx.limite_jusqu_au && Date.parse(cx.limite_jusqu_au) > maintenant.getTime();

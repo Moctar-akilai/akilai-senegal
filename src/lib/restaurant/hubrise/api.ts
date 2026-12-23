@@ -1,6 +1,7 @@
 import {
   CHEMIN_CALLBACK_HUBRISE,
-  EVENEMENTS_CALLBACK_HUBRISE,
+  evenementsCallbackHubrise,
+  PAUSE_APRES_429_MS,
   messageErreurHubrise,
   URL_API_HUBRISE,
   URL_JETON_HUBRISE,
@@ -22,11 +23,25 @@ const DELAI_MS = 12_000;
 
 export class ErreurHubrise extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  // 429 : délai avant de rappeler HubRise (en-tête Retry-After s'il est
+  // présent, sinon une minute : les fenêtres de HubRise commencent à la minute).
+  reessayerApresMs: number | null;
+  constructor(message: string, status: number, reessayerApresMs: number | null = null) {
     super(message);
     this.name = "ErreurHubrise";
     this.status = status;
+    this.reessayerApresMs = reessayerApresMs;
   }
+}
+
+export function delaiRetryAfter(valeur: string | null, maintenant = Date.now()): number {
+  if (valeur) {
+    const s = Number(valeur);
+    if (Number.isFinite(s) && s >= 0) return Math.min(3600_000, Math.max(1000, s * 1000));
+    const d = Date.parse(valeur);
+    if (Number.isFinite(d)) return Math.min(3600_000, Math.max(1000, d - maintenant));
+  }
+  return PAUSE_APRES_429_MS;
 }
 
 export function identifiantsClient() {
@@ -50,7 +65,10 @@ async function appeler(f: Fetch, url: string, init: RequestInit) {
   } catch {
     corps = null;
   }
-  if (!reponse.ok) throw new ErreurHubrise(messageErreurHubrise(reponse.status, corps), reponse.status);
+  if (!reponse.ok) {
+    const attente = reponse.status === 429 ? delaiRetryAfter(reponse.headers.get("retry-after")) : null;
+    throw new ErreurHubrise(messageErreurHubrise(reponse.status, corps), reponse.status, attente);
+  }
   return { corps, entetes: reponse.headers };
 }
 
@@ -123,8 +141,9 @@ export async function lireLocation(jeton: string, deps: DependancesHubrise = {})
 
 export const urlCallbackHubrise = () => `${urlApplication()}${CHEMIN_CALLBACK_HUBRISE}`;
 
-export async function enregistrerCallback(jeton: string, deps: DependancesHubrise = {}) {
-  await api(jeton, deps)("POST", "/callback", { url: urlCallbackHubrise(), events: EVENEMENTS_CALLBACK_HUBRISE });
+// Callback actif (remplace le précédent s'il existe).
+export async function enregistrerCallback(jeton: string, importAuto = true, deps: DependancesHubrise = {}) {
+  await api(jeton, deps)("POST", "/callback", { url: urlCallbackHubrise(), events: evenementsCallbackHubrise(importAuto) });
 }
 
 export async function supprimerCallback(jeton: string, deps: DependancesHubrise = {}) {
@@ -136,9 +155,36 @@ export async function lireCatalogue(jeton: string, catalogId: string, deps: Depe
   return corps;
 }
 
+// Inventaire (ruptures de la caisse) : la portée recommandée par HubRise ne
+// comprend pas inventory.read ; un refus (403) laisse les ruptures gérées
+// dans AkilAI.
 export async function lireInventaire(jeton: string, deps: DependancesHubrise = {}): Promise<EntreeInventaire[]> {
-  const { corps } = await api(jeton, deps)("GET", "/location/inventory");
-  return Array.isArray(corps) ? (corps as EntreeInventaire[]) : [];
+  try {
+    const { corps } = await api(jeton, deps)("GET", "/location/inventory");
+    return Array.isArray(corps) ? (corps as EntreeInventaire[]) : [];
+  } catch (erreur) {
+    if (erreur instanceof ErreurHubrise && (erreur.status === 403 || erreur.status === 404)) return [];
+    throw erreur;
+  }
+}
+
+// --- Clients (liste de clients du point de vente) ---------------------------------
+
+export async function creerClientHubrise(jeton: string, listeId: string, client: Record<string, unknown>, deps: DependancesHubrise = {}): Promise<string> {
+  const { corps } = await api(jeton, deps)("POST", `/customer_lists/${encodeURIComponent(listeId)}/customers`, client);
+  const id = (corps as { id?: unknown } | null)?.id;
+  if (typeof id !== "string" || !id) throw new ErreurHubrise("Réponse de HubRise incomplète.", 502);
+  return id;
+}
+
+export async function modifierClientHubrise(jeton: string, listeId: string, clientId: string, client: Record<string, unknown>, deps: DependancesHubrise = {}) {
+  await api(jeton, deps)("PATCH", `/customer_lists/${encodeURIComponent(listeId)}/customers/${encodeURIComponent(clientId)}`, client);
+}
+
+// Anonymisation (RGPD) : définitive chez HubRise, s'applique aussi aux
+// commandes du client.
+export async function anonymiserClientHubrise(jeton: string, listeId: string, clientId: string, deps: DependancesHubrise = {}) {
+  await api(jeton, deps)("POST", `/customer_lists/${encodeURIComponent(listeId)}/customers/${encodeURIComponent(clientId)}/anonymise`);
 }
 
 export async function creerCommandeHubrise(jeton: string, corps: Record<string, unknown>, deps: DependancesHubrise = {}): Promise<{ id: string; status: string | null }> {

@@ -1,6 +1,7 @@
 // Mémoire client côté serveur (migration 057) : lecture et écritures de
 // contacts.memoire et du nom du contact. Toujours filtré par gestionnaire.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { anonymiserClientsHubrise } from "@/lib/restaurant/hubrise/clients";
 import {
   adresseMemoireDepuis,
   ajouterPreferences,
@@ -59,6 +60,9 @@ export async function oublierInformationsContact(supabase: SupabaseClient, gesti
     .eq("gestionnaire_id", gestionnaireId)
     .eq("contact_id", contactId)
     .eq("statut", "actif");
+  // Fiches client transmises à HubRise : anonymisées chez HubRise (RGPD,
+  // Integration Guide). Une panne n'empêche pas l'oubli dans AkilAI.
+  await anonymiserClientsHubrise(supabase, gestionnaireId, contactId).catch((erreur) => console.error("[memoire] Anonymisation HubRise", { contact: contactId, erreur: (erreur as Error)?.name }));
 }
 
 // Nom du contact : depuis le profil WhatsApp (seulement si le contact n'a pas

@@ -21,7 +21,7 @@ import { annulerLien, ErreurFournisseur, type DependancesFournisseurs } from "./
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
-import { changementPossible, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
+import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
 import { avanceStatutLivraison, estPrestataire } from "./livraison/livraison-commun";
 import { preparerEnvoiCaisse, relayerStatutCaisse, traiterEnvoisCaisse, traiterMiseAJourCaisse, type DependancesCaisse } from "./hubrise/commandes-caisse";
 import { synchronisationsDues } from "./hubrise/synchro";
@@ -1208,7 +1208,7 @@ export const MOTIF_REFUS_AUTO = "le restaurant n'a pas pu confirmer votre comman
 
 export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
-  const bilan = { refusees: 0, rappels: 0, expires: 0 };
+  const bilan = { refusees: 0, rappels: 0, expires: 0, alertesCaisse: 0 };
 
   // 1. Commandes non acceptées dans le délai : refus automatique.
   const { data: nouvelles } = await supabase
@@ -1255,6 +1255,12 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
       if (!(erreur instanceof ErreurCommande && erreur.status === 409)) console.error("[restaurant] Refus automatique impossible", { commande: c.id, erreur: (erreur as Error)?.name });
     }
   }
+
+  // 1 bis. Commande transmise à la caisse et toujours au statut « new » chez
+  // HubRise 5 minutes après l'envoi, pendant les heures d'ouverture : alerte
+  // unique au restaurant (Integration Guide HubRise). Hors ouverture, l'alerte
+  // attend l'ouverture.
+  bilan.alertesCaisse = await alerterCommandesCaisseNonRecues(supabase, maintenant);
 
   // 2. Paniers : rappel unique après 1 h d'inactivité, expiration après 2 h.
   const { data: paniers } = await supabase
@@ -1314,4 +1320,38 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
 export async function adresseEtablissement(supabase: SupabaseClient, gestionnaireId: string, e: Pick<Etablissement, "adresse_id">): Promise<Adresse | null> {
   if (!e.adresse_id) return null;
   return (await lireAdresses(supabase, gestionnaireId)).find((a) => a.id === e.adresse_id) ?? null;
+}
+
+export async function alerterCommandesCaisseNonRecues(supabase: SupabaseClient, maintenant: Date) {
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .select("id, gestionnaire_id, etablissement_id, numero")
+    .eq("hubrise_statut", "envoyee")
+    .eq("hubrise_statut_caisse", "new")
+    .eq("statut", "nouvelle")
+    .is("hubrise_alerte_le", null)
+    .lte("hubrise_envoyee_le", new Date(maintenant.getTime() - DELAI_ALERTE_NEW_MS).toISOString())
+    .gt("hubrise_envoyee_le", new Date(maintenant.getTime() - 12 * 3600_000).toISOString())
+    .limit(50);
+  const ouverts = new Map<string, boolean>();
+  let n = 0;
+  for (const c of (data ?? []) as { id: string; gestionnaire_id: string; etablissement_id: string; numero: number }[]) {
+    if (!ouverts.has(c.etablissement_id)) {
+      const { data: e } = await supabase.from("restaurant_etablissements").select("horaires_mode, horaires_commande, debut_service_soir").eq("id", c.etablissement_id).eq("gestionnaire_id", c.gestionnaire_id).maybeSingle();
+      const ctx = e ? await chargerContexteCreneaux(supabase, c.gestionnaire_id, c.etablissement_id, maintenant) : null;
+      ouverts.set(c.etablissement_id, !!(e && ctx && etatCommande(e as Etablissement, ctx.horaires, ctx.fermetures, maintenant, ctx.fuseau).ouvert));
+    }
+    if (!ouverts.get(c.etablissement_id)) continue;
+    const { data: pris } = await supabase.from("restaurant_commandes").update({ hubrise_alerte_le: maintenant.toISOString() }).eq("id", c.id).is("hubrise_alerte_le", null).select("id");
+    if (!pris?.length) continue;
+    await supabase.from("notifications").insert({
+      gestionnaire_id: c.gestionnaire_id,
+      type: "commande_caisse_attente",
+      titre: `Commande ${numeroCourt(c.numero)} pas encore reçue par la caisse`,
+      message: "Elle a été transmise à HubRise il y a plus de 5 minutes mais votre caisse ne l'a pas encore prise en compte. Vérifiez votre caisse ou traitez-la depuis l'écran Commandes.",
+      lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
+    });
+    n++;
+  }
+  return n;
 }

@@ -53,7 +53,7 @@ import {
   supprimerTable,
 } from "@/lib/restaurant/commandes";
 import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
-import { changerEnvoiCommandes, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
+import { changerEnvoiCommandes, changerImportCatalogue, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { synchroniserMaintenant } from "@/lib/restaurant/hubrise/synchro";
 import { renvoyerCommandeCaisse } from "@/lib/restaurant/hubrise/commandes-caisse";
 import { connecterUber, deconnecterUber, ErreurCompteUber, modifierUber } from "@/lib/restaurant/uber/compte";
@@ -205,6 +205,8 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
     case "restaurant.hubrise.envoyerCommandes":
       await changerEnvoiCommandes(supabase, g, body.etablissementId, body.actif);
       return ok(undefined);
+    case "restaurant.hubrise.importCatalogue":
+      return ok({ auto: await changerImportCatalogue(supabase, g, body.etablissementId, body.auto) });
     case "restaurant.hubrise.synchroniser": {
       const r = await synchroniserMaintenant(supabase, g, body.etablissementId);
       return r.ok ? ok(r) : erreur(r.erreur, 409);

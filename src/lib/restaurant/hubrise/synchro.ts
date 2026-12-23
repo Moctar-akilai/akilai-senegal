@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ErreurHubrise, lireCatalogue, lireInventaire, type DependancesHubrise } from "./api";
-import { connexionAvecJeton, marquerHubriseFonctionnel, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
-import { ErreurCatalogue, INTERVALLE_SYNCHRO_MS, planDepuisCatalogue, type ChampGere, type PlanCatalogue } from "./hubrise-commun";
+import { connexionAvecJeton, enPauseLimite, marquerHubriseFonctionnel, noterLimiteHubrise, signalerEchecHubrise, type ConnexionAvecJeton } from "./connexion";
+import { ErreurCatalogue, INTERVALLE_MIN_CATALOGUE_MS, INTERVALLE_SYNCHRO_MS, planDepuisCatalogue, type ChampGere, type PlanCatalogue } from "./hubrise-commun";
 import type { Devise } from "../menu-commun";
 
 // ============================================================================
@@ -160,11 +160,25 @@ export async function synchroniserCatalogue(
   deps: DependancesHubrise = {}
 ): Promise<ResultatSynchro> {
   const maintenant = new Date();
-  const prochaine = new Date(maintenant.getTime() + INTERVALLE_SYNCHRO_MS).toISOString();
+  // Import manuel : aucune relecture programmée.
+  const prochaine = cx.import_auto ? new Date(maintenant.getTime() + INTERVALLE_SYNCHRO_MS).toISOString() : null;
   const { data: e } = await supabase.from("restaurant_etablissements").select("id, devise, menu_source").eq("id", cx.etablissement_id).eq("gestionnaire_id", cx.gestionnaire_id).maybeSingle();
   if (!e || (e as { menu_source: string }).menu_source !== "hubrise") {
     await supabase.from("restaurant_hubrise").update({ prochaine_synchro_le: null }).eq("id", cx.id);
     return { ok: false, erreur: "La source du menu n'est pas la caisse." };
+  }
+  // Limites d'appels : GET /catalogs/:id est une requête lourde (10 par
+  // minute chez HubRise). Pas d'appel pendant la pause qui suit un 429, et au
+  // plus une relecture par minute.
+  if (enPauseLimite(cx, maintenant)) {
+    if (!options.forcer) await supabase.from("restaurant_hubrise").update({ prochaine_synchro_le: cx.limite_jusqu_au }).eq("id", cx.id);
+    return { ok: false, erreur: "HubRise limite le nombre de demandes : réessayez dans une minute." };
+  }
+  const derniere = cx.derniere_synchro_le ? Date.parse(cx.derniere_synchro_le) : 0;
+  if (maintenant.getTime() - derniere < INTERVALLE_MIN_CATALOGUE_MS) {
+    if (options.forcer) return { ok: false, erreur: "Le catalogue vient d'être importé : réessayez dans une minute." };
+    if (cx.import_auto) await supabase.from("restaurant_hubrise").update({ prochaine_synchro_le: new Date(derniere + INTERVALLE_MIN_CATALOGUE_MS).toISOString() }).eq("id", cx.id);
+    return { ok: false, erreur: "Synchronisation reportée d'une minute." };
   }
   if (!cx.catalog_id) {
     const erreur = "Aucun catalogue n'a été choisi dans HubRise : reconnectez HubRise.";
@@ -196,6 +210,8 @@ export async function synchroniserCatalogue(
         inventaire_empreinte: empInv,
         charge_livraison_ref: plan.charge_livraison?.ref ?? null,
         charge_livraison_nom: plan.charge_livraison?.nom ?? null,
+        charge_service_ref: plan.charge_service?.ref ?? null,
+        charge_service_nom: plan.charge_service?.nom ?? null,
         updated_at: maintenant.toISOString(),
       })
       .eq("id", cx.id);
@@ -203,9 +219,11 @@ export async function synchroniserCatalogue(
     return { ok: true, inchange: false, ...resume };
   } catch (erreur) {
     const message = erreur instanceof ErreurCatalogue || erreur instanceof ErreurHubrise ? erreur.message : "Synchronisation impossible pour le moment.";
+    const limite = await noterLimiteHubrise(supabase, cx.id, erreur, maintenant);
     if (erreur instanceof ErreurHubrise) await signalerEchecHubrise(supabase, cx, erreur);
     else if (!(erreur instanceof ErreurCatalogue)) console.error("[hubrise] Synchronisation", { etablissement: cx.etablissement_id }, erreur);
-    await supabase.from("restaurant_hubrise").update({ synchro_statut: "erreur", synchro_erreur: message.slice(0, 300), prochaine_synchro_le: prochaine }).eq("id", cx.id);
+    const suite = !cx.import_auto ? null : limite && erreur instanceof ErreurHubrise ? new Date(maintenant.getTime() + (erreur.reessayerApresMs ?? 60_000)).toISOString() : prochaine;
+    await supabase.from("restaurant_hubrise").update({ synchro_statut: "erreur", synchro_erreur: message.slice(0, 300), prochaine_synchro_le: suite }).eq("id", cx.id);
     return { ok: false, erreur: message };
   }
 }
@@ -216,6 +234,7 @@ export async function synchronisationsDues(supabase: SupabaseClient, deps: Depen
     .from("restaurant_hubrise")
     .select("etablissement_id")
     .eq("statut", "connecte")
+    .eq("import_auto", true)
     .lte("prochaine_synchro_le", new Date().toISOString())
     .order("prochaine_synchro_le")
     .limit(limite);

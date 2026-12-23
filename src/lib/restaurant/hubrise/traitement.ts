@@ -24,6 +24,8 @@ export async function traiterEvenementHubrise(
   if ((ressource === "catalog" || ressource === "inventory") && location) {
     const cx = await connexionAvecJeton(supabase, { locationId: location });
     if (!cx) return "caisse_ignore";
+    // Import manuel choisi par le restaurant : le catalogue n'est relu qu'à sa demande.
+    if (!cx.import_auto) return "caisse_ignore";
     if (ressource === "catalog" && typeof e.catalog_id === "string" && cx.catalog_id && e.catalog_id !== cx.catalog_id) return "caisse_ignore";
     const r = await synchroniserCatalogue(supabase, cx, {}, deps.caisse);
     if (!r.ok && r.erreur === "La source du menu n'est pas la caisse.") return "caisse_ignore";
