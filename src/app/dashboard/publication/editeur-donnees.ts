@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { estFuseau, LIBELLE_FUSEAU } from "@/lib/fuseau";
+import { estFuseau, nomCourtFuseau } from "@/lib/fuseau";
 import { urlsAvatars } from "@/lib/comptes/avatars-stockage";
 
 // Données communes aux deux pages de l'éditeur (nouvelle publication et
@@ -31,5 +31,5 @@ export async function lireContexteEditeur(supabase: SupabaseClient, gestionnaire
 }
 
 export function libelleFuseau(fuseau: string) {
-  return estFuseau(fuseau) ? LIBELLE_FUSEAU[fuseau].split(" (")[0] : fuseau;
+  return estFuseau(fuseau) ? nomCourtFuseau(fuseau) : fuseau;
 }

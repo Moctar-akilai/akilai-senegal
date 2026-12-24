@@ -1,21 +1,34 @@
 // ============================================================================
 // Fuseau horaire de l'entreprise (parametres_compte.fuseau_horaire, migration
-// 031) : Africa/Dakar par défaut (UTC+0 toute l'année), Europe/Paris possible
-// (heure d'été). Conversions faites avec Intl, sans dépendance, utilisables
-// côté serveur comme dans le navigateur.
+// 031, liste complète IANA depuis la migration 067) : Africa/Dakar par défaut.
+// Conversions faites avec Intl (heure d'été comprise), sans dépendance,
+// utilisables côté serveur comme dans le navigateur.
 // ============================================================================
+import { estFuseauIana, libelleFuseauIana } from "./fuseaux-iana";
 
+// Fuseaux historiques (Dakar, Paris) : libellés courts gardés.
 export const FUSEAUX = ["Africa/Dakar", "Europe/Paris"] as const;
-export type Fuseau = (typeof FUSEAUX)[number];
-export const FUSEAU_PAR_DEFAUT: Fuseau = "Africa/Dakar";
+export type Fuseau = string;
+export const FUSEAU_PAR_DEFAUT = "Africa/Dakar";
 
-export const LIBELLE_FUSEAU: Record<Fuseau, string> = {
+const LIBELLES_COURTS: Record<string, string> = {
   "Africa/Dakar": "Dakar (GMT, sans heure d'été)",
   "Europe/Paris": "Paris (heure d'Europe centrale)",
 };
 
-export function estFuseau(v: unknown): v is Fuseau {
-  return typeof v === "string" && (FUSEAUX as readonly string[]).includes(v);
+// Libellé d'un fuseau pour l'interface.
+export function libelleFuseau(f: string): string {
+  return LIBELLES_COURTS[f] ?? libelleFuseauIana(f);
+}
+
+// Nom court (« Dakar », « Paris », « Montréal »…).
+export function nomCourtFuseau(f: string): string {
+  return libelleFuseau(f).split(/ \(| — /)[0];
+}
+
+// Tout fuseau IANA reconnu par Intl.
+export function estFuseau(v: unknown): v is string {
+  return estFuseauIana(v);
 }
 
 function partiesLocales(date: Date, fuseau: string) {

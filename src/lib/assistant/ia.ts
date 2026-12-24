@@ -252,6 +252,9 @@ export type ContexteAssistant = {
   // Fuseau de l'entreprise (parametres_compte.fuseau_horaire) et instant de
   // la génération : la date du jour est donnée au modèle à chaque réponse.
   fuseau?: string;
+  // Établissement relié au numéro de la conversation (migration 067) : les
+  // rendez-vous pris suivent son fuseau et lui sont rattachés.
+  etablissementId?: string | null;
   maintenant?: Date;
   // Échecs consécutifs de chaque outil dans les réponses précédentes de la
   // conversation (voir echecsOutilsDepuisHistorique).
@@ -681,6 +684,7 @@ async function genererReponseInterne(
             : await executerOutil(appel.function.name, appel.function.arguments, {
                 gestionnaireId: contexte.gestionnaireId,
                 contactId: contexte.contactId,
+                etablissementId: contexte.etablissementId ?? null,
                 maintenant,
               }));
         const trace = tracerOutil(appel.function.name, appel.function.arguments, resultat);

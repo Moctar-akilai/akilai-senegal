@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 
 export type ContactAgenda = { id: string; nom: string | null; telephone: string | null };
+// Établissement proposé quand le compte en a plusieurs (migration 067).
+export type EtablissementAgenda = { id: string; nom: string; fuseau: string; libelleFuseau: string };
 
 // Le parent démonte ce composant quand la modale est fermée (comme
 // ConfigurerBaseNotionModal) : le formulaire repart à neuf à chaque
@@ -12,17 +14,21 @@ export function NouveauRdvModal({
   onFermer,
   onCree,
   contacts = [],
+  etablissements = [],
 }: {
   ouvert: boolean;
   onFermer: () => void;
   onCree: () => void;
   contacts?: ContactAgenda[];
+  etablissements?: EtablissementAgenda[];
 }) {
   if (!ouvert) return null;
-  return <FormulaireNouveauRdv onFermer={onFermer} onCree={onCree} contacts={contacts} />;
+  return <FormulaireNouveauRdv onFermer={onFermer} onCree={onCree} contacts={contacts} etablissements={etablissements} />;
 }
 
-function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => void; onCree: () => void; contacts: ContactAgenda[] }) {
+function FormulaireNouveauRdv({ onFermer, onCree, contacts, etablissements }: { onFermer: () => void; onCree: () => void; contacts: ContactAgenda[]; etablissements: EtablissementAgenda[] }) {
+  const [etablissementId, setEtablissementId] = useState("");
+  const etab = etablissements.find((e) => e.id === etablissementId) ?? null;
   const [titre, setTitre] = useState("");
   const [date, setDate] = useState("");
   const [heureDebut, setHeureDebut] = useState("");
@@ -48,7 +54,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
       const reponse = await fetch("/api/integrations/google-calendar/evenements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ titre, date, heureDebut, heureFin, description: description.trim() || null, contactId: contactId || null }),
+        body: JSON.stringify({ titre, date, heureDebut, heureFin, description: description.trim() || null, contactId: contactId || null, etablissementId: etablissementId || null }),
       });
       const corps = await reponse.json().catch(() => null);
       if (!reponse.ok || !corps?.ok) {
@@ -114,6 +120,30 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts }: { onFermer: () => 
               />
             </div>
           </div>
+
+          {etablissements.length > 1 && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-encre" htmlFor="rdv-etablissement">
+                Établissement (optionnel)
+              </label>
+              <select
+                id="rdv-etablissement"
+                value={etablissementId}
+                onChange={(e) => setEtablissementId(e.target.value)}
+                className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu"
+              >
+                <option value="">Aucun : heure de l&apos;entreprise</option>
+                {etablissements.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.nom} · {e.libelleFuseau}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-texte-secondaire">
+                {etab ? `Date et heures lues à l'heure de ${etab.libelleFuseau} ; le rappel suit ce fuseau.` : "Avec un établissement, l'heure saisie et le rappel suivent son fuseau horaire."}
+              </p>
+            </div>
+          )}
 
           {contacts.length > 0 && (
             <div>

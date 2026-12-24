@@ -131,3 +131,62 @@ describe("Restaurant de Toulouse : heures dans son fuseau", () => {
     expect(libelleHeureSuivi(pret, maintenant, "Africa/Dakar")).toBe("22:35");
   });
 });
+
+describe("Fuseau du compte (migration 067)", () => {
+  it("le fuseau du compte accepte toute la liste IANA", async () => {
+    const { estFuseau, nomCourtFuseau, libelleFuseau } = await import("@/lib/fuseau");
+    expect(estFuseau("America/Toronto")).toBe(true);
+    expect(estFuseau("Africa/Abidjan")).toBe(true);
+    expect(estFuseau("Paris")).toBe(false);
+    expect(nomCourtFuseau("Africa/Dakar")).toBe("Dakar");
+    expect(nomCourtFuseau("Europe/Paris")).toBe("Paris");
+    expect(nomCourtFuseau("America/Toronto")).toBe("Toronto");
+    expect(libelleFuseau("Africa/Abidjan")).toBe("Abidjan — Côte d'Ivoire (Africa/Abidjan)");
+  });
+
+  it("fuseau proposé d'après le pays, puis le téléphone, puis l'appareil", async () => {
+    const { fuseauProposeCompte, paysDepuisTelephone, fuseauPourPays } = await import("@/lib/fuseaux-iana");
+    expect(fuseauProposeCompte({ pays: "FR" })).toBe("Europe/Paris");
+    expect(fuseauProposeCompte({ pays: "SN" })).toBe("Africa/Dakar");
+    expect(fuseauProposeCompte({ pays: "CI" })).toBe("Africa/Abidjan");
+    // Pays à plusieurs fuseaux : l'appareil départage s'il est dans le pays.
+    expect(fuseauPourPays("CA", "America/Vancouver")).toBe("America/Vancouver");
+    expect(fuseauPourPays("CA", "Europe/Paris")).toBe("America/Toronto");
+    expect(fuseauPourPays("FR", "Indian/Reunion")).toBe("Indian/Reunion");
+    // Sans pays : téléphone.
+    expect(paysDepuisTelephone("+33 6 12 34 56 78")).toEqual({ pays: "FR", fuseau: "Europe/Paris" });
+    expect(paysDepuisTelephone("00221 77 000 00 00")).toEqual({ pays: "SN", fuseau: "Africa/Dakar" });
+    expect(paysDepuisTelephone("+262 692 00 00 00")).toEqual({ pays: "FR", fuseau: "Indian/Reunion" });
+    expect(fuseauProposeCompte({ telephone: "+33612345678", navigateur: "Africa/Dakar" })).toBe("Europe/Paris");
+    expect(fuseauProposeCompte({ navigateur: "Europe/Brussels" })).toBe("Europe/Brussels");
+    expect(fuseauProposeCompte({})).toBe("Africa/Dakar");
+  });
+
+  it("pays du profil validé", async () => {
+    const { validerProfil } = await import("@/lib/entreprise/profil-commun");
+    const r = validerProfil({ pays: "FR" });
+    expect(r.ok && r.profil.pays).toBe("FR");
+    expect(validerProfil({ pays: "XX" }).ok).toBe(false);
+    const vide = validerProfil({});
+    expect(vide.ok && vide.profil.pays).toBeNull();
+  });
+});
+
+describe("Rendez-vous lié à un établissement (migration 067)", () => {
+  it("son fuseau et son rappel suivent l'établissement", async () => {
+    const { fuseauRendezVous } = await import("@/lib/automatiques/rappels");
+    const { heureDuRappel } = await import("@/lib/automatiques/rappels-commun");
+    const b = new BaseMemoire();
+    b.inserer("parametres_compte", { gestionnaire_id: G, fuseau_horaire: "Africa/Dakar" });
+    b.inserer("restaurant_etablissements", { id: E, gestionnaire_id: G, fuseau_horaire: TOULOUSE, position: 0 });
+    const s = b.client();
+    expect(await fuseauRendezVous(s, { gestionnaire_id: G, etablissement_id: E })).toBe(TOULOUSE);
+    expect(await fuseauRendezVous(s, { gestionnaire_id: G, etablissement_id: null })).toBe("Africa/Dakar");
+    // Rappel « la veille à 18:00 » d'un rendez-vous de Toulouse le 29 mars
+    // (jour du passage à l'heure d'été) : 28 mars 18:00 à Toulouse = 17:00 UTC.
+    const debut = localVersUtc("2026-03-29", "10:00", TOULOUSE)!;
+    const rappel = heureDuRappel(debut, { mode: "veille", heure: "18:00" }, TOULOUSE);
+    expect(rappel?.toISOString()).toBe("2026-03-28T17:00:00.000Z");
+    expect(heureDuRappel(debut, { mode: "veille", heure: "18:00" }, "Africa/Dakar")?.toISOString()).toBe("2026-03-28T18:00:00.000Z");
+  });
+});

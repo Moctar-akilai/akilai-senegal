@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Clock } from "lucide-react";
 import { Bouton, CLASSES_CHAMP } from "@/components/ui";
 import { chercherFuseaux, decalageFuseau, heureDansFuseau, libelleFuseauIana, listeFuseaux } from "@/lib/fuseaux-iana";
 
-// Fuseau horaire d'un établissement (migration 066) : liste complète IANA,
-// recherche par ville ou pays, heure actuelle affichée à côté du choix et
-// proposition d'après l'adresse (modifiable).
-export function SelecteurFuseau({ valeur, propose, onChange }: { valeur: string; propose: string | null; onChange: (f: string) => void }) {
+// Sélecteur de fuseau horaire (établissement, migration 066 ; compte, 067) :
+// liste complète IANA, recherche par ville ou pays, heure actuelle affichée à
+// côté du choix et proposition (d'après l'adresse ou le pays, modifiable).
+export function SelecteurFuseau({
+  valeur,
+  propose,
+  onChange,
+  origine = "l'adresse",
+}: {
+  valeur: string;
+  propose: string | null;
+  onChange: (f: string) => void;
+  origine?: string;
+}) {
   const [recherche, setRecherche] = useState("");
   const [maintenant, setMaintenant] = useState(() => new Date());
   useEffect(() => {
@@ -29,7 +39,7 @@ export function SelecteurFuseau({ valeur, propose, onChange }: { valeur: string;
       </p>
       {propose && propose !== valeur && (
         <p className="flex flex-wrap items-center gap-2 text-xs text-texte-secondaire">
-          D&apos;après l&apos;adresse : {libelleFuseauIana(propose)}
+          D&apos;après {origine} : {libelleFuseauIana(propose)}
           <Bouton variante="discret" taille="petit" onClick={() => onChange(propose)}>
             Utiliser ce fuseau
           </Bouton>
@@ -68,5 +78,16 @@ export function SelecteurFuseau({ valeur, propose, onChange }: { valeur: string;
         </ul>
       )}
     </div>
+  );
+}
+
+// Fuseau de l'appareil (null au rendu serveur, pour éviter un écart
+// d'hydratation).
+const sAbonner = () => () => {};
+export function useFuseauAppareil(): string | null {
+  return useSyncExternalStore(
+    sAbonner,
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
+    () => null
   );
 }

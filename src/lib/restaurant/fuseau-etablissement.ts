@@ -46,17 +46,28 @@ export async function fuseauConversation(
   conversation: { canal?: string | null; channel_account_id?: string | null },
   fuseauCompte: string
 ): Promise<string> {
-  if (conversation.canal !== "whatsapp" || !conversation.channel_account_id) return fuseauCompte;
+  return (await etablissementConversation(supabase, gestionnaireId, conversation))?.fuseau ?? fuseauCompte;
+}
+
+// Établissement relié à une conversation (son numéro WhatsApp), ou null.
+// Sert aussi aux rendez-vous pris par l'assistant (migration 067).
+export async function etablissementConversation(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  conversation: { canal?: string | null; channel_account_id?: string | null }
+): Promise<{ id: string; fuseau: string } | null> {
+  if (conversation.canal !== "whatsapp" || !conversation.channel_account_id) return null;
   try {
     const { data } = await supabase
       .from("restaurant_etablissements")
-      .select("fuseau_horaire")
+      .select("id, fuseau_horaire")
       .eq("gestionnaire_id", gestionnaireId)
       .eq("channel_account_id", conversation.channel_account_id)
       .order("position")
       .limit(1);
-    return fuseauDe(((data ?? []) as { fuseau_horaire?: unknown }[])[0], fuseauCompte);
+    const e = ((data ?? []) as { id: string; fuseau_horaire?: unknown }[])[0];
+    return e && estFuseauIana(e.fuseau_horaire) ? { id: e.id, fuseau: e.fuseau_horaire } : null;
   } catch {
-    return fuseauCompte;
+    return null;
   }
 }

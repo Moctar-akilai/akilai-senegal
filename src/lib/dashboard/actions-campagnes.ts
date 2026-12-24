@@ -97,8 +97,8 @@ export async function traiterActionCampagnes(
     switch (action) {
       // --- Fuseau horaire de l'entreprise --------------------------------------
       case "parametres.setFuseau": {
-        if (!estFuseau(body.fuseau)) return erreur("Fuseau horaire non pris en charge.");
-        const { error } = await supabase.from("parametres_compte").update({ fuseau_horaire: body.fuseau }).eq("gestionnaire_id", gestionnaireId);
+        if (!estFuseau(body.fuseau)) return erreur("Fuseau horaire inconnu : choisissez-le dans la liste.");
+        const { error } = await supabase.from("parametres_compte").update({ fuseau_horaire: body.fuseau, fuseau_confirme_le: new Date().toISOString() }).eq("gestionnaire_id", gestionnaireId);
         if (error) return erreur("Enregistrement impossible.", 500);
         return ok(undefined);
       }

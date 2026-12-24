@@ -209,3 +209,89 @@ export function chercherFuseaux(recherche: string, liste: string[] = listeFuseau
   }
   return r;
 }
+
+// --- Pays du compte (migration 067) -------------------------------------------
+// Code ISO, nom, indicatif téléphonique et fuseaux (le premier est proposé ;
+// pour un pays à plusieurs fuseaux, celui du navigateur l'emporte s'il en fait
+// partie).
+export type PaysCompte = { code: string; nom: string; indicatif: string; fuseaux: string[] };
+export const PAYS_COMPTE: PaysCompte[] = [
+  { code: "SN", nom: "Sénégal", indicatif: "221", fuseaux: ["Africa/Dakar"] },
+  { code: "FR", nom: "France", indicatif: "33", fuseaux: ["Europe/Paris"] },
+  { code: "CI", nom: "Côte d'Ivoire", indicatif: "225", fuseaux: ["Africa/Abidjan"] },
+  { code: "ML", nom: "Mali", indicatif: "223", fuseaux: ["Africa/Bamako"] },
+  { code: "BF", nom: "Burkina Faso", indicatif: "226", fuseaux: ["Africa/Ouagadougou"] },
+  { code: "GN", nom: "Guinée", indicatif: "224", fuseaux: ["Africa/Conakry"] },
+  { code: "MR", nom: "Mauritanie", indicatif: "222", fuseaux: ["Africa/Nouakchott"] },
+  { code: "GM", nom: "Gambie", indicatif: "220", fuseaux: ["Africa/Banjul"] },
+  { code: "GW", nom: "Guinée-Bissau", indicatif: "245", fuseaux: ["Africa/Bissau"] },
+  { code: "CV", nom: "Cap-Vert", indicatif: "238", fuseaux: ["Atlantic/Cape_Verde"] },
+  { code: "TG", nom: "Togo", indicatif: "228", fuseaux: ["Africa/Lome"] },
+  { code: "BJ", nom: "Bénin", indicatif: "229", fuseaux: ["Africa/Porto-Novo"] },
+  { code: "NE", nom: "Niger", indicatif: "227", fuseaux: ["Africa/Niamey"] },
+  { code: "GH", nom: "Ghana", indicatif: "233", fuseaux: ["Africa/Accra"] },
+  { code: "NG", nom: "Nigeria", indicatif: "234", fuseaux: ["Africa/Lagos"] },
+  { code: "CM", nom: "Cameroun", indicatif: "237", fuseaux: ["Africa/Douala"] },
+  { code: "GA", nom: "Gabon", indicatif: "241", fuseaux: ["Africa/Libreville"] },
+  { code: "CG", nom: "Congo", indicatif: "242", fuseaux: ["Africa/Brazzaville"] },
+  { code: "CD", nom: "RD Congo", indicatif: "243", fuseaux: ["Africa/Kinshasa", "Africa/Lubumbashi"] },
+  { code: "TD", nom: "Tchad", indicatif: "235", fuseaux: ["Africa/Ndjamena"] },
+  { code: "CF", nom: "Centrafrique", indicatif: "236", fuseaux: ["Africa/Bangui"] },
+  { code: "RW", nom: "Rwanda", indicatif: "250", fuseaux: ["Africa/Kigali"] },
+  { code: "BI", nom: "Burundi", indicatif: "257", fuseaux: ["Africa/Bujumbura"] },
+  { code: "DJ", nom: "Djibouti", indicatif: "253", fuseaux: ["Africa/Djibouti"] },
+  { code: "MG", nom: "Madagascar", indicatif: "261", fuseaux: ["Indian/Antananarivo"] },
+  { code: "KM", nom: "Comores", indicatif: "269", fuseaux: ["Indian/Comoro"] },
+  { code: "MU", nom: "Maurice", indicatif: "230", fuseaux: ["Indian/Mauritius"] },
+  { code: "MA", nom: "Maroc", indicatif: "212", fuseaux: ["Africa/Casablanca"] },
+  { code: "DZ", nom: "Algérie", indicatif: "213", fuseaux: ["Africa/Algiers"] },
+  { code: "TN", nom: "Tunisie", indicatif: "216", fuseaux: ["Africa/Tunis"] },
+  { code: "BE", nom: "Belgique", indicatif: "32", fuseaux: ["Europe/Brussels"] },
+  { code: "CH", nom: "Suisse", indicatif: "41", fuseaux: ["Europe/Zurich"] },
+  { code: "LU", nom: "Luxembourg", indicatif: "352", fuseaux: ["Europe/Luxembourg"] },
+  { code: "MC", nom: "Monaco", indicatif: "377", fuseaux: ["Europe/Monaco"] },
+  { code: "GB", nom: "Royaume-Uni", indicatif: "44", fuseaux: ["Europe/London"] },
+  { code: "ES", nom: "Espagne", indicatif: "34", fuseaux: ["Europe/Madrid", "Atlantic/Canary"] },
+  { code: "PT", nom: "Portugal", indicatif: "351", fuseaux: ["Europe/Lisbon", "Atlantic/Azores"] },
+  { code: "IT", nom: "Italie", indicatif: "39", fuseaux: ["Europe/Rome"] },
+  { code: "DE", nom: "Allemagne", indicatif: "49", fuseaux: ["Europe/Berlin"] },
+  { code: "NL", nom: "Pays-Bas", indicatif: "31", fuseaux: ["Europe/Amsterdam"] },
+  { code: "CA", nom: "Canada", indicatif: "1", fuseaux: ["America/Toronto", "America/Halifax", "America/Winnipeg", "America/Edmonton", "America/Vancouver"] },
+  { code: "US", nom: "États-Unis", indicatif: "1", fuseaux: ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"] },
+  { code: "HT", nom: "Haïti", indicatif: "509", fuseaux: ["America/Port-au-Prince"] },
+  { code: "AE", nom: "Émirats arabes unis", indicatif: "971", fuseaux: ["Asia/Dubai"] },
+  { code: "LB", nom: "Liban", indicatif: "961", fuseaux: ["Asia/Beirut"] },
+];
+
+// Départements et collectivités d'outre-mer : pays FR, fuseau propre.
+const OUTRE_MER: Record<string, string> = { "262": "Indian/Reunion", "590": "America/Guadeloupe", "594": "America/Cayenne", "596": "America/Martinique", "687": "Pacific/Noumea", "689": "Pacific/Tahiti" };
+
+export const paysCompte = (code: string | null | undefined) => PAYS_COMPTE.find((p) => p.code === code) ?? null;
+
+// Fuseau proposé pour un compte d'après son pays (et le fuseau du navigateur
+// quand il appartient à ce pays : Canada, États-Unis, RDC, outre-mer…).
+export function fuseauPourPays(code: string | null | undefined, navigateur?: string | null): string | null {
+  const p = paysCompte(code);
+  if (!p) return navigateur && estFuseauIana(navigateur) ? navigateur : null;
+  if (navigateur && (p.fuseaux.includes(navigateur) || (p.code === "FR" && Object.values(OUTRE_MER).includes(navigateur)))) return navigateur;
+  return p.fuseaux[0];
+}
+
+// Pays d'après un numéro de téléphone international (+33…, 00221…).
+export function paysDepuisTelephone(tel: string | null | undefined): { pays: string; fuseau: string } | null {
+  const chiffres = (tel ?? "").replace(/[\s.()-]/g, "").replace(/^00/, "+");
+  if (!chiffres.startsWith("+")) return null;
+  const n = chiffres.slice(1);
+  for (const [ind, fuseau] of Object.entries(OUTRE_MER)) if (n.startsWith(ind)) return { pays: "FR", fuseau };
+  // Indicatif le plus long d'abord (« 1 » en dernier).
+  const p = [...PAYS_COMPTE].sort((a, b) => b.indicatif.length - a.indicatif.length).find((x) => n.startsWith(x.indicatif));
+  return p ? { pays: p.code, fuseau: p.fuseaux[0] } : null;
+}
+
+// Fuseau proposé pour un compte : pays déclaré, sinon téléphone, sinon
+// navigateur, sinon Dakar.
+export function fuseauProposeCompte(e: { pays?: string | null; telephone?: string | null; navigateur?: string | null }): string {
+  const pays = paysCompte(e.pays) ? e.pays : paysDepuisTelephone(e.telephone)?.pays;
+  if (pays) return fuseauPourPays(pays, e.navigateur) ?? "Africa/Dakar";
+  return estFuseauIana(e.navigateur) ? e.navigateur! : "Africa/Dakar";
+}

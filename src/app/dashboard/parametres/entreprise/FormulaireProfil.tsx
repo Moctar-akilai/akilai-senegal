@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { Bouton, Champ, ListeDeroulante } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { SelecteurFuseau, useFuseauAppareil } from "@/components/SelecteurFuseau";
+import { fuseauProposeCompte, PAYS_COMPTE } from "@/lib/fuseaux-iana";
 import {
   LANGUES,
   MAX_LANGUE_AUTRE,
@@ -31,6 +33,9 @@ type Etat = {
   objectifs: string[];
   langues: string[];
   langue_autre: string;
+  pays: string;
+  // Fuseau du compte (questionnaire d'accueil seulement) ; vide = proposé.
+  fuseau: string;
 };
 
 function etatInitial(p: ProfilEntreprise): Etat {
@@ -42,6 +47,8 @@ function etatInitial(p: ProfilEntreprise): Etat {
     objectifs: [...p.objectifs],
     langues: [...p.langues],
     langue_autre: p.langue_autre ?? "",
+    pays: p.pays ?? "",
+    fuseau: "",
   };
 }
 
@@ -81,9 +88,14 @@ function basculer(liste: string[], code: string) {
   return liste.includes(code) ? liste.filter((c) => c !== code) : [...liste, code];
 }
 
-export function FormulaireProfil({ profil, mode }: { profil: ProfilEntreprise; mode: "accueil" | "parametres" }) {
+export function FormulaireProfil({ profil, mode, telephone = null }: { profil: ProfilEntreprise; mode: "accueil" | "parametres"; telephone?: string | null }) {
   const router = useRouter();
   const [etat, setEtat] = useState<Etat>(() => etatInitial(profil));
+  const appareil = useFuseauAppareil();
+  // Fuseau proposé d'après le pays (puis le téléphone, puis l'appareil) ;
+  // remplacé par le choix du client s'il en fait un.
+  const fuseauPropose = fuseauProposeCompte({ pays: etat.pays || null, telephone, navigateur: appareil });
+  const fuseau = etat.fuseau || fuseauPropose;
   const [ecran, setEcran] = useState<1 | 2>(1);
   const [envoi, setEnvoi] = useState<"enregistrer" | "passer" | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -97,7 +109,7 @@ export function FormulaireProfil({ profil, mode }: { profil: ProfilEntreprise; m
   async function enregistrer() {
     setErreur(null);
     setEnvoi("enregistrer");
-    const res = await ecrireDashboard("entreprise.enregistrerProfil", etat);
+    const res = await ecrireDashboard("entreprise.enregistrerProfil", { ...etat, fuseau: mode === "accueil" ? fuseau : undefined });
     setEnvoi(null);
     if (!res.ok) {
       setErreur(res.error);
@@ -127,8 +139,29 @@ export function FormulaireProfil({ profil, mode }: { profil: ProfilEntreprise; m
     router.refresh();
   }
 
+  const champsPays = (
+    <div className="space-y-5">
+      <ListeDeroulante label="Pays de votre entreprise" value={etat.pays} onChange={(e) => maj({ pays: e.target.value, fuseau: "" })}>
+        <option value="">Choisir un pays</option>
+        {PAYS_COMPTE.map((p) => (
+          <option key={p.code} value={p.code}>
+            {p.nom}
+          </option>
+        ))}
+      </ListeDeroulante>
+      {mode === "accueil" && (
+        <div>
+          <p className="mb-1.5 text-sm font-medium text-encre">Fuseau horaire</p>
+          <SelecteurFuseau valeur={fuseau} propose={null} onChange={(f) => maj({ fuseau: f })} />
+          <p className="mt-1 text-xs text-texte-secondaire">Proposé d&apos;après votre pays. Il sert à l&apos;agenda, aux campagnes, aux rappels et aux publications programmées.</p>
+        </div>
+      )}
+    </div>
+  );
+
   const champsEntreprise = (
     <div className="space-y-5">
+      {champsPays}
       <ListeDeroulante label="Secteur d'activité" value={etat.secteur_code} onChange={(e) => maj({ secteur_code: e.target.value })}>
         <option value="">Choisir un secteur</option>
         {SECTEURS.map((s) => (

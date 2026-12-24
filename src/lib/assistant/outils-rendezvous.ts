@@ -7,6 +7,7 @@ import { synchroniserContactNotion } from "@/lib/integrations/notion";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
 import { enregistrerRendezVous } from "@/lib/automatiques/rappels";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
+import { lireFuseauEtablissement } from "@/lib/restaurant/fuseau-etablissement";
 import { utcVersLocal } from "@/lib/fuseau";
 import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
 import { bornesJourLocal, creneauxLibresProches, minutesDepuisMinuit, normaliserHeure, versISO } from "@/lib/agenda/creneaux";
@@ -260,7 +261,8 @@ async function outilPrendreRendezVous(
   contactId: string,
   gestionnaireId: string,
   fuseau: string,
-  maintenant: Date
+  maintenant: Date,
+  etablissementId: string | null = null
 ): Promise<string> {
   if (!estString(args.titre) || !estString(args.date) || !estString(args.heure_debut) || !estString(args.heure_fin)) {
     return JSON.stringify({ succes: false, erreur: "titre, date, heure_debut et heure_fin sont requis." });
@@ -289,7 +291,7 @@ async function outilPrendreRendezVous(
   try {
     await mettreAJourContactSiUtile(gestionnaireId, contactId, nomContact, emailContact);
     // Miroir du rendez-vous + rappel WhatsApp programmé (s'il est activé).
-    const rdv = await enregistrerRendezVous(supabase, { gestionnaireId, contactId, evenement, source: "assistant" }, maintenant);
+    const rdv = await enregistrerRendezVous(supabase, { gestionnaireId, contactId, evenement, source: "assistant", etablissementId }, maintenant);
     rendezVousId = rdv?.id ?? null;
   } catch (erreur) {
     console.error("[outils-rendezvous] Rendez-vous créé, miroir non enregistré", {
@@ -446,7 +448,7 @@ export type DependancesOutils = {
 export async function executerOutilRendezVous(
   nom: string,
   argsJSON: string,
-  ctx: { gestionnaireId: string; contactId: string; maintenant?: Date },
+  ctx: { gestionnaireId: string; contactId: string; etablissementId?: string | null; maintenant?: Date },
   deps: DependancesOutils = {}
 ): Promise<string> {
   let args: Record<string, unknown>;
@@ -476,13 +478,15 @@ export async function executerOutilRendezVous(
   }
 
   try {
-    const fuseau = deps.fuseau ?? (await lireFuseau(supabase, ctx.gestionnaireId));
+    // Conversation sur le numéro d'un établissement : son fuseau (migration
+    // 067), sinon celui du compte.
+    const fuseau = deps.fuseau ?? (ctx.etablissementId ? await lireFuseauEtablissement(supabase, ctx.gestionnaireId, ctx.etablissementId) : await lireFuseau(supabase, ctx.gestionnaireId));
 
     switch (nom) {
       case "verifier_disponibilite":
         return await outilVerifierDisponibilite(api, args, fuseau, maintenant);
       case "prendre_rendez_vous":
-        return await outilPrendreRendezVous(supabase, api, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
+        return await outilPrendreRendezVous(supabase, api, args, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant, ctx.etablissementId ?? null);
       case "lister_rendez_vous":
         return await outilListerRendezVous(supabase, api, ctx.contactId, ctx.gestionnaireId, fuseau, maintenant);
       case "annuler_ou_reporter_rendez_vous":

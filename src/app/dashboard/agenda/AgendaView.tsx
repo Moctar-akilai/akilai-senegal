@@ -22,7 +22,7 @@ import {
 } from "@/lib/agenda/agenda-commun";
 import { CalendarGrid } from "./CalendarGrid";
 import { EvenementModal } from "./EvenementModal";
-import { NouveauRdvModal, type ContactAgenda } from "./NouveauRdvModal";
+import { NouveauRdvModal, type ContactAgenda, type EtablissementAgenda } from "./NouveauRdvModal";
 
 // Sur téléphone (moins de 640 px), la vue Liste est la vue par défaut.
 function abonnerTaille(rappel: () => void) {
@@ -34,10 +34,12 @@ const estPetitEcran = () => window.matchMedia("(max-width: 639px)").matches;
 
 export function AgendaView({
   contacts = [],
+  etablissements = [],
   fuseau,
   aujourdhui,
 }: {
   contacts?: ContactAgenda[];
+  etablissements?: EtablissementAgenda[];
   fuseau: string;
   aujourdhui: string;
 }) {
@@ -142,7 +144,7 @@ export function AgendaView({
       </div>
 
       <EvenementModal evenement={selection} fuseau={fuseau} onFermer={() => setSelection(null)} onModifie={recharger} />
-      <NouveauRdvModal ouvert={nouveauOuvert} onFermer={() => setNouveauOuvert(false)} onCree={recharger} contacts={contacts} />
+      <NouveauRdvModal ouvert={nouveauOuvert} onFermer={() => setNouveauOuvert(false)} onCree={recharger} contacts={contacts} etablissements={etablissements} />
     </div>
   );
 }

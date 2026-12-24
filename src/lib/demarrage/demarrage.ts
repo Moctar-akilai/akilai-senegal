@@ -10,7 +10,7 @@ const STATUTS_PROGRAMMEE = ["a_valider", "planifie", "en_cours", "publie", "atte
 // Lit les faits du démarrage guidé pour un compte (toujours filtré par
 // gestionnaire_id). Une ligne suffit : on ne vérifie que l'existence.
 export async function lireFaitsDemarrage(supabase: SupabaseClient, gestionnaireId: string): Promise<FaitsDemarrage> {
-  const [comptes, assistants, reponseIa, publications] = await Promise.all([
+  const [comptes, assistants, reponseIa, publications, parametres] = await Promise.all([
     supabase
       .from("channel_accounts")
       .select("canal")
@@ -20,10 +20,12 @@ export async function lireFaitsDemarrage(supabase: SupabaseClient, gestionnaireI
     supabase.from("automatisations").select("id, prompt").eq("gestionnaire_id", gestionnaireId).order("created_at", { ascending: true }),
     supabase.from("messages").select("id").eq("gestionnaire_id", gestionnaireId).eq("auteur", "ia").limit(1),
     supabase.from("publications").select("id").eq("gestionnaire_id", gestionnaireId).in("statut", STATUTS_PROGRAMMEE).limit(1),
+    supabase.from("parametres_compte").select("fuseau_confirme_le").eq("gestionnaire_id", gestionnaireId).maybeSingle(),
   ]);
   const canaux = new Set((comptes.data ?? []).map((c: { canal: string }) => c.canal));
   const listeAssistants = (assistants.data ?? []) as { id: string; prompt: string | null }[];
   return {
+    fuseauConfirme: !!(parametres.data as { fuseau_confirme_le?: string | null } | null)?.fuseau_confirme_le,
     canalMessagesConnecte: CANAUX_MESSAGES.some((c) => canaux.has(c)),
     consignesRenseignees: listeAssistants.some((a) => (a.prompt ?? "").trim().length > 0),
     reponseIaRecue: (reponseIa.data ?? []).length > 0,

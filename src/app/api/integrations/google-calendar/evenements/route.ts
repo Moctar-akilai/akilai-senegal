@@ -10,6 +10,7 @@ import { enrichirEvenements } from "@/lib/agenda/evenements";
 import type { EvenementAgenda } from "@/lib/agenda/agenda-commun";
 import { createServiceClient } from "@/lib/supabase/service";
 import { enregistrerRendezVous } from "@/lib/automatiques/rappels";
+import { fuseauDe } from "@/lib/restaurant/fuseau-etablissement";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { localVersUtc } from "@/lib/fuseau";
 
@@ -74,10 +75,22 @@ export async function POST(request: NextRequest) {
     const connexion = await obtenirConnexionGoogleCalendar(gestionnaire.id);
     if (!connexion) return erreur("Google Agenda n'est pas connecté.", 400);
 
-    // La date/heure saisie est lue dans le fuseau de l'entreprise (Dakar par
-    // défaut, UTC+0 toute l'année).
+    // La date/heure saisie est lue dans le fuseau de l'entreprise, ou dans
+    // celui de l'établissement choisi (migration 067).
     const supabase = createServiceClient();
-    const fuseau = await lireFuseau(supabase, gestionnaire.id);
+    let etablissementId: string | null = null;
+    let fuseau = await lireFuseau(supabase, gestionnaire.id);
+    if (estString(body.etablissementId)) {
+      const { data: etab } = await supabase
+        .from("restaurant_etablissements")
+        .select("id, fuseau_horaire")
+        .eq("id", body.etablissementId)
+        .eq("gestionnaire_id", gestionnaire.id)
+        .maybeSingle();
+      if (!etab) return erreur("Établissement introuvable.", 404);
+      etablissementId = (etab as { id: string }).id;
+      fuseau = fuseauDe(etab as { fuseau_horaire?: unknown }, fuseau);
+    }
     const debut = localVersUtc(body.date, body.heureDebut, fuseau);
     const fin = localVersUtc(body.date, body.heureFin, fuseau);
     if (!debut || !fin) return erreur("Date ou heure invalide.");
@@ -104,7 +117,7 @@ export async function POST(request: NextRequest) {
       contactId: contactId ?? undefined,
     });
     if (contactId) {
-      await enregistrerRendezVous(supabase, { gestionnaireId: gestionnaire.id, contactId, evenement, source: "dashboard" });
+      await enregistrerRendezVous(supabase, { gestionnaireId: gestionnaire.id, contactId, evenement, source: "dashboard", etablissementId });
     }
     return NextResponse.json<Reponse<EvenementAgenda>>({ ok: true, data: versEvenementAgenda(evenement) });
   } catch (e) {

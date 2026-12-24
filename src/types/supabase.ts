@@ -2744,6 +2744,7 @@ export type Database = {
       }
       parametres_compte: {
         Row: {
+          fuseau_confirme_le: string | null
           assistant_nom: string
           assistant_prompt: string
           assistant_ton: string
@@ -2770,6 +2771,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          fuseau_confirme_le?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
@@ -2795,6 +2797,7 @@ export type Database = {
           whatsapp_waba_id?: string | null
         }
         Update: {
+          fuseau_confirme_le?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
@@ -2862,6 +2865,7 @@ export type Database = {
       }
       profils_entreprise: {
         Row: {
+          pays: string | null
           created_at: string
           demarrage_masque_le: string | null
           demarrage_termine_vu_le: string | null
@@ -2879,6 +2883,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          pays?: string | null
           created_at?: string
           demarrage_masque_le?: string | null
           demarrage_termine_vu_le?: string | null
@@ -2895,6 +2900,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          pays?: string | null
           created_at?: string
           demarrage_masque_le?: string | null
           demarrage_termine_vu_le?: string | null
@@ -3290,6 +3296,7 @@ export type Database = {
       }
       rendez_vous: {
         Row: {
+          etablissement_id: string | null
           annule_le: string | null
           contact_id: string | null
           created_at: string
@@ -3309,6 +3316,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          etablissement_id?: string | null
           annule_le?: string | null
           contact_id?: string | null
           created_at?: string
@@ -3327,6 +3335,7 @@ export type Database = {
           verifie_le?: string | null
         }
         Update: {
+          etablissement_id?: string | null
           annule_le?: string | null
           contact_id?: string | null
           created_at?: string

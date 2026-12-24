@@ -15,10 +15,11 @@ export default async function MonComptePage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
   const session = await createClient();
-  const [{ data: profil }, { data: parametres }, { data: auth }] = await Promise.all([
+  const [{ data: profil }, { data: parametres }, { data: auth }, { data: entreprise }] = await Promise.all([
     supabase.from("profils").select("nom, telephone").eq("id", user.id).single(),
     supabase.from("parametres_compte").select("fuseau_horaire").eq("gestionnaire_id", user.id).maybeSingle(),
     session.auth.getUser(),
+    supabase.from("profils_entreprise").select("pays").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
   const fuseau = estFuseau(parametres?.fuseau_horaire) ? parametres.fuseau_horaire : FUSEAU_PAR_DEFAUT;
   const email = auth?.user?.email ?? null;
@@ -39,7 +40,7 @@ export default async function MonComptePage() {
 
       <Carte>
         <EnTeteCarte titre="Fuseau horaire" description="Utilisé pour l'agenda, les campagnes programmées, les rappels et les statistiques." />
-        <FuseauForm fuseauInitial={fuseau} />
+        <FuseauForm fuseauInitial={fuseau} pays={(entreprise as { pays?: string | null } | null)?.pays ?? null} telephone={profil?.telephone ?? null} />
       </Carte>
 
       <Carte>

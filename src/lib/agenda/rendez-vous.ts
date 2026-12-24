@@ -56,7 +56,7 @@ export class ErreurAgenda extends Error {
   }
 }
 
-const COLONNES_RDV = "id, gestionnaire_id, contact_id, evenement_id, titre, debut, fin, statut, source";
+const COLONNES_RDV = "id, gestionnaire_id, contact_id, evenement_id, titre, debut, fin, statut, source, etablissement_id";
 type LigneRdv = RendezVous & { source: "assistant" | "dashboard" };
 
 const DUREE_PAR_DEFAUT_MS = 30 * 60 * 1000;

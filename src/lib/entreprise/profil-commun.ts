@@ -1,3 +1,4 @@
+import { paysCompte } from "@/lib/fuseaux-iana";
 // ============================================================================
 // Profil de l'entreprise (questionnaire d'accueil, migration 038). Module sans
 // dépendance serveur : listes et validation partagées par le formulaire et la
@@ -62,6 +63,8 @@ export type ProfilEntreprise = {
   objectifs: CodeObjectif[];
   langues: CodeLangue[];
   langue_autre: string | null;
+  // Pays du compte (code ISO, migration 067) : base du fuseau proposé.
+  pays: string | null;
 };
 
 export const PROFIL_VIDE: ProfilEntreprise = {
@@ -72,6 +75,7 @@ export const PROFIL_VIDE: ProfilEntreprise = {
   objectifs: [],
   langues: [],
   langue_autre: null,
+  pays: null,
 };
 
 export function libelleSecteur(code: string | null | undefined) {
@@ -120,6 +124,8 @@ export function validerProfil(corps: Record<string, unknown>): { ok: true; profi
   const site = normaliserSiteWeb(corps.site_web);
   if (!site.ok) return { ok: false, erreur: site.erreur };
   const langues = liste(corps.langues, LANGUES);
+  const pays = typeof corps.pays === "string" && corps.pays ? corps.pays : null;
+  if (pays && !paysCompte(pays)) return { ok: false, erreur: "Pays inconnu : choisissez-le dans la liste." };
   return {
     ok: true,
     profil: {
@@ -130,6 +136,7 @@ export function validerProfil(corps: Record<string, unknown>): { ok: true; profi
       objectifs: liste(corps.objectifs, OBJECTIFS),
       langues,
       langue_autre: langues.includes("autre") ? texte(corps.langue_autre, MAX_LANGUE_AUTRE) : null,
+      pays,
     },
   };
 }

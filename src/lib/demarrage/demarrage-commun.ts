@@ -7,6 +7,9 @@ import type { Module } from "@/lib/publication/modules";
 // ============================================================================
 
 export type FaitsDemarrage = {
+  // Fuseau du compte choisi ou confirmé (migration 067) : un nouveau compte
+  // ne reste jamais sur Dakar par défaut sans l'avoir vu.
+  fuseauConfirme: boolean;
   canalMessagesConnecte: boolean;
   consignesRenseignees: boolean;
   reponseIaRecue: boolean;
@@ -17,7 +20,7 @@ export type FaitsDemarrage = {
 };
 
 export type EtapeDemarrage = {
-  id: "canal" | "assistant" | "test" | "reseau" | "publication";
+  id: "fuseau" | "canal" | "assistant" | "test" | "reseau" | "publication";
   titre: string;
   aide: string;
   action: string;
@@ -32,6 +35,14 @@ type Definition = Omit<EtapeDemarrage, "faite" | "href"> & {
 };
 
 const ETAPES: Definition[] = [
+  {
+    id: "fuseau",
+    titre: "Choisir votre fuseau horaire",
+    aide: "Vérifiez le fuseau horaire de votre entreprise : il sert à l'agenda, aux campagnes, aux rappels et aux publications programmées.",
+    action: "Choisir le fuseau",
+    href: () => "/dashboard/parametres/compte",
+    faite: (f) => f.fuseauConfirme,
+  },
   {
     id: "canal",
     titre: "Connecter WhatsApp",

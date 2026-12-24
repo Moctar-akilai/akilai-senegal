@@ -4,6 +4,7 @@ import { normaliserSiteWeb, validerProfil } from "@/lib/entreprise/profil-commun
 import { liensVisibles } from "@/lib/dashboard/navigation";
 
 const RIEN: FaitsDemarrage = {
+  fuseauConfirme: false,
   canalMessagesConnecte: false,
   consignesRenseignees: false,
   reponseIaRecue: false,
@@ -11,19 +12,19 @@ const RIEN: FaitsDemarrage = {
   publicationProgrammee: false,
   assistantId: null,
 };
-const TOUT: FaitsDemarrage = { ...RIEN, canalMessagesConnecte: true, consignesRenseignees: true, reponseIaRecue: true, reseauSocialConnecte: true, publicationProgrammee: true, assistantId: "a1" };
+const TOUT: FaitsDemarrage = { ...RIEN, fuseauConfirme: true, canalMessagesConnecte: true, consignesRenseignees: true, reponseIaRecue: true, reseauSocialConnecte: true, publicationProgrammee: true, assistantId: "a1" };
 const SANS_REGLAGE = { masqueLe: null, termineVuLe: null };
 
 describe("démarrage guidé", () => {
   it("n'affiche que les étapes des modules actifs", () => {
-    expect(etapesDemarrage(RIEN, []).map((e) => e.id)).toEqual(["canal", "assistant", "test"]);
-    expect(etapesDemarrage(RIEN, ["publication"]).map((e) => e.id)).toEqual(["canal", "assistant", "test", "reseau", "publication"]);
+    expect(etapesDemarrage(RIEN, []).map((e) => e.id)).toEqual(["fuseau", "canal", "assistant", "test"]);
+    expect(etapesDemarrage(RIEN, ["publication"]).map((e) => e.id)).toEqual(["fuseau", "canal", "assistant", "test", "reseau", "publication"]);
   });
 
   it("coche les étapes d'après les faits et compte sur le bon total", () => {
     const etat = etatDemarrage({ ...RIEN, canalMessagesConnecte: true, consignesRenseignees: true }, ["publication"], SANS_REGLAGE);
     expect(etat.faites).toBe(2);
-    expect(etat.total).toBe(5);
+    expect(etat.total).toBe(6);
     expect(etat.termine).toBe(false);
     expect(etat.carteVisible).toBe(true);
     expect(etat.compteurVisible).toBe(true);
@@ -41,6 +42,12 @@ describe("démarrage guidé", () => {
     expect(termine.carteVisible).toBe(true);
     expect(termine.compteurVisible).toBe(false);
     expect(etatDemarrage(TOUT, [], { masqueLe: null, termineVuLe: "2026-12-18T10:00:00Z" }).carteVisible).toBe(false);
+  });
+
+  it("fuseau horaire demandé tant qu'il n'est pas confirmé (migration 067)", () => {
+    const etape = etapesDemarrage(RIEN, [])[0];
+    expect(etape).toMatchObject({ id: "fuseau", faite: false, href: "/dashboard/parametres/compte" });
+    expect(etapesDemarrage({ ...RIEN, fuseauConfirme: true }, [])[0].faite).toBe(true);
   });
 
   it("masqué avant la fin : ni carte ni compteur", () => {

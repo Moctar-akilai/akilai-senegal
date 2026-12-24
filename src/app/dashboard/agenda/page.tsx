@@ -3,7 +3,7 @@ import { BellRing, CalendarDays } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { chargerRappelsVue } from "@/lib/automatiques/rappels-vue";
-import { utcVersLocal } from "@/lib/fuseau";
+import { nomCourtFuseau, utcVersLocal } from "@/lib/fuseau";
 import { BoutonLien, EnTetePage, PageVide, Pastille } from "@/components/ui";
 import { AgendaView } from "./AgendaView";
 import { RappelRendezVous } from "./RappelRendezVous";
@@ -24,7 +24,7 @@ export default async function AgendaPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: integration }, { data: contacts }, { data: derniereVerif }, rappels] = await Promise.all([
+  const [{ data: integration }, { data: contacts }, { data: derniereVerif }, rappels, { data: etabs }] = await Promise.all([
     supabase.from("integrations").select("statut, connecte_le, message_erreur").eq("gestionnaire_id", user.id).eq("fournisseur", "google_calendar").maybeSingle(),
     supabase
       .from("contacts")
@@ -42,7 +42,16 @@ export default async function AgendaPage() {
       .limit(1)
       .maybeSingle(),
     chargerRappelsVue(supabase, user.id),
+    // Établissements (migration 067) : proposés à la création d'un rendez-vous
+    // quand le compte en a plusieurs.
+    supabase.from("restaurant_etablissements").select("id, nom, fuseau_horaire").eq("gestionnaire_id", user.id).order("position").limit(10),
   ]);
+  const etablissements = ((etabs ?? []) as { id: string; nom: string; fuseau_horaire: string }[]).map((e) => ({
+    id: e.id,
+    nom: e.nom,
+    fuseau: e.fuseau_horaire,
+    libelleFuseau: nomCourtFuseau(e.fuseau_horaire),
+  }));
 
   const fuseau = rappels.fuseau;
   const connecte = integration?.statut === "connecte";
@@ -113,7 +122,7 @@ export default async function AgendaPage() {
         </Link>
       </div>
 
-      <AgendaView contacts={contacts ?? []} fuseau={fuseau} aujourdhui={aujourdhui} />
+      <AgendaView contacts={contacts ?? []} etablissements={etablissements} fuseau={fuseau} aujourdhui={aujourdhui} />
 
       <div id="rappels">
         <RappelRendezVous {...rappels} />

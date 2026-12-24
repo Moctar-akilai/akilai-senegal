@@ -8,7 +8,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
 import { fuseauPropose, libelleFuseauIana } from "@/lib/fuseaux-iana";
-import { SelecteurFuseau } from "./SelecteurFuseau";
+import { SelecteurFuseau } from "@/components/SelecteurFuseau";
 import { DEVISES, HORAIRES_COMMANDE_DEFAUT, type Etablissement, type HorairesCommande, type PlageService } from "@/lib/restaurant/menu-commun";
 
 type AdresseVue = { id: string; nom: string; adresse: string; latitude?: number | null; longitude?: number | null };

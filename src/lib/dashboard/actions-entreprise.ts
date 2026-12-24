@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validerProfil } from "@/lib/entreprise/profil-commun";
 import { ecrireProfilEntreprise } from "@/lib/entreprise/profil";
+import { estFuseau } from "@/lib/fuseau";
 
 // ============================================================================
 // Actions du profil de l'entreprise et du démarrage guidé (migration 038) :
@@ -31,6 +32,13 @@ export async function traiterActionEntreprise(action: string, body: Record<strin
       const resultat = validerProfil(body);
       if (!resultat.ok) return erreur(resultat.erreur);
       valeurs = { ...resultat.profil, questionnaire_rempli_le: maintenant };
+      // Fuseau choisi au questionnaire d'accueil (migration 067) : fuseau du
+      // compte, confirmé (le démarrage guidé ne le demande plus).
+      if (body.fuseau !== undefined && body.fuseau !== null && body.fuseau !== "") {
+        if (!estFuseau(body.fuseau)) return erreur("Fuseau horaire inconnu : choisissez-le dans la liste.");
+        const { error } = await supabase.from("parametres_compte").update({ fuseau_horaire: body.fuseau, fuseau_confirme_le: maintenant }).eq("gestionnaire_id", gestionnaireId);
+        if (error) return erreur("Enregistrement du fuseau horaire impossible.", 500);
+      }
       break;
     }
     case "entreprise.passerQuestionnaire":

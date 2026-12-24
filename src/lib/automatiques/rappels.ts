@@ -17,6 +17,7 @@ import {
   lireFuseau,
   type DependancesCampagne,
 } from "@/lib/campagnes/campagnes";
+import { lireFuseauEtablissement } from "@/lib/restaurant/fuseau-etablissement";
 import { obtenirConnexionGoogleCalendar, lireEvenement, type EvenementGoogle } from "@/lib/integrations/google-calendar";
 import {
   DELAI_PAR_DEFAUT,
@@ -204,15 +205,26 @@ export type RendezVous = {
   debut: string;
   fin: string | null;
   statut: "prevu" | "annule";
+  // Établissement du rendez-vous (migration 067) : son fuseau l'emporte.
+  etablissement_id?: string | null;
 };
 
-const COLONNES_RDV = "id, gestionnaire_id, contact_id, evenement_id, titre, debut, fin, statut";
+const COLONNES_RDV = "id, gestionnaire_id, contact_id, evenement_id, titre, debut, fin, statut, etablissement_id";
+
+// Fuseau d'un rendez-vous : celui de son établissement, sinon celui du compte.
+export async function fuseauRendezVous(supabase: SupabaseClient, rdv: Pick<RendezVous, "gestionnaire_id" | "etablissement_id">, fuseauCompte?: string): Promise<string> {
+  if (rdv.etablissement_id) return lireFuseauEtablissement(supabase, rdv.gestionnaire_id, rdv.etablissement_id);
+  return fuseauCompte ?? lireFuseau(supabase, rdv.gestionnaire_id);
+}
 
 export type EntreeRendezVous = {
   gestionnaireId: string;
   contactId: string | null;
   evenement: Pick<EvenementGoogle, "id" | "titre" | "debut" | "fin">;
   source: "assistant" | "dashboard";
+  // Établissement choisi (Agenda) ou relié au numéro (assistant) ; absent =
+  // inchangé lors d'une mise à jour.
+  etablissementId?: string | null;
 };
 
 // Création ou report d'un rendez-vous : met à jour le miroir et (re)planifie
@@ -235,6 +247,7 @@ export async function enregistrerRendezVous(supabase: SupabaseClient, e: EntreeR
       updated_at: maintenant.toISOString(),
     };
     if (e.contactId) ligne.contact_id = e.contactId;
+    if (e.etablissementId) ligne.etablissement_id = e.etablissementId;
     const { data, error } = await supabase
       .from("rendez_vous")
       .upsert(ligne, { onConflict: "gestionnaire_id,fournisseur,evenement_id" })
@@ -309,7 +322,7 @@ export async function planifierRappel(
       .eq("statut", "prevu");
   }
 
-  const fuseau = contexte?.fuseau ?? (await lireFuseau(supabase, rdv.gestionnaire_id));
+  const fuseau = await fuseauRendezVous(supabase, rdv, contexte?.fuseau);
   const heure = heureDuRappel(debut, validerDelaiSur(config.delai), fuseau);
   // Rendez-vous pris après l'heure du rappel : pas de rappel (il serait
   // envoyé juste après la prise de rendez-vous).
@@ -474,7 +487,7 @@ async function envoyerUnRappel(
     lireModeleRappel(supabase, gestionnaireId, config.modele_id),
     lireCompte(supabase, gestionnaireId, config.channel_account_id),
     supabase.from("contacts").select("id, nom, telephone").eq("id", rdv.contact_id ?? envoi.contact_id ?? "").eq("gestionnaire_id", gestionnaireId).maybeSingle(),
-    lireFuseau(supabase, gestionnaireId),
+    fuseauRendezVous(supabase, rdv),
   ]);
   const contact = contactRes.data as { id: string; nom: string | null; telephone: string | null } | null;
   if (!contact?.telephone) {
