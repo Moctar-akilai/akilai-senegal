@@ -25,8 +25,12 @@ describe("modèles de métier", () => {
   });
 
   it.each(MODELES_METIERS.map((m) => [m.code, m] as const))("%s : contenu complet et dans les limites", (_code, m) => {
-    expect(m.questions.length).toBeGreaterThanOrEqual(5);
-    expect(m.questions.length).toBeLessThanOrEqual(8);
+    // Questions de base + questions proposées seulement sans le module
+    // concerné (Restauration v2 : menu, livraison, horaires hors module).
+    const total = m.questions.length + (m.questionsSansModule?.questions.length ?? 0);
+    expect(m.questions.length).toBeGreaterThanOrEqual(3);
+    expect(total).toBeGreaterThanOrEqual(5);
+    expect(total).toBeLessThanOrEqual(8);
     expect(m.sujets.length).toBeGreaterThan(0);
     expect(m.sujets.length).toBeLessThanOrEqual(20);
     for (const s of m.sujets) expect(s.length).toBeLessThanOrEqual(80);
@@ -49,6 +53,39 @@ describe("modèles de métier", () => {
     expect(sante.consignes).toContain("1515");
     expect(sante.consignes).toMatch(/le 15 ou le 112/);
     expect(sante.sujets.some((s) => /médical/i.test(s))).toBe(true);
+  });
+});
+
+describe("Restauration version 2 (migration 068)", () => {
+  const restauration = MODELES_METIERS.find((m) => m.code === "restauration")!;
+  const config = (modules: string[], ton: "formel" | "chaleureux" = "formel") =>
+    configurationDepuisMetier("restauration", { ton, langues: ["fr"], googleAgendaConnecte: true, modules });
+
+  it("sans prise de commande, sans champs menu ni livraison, sans ton imposé", () => {
+    const c = config(["restaurant"]);
+    expect(c.metier_version).toBeGreaterThanOrEqual(2);
+    expect(c.prompt).not.toMatch(/\[(menu|plats|zones? de livraison|frais de livraison|délai de livraison)/i);
+    expect(c.prompt).not.toMatch(/prends? (la|les) commandes?/i);
+    expect(c.prompt).not.toMatch(/vouvoie|tutoie|ton (formel|chaleureux)/i);
+    expect(c.prompt).toMatch(/table/);
+    expect(c.prompt).toMatch(/traiteur/);
+    expect(c.outil_transfert_humain_actif).toBe(true);
+    expect(c.outil_prise_rdv_actif).toBe(true);
+  });
+
+  it("module Restaurant actif : questions sur le menu, la livraison et les horaires retirées, aucune question entre crochets", () => {
+    const avec = questionsPourAssistant(config(["restaurant"]).questions_frequentes);
+    const tout = config(["restaurant"]).questions_frequentes;
+    expect(tout.length).toBe(restauration.questions.length);
+    for (const q of tout) expect(`${q.question} ${q.reponse}`).not.toMatch(/\[/);
+    expect(avec.length).toBe(tout.length);
+    expect(tout.map((q) => q.question).join(" ")).not.toMatch(/menu|livr|horaire|heure/i);
+  });
+
+  it("module inactif : questions sur le menu, la livraison et les horaires proposées (à compléter)", () => {
+    const sans = config([]).questions_frequentes;
+    expect(sans.length).toBe(restauration.questions.length + (restauration.questionsSansModule?.questions.length ?? 0));
+    expect(sans.map((q) => q.question).join(" ")).toMatch(/livr/i);
   });
 });
 

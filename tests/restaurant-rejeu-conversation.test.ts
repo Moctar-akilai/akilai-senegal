@@ -874,3 +874,99 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     expect(ressembleAdresse("Le burger contient du gluten ?")).toBe(false);
   });
 });
+
+// ============================================================================
+// Consigne Restaurant simplifiée (migration 068) : règles du restaurant avant
+// les instructions de l'entreprise, ton venant uniquement de Réglages →
+// Expérience, outils de rendez-vous absents pendant une commande en cours.
+// ============================================================================
+
+describe("consigne du module Restaurant", () => {
+  const PARAMETRES_VENTE: ParametresAssistant = {
+    ...PARAMETRES,
+    // Comme l'assistant du numéro de test : consigne commerciale vouvoyée,
+    // ton « professionnel », rendez-vous actifs.
+    assistant_prompt: "Tu es l'assistant commercial d'AkilAI. Vouvoie toujours tes interlocuteurs et propose une démonstration.",
+    assistant_ton: "professionnel",
+    outil_prise_rdv_actif: true,
+  };
+
+  async function premierPrompt(messages: string[], preparer?: (b: BaseMemoire) => void) {
+    const b = base();
+    preparer?.(b);
+    const maintenant = new Date(DEBUT.getTime() + 60_000);
+    const historique: MessageHistorique[] = messages.map((m) => ({ direction: "entrant", contenu: m, metadonnees: {} }));
+    const ctx = await chargerContexteRestaurant(b.client(), {
+      gestionnaireId: G,
+      conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO, dernier_entrant_le: maintenant.toISOString() },
+      contact: { nom: "Mohamed", telephone: "+33600000001" },
+      historique: historique.map((h) => ({ ...h, created_at: maintenant.toISOString() })),
+      maintenant,
+    });
+    const requetes: Requete[] = [];
+    await genererReponseAssistant(
+      PARAMETRES_VENTE,
+      "Mohamed",
+      historique,
+      { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: true, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx ?? undefined },
+      {
+        creerCompletion: async (req) => {
+          requetes.push(structuredClone(req));
+          return texteIA("Bien sûr !");
+        },
+      }
+    );
+    const r = requetes[0];
+    return { prompt: String(r.messages[0].content), outils: (r.tools ?? []).map((t) => (t as { function: { name: string } }).function.name) };
+  }
+
+  it("règles du restaurant avant les instructions de l'entreprise, qui ne les remplacent pas pour une commande", async () => {
+    const { prompt } = await premierPrompt(["Est-ce que le burger contient du gluten ?"]);
+    const regles = prompt.indexOf("pour tout ce qui concerne une commande, les règles du restaurant l'emportent sur les instructions ci-dessous");
+    const entreprise = prompt.indexOf("Instructions données par l'entreprise");
+    expect(regles).toBeGreaterThan(0);
+    expect(entreprise).toBeGreaterThan(regles);
+    expect(prompt.indexOf("Restaurant « Restaurant test Akilai »")).toBeGreaterThan(regles);
+    expect(prompt.indexOf("Restaurant « Restaurant test Akilai »")).toBeLessThan(entreprise);
+    // Consigne simplifiée : le serveur pose les questions de la commande.
+    expect(prompt).toContain("Le serveur pose lui-même les questions de la commande");
+    expect(prompt).toContain("Tu ne fais rien de tout cela");
+    expect(prompt).not.toMatch(/propose_vente_additionnelle|proposer_vente_additionnelle une seule fois/);
+  });
+
+  it("ton : uniquement celui de Réglages → Expérience (tutoiement), même si la consigne de l'entreprise vouvoie", async () => {
+    const { prompt } = await premierPrompt(["Bonjour"]);
+    expect(prompt).toContain("TUTOIEMENT OBLIGATOIRE");
+    expect(prompt).toContain("si les instructions ci-dessous disent autre chose");
+    expect(prompt).not.toMatch(/Ton ton doit rester professionnel/);
+    // Le ton n'est plus répété dans les règles du restaurant.
+    expect(prompt.match(/TUTOIEMENT/g)).toHaveLength(1);
+  });
+
+  it("sans commande en cours : outils de rendez-vous proposés", async () => {
+    const { outils } = await premierPrompt(["Bonjour"]);
+    expect(outils).toContain("prendre_rendez_vous");
+  });
+
+  it("commande en cours : outils de rendez-vous absents, sauf si le client parle de réservation", async () => {
+    const avecPanier = (b: BaseMemoire) =>
+      b.inserer("restaurant_paniers", {
+        id: "99999999-9999-4999-8999-999999999999",
+        gestionnaire_id: G,
+        conversation_id: CONV,
+        etablissement_id: E,
+        contact_id: CONTACT,
+        articles: [{ ligne: "l1", type: "produit", ref: "P2", ref_id: "00000000-0000-4000-8000-0000000000a2", nom: "Burger Royal", quantite: 1, prix_unitaire: 12.5, options: [], remarque: null }],
+        mode: null,
+        statut: "actif",
+        maj_le: DEBUT.toISOString(),
+        created_at: DEBUT.toISOString(),
+      });
+    const commande = await premierPrompt(["Et un coca aussi"], avecPanier);
+    expect(commande.outils).not.toContain("prendre_rendez_vous");
+    expect(commande.outils).toContain("gerer_panier");
+    expect(commande.prompt).not.toMatch(/prendre_rendez_vous/);
+    const reservation = await premierPrompt(["Je voudrais aussi réserver une table pour samedi"], avecPanier);
+    expect(reservation.outils).toContain("prendre_rendez_vous");
+  });
+});

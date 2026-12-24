@@ -3,11 +3,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { validerProfil } from "@/lib/entreprise/profil-commun";
 import { ecrireProfilEntreprise } from "@/lib/entreprise/profil";
 import { estFuseau } from "@/lib/fuseau";
+import { demanderChangementSecteur, lireSecteurCompte, MESSAGE_SECTEUR_VERROUILLE } from "@/lib/entreprise/secteur";
 
 // ============================================================================
 // Actions du profil de l'entreprise et du démarrage guidé (migration 038) :
 // - entreprise.enregistrerProfil : réponses du questionnaire (accueil ou
 //   Paramètres → Profil de l'entreprise) ;
+//   Le secteur se choisit une seule fois : ensuite, un secteur différent est
+//   refusé (403) et le secteur enregistré est gardé (migration 068) ;
+// - entreprise.demanderChangementSecteur : demande envoyée aux admins ;
 // - entreprise.passerQuestionnaire : bouton « Passer » ;
 // - demarrage.masquer : carte « Démarrage » masquée avant la fin ;
 // - demarrage.terminerVu : félicitations vues, la carte disparaît.
@@ -32,6 +36,14 @@ export async function traiterActionEntreprise(action: string, body: Record<strin
       const resultat = validerProfil(body);
       if (!resultat.ok) return erreur(resultat.erreur);
       valeurs = { ...resultat.profil, questionnaire_rempli_le: maintenant };
+      const secteur = await lireSecteurCompte(supabase, gestionnaireId);
+      if (secteur.code) {
+        const envoye = resultat.profil.secteur_code;
+        const different = envoye !== null && (envoye !== secteur.code || (envoye === "autre" && resultat.profil.secteur_libelle !== secteur.libelle));
+        if (different) return erreur(MESSAGE_SECTEUR_VERROUILLE, 403);
+        delete valeurs.secteur_code;
+        delete valeurs.secteur_libelle;
+      }
       // Fuseau choisi au questionnaire d'accueil (migration 067) : fuseau du
       // compte, confirmé (le démarrage guidé ne le demande plus).
       if (body.fuseau !== undefined && body.fuseau !== null && body.fuseau !== "") {
@@ -40,6 +52,11 @@ export async function traiterActionEntreprise(action: string, body: Record<strin
         if (error) return erreur("Enregistrement du fuseau horaire impossible.", 500);
       }
       break;
+    }
+    case "entreprise.demanderChangementSecteur": {
+      const r = await demanderChangementSecteur(supabase, gestionnaireId, body);
+      if (!r.ok) return erreur(r.erreur, r.status ?? 400);
+      return NextResponse.json<Reponse<{ dejaEnvoyee: boolean }>>({ ok: true, data: { dejaEnvoyee: r.dejaEnvoyee } });
     }
     case "entreprise.passerQuestionnaire":
       valeurs = { questionnaire_passe_le: maintenant };

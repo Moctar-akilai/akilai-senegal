@@ -8,7 +8,11 @@ import { lireFuseau } from "@/lib/campagnes/campagnes";
 // Paramètres → Équipe : emplacement de la gestion des membres (rôles prévus
 // à une phase suivante) et journal d'activité du compte (migration 064 :
 // actions sensibles, sans les données des éléments concernés).
-const LIBELLES_ACTION: Record<string, string> = { "contact.supprimer": "Contact supprimé" };
+const LIBELLES_ACTION: Record<string, string> = {
+  "contact.supprimer": "Contact supprimé",
+  "secteur.changer": "Secteur d'activité changé par AkilAI",
+  "secteur.changer_modele_propose": "Secteur d'activité changé par AkilAI (nouveau modèle proposé aux assistants)",
+};
 const LIBELLES_ROLE: Record<string, string> = { proprietaire: "propriétaire du compte", administrateur: "administrateur" };
 
 export default async function EquipePage() {

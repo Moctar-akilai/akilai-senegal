@@ -37,6 +37,12 @@ export type ModeleMetier = {
   // 80 caractères chacun).
   sujets: string[];
   modelesWhatsapp: ModeleWhatsappMetier[];
+  // Le métier n'impose pas de ton (pas de phrase « Ton : … » dans les
+  // consignes).
+  tonLibre?: boolean;
+  // Questions ajoutées seulement quand ce module n'est pas actif (il fournit
+  // déjà ces informations).
+  questionsSansModule?: { module: string; questions: QuestionFrequente[] };
 };
 
 // Modèle WhatsApp : variables dans l'ordre du texte, avec leurs exemples ;
@@ -168,30 +174,38 @@ export const MODELES_METIERS: ModeleMetier[] = [
   },
   {
     code: "restauration",
-    version: 1,
-    resume: "Présente le menu, prend les réservations de table et les commandes à emporter ou livrées, et recueille les demandes de traiteur.",
-    capacites: ["Menu et horaires", "Réservation de table", "Commandes à emporter ou livrées", "Demandes de devis traiteur", "Transfert des allergies graves et des plaintes"],
+    version: 2,
+    resume: "Répond aux questions sur le restaurant, prend les réservations de table et recueille les demandes de traiteur. Les commandes passent par le module Restaurant.",
+    capacites: ["Réservation de table", "Demandes de devis traiteur", "Questions sur le restaurant", "Transfert des allergies graves et des plaintes"],
     rendezVous: true,
+    tonLibre: true,
     consignes: consignes({
       role: "répondre aux clients de [nom de l'entreprise], [type de restaurant ou de service traiteur].",
-      infos: [...INFOS_BASE, "Menu et prix : [menu et prix]", "Livraison : [zones, délais et frais de livraison]", "Capacité de la salle : [nombre de places]"],
+      infos: [...INFOS_BASE, "Capacité de la salle : [nombre de places]"],
       faire: [
-        "Présenter le menu et les prix indiqués ci-dessus.",
         "Réservation de table : demander la date, l'heure, le nombre de personnes et le nom, puis réserver le créneau avec l'agenda.",
-        "Commande à emporter ou livrée : noter les plats, les quantités, l'heure souhaitée et l'adresse de livraison, récapituler, puis dire que l'équipe confirme.",
         "Demande de traiteur : noter la date, le nombre d'invités, le lieu et le budget, puis passer la main à l'équipe pour le devis.",
+        "Commande à emporter ou en livraison : si la prise de commande n'est pas proposée dans cette conversation, noter la demande et passer la main à l'équipe.",
       ],
-      nePasFaire: ["Garantir l'absence d'un allergène.", "Inventer un plat, un prix ou une disponibilité."],
+      nePasFaire: ["Garantir l'absence d'un allergène.", "Inventer un plat, un prix, une disponibilité ou des frais de livraison."],
     }),
     questions: [
-      { question: "Quels sont vos horaires ?", reponse: "Nous sommes ouverts [horaires]." },
-      { question: "Puis-je voir le menu ?", reponse: "Voici notre menu : [menu et prix]." },
-      { question: "Livrez-vous ?", reponse: "Oui, nous livrons [zones de livraison] pour [frais de livraison]." },
-      { question: "Faut-il réserver ?", reponse: "[conseil de réservation]. Indiquez-nous la date, l'heure et le nombre de personnes." },
-      { question: "Avez-vous des plats végétariens ?", reponse: "[plats végétariens]" },
-      { question: "Faites-vous traiteur pour les événements ?", reponse: "Oui, nous proposons [offre traiteur]. Indiquez-nous la date, le nombre d'invités et le lieu pour un devis." },
-      { question: "Où êtes-vous situés ?", reponse: "Nous sommes situés [adresse]." },
+      { question: "Puis-je réserver une table ?", reponse: "Oui, indiquez-moi la date, l'heure, le nombre de personnes et votre nom : je vérifie la disponibilité." },
+      { question: "Puis-je venir en groupe ?", reponse: "Avec plaisir. Indiquez-moi la date, l'heure et le nombre de personnes : notre équipe confirme la disponibilité pour les groupes." },
+      { question: "Faites-vous traiteur pour les événements ?", reponse: "Indiquez-moi la date, le nombre d'invités, le lieu et votre budget : notre équipe vous prépare une proposition." },
     ],
+    // Avec le module Restaurant, le menu, la livraison, les horaires et
+    // l'adresse viennent de ses réglages : ces questions ne sont pas reprises.
+    questionsSansModule: {
+      module: "restaurant",
+      questions: [
+        { question: "Quels sont vos horaires ?", reponse: "Nous sommes ouverts [horaires]." },
+        { question: "Puis-je voir le menu ?", reponse: "Voici notre menu : [menu et prix]." },
+        { question: "Livrez-vous ?", reponse: "Oui, nous livrons [zones de livraison] pour [frais de livraison]." },
+        { question: "Avez-vous des plats végétariens ?", reponse: "[plats végétariens]" },
+        { question: "Où êtes-vous situés ?", reponse: "Nous sommes situés [adresse]." },
+      ],
+    },
     sujets: ["Allergie grave", "Plainte ou réclamation", "Grand événement ou réservation de groupe", "Intoxication alimentaire"],
     modelesWhatsapp: [
       wa("Confirmation de réservation", "Confirmer une réservation de table.", "confirmation_reservation_table", "utilitaire", "Bonjour {{prenom}}, votre table pour {{personnes}} personnes est réservée le {{date}} à {{heure}}. À bientôt !", { ...EX, personnes: "4" }),

@@ -7,8 +7,10 @@ import { Bouton, Champ, ListeDeroulante } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { SelecteurFuseau, useFuseauAppareil } from "@/components/SelecteurFuseau";
 import { fuseauProposeCompte, PAYS_COMPTE } from "@/lib/fuseaux-iana";
+import { SecteurVerrouille } from "./DemandeChangementSecteur";
 import {
   LANGUES,
+  libelleSecteur,
   MAX_LANGUE_AUTRE,
   MAX_SECTEUR_AUTRE,
   MAX_SITE_WEB,
@@ -91,6 +93,8 @@ function basculer(liste: string[], code: string) {
 export function FormulaireProfil({ profil, mode, telephone = null }: { profil: ProfilEntreprise; mode: "accueil" | "parametres"; telephone?: string | null }) {
   const router = useRouter();
   const [etat, setEtat] = useState<Etat>(() => etatInitial(profil));
+  // Secteur déjà choisi : verrouillé (seul AkilAI peut le changer).
+  const secteurVerrouille = !!profil.secteur_code;
   const appareil = useFuseauAppareil();
   // Fuseau proposé d'après le pays (puis le téléphone, puis l'appareil) ;
   // remplacé par le choix du client s'il en fait un.
@@ -162,15 +166,22 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
   const champsEntreprise = (
     <div className="space-y-5">
       {champsPays}
-      <ListeDeroulante label="Secteur d'activité" value={etat.secteur_code} onChange={(e) => maj({ secteur_code: e.target.value })}>
-        <option value="">Choisir un secteur</option>
-        {SECTEURS.map((s) => (
-          <option key={s.code} value={s.code}>
-            {s.libelle}
-          </option>
-        ))}
-      </ListeDeroulante>
-      {etat.secteur_code === "autre" && (
+      {secteurVerrouille ? (
+        <SecteurVerrouille code={profil.secteur_code!} libelle={profil.secteur_libelle || libelleSecteur(profil.secteur_code) || ""} />
+      ) : (
+        <div>
+          <ListeDeroulante label="Secteur d'activité" value={etat.secteur_code} onChange={(e) => maj({ secteur_code: e.target.value })}>
+            <option value="">Choisir un secteur</option>
+            {SECTEURS.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.libelle}
+              </option>
+            ))}
+          </ListeDeroulante>
+          <p className="mt-1 text-xs text-texte-secondaire">Il se choisit une seule fois : il prépare vos assistants selon votre métier.</p>
+        </div>
+      )}
+      {!secteurVerrouille && etat.secteur_code === "autre" && (
         <Champ
           label="Votre secteur"
           value={etat.secteur_autre}

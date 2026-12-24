@@ -809,6 +809,14 @@ export function definitionsOutilsRestaurant(ctx: ContexteRestaurant): ChatComple
   ];
 }
 
+// Consignes du module Restaurant (placées AVANT les instructions de
+// l'entreprise par ia.ts). Le serveur pose lui-même les questions de la
+// commande, envoie menu, boutons, vente additionnelle, récapitulatif, lien
+// de paiement et confirmation : ces consignes se limitent à ce que l'IA
+// traite réellement (commande écrite librement, questions sur les plats et
+// les allergènes, questions hors commande). Le ton (tutoiement ou
+// vouvoiement) est donné une seule fois, en tête du prompt, d'après
+// Restaurant → Réglages → Expérience.
 export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, transfertActif: boolean): string[] {
   const e = ctx.etablissement;
   const r = e.reglages;
@@ -816,68 +824,55 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   const f = ctx.creneaux.fuseau;
   const lignes: string[] = [];
   const etat = ctx.evaluation.ouvert
-    ? "les commandes sont ouvertes"
-    : `les commandes sont fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau disponible : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
-  if (ctx.tutoiement) lignes.push("- Ton : tutoie le client, sur un ton chaleureux et simple (« tu », « ta commande »).");
-  else lignes.push("- Ton : vouvoie le client, avec un ton cordial.");
-  if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) {
-    lignes.push(
-      `- Plusieurs restaurants sur ce numéro (${ctx.candidats.map((c) => c.nom).join(", ")}). AVANT toute commande, demande l'adresse ou la ville du client (ou sa localisation WhatsApp), puis appelle choisir_etablissement avec cette adresse : le serveur envoie la liste, le plus proche d'abord. Ne prends aucun plat avant le choix.`
-    );
+    ? "Commandes ouvertes"
+    : `Commandes fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
+
+  lignes.push(
+    `Restaurant « ${e.nom} ». Le serveur pose lui-même les questions de la commande (mode, adresse, heure, paiement, nom), envoie le menu, les boutons, la proposition de boisson ou de dessert, le récapitulatif, le lien de paiement et la confirmation. Tu ne fais rien de tout cela.`,
+    "",
+    "Ce que tu fais :",
+    "- Commande écrite librement : consulter_menu si besoin, puis gerer_panier (ajouter avec les références P…/F…, un seul appel pour plusieurs plats ; preciser pour un mode, une adresse, une heure, un paiement, un code promo ou un nom donnés sans qu'on les demande). Le serveur écrit la suite.",
+    "- Questions sur les plats (composition, options, prix, disponibilité) : d'après consulter_menu seulement. N'invente jamais un plat, un prix, une option ou une disponibilité.",
+    `- Allergènes : seulement ceux de la fiche du plat ; s'ils manquent, en cas d'allergie grave ou de doute, ne garantis rien et ${transfertActif ? "passe la main à l'équipe avec l'outil de transfert" : "dis que l'équipe confirmera"}. Allergie ou préférence durable : noter_preference.`,
+    "- Questions sans rapport avec une commande (horaires, livraison à un endroit, paiement, délai) : en une ou deux phrases, d'après les informations ci-dessous.",
+    "- Jamais : annoncer un ajout, une information notée ou une commande enregistrée sans le succès de l'outil dans ce tour ; donner des frais, une remise ou un total ; recopier le menu ; écrire un récapitulatif ou un lien de paiement.",
+    "",
+    "Informations :"
+  );
+
+  lignes.push(
+    `- ${etat}. Modes : ${r.modes.map(libelleMode).join(", ")}. Prêt en ${r.preparation_minutes} min${r.modes.includes("livraison") ? `, livré en ${r.preparation_minutes + r.livraison.delai_minutes} min environ` : ""}.${ctx.adresseRestaurant ? ` Adresse : ${ctx.adresseRestaurant}.` : ""}`
+  );
+  if (r.modes.includes("livraison")) {
+    const conditions = `${r.livraison.minimum > 0 ? `, minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? `, offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}`;
+    if (fraisAuTarifPrestataire(r.livraison)) {
+      const nom = estPrestataire(r.livraison.expedition) ? NOMS_PRESTATAIRES[r.livraison.expedition] : "Uber Direct";
+      lignes.push(`- Livraison : frais calculés par ${nom} au récapitulatif, selon l'adresse${conditions}. Si la livraison n'est pas possible, propose le retrait.`);
+    } else {
+      const z = r.livraison.zones.map((x) => `${x.nom} (${x.type === "rayon" ? `${x.rayon_km} km autour du restaurant` : x.valeurs.slice(0, 15).join(", ")} : ${x.frais > 0 ? formaterPrix(x.frais, devise) : "gratuit"})`).join(" ; ");
+      lignes.push(`- Livraison : zones ${z || "non renseignées"}${conditions}.`);
+    }
   }
+  const paiements = [r.paiement.sur_place && "sur place", r.paiement.a_la_livraison && "à la livraison", r.paiement.lien_actif && r.paiement.lien_texte && `par ${r.paiement.lien_texte}`].filter(Boolean);
+  const enLigne = r.paiement_connecte && r.modes.some((m) => r.paiement.en_ligne[m] !== "non");
+  lignes.push(`- Paiement : ${[...paiements, enLigne ? `en ligne (${nomFournisseur(r.paiement_connecte!)}) : lien envoyé par le serveur après la commande` : null].filter(Boolean).join(", ") || "à préciser par l'équipe"}.`);
   const exp = r.experience;
   const offres = [
-    exp.offres.bienvenue.actif && ctx.premiereCommande ? "remise de bienvenue sur cette première commande (appliquée automatiquement)" : null,
-    exp.offres.produit_offert.actif ? "un plat offert à partir d'un certain montant (appliqué automatiquement)" : null,
-    exp.offres.codes.some((c) => c.actif) ? "codes promo (si le client en donne un : gerer_panier preciser code_promo)" : null,
+    exp.offres.bienvenue.actif && ctx.premiereCommande ? "remise de bienvenue sur cette première commande" : null,
+    exp.offres.produit_offert.actif ? "un plat offert à partir d'un certain montant" : null,
+    exp.offres.codes.some((c) => c.actif) ? "codes promo" : null,
   ].filter(Boolean);
-  if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} de ce client déjà passée et en cours (statut : ${ctx.commandeEnCours.statut}). Si le client remercie ou répond brièvement, rappelle simplement l'état de cette commande et ne propose pas de recommander ; ne prends une nouvelle commande que s'il la demande clairement.`);
-  if (offres.length) lignes.push(`- Offres : ${offres.join(" ; ")}. Les montants des remises et des frais de service sont calculés par le serveur et affichés dans le récapitulatif : n'annonce jamais toi-même un montant de remise.`);
-  lignes.push(
-    `- Prise de commande pour le restaurant « ${e.nom} » : ${etat}. Modes acceptés : ${r.modes.map(libelleMode).join(", ")}. Tu prends et transmets la commande ; tu n'encaisses rien.`,
-    "- Commence par consulter_menu pour connaître les plats, leurs prix et leurs références : n'invente jamais un plat, un prix, une option ou une disponibilité. Ajoute avec gerer_panier action ajouter (références P…/F…, options obligatoires demandées au client, remarques). Plusieurs plats dans un même message (« 2 Burger Royal et 1 Coca ») : UN seul appel avec articles: [{ref, quantite}, …]. Un plat absent du menu ou indiqué « plus disponible » ne peut pas être commandé.",
-    "- RÈGLE ABSOLUE : le panier n'existe que dans gerer_panier. N'écris jamais qu'un plat est ajouté, retiré ou modifié, ni qu'un mode, une table, un créneau, une adresse ou un paiement est noté, sans le succès de gerer_panier dans ce même tour.",
-    "- Dès que le client donne le mode (sur place, à emporter, livraison), sa table, un créneau, son adresse (ou quartier, code postal), le paiement ou son nom : appelle IMMÉDIATEMENT gerer_panier action preciser avec ces informations, avant de répondre.",
-    "- Frais de livraison, gratuité et zone : uniquement ceux renvoyés par gerer_panier (calculés par le serveur). Ne calcule et n'annonce jamais toi-même des frais, une livraison gratuite ou une zone.",
-    "- Fermé, en pause ou créneau plein : dis-le simplement et propose le prochain créneau disponible (indiqué ci-dessus ou par les outils).",
-    "- Allergènes : réponds UNIQUEMENT à partir des allergènes indiqués pour le plat. Si l'information manque, si le client signale une allergie grave ou en cas de doute, ne garantis rien" + (transfertActif ? " et passe la main à l'équipe avec l'outil de transfert." : " et dis que l'équipe confirmera."),
-    "- Avant le récapitulatif : appelle proposer_vente_additionnelle UNE fois, fais la proposition en une phrase et attends la réponse du client (une seule proposition par commande). Si l'outil ne renvoie rien, passe directement au récapitulatif.",
-    "- Quand le panier est complet (mode, créneau ou table, adresse en livraison, paiement), appelle gerer_panier action recapitulatif : le récapitulatif complet est envoyé tel quel au client. Ne rédige JAMAIS de récapitulatif toi-même (liste des plats avec prix, total, adresse). Quand le client confirme (« oui », « je confirme », « tout est correct », bouton), appelle valider_commande avec confirmation_client: true : si aucun récapitulatif valide n'a été envoyé, le serveur l'envoie lui-même et attend la confirmation. N'annonce jamais qu'une commande est enregistrée sans le succès de valider_commande ; donne alors son numéro.",
-    `- Créneaux : à emporter, prêt au plus tôt ${r.preparation_minutes} min après la commande (créneaux de ${r.intervalle_retrait_minutes} min)${r.modes.includes("livraison") ? ` ; livraison en ${r.preparation_minutes + r.livraison.delai_minutes} min environ` : ""}.`
-  );
-  if (r.modes.includes("livraison") && fraisAuTarifPrestataire(r.livraison)) {
-    lignes.push(
-      `- Livraison par ${estPrestataire(r.livraison.expedition) ? NOMS_PRESTATAIRES[r.livraison.expedition] : "Uber Direct"} : les frais sont calculés par ${nomLivreur(r.livraison.expedition)} au récapitulatif, selon l'adresse (n'annonce aucun montant avant)${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Demande l'adresse complète (numéro, rue, ville et code postal)${ctx.canal === "whatsapp" ? " ; le client peut aussi partager sa localisation WhatsApp" : " et un numéro de téléphone pour le livreur"}. Si la livraison n'est pas possible, propose le retrait. Le livreur n'encaisse rien.`
-    );
-  } else if (r.modes.includes("livraison")) {
-    const z = r.livraison.zones.map((x) => `${x.nom} (${x.type === "rayon" ? `${x.rayon_km} km autour du restaurant` : x.valeurs.slice(0, 15).join(", ")} : ${x.frais > 0 ? formaterPrix(x.frais, devise) : "gratuit"})`).join(" ; ");
-    const qa = questionAdresse(r.livraison, ctx.canal);
-    lignes.push(
-      `- Livraison : zones ${z || "non renseignées"}${r.livraison.minimum > 0 ? ` ; minimum ${formaterPrix(r.livraison.minimum, devise)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${formaterPrix(r.livraison.seuil_gratuit, devise)}` : ""}. Pour la livraison, demande ${qa.consigne} (par exemple : « ${qa.question} »)${r.livraison.zones.some((x) => x.type === "quartiers") ? "" : " ; ne demande pas de quartier"}. Enregistre-la avec gerer_panier action preciser (adresse${r.livraison.zones.some((x) => x.type === "codes_postaux") ? ", code_postal" : ""}${r.livraison.zones.some((x) => x.type === "quartiers") ? ", quartier" : ""}) : le serveur vérifie la zone et calcule les frais.`
-    );
-  }
-  const paiements = [r.paiement.sur_place && "sur place", r.paiement.a_la_livraison && "à la livraison", r.paiement.lien_actif && r.paiement.lien_texte && `par ${r.paiement.lien_texte}`].filter(Boolean).join(", ");
-  if (r.paiement_connecte) {
-    const parMode = r.modes
-      .map((m) => (r.paiement.en_ligne[m] === "obligatoire" ? `${libelleMode(m)} : paiement en ligne obligatoire avant l'envoi en cuisine` : r.paiement.en_ligne[m] === "choix" ? `${libelleMode(m)} : paiement en ligne au choix du client` : null))
-      .filter(Boolean)
-      .join(" ; ");
-    lignes.push(
-      `- Paiement accepté : ${[paiements, parMode && `en ligne (${nomFournisseur(r.paiement_connecte)})`].filter(Boolean).join(", ") || "voir ci-dessous"}.${parMode ? ` ${parMode}.` : ""} Le lien de paiement en ligne est créé et ajouté par le serveur APRÈS valider_commande, au montant exact : n'écris jamais de lien toi-même.`
-    );
-  } else {
-    lignes.push(`- Paiement accepté : ${paiements}. Le paiement en ligne n'est pas proposé.`);
-  }
-  if (ctx.tableDetectee) lignes.push(`- Le client est à la table ${ctx.tableDetectee} (QR code) : commande sur place pour cette table, ne demande ni mode ni adresse.`);
-  if (ctx.positionClient) lignes.push("- Le client a partagé sa position WhatsApp : elle sert à vérifier la zone de livraison.");
-  if (!ctx.interactifs) lignes.push("- Sur ce canal, pas de boutons : présente les catégories et les plats en liste courte numérotée.");
-  else lignes.push("- Sur WhatsApp, les listes et boutons partent avec ton message : écris UNE phrase courte d'introduction, ne recopie jamais les plats ni les prix. Un choix fait dans une liste ou par un bouton arrive sous la forme [choix WhatsApp : Nom (P2)].");
-  if (ctx.choixApplique?.succes && ctx.choixApplique.type === "article") lignes.push(`- Le client vient de choisir ${ctx.choixApplique.texte} dans la liste : le serveur l'a DÉJÀ ajouté au panier. Ne l'ajoute pas une seconde fois ; confirme l'ajout en une phrase et demande s'il veut autre chose.`);
-  else if (ctx.choixApplique?.succes && ctx.choixApplique.type === "mode") lignes.push(`- Le client vient de choisir le mode « ${ctx.choixApplique.texte} » : le serveur l'a DÉJÀ enregistré. Passe à l'information suivante.`);
-  else if (ctx.choixApplique && !ctx.choixApplique.succes) lignes.push(`- Le choix du client n'a pas pu être ajouté automatiquement : ${ctx.choixApplique.texte} Demande-lui ce qui manque puis utilise gerer_panier.`);
+  if (offres.length) lignes.push(`- Offres : ${offres.join(" ; ")} (calculées par le serveur).`);
   const st = sousTotal(ctx.panier.articles);
-  if (ctx.panier.articles.length > 0) lignes.push(`- Panier en cours : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
-  lignes.push("- Allergie ou préférence durable dite par le client (« je suis allergique à… », « toujours sans oignon ») : appelle noter_preference pour la garder pour ses prochaines commandes.");
+  if (ctx.panier.articles.length > 0) lignes.push(`- Panier : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
+  if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} en cours (statut : ${ctx.commandeEnCours.statut}) : ne propose pas de recommander ; nouvelle commande seulement si le client la demande clairement.`);
+  if (ctx.tableDetectee) lignes.push(`- Table ${ctx.tableDetectee} (QR code) : sur place.`);
+  if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) lignes.push(`- Plusieurs restaurants (${ctx.candidats.map((c) => c.nom).join(", ")}) : demande l'adresse ou la ville du client, puis choisir_etablissement ; aucun plat avant ce choix.`);
+  if (!ctx.interactifs) lignes.push("- Pas de boutons sur ce canal : présente les plats en liste courte numérotée.");
+  else lignes.push("- Un choix fait dans une liste ou un bouton arrive sous la forme [choix WhatsApp : Nom (P2)].");
+  if (ctx.choixApplique?.succes && ctx.choixApplique.type === "article") lignes.push(`- Le client vient de choisir ${ctx.choixApplique.texte} : DÉJÀ ajouté au panier par le serveur, ne l'ajoute pas une seconde fois.`);
+  else if (ctx.choixApplique?.succes && ctx.choixApplique.type === "mode") lignes.push(`- Le client vient de choisir le mode « ${ctx.choixApplique.texte} » : DÉJÀ enregistré par le serveur.`);
+  else if (ctx.choixApplique && !ctx.choixApplique.succes) lignes.push(`- Le choix du client n'a pas pu être ajouté automatiquement : ${ctx.choixApplique.texte} Demande-lui ce qui manque puis utilise gerer_panier.`);
   return lignes;
 }
 

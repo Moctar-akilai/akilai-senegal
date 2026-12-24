@@ -167,6 +167,23 @@ export default async function AdminVueEnsemblePage() {
     });
   }
 
+  // Demandes de changement de métier non lues (notifications envoyées à
+  // chaque administrateur : une alerte par compte).
+  const { data: demandesSecteur } = await supabase
+    .from("notifications")
+    .select("message, lien")
+    .eq("type", "demande_changement_secteur")
+    .eq("lu", false)
+    .gte("created_at", ilYaNJoursISO(30))
+    .order("created_at", { ascending: false })
+    .limit(100);
+  const liensVus = new Set<string>();
+  for (const d of (demandesSecteur ?? []) as { message: string; lien: string | null }[]) {
+    if (!d.lien || liensVus.has(d.lien)) continue;
+    liensVus.add(d.lien);
+    alertes.push({ titre: "Demande de changement de métier", description: d.message, lien: d.lien });
+  }
+
   // Clients sans message récent — une requête séparée pour leur nom est
   // plus simple qu'un join manuel ici.
   const gestionnairesActifsSet = new Set((gestionnairesActifsMois ?? []).map((m) => m.gestionnaire_id));

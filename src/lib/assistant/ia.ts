@@ -336,6 +336,19 @@ const TON_LABELS: Record<ParametresAssistant["assistant_ton"], string> = {
   decontracte: "décontracté, familier mais respectueux",
 };
 
+// Outils de rendez-vous sur une conversation du module Restaurant : pas
+// pendant une commande en cours (panier, étape posée, paiement attendu,
+// commande en préparation ou en livraison), sauf demande de réservation.
+const MOTIF_RESERVATION = /r[ée]serv|rendez[\s-]?vous|\brdv\b|une table|book(ing)?\b/i;
+export function rendezVousPendantCommande(ctx: ContexteRestaurant, message: string | null | undefined): boolean {
+  const enCommande = ctx.panier.articles.length > 0 || !!ctx.panier.etape_attendue || !!ctx.commandeEnAttente || !!ctx.commandeEnCours;
+  return !enCommande || MOTIF_RESERVATION.test(message ?? "");
+}
+
+// En-tête des règles du module Restaurant, placées avant les instructions
+// de l'entreprise.
+export const ENTETE_REGLES_RESTAURANT = "Règles du restaurant (pour tout ce qui concerne une commande, les règles du restaurant l'emportent sur les instructions ci-dessous)";
+
 export function construireSystemPrompt(
   parametres: ParametresAssistant,
   contactNom: string | null,
@@ -380,15 +393,19 @@ export function construireSystemPrompt(
     );
   }
   if (module) outils.push(...consignesModule(module, parametres.outil_transfert_humain_actif));
-  if (restaurant) outils.push(...consignesRestaurant(restaurant, maintenant, parametres.outil_transfert_humain_actif));
 
+  // Module Restaurant : ton réglé dans Restaurant → Réglages → Expérience
+  // (seule source), puis règles du restaurant AVANT les instructions de
+  // l'entreprise, qui ne les remplacent jamais pour une commande.
   return [
-    `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
+    restaurant
+      ? `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'un restaurant. Reste chaleureux et simple en toute circonstance.`
+      : `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
     ...(restaurant
       ? [
           restaurant.tutoiement
-            ? "TUTOIEMENT OBLIGATOIRE : tutoie toujours le client (« tu », « ton », « ta », « tes »), dès la salutation, même s'il te vouvoie ou si des messages précédents le vouvoyaient. N'utilise jamais « vous » pour t'adresser à lui."
-            : "VOUVOIEMENT : vouvoie toujours le client (« vous », « votre »), même s'il te tutoie.",
+            ? "TUTOIEMENT OBLIGATOIRE : tutoie toujours le client (« tu », « ton », « ta », « tes »), dès la salutation, même s'il te vouvoie, si des messages précédents le vouvoyaient ou si les instructions ci-dessous disent autre chose. N'utilise jamais « vous » pour t'adresser à lui."
+            : "VOUVOIEMENT : vouvoie toujours le client (« vous », « votre »), même s'il te tutoie ou si les instructions ci-dessous disent autre chose.",
         ]
       : []),
     contactNom
@@ -396,6 +413,9 @@ export function construireSystemPrompt(
       : `Tu ne connais pas encore le nom de la personne à qui tu écris.`,
     "",
     contexteDateActuelle(maintenant, fuseau),
+    ...(restaurant
+      ? ["", `${ENTETE_REGLES_RESTAURANT} :`, ...consignesRestaurant(restaurant, maintenant, parametres.outil_transfert_humain_actif)]
+      : []),
     "",
     "Instructions données par l'entreprise (à suivre en priorité, tant qu'elles restent légales et raisonnables) :",
     parametres.assistant_prompt?.trim() || "(aucune instruction spécifique fournie)",
@@ -449,6 +469,12 @@ async function genererReponseInterne(
 ): Promise<ReponseAssistant> {
   const maintenant = contexte.maintenant ?? new Date();
   const fuseau = contexte.fuseau ?? FUSEAU_PAR_DEFAUT;
+  // Pendant une commande en cours, les outils de rendez-vous ne sont pas
+  // chargés (ni leurs consignes), sauf si le client parle de réservation.
+  if (contexte.restaurant && !contexte.commentairePublic && parametres.outil_prise_rdv_actif) {
+    const dernier = [...historique].reverse().find((m) => m.direction === "entrant");
+    if (!rendezVousPendantCommande(contexte.restaurant, dernier?.contenu)) parametres = { ...parametres, outil_prise_rdv_actif: false };
+  }
   const creerCompletion = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
   const executerOutil = deps.executerOutil ?? executerOutilRendezVous;
   const traces: TraceOutil[] = [];

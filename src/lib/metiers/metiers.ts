@@ -38,6 +38,13 @@ export function estCodeMetier(v: unknown): v is CodeSecteur {
   return typeof v === "string" && MODELES_METIERS.some((m) => m.code === v);
 }
 
+// Métier des assistants d'un compte : celui du secteur d'activité
+// (verrouillé, migration 068), « autre » tant qu'aucun n'est choisi. Le
+// client ne choisit jamais le métier d'un assistant.
+export function metierDuCompte(secteur: string | null | undefined): CodeSecteur {
+  return estCodeMetier(secteur) ? secteur : "autre";
+}
+
 export function estTonMetier(v: unknown): v is TonMetier {
   return v === "formel" || v === "chaleureux";
 }
@@ -108,17 +115,22 @@ export function outilsModuleDuMetier(code: string) {
 
 export function configurationDepuisMetier(
   code: string | null | undefined,
-  options: { ton: TonMetier; langues: readonly string[]; googleAgendaConnecte: boolean }
+  options: { ton: TonMetier; langues: readonly string[]; googleAgendaConnecte: boolean; modules?: readonly string[] }
 ): ConfigurationMetier {
   const modele = modeleMetier(code);
   const langues = languesRetenues(options.langues);
+  // Questions qui n'ont de sens que sans le module (le module fournit déjà
+  // ces informations : menu, livraison, horaires…).
+  const sansModule = modele.questionsSansModule && !(options.modules ?? []).includes(modele.questionsSansModule.module) ? modele.questionsSansModule.questions : [];
   return {
     metier_code: modele.code,
     metier_version: modele.version,
-    prompt: [modele.consignes, "", PHRASE_TON[options.ton], phraseLangues(langues), PHRASE_TRANSFERT].join("\n"),
+    // Ton libre : le métier n'impose ni tutoiement ni vouvoiement (pour la
+    // restauration, il vient de Restaurant → Réglages → Expérience).
+    prompt: [modele.consignes, "", ...(modele.tonLibre ? [] : [PHRASE_TON[options.ton]]), phraseLangues(langues), PHRASE_TRANSFERT].join("\n"),
     ton: TON_ASSISTANT[options.ton],
     langue: NOMS_LANGUES[langues[0]].reglage,
-    questions_frequentes: modele.questions.map((q) => ({ ...q })),
+    questions_frequentes: [...modele.questions, ...sansModule].map((q) => ({ ...q })),
     sujets_sensibles: [...modele.sujets],
     outil_faq_actif: true,
     outil_infos_pratiques_actif: true,

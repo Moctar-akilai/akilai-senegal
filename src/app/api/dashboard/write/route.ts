@@ -1,4 +1,5 @@
 import { after, NextResponse } from "next/server";
+import { lireSecteurCompte, MESSAGE_METIER_VERROUILLE } from "@/lib/entreprise/secteur";
 import { rafraichirAvatar, rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
 import { ErreurProfil, lireProfilWhatsapp, modifierProfilWhatsapp } from "@/lib/whatsapp/profil";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -23,6 +24,7 @@ import { estActionPublication, traiterActionPublication } from "@/lib/dashboard/
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
 import {
   configurationDepuisMetier,
+  metierDuCompte,
   estCodeMetier,
   estTonMetier,
   fusionnerModele,
@@ -94,14 +96,18 @@ function estString(v: unknown): v is string {
 
 // Configuration d'un nouvel assistant préparée depuis un modèle de métier.
 // Le rendez-vous n'est activé que si Google Agenda est connecté.
+// Le métier est toujours celui du secteur du compte (migration 068) : un
+// autre métier envoyé par le navigateur est refusé (403).
 async function lireConfigurationAssistant(
   v: unknown,
   gestionnaireId: string,
   supabase: ReturnType<typeof createServiceClient>
-): Promise<{ ok: true; valeurs: Record<string, unknown> } | { ok: false; erreur: string }> {
+): Promise<{ ok: true; valeurs: Record<string, unknown> } | { ok: false; erreur: string; status?: number }> {
   if (!v || typeof v !== "object") return { ok: false, erreur: "Configuration invalide." };
   const c = v as Record<string, unknown>;
   if (c.metier_code !== undefined && c.metier_code !== null && !estCodeMetier(c.metier_code)) return { ok: false, erreur: "Métier inconnu." };
+  const metierCompte = metierDuCompte((await lireSecteurCompte(supabase, gestionnaireId)).code);
+  if (c.metier_code !== undefined && c.metier_code !== null && c.metier_code !== metierCompte) return { ok: false, erreur: MESSAGE_METIER_VERROUILLE, status: 403 };
   if (!TONS_ASSISTANT.includes(c.ton as (typeof TONS_ASSISTANT)[number])) return { ok: false, erreur: "Ton invalide." };
   if (!["Français", "Anglais", "Wolof"].includes(String(c.langue))) return { ok: false, erreur: "Langue invalide." };
   const prompt = typeof c.prompt === "string" ? c.prompt.slice(0, 20000) : "";
@@ -110,7 +116,7 @@ async function lireConfigurationAssistant(
   const questions = validerQuestionsFrequentes(c.questions_frequentes);
   if (!questions) return { ok: false, erreur: "Questions fréquentes invalides (30 au plus ; une question et une réponse pour chacune)." };
   const agenda = c.outil_prise_rdv_actif === true ? await estGoogleCalendarConnecte(supabase, gestionnaireId) : false;
-  const metier = estCodeMetier(c.metier_code) ? modeleMetier(c.metier_code) : null;
+  const metier = estCodeMetier(c.metier_code) ? modeleMetier(metierCompte) : null;
   return {
     ok: true,
     valeurs: {
@@ -240,7 +246,7 @@ export async function POST(request: Request) {
       let configuration: Record<string, unknown> = {};
       if (body.configuration !== undefined) {
         const lu = await lireConfigurationAssistant(body.configuration, gestionnaire.id, supabase);
-        if (!lu.ok) return erreur(lu.erreur);
+        if (!lu.ok) return erreur(lu.erreur, lu.status ?? 400);
         configuration = lu.valeurs;
       }
 
@@ -324,10 +330,13 @@ export async function POST(request: Request) {
       // configuration est régénérée ici depuis le code, jamais reçue du
       // navigateur.
       if (!estString(body.id) || !estCodeMetier(body.metier) || !estTonMetier(body.ton)) return erreur("Requête invalide.");
+      // Métier imposé : celui du secteur du compte (migration 068).
+      const secteurCompte = await lireSecteurCompte(supabase, gestionnaire.id);
+      if (body.metier !== metierDuCompte(secteurCompte.code)) return erreur(MESSAGE_METIER_VERROUILLE, 403);
       const p = (body.parties ?? {}) as Record<string, unknown>;
       const parties = { consignes: p.consignes === true, questions: p.questions === true, sujets: p.sujets === true, outils: p.outils === true, ton: p.ton === true };
       if (!Object.values(parties).some(Boolean)) return erreur("Choisissez au moins un élément à appliquer.");
-      const [{ data: assistant }, agenda, { data: profilEntreprise }] = await Promise.all([
+      const [{ data: assistant }, agenda, { data: profilEntreprise }, { data: parametresModules }] = await Promise.all([
         supabase
           .from("automatisations")
           .select("id, prompt, ton, questions_frequentes, sujets_sensibles, outil_faq_actif, outil_infos_pratiques_actif, outil_transfert_humain_actif, outil_prise_rdv_actif, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif")
@@ -336,12 +345,14 @@ export async function POST(request: Request) {
           .maybeSingle(),
         estGoogleCalendarConnecte(supabase, gestionnaire.id),
         supabase.from("profils_entreprise").select("langues").eq("gestionnaire_id", gestionnaire.id).maybeSingle(),
+        supabase.from("parametres_compte").select("modules_actifs").eq("gestionnaire_id", gestionnaire.id).maybeSingle(),
       ]);
       if (!assistant) return erreur("Assistant introuvable.", 404);
       const config = configurationDepuisMetier(body.metier, {
         ton: body.ton,
         langues: (profilEntreprise?.langues as string[] | null) ?? [],
         googleAgendaConnecte: agenda,
+        modules: (parametresModules?.modules_actifs as string[] | null) ?? [],
       });
       const maj = fusionnerModele(
         { ...assistant, questions_frequentes: lireQuestionsFrequentes(assistant.questions_frequentes), sujets_sensibles: assistant.sujets_sensibles ?? [] },

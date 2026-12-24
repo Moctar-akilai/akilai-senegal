@@ -3,8 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, Champ, EnTeteCarte, ListeDeroulante } from "@/components/ui";
-import { SECTEURS } from "@/lib/entreprise/profil-commun";
+import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, Champ, EnTeteCarte } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   champsACompleter,
@@ -19,10 +18,12 @@ import {
 import { AvertissementCrochets, ChoixOutils, CrochetsRestants, EditeurQuestions, EditeurSujets, type OutilsAssistant } from "../metier/composants";
 
 type Props = {
-  metierInitial: string;
-  metierDuProfil: boolean;
+  // Métier du compte (secteur verrouillé) : jamais choisi ici.
+  metier: string;
+  secteurChoisi: boolean;
   langues: string[];
   agendaConnecte: boolean;
+  modules: string[];
 };
 
 type Champs = {
@@ -52,15 +53,14 @@ function champsDepuis(config: ConfigurationMetier): Champs {
 
 // Création d'un assistant : métier présélectionné d'après le profil de
 // l'entreprise, champs pré-remplis à relire, crochets signalés sans blocage.
-export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, agendaConnecte }: Props) {
+export function NouvelAssistantMetier({ metier, secteurChoisi, langues, agendaConnecte, modules }: Props) {
   const router = useRouter();
   const [nom, setNom] = useState("");
-  const [metier, setMetier] = useState(metierInitial);
   const [ton, setTon] = useState<TonMetier>("chaleureux");
-  const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte }), [metier, ton, langues, agendaConnecte]);
+  const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte, modules }), [metier, ton, langues, agendaConnecte, modules]);
   const [champs, setChamps] = useState<Champs>(() => champsDepuis(config));
   const [modifie, setModifie] = useState(false);
-  const [changementEnAttente, setChangementEnAttente] = useState<{ metier: string; ton: TonMetier } | null>(null);
+  const [changementEnAttente, setChangementEnAttente] = useState<{ ton: TonMetier } | null>(null);
   const [avertir, setAvertir] = useState(false);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -74,9 +74,9 @@ export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, 
     setAvertir(false);
   }
 
-  // Changer de métier ou de ton régénère les champs ; si le client a déjà
-  // modifié quelque chose, on lui demande d'abord.
-  function demanderChangement(suivant: { metier: string; ton: TonMetier }) {
+  // Changer de ton régénère les champs ; si le client a déjà modifié
+  // quelque chose, on lui demande d'abord.
+  function demanderChangement(suivant: { ton: TonMetier }) {
     if (modifie) {
       setChangementEnAttente(suivant);
       return;
@@ -84,10 +84,9 @@ export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, 
     appliquerChangement(suivant);
   }
 
-  function appliquerChangement(suivant: { metier: string; ton: TonMetier }) {
-    setMetier(suivant.metier);
+  function appliquerChangement(suivant: { ton: TonMetier }) {
     setTon(suivant.ton);
-    setChamps(champsDepuis(configurationDepuisMetier(suivant.metier, { ton: suivant.ton, langues, googleAgendaConnecte: agendaConnecte })));
+    setChamps(champsDepuis(configurationDepuisMetier(metier, { ton: suivant.ton, langues, googleAgendaConnecte: agendaConnecte, modules })));
     setModifie(false);
     setChangementEnAttente(null);
     setAvertir(false);
@@ -133,18 +132,13 @@ export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, 
         <EnTeteCarte titre="Votre assistant" />
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <Champ label="Nom de l'assistant" value={nom} maxLength={80} onChange={(e) => setNom(e.target.value)} placeholder="Ex. : Accueil clients" />
-          <ListeDeroulante
-            label="Métier"
-            value={metier}
-            onChange={(e) => demanderChangement({ metier: e.target.value, ton })}
-            aide={metierDuProfil && metier === metierInitial ? "D'après Paramètres → Profil de l'entreprise." : undefined}
-          >
-            {SECTEURS.map((s) => (
-              <option key={s.code} value={s.code}>
-                {s.libelle}
-              </option>
-            ))}
-          </ListeDeroulante>
+          <div>
+            <p className="mb-1.5 block text-sm font-medium text-encre">Métier</p>
+            <p className="flex min-h-11 items-center rounded-lg border border-bordure bg-brume px-3 text-sm text-encre">{libelleMetier(metier)}</p>
+            <p className="mt-1 text-xs text-texte-secondaire">
+              {secteurChoisi ? "Celui de votre entreprise. Pour changer de métier, contactez AkilAI." : "Choisissez d'abord le secteur de votre entreprise dans Paramètres → Profil de l'entreprise."}
+            </p>
+          </div>
         </div>
 
         <fieldset className="mt-4">
@@ -152,7 +146,7 @@ export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, 
           <div className="grid gap-2 sm:grid-cols-2">
             {TONS_METIER.map((t) => (
               <label key={t.code} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${ton === t.code ? "border-encre bg-brume" : "border-bordure bg-carte hover:bg-brume/60"}`}>
-                <input type="radio" name="ton" value={t.code} checked={ton === t.code} onChange={() => demanderChangement({ metier, ton: t.code })} className="mt-0.5 h-4 w-4 accent-encre" />
+                <input type="radio" name="ton" value={t.code} checked={ton === t.code} onChange={() => demanderChangement({ ton: t.code })} className="mt-0.5 h-4 w-4 accent-encre" />
                 <span>
                   <span className="block text-sm font-medium text-encre">{t.libelle}</span>
                   <span className="block text-xs text-texte-secondaire">{t.aide}</span>
@@ -166,7 +160,7 @@ export function NouvelAssistantMetier({ metierInitial, metierDuProfil, langues, 
           <div role="alert" className="mt-4 rounded-lg border border-bordure-forte bg-brume p-4">
             <p className="text-sm font-medium text-encre">Remplacer vos modifications ?</p>
             <p className="mt-1 text-sm text-texte-secondaire">
-              Les consignes, questions et sujets seront préparés à nouveau pour « {libelleMetier(changementEnAttente.metier)} ». Ce que vous avez
+              Les consignes, questions et sujets seront préparés à nouveau pour « {libelleMetier(metier)} ». Ce que vous avez
               saisi sera perdu.
             </p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">

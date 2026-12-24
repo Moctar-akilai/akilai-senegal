@@ -4,11 +4,11 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LayoutTemplate } from "lucide-react";
 import { Bouton, ListeDeroulante, Modale, Pastille } from "@/components/ui";
-import { SECTEURS } from "@/lib/entreprise/profil-commun";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   changementsModele,
   configurationDepuisMetier,
+  libelleMetier,
   TONS_METIER,
   TOUTES_LES_PARTIES,
   type EtatAssistant,
@@ -21,26 +21,27 @@ const LIBELLES_TON: Record<string, string> = { professionnel: "Formel", amical: 
 type Props = {
   assistantId: string;
   etat: EtatAssistant;
-  metierInitial: string;
+  // Métier du compte (secteur verrouillé) : jamais choisi ici.
+  metier: string;
   tonInitial: TonMetier;
   langues: string[];
   agendaConnecte: boolean;
+  modules: string[];
 };
 
 // « Appliquer un modèle de métier » à un assistant existant : aperçu de chaque
 // changement, choix des parties, puis confirmation. Rien n'est retiré :
 // questions et sujets s'ajoutent, outils seulement activés ; consignes et ton
 // sont remplacés seulement si le client garde la case cochée.
-export function AppliquerModeleMetier({ assistantId, etat, metierInitial, tonInitial, langues, agendaConnecte }: Props) {
+export function AppliquerModeleMetier({ assistantId, etat, metier, tonInitial, langues, agendaConnecte, modules }: Props) {
   const router = useRouter();
   const [ouvert, setOuvert] = useState(false);
-  const [metier, setMetier] = useState(metierInitial);
   const [ton, setTon] = useState<TonMetier>(tonInitial);
   const [parties, setParties] = useState<PartiesModele>(TOUTES_LES_PARTIES);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
 
-  const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte }), [metier, ton, langues, agendaConnecte]);
+  const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte, modules }), [metier, ton, langues, agendaConnecte, modules]);
   const c = useMemo(() => changementsModele(etat, config), [etat, config]);
 
   const disponibles: Record<keyof PartiesModele, boolean> = {
@@ -53,7 +54,6 @@ export function AppliquerModeleMetier({ assistantId, etat, metierInitial, tonIni
   const retenues = (Object.keys(parties) as (keyof PartiesModele)[]).filter((p) => parties[p] && disponibles[p]);
 
   function ouvrir() {
-    setMetier(metierInitial);
     setTon(tonInitial);
     setParties(TOUTES_LES_PARTIES);
     setErreur(null);
@@ -100,13 +100,11 @@ export function AppliquerModeleMetier({ assistantId, etat, metierInitial, tonIni
       >
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <ListeDeroulante label="Métier" value={metier} onChange={(e) => setMetier(e.target.value)}>
-              {SECTEURS.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.libelle}
-                </option>
-              ))}
-            </ListeDeroulante>
+            <div>
+              <p className="mb-1.5 block text-sm font-medium text-encre">Métier</p>
+              <p className="flex min-h-11 items-center rounded-lg border border-bordure bg-brume px-3 text-sm text-encre">{libelleMetier(metier)}</p>
+              <p className="mt-1 text-xs text-texte-secondaire">Celui de votre entreprise.</p>
+            </div>
             <ListeDeroulante label="Ton" value={ton} onChange={(e) => setTon(e.target.value as TonMetier)}>
               {TONS_METIER.map((t) => (
                 <option key={t.code} value={t.code}>

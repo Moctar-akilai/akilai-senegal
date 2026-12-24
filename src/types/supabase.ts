@@ -2871,6 +2871,7 @@ export type Database = {
           demarrage_termine_vu_le: string | null
           gestionnaire_id: string
           langue_autre: string | null
+          metier_propose_le: string | null
           langues: string[]
           objectifs: string[]
           questionnaire_passe_le: string | null
@@ -2889,6 +2890,7 @@ export type Database = {
           demarrage_termine_vu_le?: string | null
           gestionnaire_id: string
           langue_autre?: string | null
+          metier_propose_le?: string | null
           langues?: string[]
           objectifs?: string[]
           questionnaire_passe_le?: string | null
@@ -2906,6 +2908,7 @@ export type Database = {
           demarrage_termine_vu_le?: string | null
           gestionnaire_id?: string
           langue_autre?: string | null
+          metier_propose_le?: string | null
           langues?: string[]
           objectifs?: string[]
           questionnaire_passe_le?: string | null
@@ -5658,6 +5661,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      changer_secteur_compte: {
+        Args: {
+          p_code: string
+          p_gestionnaire: string
+          p_libelle: string
+          p_proposer_modele: boolean
+        }
+        Returns: undefined
+      }
       appliquer_mouvement_credits: {
         Args: {
           p_action?: string

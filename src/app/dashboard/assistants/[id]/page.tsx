@@ -7,7 +7,7 @@ import { AssistantConfigForm } from "./AssistantConfigForm";
 import { NotificationEquipe, type NumeroEquipeVue } from "./NotificationEquipe";
 import { lireModeleInterne } from "@/lib/whatsapp/modeles";
 import { AppliquerModeleMetier } from "./AppliquerModeleMetier";
-import { estCodeMetier, libelleMetier, lireQuestionsFrequentes, modeleMetier, tonMetierDepuis } from "@/lib/metiers/metiers";
+import { libelleMetier, lireQuestionsFrequentes, metierDuCompte, modeleMetier, tonMetierDepuis } from "@/lib/metiers/metiers";
 import { Pastille } from "@/components/ui";
 
 export default async function AssistantConfigPage({ params }: { params: Promise<{ id: string }> }) {
@@ -18,7 +18,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
 
-  const [{ data: automatisation }, googleCalendarConnecte, { data: numerosEquipe }, { modele: modeleAkilai }, { data: profil }] = await Promise.all([
+  const [{ data: automatisation }, googleCalendarConnecte, { data: numerosEquipe }, { modele: modeleAkilai }, { data: profil }, { data: parametresCompte }] = await Promise.all([
     supabase
       .from("automatisations")
       .select(
@@ -35,14 +35,20 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
       .eq("gestionnaire_id", user.id)
       .order("created_at", { ascending: true }),
     lireModeleInterne(supabase),
-    supabase.from("profils_entreprise").select("secteur_code, langues").eq("gestionnaire_id", user.id).maybeSingle(),
+    supabase.from("profils_entreprise").select("secteur_code, langues, metier_propose_le").eq("gestionnaire_id", user.id).maybeSingle(),
+    supabase.from("parametres_compte").select("modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
 
   if (!automatisation) notFound();
 
   const questions = lireQuestionsFrequentes(automatisation.questions_frequentes);
-  // Métier proposé : celui déjà appliqué, sinon celui du profil de l'entreprise.
-  const metierPropose = estCodeMetier(automatisation.metier_code) ? automatisation.metier_code : estCodeMetier(profil?.secteur_code) ? profil.secteur_code : "autre";
+  // Métier : toujours celui du secteur du compte (verrouillé, migration 068),
+  // même si l'assistant garde la consigne d'un autre métier.
+  const metierPropose = metierDuCompte(profil?.secteur_code);
+  // Nouveau modèle proposé par AkilAI après un changement de secteur, pas
+  // encore appliqué à cet assistant.
+  const proposeLe = (profil as { metier_propose_le?: string | null } | null)?.metier_propose_le ?? null;
+  const modelePropose = !!proposeLe && (!automatisation.metier_applique_le || automatisation.metier_applique_le < proposeLe);
 
   return (
     <div className="space-y-6">
@@ -55,11 +61,9 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h1 className="font-display text-2xl font-semibold text-encre">{automatisation.nom}</h1>
-          {estCodeMetier(automatisation.metier_code) && (
-            <p className="mt-1 flex items-center gap-2 text-sm text-texte-secondaire">
-              Modèle de métier : <Pastille ton="neutre">{libelleMetier(automatisation.metier_code)}</Pastille>
-            </p>
-          )}
+          <p className="mt-1 flex items-center gap-2 text-sm text-texte-secondaire">
+            Métier : <Pastille ton="neutre">{libelleMetier(metierPropose)}</Pastille>
+          </p>
         </div>
         <AppliquerModeleMetier
           assistantId={automatisation.id}
@@ -77,12 +81,22 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
             outil_localisation_actif: automatisation.outil_localisation_actif,
             outil_demandes_actif: automatisation.outil_demandes_actif,
           }}
-          metierInitial={metierPropose}
+          metier={metierPropose}
+          modules={(parametresCompte?.modules_actifs as string[] | null) ?? []}
           tonInitial={tonMetierDepuis(automatisation.ton)}
           langues={(profil?.langues as string[] | null) ?? []}
           agendaConnecte={googleCalendarConnecte}
         />
       </div>
+
+      {modelePropose && (
+        <div role="status" className="rounded-lg border border-bleu/30 bg-bleu-pale p-4 text-sm text-encre">
+          <p className="font-medium">Nouveau modèle disponible pour le métier « {libelleMetier(metierPropose)} »</p>
+          <p className="mt-1 text-texte-secondaire">
+            Le métier de votre entreprise a changé. Avec « Appliquer un modèle de métier », vous choisissez ce que vous reprenez du nouveau modèle : rien n&apos;est retiré et rien ne change sans votre confirmation.
+          </p>
+        </div>
+      )}
 
       <AssistantConfigForm
         key={automatisation.metier_applique_le ?? "initial"}

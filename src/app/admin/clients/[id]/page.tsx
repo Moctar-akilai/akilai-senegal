@@ -4,6 +4,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import type { StatutTicket, PrioriteTicket } from "@/lib/crm/statuts";
 import { ClientTabs } from "./ClientTabs";
 import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
+import { ChangerSecteurAdmin } from "./ChangerSecteurAdmin";
+import { libelleSecteurCompte } from "@/lib/entreprise/secteur";
 import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
 import { MESSAGES_ALERTE_SOCIAL } from "@/lib/meta-social/surveillance";
 
@@ -57,9 +59,10 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: sousCompteTwilio },
     { data: connexionsWhatsapp },
     { data: comptesSociaux },
+    { data: profilEntreprise },
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
-    supabase.from("parametres_compte").select("plan, limite_assistants").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("parametres_compte").select("plan, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
     supabase.from("automatisations").select("id, nom, type, statut, description").eq("gestionnaire_id", id),
     supabase
       .from("tickets")
@@ -108,6 +111,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .in("canal", ["facebook", "instagram"])
       .order("page_id", { ascending: true })
       .order("canal", { ascending: true }),
+    supabase.from("profils_entreprise").select("secteur_code, secteur_libelle").eq("gestionnaire_id", id).maybeSingle(),
   ]);
 
   const email = authUser?.user?.email ?? "";
@@ -170,6 +174,15 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
         <p className="mt-1 text-xs text-texte-secondaire">Client depuis le {formatDate(profil.created_at)}</p>
         <div className="mt-3 border-t border-bordure pt-3">
           <LimiteAssistantsForm gestionnaireId={id} limiteInitiale={parametresCompte?.limite_assistants ?? 1} />
+        </div>
+        <div className="mt-3 border-t border-bordure pt-3">
+          <ChangerSecteurAdmin
+            gestionnaireId={id}
+            secteurActuel={(profilEntreprise?.secteur_code as string | null) ?? null}
+            libelleActuel={libelleSecteurCompte({ code: (profilEntreprise?.secteur_code as string | null) ?? null, libelle: (profilEntreprise?.secteur_libelle as string | null) ?? null })}
+            nbAssistants={(automatisations ?? []).length}
+            modules={(parametresCompte?.modules_actifs as string[] | null) ?? []}
+          />
         </div>
       </div>
 

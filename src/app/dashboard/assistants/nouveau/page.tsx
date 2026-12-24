@@ -2,18 +2,18 @@ import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
-import { estCodeMetier } from "@/lib/metiers/metiers";
+import { estCodeMetier, metierDuCompte } from "@/lib/metiers/metiers";
 import { BoutonLien, EnTetePage, PageVide } from "@/components/ui";
 import { NouvelAssistantMetier } from "./NouvelAssistantMetier";
 
-// Création d'un assistant à partir d'un modèle de métier, présélectionné
-// d'après Paramètres → Profil de l'entreprise.
+// Création d'un assistant à partir du modèle de métier du compte (secteur de
+// Paramètres → Profil de l'entreprise, verrouillé : migration 068).
 export default async function NouvelAssistantPage() {
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
   const [{ count }, { data: parametres }, { data: profil }, agenda] = await Promise.all([
     supabase.from("automatisations").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id),
-    supabase.from("parametres_compte").select("limite_assistants").eq("gestionnaire_id", user.id).maybeSingle(),
+    supabase.from("parametres_compte").select("limite_assistants, modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
     supabase.from("profils_entreprise").select("secteur_code, langues").eq("gestionnaire_id", user.id).maybeSingle(),
     estGoogleCalendarConnecte(supabase, user.id),
   ]);
@@ -27,7 +27,7 @@ export default async function NouvelAssistantPage() {
       <div className="mt-3">
         <EnTetePage
           titre="Nouvel assistant"
-          description="Choisissez votre métier : les consignes, les questions fréquentes et les sujets à transférer sont préparés pour vous. Relisez-les, complétez les passages entre crochets, puis enregistrez."
+          description="Selon le métier de votre entreprise, les consignes, les questions fréquentes et les sujets à transférer sont préparés pour vous. Relisez-les, complétez les passages entre crochets, puis enregistrez."
         />
       </div>
       {(count ?? 0) >= limite ? (
@@ -38,8 +38,9 @@ export default async function NouvelAssistantPage() {
         />
       ) : (
         <NouvelAssistantMetier
-          metierInitial={estCodeMetier(profil?.secteur_code) ? profil.secteur_code : "autre"}
-          metierDuProfil={estCodeMetier(profil?.secteur_code)}
+          metier={metierDuCompte(profil?.secteur_code)}
+          secteurChoisi={estCodeMetier(profil?.secteur_code)}
+          modules={(parametres?.modules_actifs as string[] | null) ?? []}
           langues={(profil?.langues as string[] | null) ?? []}
           agendaConnecte={agenda}
         />

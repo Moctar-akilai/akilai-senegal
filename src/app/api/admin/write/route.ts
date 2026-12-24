@@ -8,6 +8,7 @@ import { STATUTS_LEAD } from "@/lib/admin/leads";
 import { POSTES_INFRA } from "@/lib/admin/finances";
 import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-credits";
 import { estActionModules, traiterActionModules } from "@/lib/admin/actions-modules";
+import { changerSecteurParAdmin } from "@/lib/entreprise/secteur";
 
 // ============================================================================
 // Route d'écriture générique du backoffice admin
@@ -108,6 +109,15 @@ export async function POST(request: Request) {
         .update({ limite_assistants: limite })
         .eq("gestionnaire_id", body.gestionnaireId);
       if (err) return erreur(err.message, 500);
+      return ok(undefined);
+    }
+
+    case "client.changerSecteur": {
+      // Secteur d'activité verrouillé côté client (migration 068) : seul un
+      // administrateur le change, avec trace dans le journal du compte.
+      if (!estString(body.gestionnaireId)) return erreur("Requête invalide.");
+      const r = await changerSecteurParAdmin(supabase, admin.id, body.gestionnaireId, body);
+      if (!r.ok) return erreur(r.erreur, r.status ?? 400);
       return ok(undefined);
     }
 
