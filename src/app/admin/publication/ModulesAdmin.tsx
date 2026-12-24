@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { LIBELLE_MODULE, MODULES, type Module } from "@/lib/publication/modules";
+import { afficherErreur } from "@/components/ui";
 
 export type CompteModules = {
   id: string;
@@ -23,7 +24,7 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
   const router = useRouter();
   const [recherche, setRecherche] = useState("");
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const liste = useMemo(() => {
     const q = recherche.trim().toLowerCase();
@@ -47,7 +48,6 @@ export function ModulesAdmin({ comptes }: { comptes: CompteModules[] }) {
         placeholder="Rechercher un compte"
         className="w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm sm:w-80"
       />
-      {erreur && <p className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       <ul className="divide-y divide-bordure rounded-lg border border-bordure bg-carte">
         {liste.map((c) => {
           const simulationPossible = c.estAdmin || c.compteTest;

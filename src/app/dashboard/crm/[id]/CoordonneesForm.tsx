@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
-import { Bouton, Champ } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 
 // Coordonnées modifiables. Le numéro d'un contact WhatsApp est son
@@ -28,7 +28,8 @@ export function CoordonneesForm({
   const [edition, setEdition] = useState(false);
   const [valeurs, setValeurs] = useState({ nom: nom ?? "", telephone: telephone ?? "", email: email ?? "" });
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setErreur = afficherErreur;
 
   async function enregistrer(e: React.FormEvent) {
     e.preventDefault();
@@ -88,10 +89,9 @@ export function CoordonneesForm({
         onChange={(e) => setValeurs((v) => ({ ...v, telephone: e.target.value }))}
       />
       <Champ label="E-mail" type="email" value={valeurs.email} maxLength={200} onChange={(e) => setValeurs((v) => ({ ...v, email: e.target.value }))} />
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
       <div className="flex gap-2">
-        <Bouton type="submit" taille="petit" disabled={envoi}>
-          {envoi ? "Enregistrement…" : "Enregistrer"}
+        <Bouton type="submit" taille="petit" etat={etatEnvoi}>
+          Enregistrer
         </Bouton>
         <Bouton
           variante="secondaire"

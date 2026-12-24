@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { afficherErreur } from "@/components/ui";
 
 export type ContactAgenda = { id: string; nom: string | null; telephone: string | null };
 // Établissement proposé quand le compte en a plusieurs (migration 067).
@@ -44,7 +45,7 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts, etablissements }: { 
     return liste.slice(0, 50);
   }, [contacts, recherche]);
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function creer(e: React.FormEvent) {
     e.preventDefault();
@@ -181,7 +182,6 @@ function FormulaireNouveauRdv({ onFermer, onCree, contacts, etablissements }: { 
             />
           </div>
 
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
           <div className="flex gap-2 pt-2">
             <button

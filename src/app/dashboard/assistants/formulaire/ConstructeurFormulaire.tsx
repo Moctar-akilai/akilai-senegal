@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
-import { Bouton, Carte, Champ, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante, Modale } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante, Modale, useEtatAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { libelleCredits } from "@/lib/credits/credits-commun";
 import { SECTEURS } from "@/lib/entreprise/profil-commun";
@@ -40,9 +40,12 @@ export function ConstructeurFormulaire({
   const [confirmation, setConfirmation] = useState(initial.message_confirmation ?? "");
   const [decrire, setDecrire] = useState(initial.decrire_photos);
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<{ type: "erreur" | "succes"; texte: string } | null>(
-    existe ? null : { type: "succes", texte: "Formulaire proposé d'après votre métier : relisez-le puis enregistrez." }
-  );
+  const etatEnvoi = useEtatAction(envoi);
+  const setMessage = afficherMessage;
+  // Formulaire proposé d'après le métier : bandeau d'information jusqu'au
+  // premier enregistrement.
+  const [propose, setPropose] = useState(!existe);
+  const { marquerEnregistre } = useModificationsNonEnregistrees({ nom, champs, confirmation, decrire });
   const [modeleOuvert, setModeleOuvert] = useState(false);
   const [metierChoisi, setMetierChoisi] = useState(metier ?? "autre");
 
@@ -69,7 +72,11 @@ export function ConstructeurFormulaire({
       },
     });
     setEnvoi(false);
-    setMessage(r.ok ? { type: "succes", texte: "Formulaire enregistré." } : { type: "erreur", texte: r.error });
+    setMessage(r.ok ? { type: "succes", texte: "Formulaire de demande enregistré" } : { type: "erreur", texte: r.error });
+    if (r.ok) {
+      setPropose(false);
+      marquerEnregistre();
+    }
   }
 
   function appliquerModele() {
@@ -77,11 +84,16 @@ export function ConstructeurFormulaire({
     setNom(f.nom);
     setChamps(f.champs.map(versEdition));
     setModeleOuvert(false);
-    setMessage({ type: "succes", texte: "Modèle appliqué : relisez puis enregistrez." });
+    setMessage({ type: "info", texte: "Modèle appliqué : relisez puis enregistrez." });
   }
 
   return (
     <div className="space-y-5">
+      {propose && (
+        <p role="status" className="rounded-lg bg-bleu-pale px-4 py-3 text-sm text-encre">
+          Formulaire proposé d&apos;après votre métier : relisez-le puis enregistrez.
+        </p>
+      )}
       <div className="rounded-lg border border-bordure bg-carte px-4 py-3 text-sm text-texte-secondaire">
         {assistantsActifs.length > 0 ? (
           <>
@@ -198,10 +210,9 @@ export function ConstructeurFormulaire({
       </Carte>
 
       <div className="flex items-center gap-3">
-        <Bouton onClick={enregistrer} disabled={envoi}>
-          {envoi ? "Enregistrement…" : "Enregistrer le formulaire"}
+        <Bouton onClick={enregistrer} etat={etatEnvoi}>
+          Enregistrer le formulaire
         </Bouton>
-        {message && <p className={`text-sm ${message.type === "erreur" ? "text-erreur-pastel-texte" : "text-succes-pastel-texte"}`}>{message.texte}</p>}
       </div>
 
       <Modale

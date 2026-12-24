@@ -4,7 +4,7 @@ import { Search } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { NotificationBell } from "./NotificationBell";
-import { Logo } from "@/components/ui";
+import { Logo, ZoneNotifications } from "@/components/ui";
 import { BarreLaterale } from "./cadre/BarreLaterale";
 import { COOKIE_MENU_DEPLIE } from "@/lib/dashboard/navigation";
 import { SousMenu } from "./cadre/SousMenu";
@@ -135,6 +135,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       </div>
 
       <BarreBasMobile modules={modules} parcours={parcours} />
+      <ZoneNotifications />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille, useEtatAction } from "@/components/ui";
 import { GUIDE_UBER } from "@/lib/restaurant/uber/uber-commun";
 import { BoutonCopier } from "./PaiementEnLigne";
 
@@ -50,7 +50,8 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
   const [v, setV] = useState({ customer_id: "", client_id: "", client_secret: "", signing_key: "", telephone: "", mode_test: true });
   const [cle, setCle] = useState("");
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const etatOccupe = useEtatAction(occupe);
+  const setMessage = afficherMessage;
   const [confirmer, setConfirmer] = useState(false);
 
   async function envoyer(action: string, payload: Record<string, unknown>, succes: string) {
@@ -65,11 +66,6 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
     return true;
   }
 
-  const retour = message && (
-    <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-      {message.texte}
-    </p>
-  );
 
   if (compte) {
     return (
@@ -138,7 +134,6 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
           <a href="https://direct.uber.com" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
             Ouvrir le tableau de bord Uber Direct <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
-          {retour}
         </div>
         <Modale
           ouvert={confirmer}
@@ -150,8 +145,8 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
               <Bouton variante="secondaire" onClick={() => setConfirmer(false)}>
                 Annuler
               </Bouton>
-              <Bouton variante="danger" disabled={occupe} onClick={() => envoyer("restaurant.uber.deconnecter", {}, "Uber Direct est déconnecté : les identifiants ont été effacés.")}>
-                {occupe ? "Déconnexion…" : "Déconnecter"}
+              <Bouton variante="danger" onClick={() => envoyer("restaurant.uber.deconnecter", {}, "Uber Direct est déconnecté : les identifiants ont été effacés.")} etat={etatOccupe} libelleEncours="Déconnexion…" libelleSucces="Déconnecté">
+                Déconnecter
               </Bouton>
             </>
           }
@@ -225,10 +220,9 @@ export function ConnexionUberDirect({ etablissementId, compte, urlWebhook }: { e
           {v.mode_test && <BandeauTestUber />}
           <p className="text-xs text-texte-secondaire">Vos identifiants sont vérifiés auprès d&apos;Uber, puis chiffrés. Ils ne seront plus jamais affichés en entier.</p>
           <div className="flex flex-wrap items-center gap-3">
-            <Bouton type="submit" disabled={!complet || occupe}>
-              {occupe ? "Vérification…" : "Vérifier et connecter"}
+            <Bouton type="submit" disabled={!complet || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Connecté">
+              Vérifier et connecter
             </Bouton>
-            {retour}
           </div>
         </form>
       </div>

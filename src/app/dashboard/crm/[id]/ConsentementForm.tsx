@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { afficherErreur } from "@/components/ui";
 import {
   LIBELLE_CONSENTEMENT,
   LIBELLE_SOURCE,
@@ -43,7 +44,7 @@ export function ConsentementForm({
   const [origine, setOrigine] = useState<SourceConsentement | "">(source && SOURCES_SAISIES.includes(source) ? source : "");
   const [texte, setTexte] = useState(preuve ?? "");
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const setMessage = afficherErreur;
 
   async function enregistrer() {
     setEnvoi(true);
@@ -135,7 +136,6 @@ export function ConsentementForm({
           </div>
         </div>
       )}
-      {message && <p className="text-xs text-erreur">{message}</p>}
     </div>
   );
 }

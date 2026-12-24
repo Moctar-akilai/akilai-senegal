@@ -24,13 +24,7 @@ import {
   TON_STATUT_PUBLICATION,
   type UtilisationMedia,
 } from "@/lib/publication/interface-commun";
-import {
-  Bouton,
-  CLASSES_CHAMP,
-  Modale,
-  PageVide,
-  Pastille,
-} from "@/components/ui";
+import { afficherErreur, Bouton, CLASSES_CHAMP, Modale, notifier, PageVide, Pastille } from "@/components/ui";
 import { classeFiltre } from "../filtres";
 import type { MediaClient } from "../donnees";
 
@@ -446,7 +440,7 @@ function DetailMedia({
   const router = useRouter();
   const [etiquettes, setEtiquettes] = useState(media.etiquettes);
   const [saisie, setSaisie] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const setMessage = afficherErreur;
   const [occupe, setOccupe] = useState(false);
   const bloquantes = utilisations.filter((u) =>
     STATUTS_PROTEGEANT_MEDIA.includes(u.statut),
@@ -477,6 +471,7 @@ function DetailMedia({
     const r = await ecrireDashboard("media.supprimer", { id: media.id });
     setOccupe(false);
     if (!r.ok) return setMessage(r.error);
+    notifier.succes("Média supprimé");
     fermer();
     router.refresh();
   }
@@ -684,12 +679,6 @@ function DetailMedia({
             </Bouton>
           </form>
         </section>
-
-        {message && (
-          <p role="alert" className="text-sm text-erreur">
-            {message}
-          </p>
-        )}
       </div>
     </Modale>
   );

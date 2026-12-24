@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { MessageCircle, User } from "lucide-react";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante } from "@/components/ui";
+import { afficherMessage, Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { STATUTS_DEMANDE, type StatutDemande, type ValeurDemande } from "@/lib/demandes/demandes-commun";
 import { PastilleStatut } from "../ListeDemandes";
@@ -36,7 +36,7 @@ export function FicheDemande({
   const [statut, setStatut] = useState<StatutDemande>(demande.statut);
   const [notes, setNotes] = useState(demande.notes ?? "");
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<{ type: "erreur" | "succes"; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short", timeZone: fuseau }).format(new Date(demande.created_at));
 
   async function enregistrer(maj: { statut?: StatutDemande; notes?: string }) {
@@ -129,7 +129,6 @@ export function FicheDemande({
               <Bouton variante="secondaire" onClick={() => enregistrer({ notes })} disabled={envoi}>
                 Enregistrer les notes
               </Bouton>
-              {message && <p className={`text-sm ${message.type === "erreur" ? "text-erreur-pastel-texte" : "text-succes-pastel-texte"}`}>{message.texte}</p>}
             </div>
           </Carte>
         </div>

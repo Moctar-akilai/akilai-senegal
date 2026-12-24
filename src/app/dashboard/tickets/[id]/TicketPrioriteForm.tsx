@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { PRIORITE_TICKET_LABEL, type PrioriteTicket } from "@/lib/crm/statuts";
+import { notifier } from "@/components/ui";
 
 const PRIORITES: PrioriteTicket[] = ["basse", "normale", "haute", "urgente"];
 
@@ -19,18 +20,16 @@ export function TicketPrioriteForm({
 }) {
   const router = useRouter();
   const [priorite, setPriorite] = useState(prioriteInitiale);
-  const [message, setMessage] = useState<string | null>(null);
 
   // Écriture via /api/dashboard/write (service_role côté serveur) : le
   // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
   async function changerPriorite(nouvellePriorite: PrioriteTicket) {
     setPriorite(nouvellePriorite);
-    setMessage(null);
     const resultat = await ecrireDashboard("ticket.updatePriorite", {
       id: ticketId,
       priorite: nouvellePriorite,
     });
-    setMessage(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Priorité modifiée");
     router.refresh();
   }
 
@@ -50,7 +49,6 @@ export function TicketPrioriteForm({
           ))}
         </select>
       </div>
-      {message && <p className="text-xs text-texte-secondaire">{message}</p>}
     </div>
   );
 }

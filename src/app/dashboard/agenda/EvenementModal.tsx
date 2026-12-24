@@ -5,7 +5,7 @@ import Link from "next/link";
 import { MessageSquare, User } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { FUSEAU_PAR_DEFAUT, utcVersLocal } from "@/lib/fuseau";
-import { Bouton, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, CLASSES_CHAMP, Modale, Pastille, useEtatAction } from "@/components/ui";
 import {
   LIBELLE_ORIGINE,
   LIBELLE_STATUT_RAPPEL,
@@ -75,7 +75,8 @@ function DetailEvenement({
   const [heureDebut, setHeureDebut] = useState(debutLocal.heure);
   const [heureFin, setHeureFin] = useState(finLocal.heure);
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatChargement = useEtatAction(chargement);
+  const setErreur = afficherErreur;
 
   async function deplacer(e?: React.FormEvent) {
     e?.preventDefault();
@@ -132,8 +133,8 @@ function DetailEvenement({
         <Bouton variante="secondaire" onClick={() => setMode("detail")}>
           Retour
         </Bouton>
-        <Bouton type="submit" form="form-deplacer-rdv" disabled={chargement}>
-          {chargement ? "Enregistrement…" : "Enregistrer"}
+        <Bouton type="submit" form="form-deplacer-rdv" etat={etatChargement}>
+          Enregistrer
         </Bouton>
       </>
     ) : (
@@ -141,8 +142,8 @@ function DetailEvenement({
         <Bouton variante="secondaire" onClick={() => setMode("detail")}>
           Retour
         </Bouton>
-        <Bouton variante="danger" disabled={chargement} onClick={annuler}>
-          {chargement ? "Annulation…" : "Confirmer l'annulation"}
+        <Bouton variante="danger" onClick={annuler} etat={etatChargement} libelleEncours="Annulation…" libelleSucces="Confirmé">
+          Confirmer l&apos;annulation
         </Bouton>
       </>
     );
@@ -157,7 +158,6 @@ function DetailEvenement({
         <Pastille ton="info">{LIBELLE_ORIGINE[evenement.origine ?? "google"]}</Pastille>
       </div>
 
-      {erreur && <div className="mb-3 rounded-lg border border-erreur-pastel bg-erreur-pastel/40 px-3 py-2 text-sm text-erreur-pastel-texte">{erreur}</div>}
 
       {mode === "detail" && (
         <dl className="divide-y divide-bordure">

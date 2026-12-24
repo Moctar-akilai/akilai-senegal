@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, notifier, Pastille, useAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { MODES } from "@/lib/restaurant/commandes-commun";
 import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
@@ -49,7 +49,7 @@ export function ReglagesExperienceVue({
   flow: FlowAffiche;
   metaDisponible: boolean;
 }) {
-  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "experience");
+  const { etat, enregistrer } = useEnregistrer(etablissement.id, "experience");
   const [ton, setTon] = useState(experience.ton);
   const [frais, setFrais] = useState(Object.fromEntries(MODES_EXPERIENCE.map((m) => [m, versSaisie(experience.frais_service[m])])) as Record<string, Saisie>);
   const b = experience.offres.bienvenue;
@@ -59,6 +59,7 @@ export function ReglagesExperienceVue({
   const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif, usage_unique: !!c.usage_unique, expire_le: c.expire_le ?? null, relance: !!c.relance })));
   const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
   const [reclamations, setReclamations] = useState<SaisieReclamations>(versSaisieReclamations(experience.reclamations));
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ ton, frais, bienvenue, offert, codes, messages, reclamations });
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
 
@@ -196,7 +197,7 @@ export function ReglagesExperienceVue({
 
       <Reclamations valeur={reclamations} onChange={setReclamations} devise={etablissement.devise} livraison={modes.includes("livraison")} />
 
-      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer(valeurs())} />
+      <BarreEnregistrer etat={etat} modifie={modifie} onClick={() => enregistrer(valeurs(), () => marquerEnregistre())} />
 
       <MenuWhatsApp etablissementId={etablissement.id} numero={numero} flow={flow} metaDisponible={metaDisponible} />
     </div>
@@ -248,24 +249,22 @@ function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" |
 
 function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etablissementId: string; numero: string | null; flow: FlowAffiche; metaDisponible: boolean }) {
   const router = useRouter();
-  const [occupe, setOccupe] = useState<"flow" | "suggestions" | null>(null);
-  const [retour, setRetour] = useState<{ ok: boolean; texte: string } | null>(null);
+  const publication = useAction();
+  const enregistrement = useAction();
+  const occupe = publication.enCours || enregistrement.enCours;
   const [suggestions, setSuggestions] = useState<string[]>(flow?.suggestions?.length ? flow.suggestions : ["Je veux commander", "Voir le menu", "Vos horaires et adresse"]);
 
   async function configurer() {
-    setOccupe("flow");
-    setRetour(null);
-    const r = await ecrireDashboard("restaurant.flow.configurer", { etablissement_id: etablissementId });
-    setOccupe(null);
-    setRetour(r.ok ? { ok: true, texte: "Menu WhatsApp publié." } : { ok: false, texte: r.error });
+    await publication.executer(() => ecrireDashboard("restaurant.flow.configurer", { etablissement_id: etablissementId }), { succes: "Menu WhatsApp publié" });
     router.refresh();
   }
   async function enregistrerSuggestions() {
-    setOccupe("suggestions");
-    setRetour(null);
-    const r = await ecrireDashboard<{ appliquees: boolean; erreur: string | null }>("restaurant.suggestions.enregistrer", { etablissement_id: etablissementId, suggestions: suggestions.filter((s) => s.trim()) });
-    setOccupe(null);
-    setRetour(r.ok ? { ok: !r.data?.erreur, texte: r.data?.appliquees ? "Suggestions appliquées sur WhatsApp." : (r.data?.erreur ?? "Suggestions enregistrées.") } : { ok: false, texte: r.error });
+    const r = await enregistrement.executer(
+      () => ecrireDashboard<{ appliquees: boolean; erreur: string | null }>("restaurant.suggestions.enregistrer", { etablissement_id: etablissementId, suggestions: suggestions.filter((s) => s.trim()) }),
+      { succes: (x) => (x.ok && x.data?.erreur ? null : x.ok && x.data?.appliquees ? "Suggestions appliquées sur WhatsApp" : "Suggestions enregistrées") }
+    );
+    // Enregistrées, mais WhatsApp les a refusées : explication en erreur.
+    if (r?.ok && r.data?.erreur) notifier.erreur(r.data.erreur);
     router.refresh();
   }
 
@@ -291,8 +290,8 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
       <div className="space-y-3">
         {!metaDisponible && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">La configuration Meta d&apos;AkilAI est en cours : en attendant, l&apos;assistant envoie le menu sous forme de liste WhatsApp.</p>}
         {flow?.erreur && statut === "erreur" && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{flow.erreur}</p>}
-        <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe !== null}>
-          {occupe === "flow" ? "Publication…" : statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
+        <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe} etat={publication.etat} libelleEncours="Publication…" libelleSucces="Publié">
+          {statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
         </Bouton>
       </div>
 
@@ -315,19 +314,14 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
                 Ajouter
               </Bouton>
             )}
-            <Bouton onClick={enregistrerSuggestions} disabled={occupe !== null}>
-              {occupe === "suggestions" ? "Enregistrement…" : "Enregistrer les suggestions"}
+            <Bouton onClick={enregistrerSuggestions} disabled={occupe} etat={enregistrement.etat}>
+              Enregistrer les suggestions
             </Bouton>
           </div>
           {flow?.suggestions_appliquees_le && <p className="text-xs text-texte-secondaire">Appliquées sur WhatsApp le {new Date(flow.suggestions_appliquees_le).toLocaleDateString("fr-FR")}.</p>}
-          {flow?.suggestions_erreur && !retour && <p className="text-xs text-texte-secondaire">{flow.suggestions_erreur}</p>}
+          {flow?.suggestions_erreur && <p className="text-xs text-texte-secondaire">{flow.suggestions_erreur}</p>}
         </div>
       </div>
-      {retour && (
-        <p role={retour.ok ? "status" : "alert"} className={`mt-3 text-sm ${retour.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-          {retour.texte}
-        </p>
-      )}
     </Carte>
   );
 }

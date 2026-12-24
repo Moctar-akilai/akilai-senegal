@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
-import { Bouton, Champ, ListeDeroulante } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, ListeDeroulante, notifier, useEtatAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { SelecteurFuseau, useFuseauAppareil } from "@/components/SelecteurFuseau";
 import { fuseauProposeCompte, PAYS_COMPTE } from "@/lib/fuseaux-iana";
@@ -102,13 +102,11 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
   const fuseau = etat.fuseau || fuseauPropose;
   const [ecran, setEcran] = useState<1 | 2>(1);
   const [envoi, setEnvoi] = useState<"enregistrer" | "passer" | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [enregistre, setEnregistre] = useState(false);
+  const setErreur = afficherErreur;
+  const etatEnregistrer = useEtatAction(envoi === "enregistrer");
+  const { marquerEnregistre } = useModificationsNonEnregistrees(etat, { actif: mode === "parametres" });
 
-  const maj = (partiel: Partial<Etat>) => {
-    setEtat((e) => ({ ...e, ...partiel }));
-    setEnregistre(false);
-  };
+  const maj = (partiel: Partial<Etat>) => setEtat((e) => ({ ...e, ...partiel }));
 
   async function enregistrer() {
     setErreur(null);
@@ -125,7 +123,8 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
       router.replace("/dashboard");
       router.refresh();
     } else {
-      setEnregistre(true);
+      notifier.succes("Profil de l'entreprise enregistré");
+      marquerEnregistre();
       router.refresh();
     }
   }
@@ -238,11 +237,6 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
     </div>
   );
 
-  const messageErreur = erreur && (
-    <p role="alert" className="rounded-lg bg-erreur-pastel px-3 py-2 text-sm text-erreur-pastel-texte">
-      {erreur}
-    </p>
-  );
 
   if (mode === "parametres") {
     return (
@@ -255,16 +249,10 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
       >
         {champsEntreprise}
         <div className="border-t border-bordure pt-6">{champsObjectifs}</div>
-        {messageErreur}
         <div className="flex flex-wrap items-center gap-3">
-          <Bouton type="submit" disabled={envoi !== null}>
-            {envoi ? "Enregistrement…" : "Enregistrer"}
+          <Bouton type="submit" disabled={envoi === "passer"} etat={etatEnregistrer}>
+            Enregistrer
           </Bouton>
-          {enregistre && (
-            <p role="status" className="text-sm text-succes-pastel-texte">
-              Profil enregistré.
-            </p>
-          )}
         </div>
       </form>
     );
@@ -292,7 +280,6 @@ export function FormulaireProfil({ profil, mode, telephone = null }: { profil: P
 
       {ecran === 1 ? champsEntreprise : champsObjectifs}
 
-      {messageErreur && <div className="mt-5">{messageErreur}</div>}
 
       <div className="mt-8 flex flex-col-reverse gap-3 border-t border-bordure pt-5 sm:flex-row sm:items-center sm:justify-between">
         <Bouton variante="discret" onClick={() => void passer()} disabled={envoi !== null}>

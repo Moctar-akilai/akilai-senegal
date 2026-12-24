@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bouton, Champ, ListeDeroulante, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, ListeDeroulante, Modale, useEtatAction } from "@/components/ui";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { MAX_SECTEUR_AUTRE, SECTEURS } from "@/lib/entreprise/profil-commun";
 
@@ -28,7 +28,8 @@ export function ChangerSecteurAdmin({
   const [secteur, setSecteur] = useState("");
   const [autre, setAutre] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setErreur = afficherErreur;
   const nouveau = SECTEURS.find((s) => s.code === secteur);
   const libelleNouveau = secteur === "autre" ? autre.trim() || "Autre" : (nouveau?.libelle ?? "");
   const quitteRestauration = secteurActuel === "restauration" && secteur !== "" && secteur !== "restauration" && modules.includes("restaurant");
@@ -73,8 +74,8 @@ export function ChangerSecteurAdmin({
             <Bouton variante="secondaire" onClick={() => setOuvert(false)} disabled={envoi}>
               Annuler
             </Bouton>
-            <Bouton onClick={confirmer} disabled={envoi || !secteur || (secteur === "autre" && !autre.trim()) || (secteur === secteurActuel && secteur !== "autre")}>
-              {envoi ? "Changement…" : "Confirmer le changement"}
+            <Bouton onClick={confirmer} disabled={!secteur || (secteur === "autre" && !autre.trim()) || (secteur === secteurActuel && secteur !== "autre")} etat={etatEnvoi} libelleEncours="Changement…" libelleSucces="Confirmé">
+              Confirmer le changement
             </Bouton>
           </>
         }
@@ -113,11 +114,6 @@ export function ChangerSecteurAdmin({
           {quitteRestauration && (
             <p className="rounded-lg bg-attention-pastel p-3 text-xs text-attention-pastel-texte">
               Le module Restaurant reste actif. Désactivez-le séparément dans Publication et modules si le client n&apos;en a plus besoin.
-            </p>
-          )}
-          {erreur && (
-            <p role="alert" className="text-sm text-erreur">
-              {erreur}
             </p>
           )}
         </div>

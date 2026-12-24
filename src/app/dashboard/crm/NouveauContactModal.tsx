@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
-import { Bouton, Champ, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, Modale, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 
 // Ajout d'un contact à la main (accord marketing « inconnu » : il se règle
@@ -14,8 +14,9 @@ export function NouveauContactModal() {
   const [nom, setNom] = useState("");
   const [telephone, setTelephone] = useState("");
   const [email, setEmail] = useState("");
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [chargement, setChargement] = useState(false);
+  const etatChargement = useEtatAction(chargement);
 
   function fermer() {
     setOuvert(false);
@@ -57,8 +58,8 @@ export function NouveauContactModal() {
             <Bouton variante="secondaire" onClick={fermer}>
               Annuler
             </Bouton>
-            <Bouton onClick={() => enregistrer()} disabled={chargement || !telephone.trim()}>
-              {chargement ? "Enregistrement…" : "Ajouter"}
+            <Bouton onClick={() => enregistrer()} disabled={!telephone.trim()} etat={etatChargement} libelleSucces="Ajouté">
+              Ajouter
             </Bouton>
           </>
         }
@@ -74,7 +75,6 @@ export function NouveauContactModal() {
             required
           />
           <Champ label="E-mail (facultatif)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
           <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
         </form>
       </Modale>

@@ -7,6 +7,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Saisie } from "./Saisie";
 import { SaisieCommentaires } from "./SaisieCommentaires";
 import type { ConversationDetail } from "./types";
+import { afficherErreur } from "@/components/ui";
 
 // Zone de saisie : réponse au contact (texte, pièces jointes, réponses
 // rapides, modèle hors fenêtre, réponse publique ou privée aux commentaires)
@@ -16,7 +17,7 @@ export function ZoneSaisie({ conversation }: { conversation: ConversationDetail 
   const [onglet, setOnglet] = useState<"repondre" | "note">("repondre");
   const [note, setNote] = useState("");
   const [enCours, setEnCours] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function enregistrerNote() {
     const contenu = note.trim();
@@ -55,11 +56,6 @@ export function ZoneSaisie({ conversation }: { conversation: ConversationDetail 
         </div>
       ) : (
         <div className="bg-attention-pastel/40 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-4">
-          {erreur && (
-            <p className="mb-2 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte" role="alert">
-              {erreur}
-            </p>
-          )}
           <form
             className="flex items-end gap-2"
             onSubmit={(e) => {

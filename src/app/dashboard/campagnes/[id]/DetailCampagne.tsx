@@ -19,6 +19,7 @@ import { formaterDateHeure } from "@/lib/fuseau";
 import type { Recapitulatif } from "@/lib/campagnes/campagnes";
 import { FormulaireCampagne } from "../FormulaireCampagne";
 import type { lireDonneesFormulaire } from "../donnees";
+import { afficherErreur, afficherSucces, demasquerElement, masquerElement, secoursDashboard, supprimerAvecAnnulation } from "@/components/ui";
 
 type CampagneVue = {
   id: string;
@@ -81,16 +82,15 @@ function Brouillon({
   const [numeroTest, setNumeroTest] = useState(campagne.testNumero ?? numeroProfil);
   const [confirme, setConfirme] = useState(false);
   const [chargement, setChargement] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  const setErreur = afficherErreur;
+  const setInfo = afficherSucces;
 
   const charger = useCallback(async () => {
     setChargement("recap");
-    setErreur(null);
     const r = await ecrireDashboard<Recapitulatif>("campagne.recapitulatif", { id: campagne.id });
     setChargement(null);
     if (r.ok) setRecap(r.data);
-    else setErreur(r.error);
+    else afficherErreur(r.error);
   }, [campagne.id]);
 
   useEffect(() => {
@@ -122,11 +122,23 @@ function Brouillon({
     else router.refresh();
   }
 
-  async function supprimer() {
-    if (!window.confirm("Supprimer ce brouillon ?")) return;
-    const r = await ecrireDashboard("campagne.supprimer", { id: campagne.id });
-    if (!r.ok) setErreur(r.error);
-    else router.push("/dashboard/campagnes");
+  // Brouillon retiré de la liste tout de suite, supprimé au bout de 6 s sauf
+  // « Annuler » (retour sur la liste des campagnes).
+  function supprimer() {
+    supprimerAvecAnnulation({
+      message: `Brouillon « ${campagne.nom} » supprimé`,
+      masquer: () => {
+        masquerElement(campagne.id);
+        router.push("/dashboard/campagnes");
+      },
+      restaurer: () => demasquerElement(campagne.id),
+      executer: () => ecrireDashboard("campagne.supprimer", { id: campagne.id }),
+      envoiDeSecours: secoursDashboard("campagne.supprimer", { id: campagne.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(campagne.id), 1500);
+      },
+    });
   }
 
   if (edition) {
@@ -230,8 +242,6 @@ function Brouillon({
         {!testFait && <p className="text-xs text-texte-secondaire">Envoyez d&apos;abord un test.</p>}
       </section>
 
-      {info && <p className="text-sm text-succes">{info}</p>}
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
     </div>
   );
 }
@@ -248,7 +258,7 @@ function Chiffre({ libelle, valeur }: { libelle: string; valeur: string | number
 function Suivi({ campagne, statistiques: s, fuseau }: { campagne: CampagneVue; statistiques: StatistiquesCampagne | null; fuseau: string }) {
   const router = useRouter();
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   // Actualisation pendant l'envoi.
   useEffect(() => {
@@ -309,7 +319,6 @@ function Suivi({ campagne, statistiques: s, fuseau }: { campagne: CampagneVue; s
           {campagne.demarreeLe ? `Démarrée le ${formaterDateHeure(campagne.demarreeLe, fuseau)}. ` : ""}
           {campagne.termineeLe ? `Terminée le ${formaterDateHeure(campagne.termineeLe, fuseau)}.` : ""}
         </p>
-        {erreur && <p className="text-sm text-erreur">{erreur}</p>}
       </section>
 
       {s && (

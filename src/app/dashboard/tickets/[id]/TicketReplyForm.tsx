@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { afficherErreur } from "@/components/ui";
 
 // Ajoute un message du gestionnaire (auteur='client') au fil du ticket de
 // support. C'est un dialogue interne à la plateforme entre le gestionnaire
@@ -11,7 +12,7 @@ export function TicketReplyForm({ ticketId }: { ticketId: string }) {
   const router = useRouter();
   const [contenu, setContenu] = useState("");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,7 +47,6 @@ export function TicketReplyForm({ ticketId }: { ticketId: string }) {
         placeholder="Écrire un message à l'équipe support AkilAI…"
         className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
       />
-      {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
       <div className="mt-2 flex justify-end">
         <button
           type="submit"

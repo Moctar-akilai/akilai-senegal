@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { MapPin, Pencil, Plus, Store, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Carte, CLASSES_CHAMP, Modale, notifier, Pastille } from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
 import { fuseauPropose, libelleFuseauIana } from "@/lib/fuseaux-iana";
 import { SelecteurFuseau } from "@/components/SelecteurFuseau";
@@ -31,7 +31,7 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
   const [saisie, setSaisie] = useState<Saisie | null>(null);
   const [suppression, setSuppression] = useState<Etablissement | null>(null);
   const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   function ouvrir(e?: Etablissement) {
     setErreur(null);
@@ -53,6 +53,7 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
     const r = await ecrireDashboard("restaurant.etablissement.enregistrer", { ...saisie });
     setOccupe(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(saisie.id ? "Établissement enregistré" : "Établissement ajouté");
     setSaisie(null);
     router.refresh();
   }
@@ -64,6 +65,7 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
     setOccupe(false);
     setSuppression(null);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes("Établissement supprimé");
     router.refresh();
   }
 
@@ -76,7 +78,6 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
 
   return (
     <div className="space-y-5">
-      {erreur && !saisie && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       <div className="grid gap-4 md:grid-cols-2 [&>*]:min-w-0">
         {etablissements.map((e) => {
           const adresse = adresses.find((a) => a.id === e.adresse_id);
@@ -297,7 +298,6 @@ export function ReglagesRestaurant({ etablissements, adresses, horairesOuverture
                 <p className="mt-2 text-xs text-texte-secondaire">Les jours fériés et fermetures exceptionnelles réglés dans les horaires s&apos;appliquent aussi.</p>
               </div>
             )}
-            {erreur && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
           </div>
         )}
       </Modale>

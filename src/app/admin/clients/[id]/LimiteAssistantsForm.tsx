@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { notifier } from "@/components/ui";
 
 export function LimiteAssistantsForm({
   gestionnaireId,
@@ -14,20 +15,18 @@ export function LimiteAssistantsForm({
   const router = useRouter();
   const [limite, setLimite] = useState(String(limiteInitiale));
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   async function enregistrer(e: React.FormEvent) {
     e.preventDefault();
     const valeur = Number(limite);
     if (!Number.isInteger(valeur) || valeur < 1) {
-      setMessage("La limite doit être un nombre entier supérieur ou égal à 1.");
+      notifier.erreur("La limite doit être un nombre entier supérieur ou égal à 1.");
       return;
     }
     setChargement(true);
-    setMessage(null);
     const resultat = await ecrireAdmin("client.updateLimiteAssistants", { gestionnaireId, limiteAssistants: valeur });
     setChargement(false);
-    setMessage(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Limite d'assistants enregistrée");
     router.refresh();
   }
 
@@ -48,7 +47,6 @@ export function LimiteAssistantsForm({
       >
         {chargement ? "..." : "Enregistrer"}
       </button>
-      {message && <span className="text-xs text-texte-secondaire">{message}</span>}
     </form>
   );
 }

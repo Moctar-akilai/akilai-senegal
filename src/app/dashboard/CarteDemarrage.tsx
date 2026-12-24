@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CircleCheck, X } from "lucide-react";
-import { Bouton, BoutonLien } from "@/components/ui";
+import { afficherErreur, Bouton, BoutonLien } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import type { EtapeDemarrage } from "@/lib/demarrage/demarrage-commun";
 
@@ -18,7 +18,7 @@ export function CarteDemarrage({ etapes, faites, total, termine }: { etapes: Eta
   const router = useRouter();
   const [envoi, setEnvoi] = useState(false);
   const [cachee, setCachee] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function fermer(action: "demarrage.masquer" | "demarrage.terminerVu") {
     setEnvoi(true);
@@ -47,7 +47,6 @@ export function CarteDemarrage({ etapes, faites, total, termine }: { etapes: Eta
             <p className="mt-1 text-sm text-succes-pastel-texte">
               Les {total} étapes du démarrage sont faites. Votre assistant répond à vos clients et vous suivez tout depuis l&apos;Accueil.
             </p>
-            {erreur && <p role="alert" className="mt-2 text-sm text-erreur-pastel-texte">{erreur}</p>}
             <Bouton className="mt-4" taille="petit" variante="secondaire" onClick={() => void fermer("demarrage.terminerVu")} disabled={envoi}>
               C&apos;est noté
             </Bouton>
@@ -78,7 +77,6 @@ export function CarteDemarrage({ etapes, faites, total, termine }: { etapes: Eta
           <div className="h-full rounded-full bg-bleu transition-[width]" style={{ width: `${pourcentage}%` }} />
         </div>
       </div>
-      {erreur && <p role="alert" className="px-4 pt-3 text-sm text-erreur-pastel-texte sm:px-6">{erreur}</p>}
       <ol className="mt-3 divide-y divide-bordure border-t border-bordure">
         {etapes.map((e, i) => {
           const enCours = e.id === prochaine;

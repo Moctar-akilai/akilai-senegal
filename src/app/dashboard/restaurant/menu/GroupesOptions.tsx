@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Lock, Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, CLASSES_CHAMP, Modale, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Carte, CLASSES_CHAMP, Modale, notifier, PageVide, Pastille, secoursDashboard, supprimerAvecAnnulation } from "@/components/ui";
 import { formaterPrix, type GroupeOptions as Groupe } from "@/lib/restaurant/menu-commun";
 import type { MenuClient } from "../donnees";
 
@@ -31,9 +31,8 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
     setGroupes(menu.groupes);
   }
   const [saisie, setSaisie] = useState<Saisie | null>(null);
-  const [suppression, setSuppression] = useState<Groupe | null>(null);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const utilisations = (id: string) => menu.produits.filter((p) => p.groupes_options.includes(id)).length;
 
@@ -45,6 +44,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
     const r = await ecrireDashboard("restaurant.groupe.enregistrer", { ...(id ? { id } : {}), etablissementId: menu.etablissement.id, groupe });
     setOccupe(null);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(id ? "Groupe d'options modifié" : "Groupe d'options ajouté");
     setSaisie(null);
     router.refresh();
   }
@@ -60,14 +60,18 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
     }
   }
 
-  async function supprimer() {
-    if (!suppression) return;
-    setOccupe("suppression");
-    const r = await ecrireDashboard("restaurant.groupe.supprimer", { id: suppression.id });
-    setOccupe(null);
-    setSuppression(null);
-    if (!r.ok) return setErreur(r.error);
-    router.refresh();
+  // Groupe retiré tout de suite, supprimé au bout de 6 s sauf « Annuler ».
+  function supprimer(g: Groupe) {
+    const avant = groupes;
+    const n = utilisations(g.id);
+    supprimerAvecAnnulation({
+      message: `Groupe « ${g.nom} » supprimé${n ? ` (retiré de ${n} plat${n > 1 ? "s" : ""})` : ""}`,
+      masquer: () => setGroupes((l) => l.filter((x) => x.id !== g.id)),
+      restaurer: () => setGroupes(avant),
+      executer: () => ecrireDashboard("restaurant.groupe.supprimer", { id: g.id }),
+      envoiDeSecours: secoursDashboard("restaurant.groupe.supprimer", { id: g.id }),
+      apres: () => router.refresh(),
+    });
   }
 
   async function deplacer(i: number, sens: number) {
@@ -100,7 +104,6 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
           </Bouton>
         )}
       </div>
-      {erreur && !saisie && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       {groupes.length === 0 ? (
         <PageVide
           icone={<SlidersHorizontal className="h-6 w-6" aria-hidden="true" />}
@@ -136,7 +139,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
                   <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Modifier ${g.nom}`} onClick={() => ouvrir(g)}>
                     <Pencil className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
-                  <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${g.nom}`} onClick={() => setSuppression(g)}>
+                  <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${g.nom}`} onClick={() => supprimer(g)}>
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
                   </>)}
@@ -175,7 +178,7 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
             <Bouton variante="secondaire" onClick={() => setSaisie(null)}>
               Annuler
             </Bouton>
-            <Bouton onClick={enregistrer} disabled={occupe === "saisie"}>
+            <Bouton onClick={enregistrer} etat={occupe === "saisie" ? "encours" : "repos"}>
               Enregistrer
             </Bouton>
           </>
@@ -278,27 +281,10 @@ export function GroupesOptions({ menu }: { menu: MenuClient }) {
             <p className="text-xs text-texte-secondaire">
               Résumé : <Pastille>{resumeGroupe(saisie)}</Pastille>
             </p>
-            {erreur && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
           </div>
         )}
       </Modale>
-      <Modale
-        ouvert={!!suppression}
-        largeur="sm"
-        titre="Supprimer ce groupe ?"
-        description={suppression ? `« ${suppression.nom} » sera retiré de ${utilisations(suppression.id)} plat(s).` : undefined}
-        onFermer={() => setSuppression(null)}
-        actions={
-          <>
-            <Bouton variante="secondaire" onClick={() => setSuppression(null)}>
-              Annuler
-            </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={occupe === "suppression"}>
-              Supprimer
-            </Bouton>
-          </>
-        }
-      />
+
     </div>
   );
 }

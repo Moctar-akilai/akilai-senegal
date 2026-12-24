@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, Champ, EnTeteCarte, ListeDeroulante } from "@/components/ui";
+import { afficherErreur, Bouton, BoutonLien, Carte, Champ, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante, useEtatAction } from "@/components/ui";
 import { BoutonAjouterMetier } from "@/app/dashboard/parametres/entreprise/DemandeChangementSecteur";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
@@ -66,7 +66,8 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
   const [changementEnAttente, setChangementEnAttente] = useState<{ metier: string; ton: TonMetier } | null>(null);
   const [avertir, setAvertir] = useState(false);
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setErreur = afficherErreur;
 
   const modele = modeleMetier(metier);
   const restants = champsACompleter([champs.prompt, ...champs.questions.flatMap((q) => [q.question, q.reponse])]);
@@ -249,11 +250,6 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
       </Carte>
 
       {avertir && restants.length > 0 && <AvertissementCrochets champs={restants} envoi={envoi} onEnregistrer={() => enregistrer(true)} onCompleter={() => setAvertir(false)} />}
-      {erreur && (
-        <p role="alert" className="text-sm font-medium text-erreur">
-          {erreur}
-        </p>
-      )}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
         <BoutonLien href="/dashboard/assistants" variante="discret">
@@ -265,8 +261,8 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
               {restants.length} information{restants.length > 1 ? "s" : ""} à compléter
             </span>
           )}
-          <Bouton onClick={() => enregistrer(false)} disabled={envoi || avertir}>
-            {envoi ? "Création…" : "Créer l'assistant"}
+          <Bouton onClick={() => enregistrer(false)} disabled={avertir} etat={etatEnvoi} libelleEncours="Création…" libelleSucces="Créé">
+            Créer l&apos;assistant
           </Bouton>
         </div>
       </div>

@@ -3,25 +3,31 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
-import { Bouton, Champ, EnTeteCarte, Modale, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, demasquerElement, EnTeteCarte, masquerElement, Modale, notifier, Pastille, secoursDashboard, supprimerAvecAnnulation, useElementsMasques } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { lienMapsDepuis, MAX_ADRESSES, type Adresse } from "@/lib/localisation/adresses-commun";
 
 // Adresses de l'entreprise (siège, boutiques, agences) : l'assistant envoie
 // le lien Google Maps de l'adresse demandée (outil envoyer_localisation).
-export function Adresses({ adresses }: { adresses: Adresse[] }) {
+export function Adresses({ adresses: toutesAdresses }: { adresses: Adresse[] }) {
   const [edition, setEdition] = useState<Adresse | "nouvelle" | null>(null);
-  const [aSupprimer, setASupprimer] = useState<Adresse | null>(null);
   const router = useRouter();
-  const [envoi, setEnvoi] = useState(false);
+  const masques = useElementsMasques();
+  const adresses = toutesAdresses.filter((a) => !masques.has(a.id));
 
-  async function supprimer() {
-    if (!aSupprimer) return;
-    setEnvoi(true);
-    await ecrireDashboard("adresse.supprimer", { id: aSupprimer.id });
-    setEnvoi(false);
-    setASupprimer(null);
-    router.refresh();
+  // Adresse retirée tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimer(a: Adresse) {
+    supprimerAvecAnnulation({
+      message: `Adresse « ${a.nom} » supprimée`,
+      masquer: () => masquerElement(a.id),
+      restaurer: () => demasquerElement(a.id),
+      executer: () => ecrireDashboard("adresse.supprimer", { id: a.id }),
+      envoiDeSecours: secoursDashboard("adresse.supprimer", { id: a.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(a.id), 1500);
+      },
+    });
   }
 
   return (
@@ -58,7 +64,7 @@ export function Adresses({ adresses }: { adresses: Adresse[] }) {
                 <Bouton variante="discret" taille="petit" icone={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEdition(a)}>
                   Modifier
                 </Bouton>
-                <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setASupprimer(a)}>
+                <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => supprimer(a)}>
                   Supprimer
                 </Bouton>
               </div>
@@ -67,23 +73,6 @@ export function Adresses({ adresses }: { adresses: Adresse[] }) {
         </ul>
       )}
       {edition && <FormulaireAdresse key={edition === "nouvelle" ? "nouvelle" : edition.id} adresse={edition === "nouvelle" ? null : edition} onFermer={() => setEdition(null)} />}
-      <Modale
-        ouvert={!!aSupprimer}
-        onFermer={() => setASupprimer(null)}
-        titre="Supprimer cette adresse ?"
-        description={`L'assistant ne proposera plus « ${aSupprimer?.nom ?? ""} ».`}
-        largeur="sm"
-        actions={
-          <>
-            <Bouton variante="secondaire" onClick={() => setASupprimer(null)}>
-              Annuler
-            </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={envoi}>
-              Supprimer
-            </Bouton>
-          </>
-        }
-      />
     </div>
   );
 }
@@ -96,7 +85,7 @@ function FormulaireAdresse({ adresse, onFermer }: { adresse: Adresse | null; onF
   const [latitude, setLatitude] = useState(adresse?.latitude?.toString() ?? "");
   const [longitude, setLongitude] = useState(adresse?.longitude?.toString() ?? "");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const apercu = lien.trim() || (texte.trim() ? lienMapsDepuis(texte, latitude ? Number(latitude.replace(",", ".")) : null, longitude ? Number(longitude.replace(",", ".")) : null) : "");
 
   async function valider() {
@@ -105,6 +94,7 @@ function FormulaireAdresse({ adresse, onFermer }: { adresse: Adresse | null; onF
     const r = await ecrireDashboard("adresse.enregistrer", { id: adresse?.id, nom, adresse: texte, lien_maps: lien, latitude, longitude });
     setEnvoi(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(adresse?.id ? "Adresse enregistrée" : "Adresse ajoutée");
     onFermer();
     router.refresh();
   }
@@ -119,8 +109,8 @@ function FormulaireAdresse({ adresse, onFermer }: { adresse: Adresse | null; onF
           <Bouton variante="secondaire" onClick={onFermer}>
             Annuler
           </Bouton>
-          <Bouton onClick={valider} disabled={envoi || !nom.trim() || !texte.trim()}>
-            {envoi ? "Enregistrement…" : "Enregistrer"}
+          <Bouton onClick={valider} disabled={!nom.trim() || !texte.trim()} etat={envoi ? "encours" : "repos"}>
+            Enregistrer
           </Bouton>
         </>
       }
@@ -146,7 +136,6 @@ function FormulaireAdresse({ adresse, onFermer }: { adresse: Adresse | null; onF
             Vérifier le lien <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
           </a>
         )}
-        {erreur && <p className="text-sm text-erreur-pastel-texte">{erreur}</p>}
       </div>
     </Modale>
   );

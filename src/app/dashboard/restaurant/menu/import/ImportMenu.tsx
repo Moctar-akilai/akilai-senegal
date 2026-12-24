@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, ChevronLeft, FileText, ImagePlus, Loader2, Plus, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, EnTetePage, Modale, Pastille } from "@/components/ui";
+import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, EnTetePage, Modale, notifier, Pastille } from "@/components/ui";
 import type { ReactNode } from "react";
 import { formaterPrix, lirePrix, LIMITES_MENU, produitsSansPrix, resumeBrouillon, type BrouillonMenu, type Etablissement } from "@/lib/restaurant/menu-commun";
 
@@ -104,6 +104,9 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
     const r = await ecrireDashboard<{ ajoutes: number }>(`restaurant.import.${nom}`, { id: importVue.id, ...(nom !== "abandonner" ? { brouillon } : {}) });
     setOccupe(null);
     if (!r.ok) return setErreur(r.error);
+    if (nom === "enregistrer") notifier.succes("Brouillon d'import enregistré");
+    else if (nom === "valider") notifier.succes(r.data?.ajoutes ? `Menu importé : ${r.data.ajoutes} plat${r.data.ajoutes > 1 ? "s" : ""} ajouté${r.data.ajoutes > 1 ? "s" : ""}` : "Menu importé");
+    else notifier.info("Brouillon d'import supprimé");
     if (nom === "abandonner") router.replace(`/dashboard/restaurant/menu/import?e=${e.id}`);
     else router.refresh();
   }
@@ -131,6 +134,7 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
       setConfirmation(false);
       return setErreur(r.error);
     }
+    notifier[garder ? "succes" : "info"](garder ? "Brouillon d'import gardé : vous pourrez le reprendre plus tard" : "Brouillon d'import supprimé");
     router.push(retourMenu);
   }
 

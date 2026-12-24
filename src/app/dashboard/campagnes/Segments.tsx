@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, Plus, Sparkles, Trash2, Users } from "lucide-react";
-import { Bouton, Carte, CLASSES_CHAMP, EnTeteCarte, Modale, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Carte, CLASSES_CHAMP, demasquerElement, EnTeteCarte, masquerElement, notifier, PageVide, Pastille, secoursDashboard, supprimerAvecAnnulation, useElementsMasques, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   CANAUX_SEGMENT,
@@ -69,9 +69,24 @@ function Groupe({ titre, aide, children }: { titre: string; aide?: string; child
   );
 }
 
-export function Segments({ segments, etiquettes, fuseau, coutIa }: { segments: SegmentVue[]; etiquettes: string[]; fuseau: string; coutIa: string | null }) {
+export function Segments({ segments: tousSegments, etiquettes, fuseau, coutIa }: { segments: SegmentVue[]; etiquettes: string[]; fuseau: string; coutIa: string | null }) {
+  const router = useRouter();
   const [edition, setEdition] = useState<SegmentVue | "nouveau" | null>(null);
-  const [suppression, setSuppression] = useState<SegmentVue | null>(null);
+  const masques = useElementsMasques();
+  const segments = tousSegments.filter((s) => !masques.has(s.id));
+  // Segment retiré tout de suite, supprimé au bout de 6 s sauf « Annuler ».
+  const setSuppression = (seg: SegmentVue) =>
+    supprimerAvecAnnulation({
+      message: `Segment « ${seg.nom} » supprimé`,
+      masquer: () => masquerElement(seg.id),
+      restaurer: () => demasquerElement(seg.id),
+      executer: () => ecrireDashboard("segment.supprimer", { id: seg.id }),
+      envoiDeSecours: secoursDashboard("segment.supprimer", { id: seg.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(seg.id), 1500);
+      },
+    });
 
   if (edition) {
     const segment = edition === "nouveau" ? null : edition;
@@ -173,49 +188,7 @@ export function Segments({ segments, etiquettes, fuseau, coutIa }: { segments: S
           </ul>
         </>
       )}
-      <ConfirmerSuppression segment={suppression} onFermer={() => setSuppression(null)} />
     </div>
-  );
-}
-
-function ConfirmerSuppression({ segment, onFermer }: { segment: SegmentVue | null; onFermer: () => void }) {
-  const router = useRouter();
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [envoi, setEnvoi] = useState(false);
-  return (
-    <Modale
-      ouvert={!!segment}
-      titre="Supprimer ce segment ?"
-      description={segment ? `« ${segment.nom} » sera supprimé. Les contacts ne sont pas supprimés.` : undefined}
-      largeur="sm"
-      onFermer={() => {
-        setErreur(null);
-        onFermer();
-      }}
-      actions={
-        <>
-          <Bouton variante="secondaire" onClick={onFermer}>
-            Annuler
-          </Bouton>
-          <Bouton
-            variante="danger"
-            disabled={envoi}
-            onClick={async () => {
-              setEnvoi(true);
-              const r = await ecrireDashboard("segment.supprimer", { id: segment!.id });
-              setEnvoi(false);
-              if (!r.ok) return setErreur(r.error);
-              onFermer();
-              router.refresh();
-            }}
-          >
-            Supprimer
-          </Bouton>
-        </>
-      }
-    >
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
-    </Modale>
   );
 }
 
@@ -223,7 +196,7 @@ function EditeurStatique({ segment, onFermer }: { segment: SegmentVue; onFermer:
   const router = useRouter();
   const [nom, setNom] = useState(segment.nom);
   const [description, setDescription] = useState(segment.description ?? "");
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [envoi, setEnvoi] = useState(false);
   return (
     <Carte>
@@ -243,15 +216,16 @@ function EditeurStatique({ segment, onFermer }: { segment: SegmentVue; onFermer:
             Voir les contacts
           </Link>
         </p>
-        {erreur && <p className="text-sm text-erreur">{erreur}</p>}
         <div className="flex gap-2">
           <Bouton
-            disabled={envoi || !nom.trim()}
+            disabled={!nom.trim()}
+            etat={envoi ? "encours" : "repos"}
             onClick={async () => {
               setEnvoi(true);
               const r = await ecrireDashboard("segment.enregistrer", { id: segment.id, nom, description });
               setEnvoi(false);
               if (!r.ok) return setErreur(r.error);
+              notifier.succes("Segment enregistré");
               router.refresh();
               onFermer();
             }}
@@ -282,13 +256,15 @@ function EditeurSegment({ segment, etiquettes, coutIa, onFermer }: { segment: Se
   const [apercu, setApercu] = useState<Apercu | null>(null);
   const [calcul, setCalcul] = useState(false);
   const [enregistrement, setEnregistrement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnregistrement = useEtatAction(enregistrement);
+  const setErreur = afficherErreur;
 
   // Langage naturel
   const [demande, setDemande] = useState("");
   const [proposition, setProposition] = useState<Proposition | null>(null);
   const [reflexion, setReflexion] = useState(false);
-  const [erreurIa, setErreurIa] = useState<string | null>(null);
+  const etatReflexion = useEtatAction(reflexion);
+  const setErreurIa = afficherErreur;
 
   const maj = (patch: Partial<FiltresSegment>) => setFiltres((f) => ({ ...f, ...patch }));
 
@@ -344,6 +320,7 @@ function EditeurSegment({ segment, etiquettes, coutIa, onFermer }: { segment: Se
     });
     setEnregistrement(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(segment?.id ? "Segment enregistré" : "Segment créé");
     router.refresh();
     onFermer();
   }
@@ -389,12 +366,11 @@ function EditeurSegment({ segment, etiquettes, coutIa, onFermer }: { segment: Se
             className={`${CLASSES_CHAMP} py-2`}
           />
           <div className="mt-2 flex flex-wrap items-center gap-3">
-            <Bouton variante="secondaire" icone={<Sparkles className="h-4 w-4" />} onClick={proposer} disabled={reflexion || demande.trim().length < 5}>
-              {reflexion ? "Analyse…" : "Proposer des conditions"}
+            <Bouton variante="secondaire" icone={<Sparkles className="h-4 w-4" />} onClick={proposer} disabled={demande.trim().length < 5} etat={etatReflexion} libelleEncours="Analyse…" libelleSucces="Proposé">
+              Proposer des conditions
             </Bouton>
             {coutIa && <span className="text-xs text-texte-secondaire">{coutIa} par proposition</span>}
           </div>
-          {erreurIa && <p className="mt-2 text-sm text-erreur">{erreurIa}</p>}
           {proposition && (
             <div className="mt-4 rounded-lg border border-bordure bg-brume/60 p-4" aria-live="polite">
               <p className="text-sm font-medium text-encre">Conditions proposées</p>
@@ -573,10 +549,9 @@ function EditeurSegment({ segment, etiquettes, coutIa, onFermer }: { segment: Se
             </>
           )}
           <p className="mt-3 border-t border-bordure pt-3 text-xs text-texte-secondaire">{resumeFiltres(filtres)}</p>
-          {erreur && <p className="mt-2 text-sm text-erreur">{erreur}</p>}
           <div className="mt-4 flex flex-col gap-2">
-            <Bouton onClick={enregistrer} disabled={enregistrement || !nom.trim()}>
-              {enregistrement ? "Enregistrement…" : "Enregistrer le segment"}
+            <Bouton onClick={enregistrer} disabled={!nom.trim()} etat={etatEnregistrement}>
+              Enregistrer le segment
             </Bouton>
             <Bouton variante="secondaire" onClick={onFermer}>
               Annuler

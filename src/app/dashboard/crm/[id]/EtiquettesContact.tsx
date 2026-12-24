@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
-import { CLASSES_CHAMP } from "@/components/ui";
+import { afficherErreur, CLASSES_CHAMP } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { MAX_ETIQUETTES_CONTACT, nettoyerEtiquette } from "@/lib/crm/contacts-commun";
 
@@ -13,7 +13,7 @@ export function EtiquettesContact({ contactId, initiales, deConversations, connu
   const router = useRouter();
   const [liste, setListe] = useState(initiales);
   const [saisie, setSaisie] = useState("");
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function enregistrer(nouvelle: string[]) {
     const avant = liste;
@@ -73,7 +73,6 @@ export function EtiquettesContact({ contactId, initiales, deConversations, connu
           Sur ses conversations : {autres.join(", ")}
         </p>
       )}
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { afficherMessage } from "@/components/ui";
 
 export type NumeroEquipeVue = {
   id: string;
@@ -37,7 +38,7 @@ export function NotificationEquipe({
   const [nom, setNom] = useState("");
   const [accord, setAccord] = useState(false);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(null);
+  const setMessage = afficherMessage;
 
   async function executer(cle: string, action: string, payload: Record<string, unknown>, succes: string) {
     setOccupe(cle);
@@ -167,7 +168,6 @@ export function NotificationEquipe({
         </div>
       )}
 
-      {message && <p className={`text-sm ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>{message.texte}</p>}
     </section>
   );
 }

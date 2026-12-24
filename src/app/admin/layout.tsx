@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getAdminActuel } from "@/lib/auth/admin-actuel";
 import { AdminNavLinks } from "./AdminNavLinks";
-import { Logo } from "@/components/ui";
+import { Logo, ZoneNotifications } from "@/components/ui";
 
 // Force le rendu dynamique par requête — voir le commentaire équivalent
 // dans src/app/dashboard/layout.tsx (même raison : createServiceClient()
@@ -71,6 +71,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <div className="mx-auto max-w-6xl">{children}</div>
         </main>
       </div>
+      <ZoneNotifications />
     </div>
   );
 }

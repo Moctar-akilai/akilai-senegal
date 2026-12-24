@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { SelecteurFuseau, useFuseauAppareil } from "@/components/SelecteurFuseau";
 import { fuseauProposeCompte } from "@/lib/fuseaux-iana";
+import { afficherMessage } from "@/components/ui";
 
 // Fuseau horaire du compte (liste complète IANA, migration 067) : agenda,
 // campagnes programmées, rappels, publications et statistiques générales.
@@ -13,7 +14,7 @@ import { fuseauProposeCompte } from "@/lib/fuseaux-iana";
 export function FuseauForm({ fuseauInitial, pays, telephone }: { fuseauInitial: string; pays: string | null; telephone: string | null }) {
   const router = useRouter();
   const [fuseau, setFuseau] = useState(fuseauInitial);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const navigateur = useFuseauAppareil();
   const propose = fuseauProposeCompte({ pays, telephone, navigateur });
 
@@ -36,7 +37,6 @@ export function FuseauForm({ fuseauInitial, pays, telephone }: { fuseauInitial: 
       <p className="text-xs text-texte-secondaire">
         Un établissement du module Restaurant garde son propre fuseau (Restaurant → Réglages), comme ses rendez-vous et leurs rappels.
       </p>
-      {message && <p className={`text-sm ${message.ok ? "text-succes" : "text-erreur"}`}>{message.texte}</p>}
     </div>
   );
 }

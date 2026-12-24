@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { POSTES_INFRA, POSTE_INFRA_LABEL } from "@/lib/admin/finances";
+import { notifier } from "@/components/ui";
 
 type DonneesMois = Record<string, number>;
 
@@ -25,27 +26,23 @@ export function CoutsInfraForm({
   const [valeurs, setValeurs] = useState<DonneesMois>(donneesParMois[moisSelectionne] ?? valeursVides());
   const [confirmation, setConfirmation] = useState<DonneesMois | null>(null);
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   function changerMois(nouveauMois: string) {
     setMoisSelectionne(nouveauMois);
     setValeurs(donneesParMois[nouveauMois] ?? valeursVides());
     setConfirmation(null);
-    setMessage(null);
   }
 
   function changerValeur(poste: string, valeur: string) {
     setValeurs((prev) => ({ ...prev, [poste]: Number(valeur) || 0 }));
-    setMessage(null);
   }
 
   async function enregistrerValeurs(v: DonneesMois) {
     setChargement(true);
-    setMessage(null);
     const resultat = await ecrireAdmin("finances.saveCoutsInfra", { mois: moisSelectionne, montants: v });
     setChargement(false);
     setConfirmation(null);
-    setMessage(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Coûts du mois enregistrés");
     router.refresh();
   }
 
@@ -136,7 +133,6 @@ export function CoutsInfraForm({
               </div>
             ))}
           </div>
-          {message && <p className="text-sm text-texte-secondaire">{message}</p>}
           <button
             type="submit"
             disabled={chargement}

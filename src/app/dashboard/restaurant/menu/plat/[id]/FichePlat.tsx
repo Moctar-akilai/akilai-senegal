@@ -4,7 +4,21 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Camera, ChevronLeft, Lock, Trash2, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, Modale } from "@/components/ui";
+import {
+  allerAuPremierChampEnErreur,
+  Bouton,
+  BoutonLien,
+  Carte,
+  CLASSES_CHAMP,
+  demasquerElement,
+  EnTeteCarte,
+  masquerElement,
+  notifier,
+  secoursDashboard,
+  supprimerAvecAnnulation,
+  useAction,
+  useModificationsNonEnregistrees,
+} from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
 import {
   ALLERGENES,
@@ -96,9 +110,9 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
   const [s, setS] = useState<Saisie>(() => depuis(produit, categories.find((c) => c.id === categorieInitiale)?.id ?? categories[0].id));
   const [photo, setPhoto] = useState<string | null>(produit?.photo_chemin ? menu.photos[produit.photo_chemin] ?? null : null);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [suppression, setSuppression] = useState(false);
+  const [erreurs, setErreurs] = useState<{ nom?: string; prix?: string; jours?: string }>({});
+  const action = useAction();
+  const { marquerEnregistre } = useModificationsNonEnregistrees(s);
   const [ajoutSuggestion, setAjoutSuggestion] = useState("");
   const entreePhoto = useRef<HTMLInputElement>(null);
   const retour = `/dashboard/restaurant/menu?e=${e.id}`;
@@ -107,7 +121,7 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
   const geres = new Set(caisse ? (produit?.geres_par_caisse ?? []) : []);
   const verrou = (champ: string) => geres.has(champ);
   const maj = (p: Partial<Saisie>) => {
-    setMessage(null);
+    setErreurs((x) => (Object.keys(x).length ? Object.fromEntries(Object.entries(x).filter(([k]) => !(k in p))) : x));
     setS((x) => ({ ...x, ...p }));
   };
 
@@ -132,19 +146,27 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
   };
 
   async function enregistrer(): Promise<string | null> {
-    setOccupe("enregistrer");
-    setErreur(null);
-    const r = await ecrireDashboard<{ id: string }>("restaurant.produit.enregistrer", {
-      etablissementId: e.id,
-      ...(produit ? { id: produit.id } : {}),
-      produit: { ...s, taux_tva: s.taux_tva === "" ? null : s.taux_tva },
-    });
-    setOccupe(null);
-    if (!r.ok) {
-      setErreur(r.error);
+    const fautes: typeof erreurs = {};
+    if (!s.nom.trim()) fautes.nom = "Donnez un nom au plat.";
+    if (prixLu === null) fautes.prix = s.prix.trim() ? "Prix illisible : écrivez un nombre, par exemple 3 500." : "Indiquez le prix.";
+    if (s.jours.length === 0) fautes.jours = "Choisissez au moins un jour.";
+    setErreurs(fautes);
+    if (Object.keys(fautes).length) {
+      notifier.erreur("Le plat n'est pas enregistré : corrigez les champs en rouge.");
+      allerAuPremierChampEnErreur();
       return null;
     }
-    setMessage("Plat enregistré.");
+    const r = await action.executer(
+      () =>
+        ecrireDashboard<{ id: string }>("restaurant.produit.enregistrer", {
+          etablissementId: e.id,
+          ...(produit ? { id: produit.id } : {}),
+          produit: { ...s, taux_tva: s.taux_tva === "" ? null : s.taux_tva },
+        }),
+      { succes: "Plat enregistré" }
+    );
+    if (!r?.ok) return null;
+    marquerEnregistre();
     if (!produit) router.replace(`/dashboard/restaurant/menu/plat/${r.data.id}?e=${e.id}`);
     else router.refresh();
     return r.data.id;
@@ -152,36 +174,48 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
 
   async function choisirPhoto(f: File | undefined) {
     if (!f) return;
-    if (!produit) return setErreur("Enregistrez d'abord le plat, puis ajoutez sa photo.");
+    if (!produit) return void notifier.erreur("Enregistrez d'abord le plat, puis ajoutez sa photo.");
     setOccupe("photo");
-    setErreur(null);
     const r = await envoyerPhoto(f, "produit", produit.id);
     setOccupe(null);
-    if ("erreur" in r) return setErreur(r.erreur);
+    if ("erreur" in r) return void notifier.erreur(r.erreur);
     setPhoto(r.url);
+    notifier.succes("Photo ajoutée");
     router.refresh();
   }
 
-  async function retirerPhoto() {
+  // Photo retirée tout de suite à l'écran, effacée au bout de 6 s sauf « Annuler ».
+  function retirerPhoto() {
     if (!produit) return;
-    setOccupe("photo");
-    const r = await ecrireDashboard("restaurant.photo.retirer", { cible: "produit", id: produit.id });
-    setOccupe(null);
-    if (!r.ok) return setErreur(r.error);
-    setPhoto(null);
-    router.refresh();
+    const avant = photo;
+    supprimerAvecAnnulation({
+      message: "Photo retirée",
+      masquer: () => setPhoto(null),
+      restaurer: () => setPhoto(avant),
+      executer: () => ecrireDashboard("restaurant.photo.retirer", { cible: "produit", id: produit.id }),
+      envoiDeSecours: secoursDashboard("restaurant.photo.retirer", { cible: "produit", id: produit.id }),
+      apres: () => router.refresh(),
+    });
   }
 
-  async function supprimer() {
+  // Plat masqué du menu tout de suite, supprimé au bout de 6 s sauf « Annuler ».
+  function supprimer() {
     if (!produit) return;
-    setOccupe("supprimer");
-    const r = await ecrireDashboard("restaurant.produit.supprimer", { id: produit.id });
-    setOccupe(null);
-    if (!r.ok) {
-      setSuppression(false);
-      return setErreur(r.error);
-    }
-    router.push(retour);
+    supprimerAvecAnnulation({
+      message: `« ${produit.nom} » supprimé`,
+      masquer: () => {
+        masquerElement(produit.id);
+        marquerEnregistre(s);
+        router.push(retour);
+      },
+      restaurer: () => demasquerElement(produit.id),
+      executer: () => ecrireDashboard("restaurant.produit.supprimer", { id: produit.id }),
+      envoiDeSecours: secoursDashboard("restaurant.produit.supprimer", { id: produit.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(produit.id), 1500);
+      },
+    });
   }
 
   function deplacerGroupe(i: number, sens: number) {
@@ -209,7 +243,8 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-medium text-encre sm:col-span-2">
                 <span className="flex flex-wrap items-center justify-between gap-2">Nom {verrou("nom") && <GereParCaisse />}</span>
-                <input value={s.nom} maxLength={80} disabled={verrou("nom")} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Poulet yassa" className={`${CHAMP} mt-1.5 disabled:bg-brume disabled:text-texte-secondaire`} />
+                <input value={s.nom} maxLength={80} disabled={verrou("nom")} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Poulet yassa" aria-invalid={erreurs.nom ? true : undefined} className={`${CHAMP} mt-1.5 disabled:bg-brume disabled:text-texte-secondaire`} />
+                {erreurs.nom && <span className="mt-1 block text-xs font-medium text-erreur">{erreurs.nom}</span>}
               </label>
               <label className="block text-sm font-medium text-encre sm:col-span-2">
                 <span className="flex flex-wrap items-center justify-between gap-2">Description {verrou("description") && <GereParCaisse />}</span>
@@ -228,8 +263,8 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
               <div className="grid grid-cols-2 gap-3">
                 <label className="block text-sm font-medium text-encre">
                   Prix TTC
-                  <input value={s.prix} inputMode="decimal" disabled={verrou("prix")} onChange={(ev) => maj({ prix: ev.target.value })} placeholder={e.devise === "XOF" ? "3 500" : "12,50"} aria-invalid={s.prix !== "" && prixLu === null} className={`${CHAMP} mt-1.5 text-right tabular-nums disabled:bg-brume disabled:text-texte-secondaire`} />
-                  {verrou("prix") ? <GereParCaisse className="mt-1" /> : <span className="mt-1 block text-xs font-normal text-texte-secondaire">En {e.devise === "XOF" ? "francs CFA" : "euros"}</span>}
+                  <input value={s.prix} inputMode="decimal" disabled={verrou("prix")} onChange={(ev) => maj({ prix: ev.target.value })} placeholder={e.devise === "XOF" ? "3 500" : "12,50"} aria-invalid={(s.prix !== "" && prixLu === null) || Boolean(erreurs.prix) || undefined} className={`${CHAMP} mt-1.5 text-right tabular-nums disabled:bg-brume disabled:text-texte-secondaire`} />
+                  {erreurs.prix ? <span className="mt-1 block text-xs font-medium text-erreur">{erreurs.prix}</span> : verrou("prix") ? <GereParCaisse className="mt-1" /> : <span className="mt-1 block text-xs font-normal text-texte-secondaire">En {e.devise === "XOF" ? "francs CFA" : "euros"}</span>}
                 </label>
                 <label className="block text-sm font-medium text-encre">
                   TVA
@@ -279,14 +314,14 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
               </fieldset>
               <fieldset>
                 <legend className="mb-1.5 text-sm font-medium text-encre">Jours</legend>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 rounded-lg aria-[invalid=true]:outline aria-[invalid=true]:outline-2 aria-[invalid=true]:outline-offset-2 aria-[invalid=true]:outline-erreur" aria-invalid={erreurs.jours ? true : undefined} tabIndex={erreurs.jours ? -1 : undefined}>
                   {JOURS.map((j) => (
                     <Puce key={j.valeur} label={j.label} actif={s.jours.includes(j.valeur)} onClick={() => maj({ jours: basculer(s.jours, j.valeur).sort() })}>
                       {j.abrege}
                     </Puce>
                   ))}
                 </div>
-                {s.jours.length === 0 && <p className="mt-1 text-xs text-erreur">Choisissez au moins un jour.</p>}
+                {s.jours.length === 0 && <p className="mt-1 text-xs font-medium text-erreur">Choisissez au moins un jour.</p>}
               </fieldset>
             </div>
           </Carte>
@@ -456,39 +491,20 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
 
       <div className="sticky -bottom-5 z-20 -mx-4 mt-5 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {erreur && <p role="alert" className="mr-auto text-sm font-medium text-erreur">{erreur}</p>}
-          {message && !erreur && <p role="status" className="mr-auto text-sm text-succes-pastel-texte">{message}</p>}
           {produit && !caisse && (
-            <Bouton variante="danger" icone={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => setSuppression(true)}>
+            <Bouton variante="danger" icone={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={supprimer}>
               <span className="hidden sm:inline">Supprimer</span>
             </Bouton>
           )}
           <BoutonLien href={retour} variante="secondaire">
             Fermer
           </BoutonLien>
-          <Bouton onClick={enregistrer} disabled={occupe === "enregistrer" || !s.nom.trim() || prixLu === null || s.jours.length === 0}>
-            {occupe === "enregistrer" ? "Enregistrement…" : "Enregistrer"}
+          <Bouton onClick={enregistrer} etat={action.etat}>
+            Enregistrer
           </Bouton>
         </div>
       </div>
 
-      <Modale
-        ouvert={suppression}
-        largeur="sm"
-        titre="Supprimer ce plat ?"
-        description="Il sera retiré du menu, des formules et des suggestions. Cette action est définitive."
-        onFermer={() => setSuppression(false)}
-        actions={
-          <>
-            <Bouton variante="secondaire" onClick={() => setSuppression(false)}>
-              Annuler
-            </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={occupe === "supprimer"}>
-              Supprimer
-            </Bouton>
-          </>
-        }
-      />
     </div>
   );
 }

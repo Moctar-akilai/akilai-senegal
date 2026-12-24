@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Pastille } from "@/components/ui";
+import { Bouton, BoutonLien, Pastille, useEtatAction } from "@/components/ui";
 
 // CRM AkilAI est le CRM natif (/dashboard/crm), actif par défaut — pas une
 // intégration au sens des autres cartes (pas de clé API, jamais
@@ -16,6 +16,7 @@ export function CrmAkilaiCard({ estActifInitial }: { estActifInitial: boolean })
   const router = useRouter();
   const [estActif, setEstActif] = useState(estActifInitial);
   const [chargement, setChargement] = useState(false);
+  const etatChargement = useEtatAction(chargement);
 
   async function reactiver() {
     setChargement(true);
@@ -46,8 +47,8 @@ export function CrmAkilaiCard({ estActifInitial }: { estActifInitial: boolean })
           Ouvrir les contacts
         </BoutonLien>
         {!estActif && (
-          <Bouton variante="discret" taille="petit" disabled={chargement} onClick={reactiver}>
-            {chargement ? "…" : "Réactiver comme CRM par défaut"}
+          <Bouton variante="discret" taille="petit" onClick={reactiver} etat={etatChargement} libelleEncours="Activation…" libelleSucces="Activé">
+            Réactiver comme CRM par défaut
           </Bouton>
         )}
       </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Check, LoaderCircle } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 // ============================================================================
@@ -9,6 +10,9 @@ import type { ComponentProps, ReactNode } from "react";
 // - danger : suppression, déconnexion d'un compte, action irréversible.
 // Tailles : « normal » (40 px, 44 px sur téléphone) et « petit » (32 px).
 // `classesBouton()` donne les mêmes classes pour un élément existant.
+// État d'une action (`etat`, voir `useAction`) : « encours » = roue + libellé
+// « Enregistrement… », bouton désactivé (pas de double clic) ; « succes » =
+// coche + « Enregistré » pendant 2 s ; « repos » = libellé normal.
 // ============================================================================
 
 export type VarianteBouton = "principal" | "secondaire" | "discret" | "danger";
@@ -35,11 +39,49 @@ export function classesBouton(variante: VarianteBouton = "principal", taille: Ta
 
 type Commun = { variante?: VarianteBouton; taille?: TailleBouton; icone?: ReactNode; className?: string; children?: ReactNode };
 
-export function Bouton({ variante = "principal", taille = "normal", icone, className = "", children, type = "button", ...reste }: Commun & ComponentProps<"button">) {
+export type EtatBouton = "repos" | "encours" | "succes";
+
+type ProprietesEtat = { etat?: EtatBouton; libelleEncours?: string; libelleSucces?: string };
+
+export function Bouton({
+  variante = "principal",
+  taille = "normal",
+  icone,
+  className = "",
+  children,
+  type = "button",
+  etat = "repos",
+  libelleEncours = "Enregistrement…",
+  libelleSucces = "Enregistré",
+  disabled,
+  ...reste
+}: Commun & ProprietesEtat & ComponentProps<"button">) {
+  const taillesIcone = taille === "petit" ? "h-3.5 w-3.5" : "h-4 w-4";
   return (
-    <button type={type} className={classesBouton(variante, taille, className)} {...reste}>
-      {icone}
-      {children}
+    <button
+      type={type}
+      className={classesBouton(variante, taille, className)}
+      disabled={disabled || etat === "encours"}
+      aria-busy={etat === "encours" || undefined}
+      data-etat={etat === "repos" ? undefined : etat}
+      {...reste}
+    >
+      {etat === "encours" ? (
+        <>
+          <LoaderCircle className={`${taillesIcone} animate-spin`} aria-hidden />
+          {libelleEncours}
+        </>
+      ) : etat === "succes" ? (
+        <>
+          <Check className={taillesIcone} strokeWidth={2.5} aria-hidden />
+          {libelleSucces}
+        </>
+      ) : (
+        <>
+          {icone}
+          {children}
+        </>
+      )}
     </button>
   );
 }

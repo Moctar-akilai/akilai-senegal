@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille, useEtatAction } from "@/components/ui";
 import { GUIDE_STUART } from "@/lib/restaurant/stuart/stuart-commun";
 import { BoutonCopier } from "./PaiementEnLigne";
 
@@ -52,7 +52,8 @@ export function ConnexionStuart({ etablissementId, compte, urlWebhook }: { etabl
   const router = useRouter();
   const [v, setV] = useState({ client_id: "", client_secret: "", telephone: "", mode_test: true });
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const etatOccupe = useEtatAction(occupe);
+  const setMessage = afficherMessage;
   const [confirmer, setConfirmer] = useState(false);
 
   async function envoyer(action: string, payload: Record<string, unknown>, succes: (data: Record<string, unknown> | undefined) => string) {
@@ -67,11 +68,6 @@ export function ConnexionStuart({ etablissementId, compte, urlWebhook }: { etabl
     return true;
   }
 
-  const retour = message && (
-    <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-      {message.texte}
-    </p>
-  );
   const dashboard = compte?.mode_test === false ? "https://dashboard.stuart.com" : "https://dashboard.sandbox.stuart.com";
 
   if (compte) {
@@ -121,17 +117,15 @@ export function ConnexionStuart({ etablissementId, compte, urlWebhook }: { etabl
               <Bouton
                 taille="petit"
                 variante="secondaire"
-                disabled={occupe}
                 onClick={() => envoyer("restaurant.stuart.modifier", { declarer_webhook: true }, (d) => (d?.webhook ? "Adresse de notification déclarée chez Stuart." : "Stuart refuse encore la déclaration : les statuts restent relus chaque minute."))}
-              >
-                {occupe ? "Déclaration…" : "Déclarer de nouveau"}
+               etat={etatOccupe} libelleEncours="Déclaration…" libelleSucces="Déclaré">
+                Déclarer de nouveau
               </Bouton>
             </div>
           )}
           <a href={dashboard} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
             Ouvrir le tableau de bord Stuart <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
-          {retour}
         </div>
         <Modale
           ouvert={confirmer}
@@ -143,8 +137,8 @@ export function ConnexionStuart({ etablissementId, compte, urlWebhook }: { etabl
               <Bouton variante="secondaire" onClick={() => setConfirmer(false)}>
                 Annuler
               </Bouton>
-              <Bouton variante="danger" disabled={occupe} onClick={() => envoyer("restaurant.stuart.deconnecter", {}, () => "Stuart est déconnecté : les identifiants ont été effacés.")}>
-                {occupe ? "Déconnexion…" : "Déconnecter"}
+              <Bouton variante="danger" onClick={() => envoyer("restaurant.stuart.deconnecter", {}, () => "Stuart est déconnecté : les identifiants ont été effacés.")} etat={etatOccupe} libelleEncours="Déconnexion…" libelleSucces="Déconnecté">
+                Déconnecter
               </Bouton>
             </>
           }
@@ -220,10 +214,9 @@ export function ConnexionStuart({ etablissementId, compte, urlWebhook }: { etabl
           {v.mode_test && <BandeauTestStuart />}
           <p className="text-xs text-texte-secondaire">Vos identifiants sont vérifiés auprès de Stuart (jeton puis demande de tarif), puis chiffrés. Ils ne seront plus jamais affichés en entier.</p>
           <div className="flex flex-wrap items-center gap-3">
-            <Bouton type="submit" disabled={!complet || occupe}>
-              {occupe ? "Vérification…" : "Vérifier et connecter"}
+            <Bouton type="submit" disabled={!complet || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Connecté">
+              Vérifier et connecter
             </Bouton>
-            {retour}
           </div>
         </form>
       </div>

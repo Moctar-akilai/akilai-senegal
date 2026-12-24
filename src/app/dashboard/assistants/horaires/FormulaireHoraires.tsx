@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, X } from "lucide-react";
-import { Bouton, Carte, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { afficherErreur, afficherMessage, Bouton, Carte, CLASSES_CHAMP, demasquerElement, EnTeteCarte, ListeDeroulante, masquerElement, notifier, Pastille, secoursDashboard, supprimerAvecAnnulation, useElementsMasques, useEtatAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   JOURS,
@@ -22,7 +22,9 @@ export function FormulaireHoraires({ initial, fermetures, fuseau }: { initial: H
   const router = useRouter();
   const [h, setH] = useState<Horaires>(initial);
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<{ type: "erreur" | "succes"; texte: string } | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setMessage = afficherMessage;
+  const { marquerEnregistre } = useModificationsNonEnregistrees(h);
 
   const setPlages = (jour: number, plages: Plage[]) => setH((x) => ({ ...x, plages: { ...x.plages, [String(jour)]: plages } }));
 
@@ -32,7 +34,10 @@ export function FormulaireHoraires({ initial, fermetures, fuseau }: { initial: H
     const r = await ecrireDashboard("horaires.enregistrer", { ...h });
     setEnvoi(false);
     setMessage(r.ok ? { type: "succes", texte: "Horaires enregistrés." } : { type: "erreur", texte: r.error });
-    if (r.ok) router.refresh();
+    if (r.ok) {
+      marquerEnregistre();
+      router.refresh();
+    }
   }
 
   function copierLundi() {
@@ -158,10 +163,9 @@ export function FormulaireHoraires({ initial, fermetures, fuseau }: { initial: H
       </Carte>
 
       <div className="flex items-center gap-3">
-        <Bouton onClick={enregistrer} disabled={envoi}>
-          {envoi ? "Enregistrement…" : "Enregistrer les horaires"}
+        <Bouton onClick={enregistrer} etat={etatEnvoi}>
+          Enregistrer les horaires
         </Bouton>
-        {message && <p className={`text-sm ${message.type === "erreur" ? "text-erreur-pastel-texte" : "text-succes-pastel-texte"}`}>{message.texte}</p>}
       </div>
 
       <Fermetures fermetures={fermetures} />
@@ -176,9 +180,10 @@ function Fermetures({ fermetures }: { fermetures: Fermeture[] }) {
   const [fin, setFin] = useState("");
   const [motif, setMotif] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const aujourdhui = new Date().toISOString().slice(0, 10);
-  const aVenir = fermetures.filter((f) => f.date_fin >= aujourdhui);
+  const masques = useElementsMasques();
+  const aVenir = fermetures.filter((f) => f.date_fin >= aujourdhui && !(f.id && masques.has(f.id)));
 
   async function ajouter() {
     setEnvoi(true);
@@ -186,14 +191,25 @@ function Fermetures({ fermetures }: { fermetures: Fermeture[] }) {
     const r = await ecrireDashboard("fermeture.ajouter", { type, date_debut: debut, date_fin: fin || debut, motif });
     setEnvoi(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(type === "ferie" ? "Jour férié ajouté" : "Fermeture ajoutée");
     setDebut("");
     setFin("");
     setMotif("");
     router.refresh();
   }
-  async function supprimer(id: string) {
-    await ecrireDashboard("fermeture.supprimer", { id });
-    router.refresh();
+  // Fermeture retirée tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimer(id: string) {
+    supprimerAvecAnnulation({
+      message: "Fermeture supprimée",
+      masquer: () => masquerElement(id),
+      restaurer: () => demasquerElement(id),
+      executer: () => ecrireDashboard("fermeture.supprimer", { id }),
+      envoiDeSecours: secoursDashboard("fermeture.supprimer", { id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(id), 1500);
+      },
+    });
   }
 
   return (
@@ -222,11 +238,10 @@ function Fermetures({ fermetures }: { fermetures: Fermeture[] }) {
           Motif
         </label>
         <input id="fermeture-motif" value={motif} maxLength={120} onChange={(e) => setMotif(e.target.value)} placeholder="Motif (facultatif) : Tabaski, inventaire…" className={`${CLASSES_CHAMP} h-11 sm:flex-1 lg:h-10`} />
-        <Bouton variante="secondaire" icone={<Plus className="h-4 w-4" />} onClick={ajouter} disabled={envoi || !debut}>
+        <Bouton variante="secondaire" icone={<Plus className="h-4 w-4" />} onClick={ajouter} disabled={!debut} etat={envoi ? "encours" : "repos"} libelleEncours="Ajout…">
           Ajouter
         </Bouton>
       </div>
-      {erreur && <p className="mt-2 text-sm text-erreur-pastel-texte">{erreur}</p>}
       {aVenir.length > 0 && (
         <ul className="mt-4 divide-y divide-bordure rounded-lg border border-bordure">
           {aVenir.map((f) => (

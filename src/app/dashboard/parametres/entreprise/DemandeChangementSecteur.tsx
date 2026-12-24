@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Lock } from "lucide-react";
-import { Bouton, Champ, ListeDeroulante, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, Champ, ListeDeroulante, Modale, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { MAX_SECTEUR_AUTRE, SECTEURS } from "@/lib/entreprise/profil-commun";
 
@@ -25,7 +25,8 @@ export function ModaleDemandeMetier({
   const [autre, setAutre] = useState("");
   const [motif, setMotif] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setErreur = afficherErreur;
 
   async function envoyer() {
     setErreur(null);
@@ -58,8 +59,8 @@ export function ModaleDemandeMetier({
           <Bouton variante="secondaire" onClick={onFermer} disabled={envoi}>
             Annuler
           </Bouton>
-          <Bouton onClick={envoyer} disabled={envoi || !secteur || (secteur === "autre" && !autre.trim())}>
-            {envoi ? "Envoi…" : "Envoyer la demande"}
+          <Bouton onClick={envoyer} disabled={!secteur || (secteur === "autre" && !autre.trim())} etat={etatEnvoi} libelleEncours="Envoi…" libelleSucces="Envoyé">
+            Envoyer la demande
           </Bouton>
         </>
       }
@@ -75,11 +76,6 @@ export function ModaleDemandeMetier({
         </ListeDeroulante>
         {secteur === "autre" && <Champ label="Votre métier" value={autre} maxLength={MAX_SECTEUR_AUTRE} onChange={(e) => setAutre(e.target.value)} placeholder="Exemple : librairie, agriculture…" />}
         <Champ label="Précision (facultatif)" value={motif} maxLength={300} onChange={(e) => setMotif(e.target.value)} placeholder="Exemple : nous avons ouvert un restaurant" />
-        {erreur && (
-          <p role="alert" className="text-sm text-erreur">
-            {erreur}
-          </p>
-        )}
       </div>
     </Modale>
   );

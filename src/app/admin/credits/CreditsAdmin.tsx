@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { afficherMessage, demasquerElement, masquerElement, secoursAdmin, supprimerAvecAnnulation, useElementsMasques } from "@/components/ui";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { libelleCredits } from "@/lib/credits/credits-commun";
@@ -8,25 +9,22 @@ import { libelleCredits } from "@/lib/credits/credits-commun";
 const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 const bouton = "rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50";
 
-function Message({ m }: { m: { ok: boolean; texte: string } | null }) {
-  return m ? <p className={`text-sm ${m.ok ? "text-succes" : "text-erreur"}`}>{m.texte}</p> : null;
-}
 
 export function ReglagesCredits({ mode, seuilDefaut }: { mode: "mesure" | "actif"; seuilDefaut: number }) {
   const router = useRouter();
   const [seuil, setSeuil] = useState(String(seuilDefaut));
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
 
   async function changerMode(nouveau: "mesure" | "actif") {
     if (nouveau === "actif" && !window.confirm("Passer en mode actif ? Les envois payants seront refusés aux comptes dont le solde ne suffit pas.")) return;
     const r = await ecrireAdmin("credits.setMode", { mode: nouveau });
-    setMessage(r.ok ? { ok: true, texte: "Mode enregistré." } : { ok: false, texte: r.error });
+    setMessage(r.ok ? { ok: true, texte: "Mode des crédits enregistré" } : { ok: false, texte: r.error });
     if (r.ok) router.refresh();
   }
 
   async function enregistrerSeuil() {
     const r = await ecrireAdmin("credits.setSeuilDefaut", { seuil: Number(seuil) });
-    setMessage(r.ok ? { ok: true, texte: "Seuil enregistré." } : { ok: false, texte: r.error });
+    setMessage(r.ok ? { ok: true, texte: "Seuil d'alerte enregistré" } : { ok: false, texte: r.error });
     if (r.ok) router.refresh();
   }
 
@@ -57,7 +55,6 @@ export function ReglagesCredits({ mode, seuilDefaut }: { mode: "mesure" | "actif
           Enregistrer
         </button>
       </div>
-      <Message m={message} />
     </section>
   );
 }
@@ -85,23 +82,32 @@ function LigneTarif({ tarif, onFini }: { tarif: TarifVue | null; onFini?: () => 
     libelle: tarif?.libelle ?? "",
     actif: tarif?.actif ?? true,
   });
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const set = (k: keyof typeof v, val: string | boolean) => setV((x) => ({ ...x, [k]: val }));
 
   async function enregistrer() {
     const r = await ecrireAdmin("tarif.enregistrer", { id: tarif?.id, ...v, credits: Number(v.credits), cout: v.cout === "" ? null : Number(v.cout) });
-    setMessage(r.ok ? { ok: true, texte: "Enregistré." } : { ok: false, texte: r.error });
+    setMessage(r.ok ? { ok: true, texte: tarif ? "Tarif enregistré" : "Tarif ajouté" } : { ok: false, texte: r.error });
     if (r.ok) {
       router.refresh();
       onFini?.();
     }
   }
 
-  async function supprimer() {
-    if (!tarif || !window.confirm("Supprimer ce tarif ?")) return;
-    const r = await ecrireAdmin("tarif.supprimer", { id: tarif.id });
-    if (r.ok) router.refresh();
-    else setMessage({ ok: false, texte: r.error });
+  // Tarif retiré tout de suite, supprimé au bout de 6 s sauf « Annuler ».
+  function supprimer() {
+    if (!tarif) return;
+    supprimerAvecAnnulation({
+      message: `Tarif « ${tarif.action} » supprimé`,
+      masquer: () => masquerElement(tarif.id),
+      restaurer: () => demasquerElement(tarif.id),
+      executer: () => ecrireAdmin("tarif.supprimer", { id: tarif.id }),
+      envoiDeSecours: secoursAdmin("tarif.supprimer", { id: tarif.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(tarif.id), 1500);
+      },
+    });
   }
 
   return (
@@ -126,14 +132,15 @@ function LigneTarif({ tarif, onFini }: { tarif: TarifVue | null; onFini?: () => 
       </div>
       <input aria-label="Libellé" value={v.libelle} onChange={(e) => set("libelle", e.target.value)} placeholder="libellé" className={`${champ} col-span-2 sm:col-span-8`} />
       <div className="col-span-2 sm:col-span-8">
-        <Message m={message} />
       </div>
     </div>
   );
 }
 
-export function TableTarifs({ tarifs }: { tarifs: TarifVue[] }) {
+export function TableTarifs({ tarifs: tousTarifs }: { tarifs: TarifVue[] }) {
   const [ajout, setAjout] = useState(false);
+  const masques = useElementsMasques();
+  const tarifs = tousTarifs.filter((t) => !masques.has(t.id));
   return (
     <section className="rounded-lg border border-bordure bg-carte p-4">
       <h2 className="text-base font-semibold text-encre">Coûts en crédits</h2>
@@ -168,7 +175,7 @@ export function AjoutManuel({ comptes }: { comptes: { id: string; nom: string; s
   const [montant, setMontant] = useState("");
   const [motif, setMotif] = useState("");
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const choisi = comptes.find((c) => c.id === compte);
 
   async function valider() {
@@ -204,7 +211,6 @@ export function AjoutManuel({ comptes }: { comptes: { id: string; nom: string; s
       <button type="button" onClick={valider} disabled={chargement || !compte || !montant || motif.trim().length < 3} className={bouton}>
         Valider
       </button>
-      <Message m={message} />
     </section>
   );
 }

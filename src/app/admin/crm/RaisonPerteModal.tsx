@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { afficherErreur } from "@/components/ui";
 
 // Réutilisée à la fois par le drop d'une carte sur la colonne "Perdu"
 // (LeadsKanban.tsx) et par le bouton "Marquer comme perdu" de la fiche
@@ -18,7 +19,7 @@ export function RaisonPerteModal({
 }) {
   const [raison, setRaison] = useState("");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function confirmer() {
     if (!raison.trim()) return;
@@ -48,7 +49,6 @@ export function RaisonPerteModal({
           placeholder="Raison de la perte…"
           className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
-        {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
         <div className="mt-3 flex gap-2">
           <button
             type="button"

@@ -11,15 +11,17 @@ import {
   validerReponseRapide,
   type ReponseRapide,
 } from "@/lib/boite/reponses-rapides-commun";
-import { Bouton, Carte, Champ, CLASSES_CHAMP, Modale, PageVide } from "@/components/ui";
+import { Bouton, Carte, Champ, CLASSES_CHAMP, demasquerElement, masquerElement, Modale, notifier, PageVide, secoursDashboard, supprimerAvecAnnulation, useElementsMasques, useEtatAction } from "@/components/ui";
 
 type Edition = { id: string | null; raccourci: string; contenu: string };
 
-export function GestionReponsesRapides({ reponses }: { reponses: ReponseRapide[] }) {
+export function GestionReponsesRapides({ reponses: toutesReponses }: { reponses: ReponseRapide[] }) {
+  const masques = useElementsMasques();
+  const reponses = toutesReponses.filter((r) => !masques.has(r.id));
   const router = useRouter();
   const [edition, setEdition] = useState<Edition | null>(null);
-  const [aSupprimer, setASupprimer] = useState<ReponseRapide | null>(null);
   const [enCours, setEnCours] = useState(false);
+  const etatEnCours = useEtatAction(enCours);
   const [erreur, setErreur] = useState<string | null>(null);
 
   function ouvrir(e: Edition) {
@@ -44,21 +46,24 @@ export function GestionReponsesRapides({ reponses }: { reponses: ReponseRapide[]
       setErreur(r.error);
       return;
     }
+    notifier.succes(edition.id ? "Réponse rapide modifiée" : "Réponse rapide ajoutée");
     setEdition(null);
     router.refresh();
   }
 
-  async function supprimer() {
-    if (!aSupprimer || enCours) return;
-    setEnCours(true);
-    const r = await ecrireDashboard("reponseRapide.supprimer", { id: aSupprimer.id });
-    setEnCours(false);
-    if (!r.ok) {
-      setErreur(r.error);
-      return;
-    }
-    setASupprimer(null);
-    router.refresh();
+  // Réponse retirée tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimer(rep: ReponseRapide) {
+    supprimerAvecAnnulation({
+      message: `Réponse rapide « /${rep.raccourci} » supprimée`,
+      masquer: () => masquerElement(rep.id),
+      restaurer: () => demasquerElement(rep.id),
+      executer: () => ecrireDashboard("reponseRapide.supprimer", { id: rep.id }),
+      envoiDeSecours: secoursDashboard("reponseRapide.supprimer", { id: rep.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(rep.id), 1500);
+      },
+    });
   }
 
   const limiteAtteinte = reponses.length >= MAX_REPONSES_RAPIDES;
@@ -116,7 +121,7 @@ export function GestionReponsesRapides({ reponses }: { reponses: ReponseRapide[]
                     type="button"
                     onClick={() => {
                       setErreur(null);
-                      setASupprimer(r);
+                      supprimer(r);
                     }}
                     className="rounded-lg p-2 text-texte-secondaire hover:bg-erreur-pastel hover:text-erreur-pastel-texte"
                     aria-label={`Supprimer /${r.raccourci}`}
@@ -139,8 +144,8 @@ export function GestionReponsesRapides({ reponses }: { reponses: ReponseRapide[]
             <Bouton variante="secondaire" onClick={() => setEdition(null)}>
               Annuler
             </Bouton>
-            <Bouton onClick={enregistrer} disabled={enCours}>
-              {enCours ? "Enregistrement…" : "Enregistrer"}
+            <Bouton onClick={enregistrer} etat={etatEnCours}>
+              Enregistrer
             </Bouton>
           </>
         }
@@ -188,23 +193,6 @@ export function GestionReponsesRapides({ reponses }: { reponses: ReponseRapide[]
         )}
       </Modale>
 
-      <Modale
-        ouvert={aSupprimer !== null}
-        titre="Supprimer cette réponse rapide ?"
-        description={aSupprimer ? `« /${aSupprimer.raccourci} » ne sera plus proposée dans la boîte de réception.` : undefined}
-        onFermer={() => setASupprimer(null)}
-        largeur="sm"
-        actions={
-          <>
-            <Bouton variante="secondaire" onClick={() => setASupprimer(null)}>
-              Annuler
-            </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={enCours}>
-              {enCours ? "Suppression…" : "Supprimer"}
-            </Bouton>
-          </>
-        }
-      />
     </>
   );
 }

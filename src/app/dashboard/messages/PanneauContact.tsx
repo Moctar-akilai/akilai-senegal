@@ -8,6 +8,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Pastille } from "@/components/ui/Pastille";
 import { dateHeure, infosCanal, initiales, LIBELLES_STATUT, nomContact } from "./format";
 import type { ConversationDetail } from "./types";
+import { afficherErreur } from "@/components/ui";
 
 function Section({ titre, children, icone }: { titre: string; children: React.ReactNode; icone?: React.ReactNode }) {
   return (
@@ -46,7 +47,7 @@ export function PanneauContact({
   const [nouvelle, setNouvelle] = useState("");
   const [note, setNote] = useState("");
   const [enCours, setEnCours] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function enregistrerEtiquettes(liste: string[]) {
     const avant = etiquettes;
@@ -99,11 +100,6 @@ export function PanneauContact({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {erreur && (
-          <p className="mx-4 mt-3 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte" role="alert">
-            {erreur}
-          </p>
-        )}
 
         <div className="flex items-center gap-3 border-b border-bordure px-4 py-4">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brume font-display text-base font-semibold text-encre">

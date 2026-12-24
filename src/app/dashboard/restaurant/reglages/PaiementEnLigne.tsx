@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, EnTeteCarte, Modale, Pastille, useEtatAction } from "@/components/ui";
 import { DEFINITIONS_PAIEMENT, FOURNISSEURS_PAIEMENT, LIBELLE_NOTIFICATION, type Fournisseur, type ModeNotification } from "@/lib/restaurant/paiements/paiements-commun";
 
 // Connexion du compte de paiement d'un établissement (R1-c) : Stripe
@@ -56,7 +56,8 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
   const [choix, setChoix] = useState<Fournisseur>(possibles.includes(devise === "EUR" ? "stripe" : "paydunya") ? (devise === "EUR" ? "stripe" : "paydunya") : possibles[0]);
   const [cles, setCles] = useState<Record<string, string>>({});
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const etatOccupe = useEtatAction(occupe);
+  const setMessage = afficherMessage;
   const [confirmer, setConfirmer] = useState(false);
   const def = DEFINITIONS_PAIEMENT[choix];
 
@@ -131,11 +132,6 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
           <a href={d.tableau} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
             Ouvrir le tableau de bord {d.nom} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
-          {message && (
-            <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-              {message.texte}
-            </p>
-          )}
         </div>
         <Modale
           ouvert={confirmer}
@@ -147,8 +143,8 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
               <Bouton variante="secondaire" onClick={() => setConfirmer(false)}>
                 Annuler
               </Bouton>
-              <Bouton variante="danger" onClick={deconnecter} disabled={occupe}>
-                {occupe ? "Déconnexion…" : "Déconnecter"}
+              <Bouton variante="danger" onClick={deconnecter} etat={etatOccupe} libelleEncours="Déconnexion…" libelleSucces="Déconnecté">
+                Déconnecter
               </Bouton>
             </>
           }
@@ -248,14 +244,9 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
           {test && <BandeauTest />}
           <p className="text-xs text-texte-secondaire">Vos clés sont vérifiées auprès de {def.nom}, puis chiffrées. Elles ne seront plus jamais affichées en entier.</p>
           <div className="flex flex-wrap items-center gap-3">
-            <Bouton type="submit" disabled={!complet || occupe}>
-              {occupe ? "Vérification…" : "Vérifier et connecter"}
+            <Bouton type="submit" disabled={!complet || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Connecté">
+              Vérifier et connecter
             </Bouton>
-            {message && (
-              <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-                {message.texte}
-              </p>
-            )}
           </div>
         </form>
       </div>

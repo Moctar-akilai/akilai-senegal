@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
-import { Bouton, Carte, CLASSES_CHAMP, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Carte, CLASSES_CHAMP, Pastille, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { LIBELLE_CATEGORIE, remplirCorps, variablesDuCorps, type Categorie } from "@/lib/whatsapp/modeles-commun";
 import {
@@ -63,7 +63,8 @@ export function AssistantCampagne({
   const [estimation, setEstimation] = useState<Estimation | null>(null);
   const [calcul, setCalcul] = useState(false);
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setErreur = afficherErreur;
 
   const modelesNumero = useMemo(() => modeles.filter((m) => m.numeroId === numeroId), [modeles, numeroId]);
   const modele = modelesNumero.find((m) => m.id === modeleId) ?? null;
@@ -415,7 +416,6 @@ export function AssistantCampagne({
             </div>
           )}
 
-          {erreur && <p className="mt-4 text-sm text-erreur">{erreur}</p>}
 
           <div className="mt-6 flex flex-wrap justify-between gap-2 border-t border-bordure pt-4">
             {etape > 0 ? (
@@ -437,8 +437,8 @@ export function AssistantCampagne({
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </Bouton>
             ) : (
-              <Bouton onClick={enregistrer} disabled={!peutContinuer || envoi}>
-                {envoi ? "Enregistrement…" : "Enregistrer et passer au test"}
+              <Bouton onClick={enregistrer} disabled={!peutContinuer || envoi} etat={etatEnvoi}>
+                Enregistrer et passer au test
               </Bouton>
             )}
           </div>

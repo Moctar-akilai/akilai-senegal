@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { afficherErreur } from "@/components/ui";
 
 const PLANS = ["Essentiel", "Croissance", "Pro"];
 
@@ -29,7 +30,7 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
   const [source, setSource] = useState("");
   const [planEstime, setPlanEstime] = useState("");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function creer(e: React.FormEvent) {
     e.preventDefault();
@@ -126,7 +127,6 @@ function FormulaireNouveauLead({ onFermer, onCree }: { onFermer: () => void; onC
               </select>
             </div>
           </div>
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
           <div className="flex gap-2 pt-2">
             <button
               type="button"

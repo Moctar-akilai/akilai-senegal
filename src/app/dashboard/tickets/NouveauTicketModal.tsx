@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import type { PrioriteTicket } from "@/lib/crm/statuts";
+import { afficherErreur } from "@/components/ui";
 
 type Option = { id: string; label: string };
 
@@ -14,7 +15,7 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
   const [description, setDescription] = useState("");
   const [automatisationId, setAutomatisationId] = useState("");
   const [priorite, setPriorite] = useState<PrioriteTicket>("normale");
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [chargement, setChargement] = useState(false);
 
   function reinitialiser() {
@@ -121,7 +122,6 @@ export function NouveauTicketModal({ automatisations }: { automatisations: Optio
                 </select>
               </div>
 
-              {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
               <div className="flex gap-2 pt-2">
                 <button

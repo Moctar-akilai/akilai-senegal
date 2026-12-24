@@ -4,7 +4,21 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Camera, ChevronLeft, Plus, Trash2, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, Modale } from "@/components/ui";
+import {
+  allerAuPremierChampEnErreur,
+  Bouton,
+  BoutonLien,
+  Carte,
+  CLASSES_CHAMP,
+  demasquerElement,
+  EnTeteCarte,
+  masquerElement,
+  notifier,
+  secoursDashboard,
+  supprimerAvecAnnulation,
+  useAction,
+  useModificationsNonEnregistrees,
+} from "@/components/ui";
 import { JOURS } from "@/lib/horaires/horaires-commun";
 import { formaterPrix, lirePrix, SERVICES, STATUTS_VENTE, TAUX_TVA, type Formule, type Service, type StatutVente } from "@/lib/restaurant/menu-commun";
 import type { MenuClient } from "../../../donnees";
@@ -44,15 +58,15 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
   const [s, setS] = useState<Saisie>(() => depuis(formule));
   const [photo, setPhoto] = useState<string | null>(formule?.photo_chemin ? menu.photos[formule.photo_chemin] ?? null : null);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [suppression, setSuppression] = useState(false);
+  const [erreurs, setErreurs] = useState<{ nom?: string; prix?: string }>({});
+  const action = useAction();
+  const { marquerEnregistre } = useModificationsNonEnregistrees(s);
   const entreePhoto = useRef<HTMLInputElement>(null);
   const retour = `/dashboard/restaurant/menu?vue=formules&e=${e.id}`;
   const categories = [...menu.categories].sort((a, b) => a.position - b.position);
   const prixLu = lirePrix(s.prix, e.devise);
   const maj = (p: Partial<Saisie>) => {
-    setMessage(null);
+    setErreurs((x) => (Object.keys(x).length ? Object.fromEntries(Object.entries(x).filter(([k]) => !(k in p))) : x));
     setS((x) => ({ ...x, ...p }));
   };
   const majEtape = (cle: string, p: Partial<EtapeSaisie>) => maj({ etapes: s.etapes.map((x) => (x.cle === cle ? { ...x, ...p } : x)) });
@@ -70,20 +84,30 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
   }
 
   async function enregistrer() {
-    setOccupe("enregistrer");
-    setErreur(null);
-    const r = await ecrireDashboard<{ id: string }>("restaurant.formule.enregistrer", {
-      etablissementId: e.id,
-      ...(formule ? { id: formule.id } : {}),
-      formule: {
-        ...s,
-        taux_tva: s.taux_tva === "" ? null : s.taux_tva,
-        etapes: s.etapes.map((x) => ({ id: x.id, nom: x.nom, quantite: x.quantite, produits: x.produits })),
-      },
-    });
-    setOccupe(null);
-    if (!r.ok) return setErreur(r.error);
-    setMessage("Formule enregistrée.");
+    const fautes: typeof erreurs = {};
+    if (!s.nom.trim()) fautes.nom = "Donnez un nom à la formule.";
+    if (prixLu === null) fautes.prix = s.prix.trim() ? "Prix illisible : écrivez un nombre, par exemple 5 000." : "Indiquez le prix.";
+    setErreurs(fautes);
+    if (Object.keys(fautes).length) {
+      notifier.erreur("La formule n'est pas enregistrée : corrigez les champs en rouge.");
+      allerAuPremierChampEnErreur();
+      return;
+    }
+    const r = await action.executer(
+      () =>
+        ecrireDashboard<{ id: string }>("restaurant.formule.enregistrer", {
+          etablissementId: e.id,
+          ...(formule ? { id: formule.id } : {}),
+          formule: {
+            ...s,
+            taux_tva: s.taux_tva === "" ? null : s.taux_tva,
+            etapes: s.etapes.map((x) => ({ id: x.id, nom: x.nom, quantite: x.quantite, produits: x.produits })),
+          },
+        }),
+      { succes: "Formule enregistrée" }
+    );
+    if (!r?.ok) return;
+    marquerEnregistre();
     if (!formule) router.replace(`/dashboard/restaurant/menu/formule/${r.data.id}?e=${e.id}`);
     else router.refresh();
   }
@@ -93,21 +117,30 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
     setOccupe("photo");
     const r = await envoyerPhoto(f, "formule", formule.id);
     setOccupe(null);
-    if ("erreur" in r) return setErreur(r.erreur);
+    if ("erreur" in r) return void notifier.erreur(r.erreur);
     setPhoto(r.url);
+    notifier.succes("Photo ajoutée");
     router.refresh();
   }
 
-  async function supprimer() {
+  // Formule masquée du menu tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimer() {
     if (!formule) return;
-    setOccupe("supprimer");
-    const r = await ecrireDashboard("restaurant.formule.supprimer", { id: formule.id });
-    setOccupe(null);
-    if (!r.ok) {
-      setSuppression(false);
-      return setErreur(r.error);
-    }
-    router.push(retour);
+    supprimerAvecAnnulation({
+      message: `« ${formule.nom} » supprimée`,
+      masquer: () => {
+        masquerElement(formule.id);
+        marquerEnregistre(s);
+        router.push(retour);
+      },
+      restaurer: () => demasquerElement(formule.id),
+      executer: () => ecrireDashboard("restaurant.formule.supprimer", { id: formule.id }),
+      envoiDeSecours: secoursDashboard("restaurant.formule.supprimer", { id: formule.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(formule.id), 1500);
+      },
+    });
   }
 
   const valeurMin = s.etapes.reduce((t, etape) => {
@@ -131,7 +164,8 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-medium text-encre sm:col-span-2">
                 Nom
-                <input value={s.nom} maxLength={80} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Menu du midi" className={`${CHAMP} mt-1.5`} />
+                <input value={s.nom} maxLength={80} onChange={(ev) => maj({ nom: ev.target.value })} placeholder="Menu du midi" aria-invalid={erreurs.nom ? true : undefined} className={`${CHAMP} mt-1.5`} />
+                {erreurs.nom && <span className="mt-1 block text-xs font-medium text-erreur">{erreurs.nom}</span>}
               </label>
               <label className="block text-sm font-medium text-encre sm:col-span-2">
                 Description (facultatif)
@@ -139,7 +173,8 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
               </label>
               <label className="block text-sm font-medium text-encre">
                 Prix TTC ({e.devise === "XOF" ? "F CFA" : "€"})
-                <input value={s.prix} inputMode="decimal" onChange={(ev) => maj({ prix: ev.target.value })} aria-invalid={s.prix !== "" && prixLu === null} className={`${CHAMP} mt-1.5 text-right tabular-nums`} />
+                <input value={s.prix} inputMode="decimal" onChange={(ev) => maj({ prix: ev.target.value })} aria-invalid={(s.prix !== "" && prixLu === null) || Boolean(erreurs.prix) || undefined} className={`${CHAMP} mt-1.5 text-right tabular-nums`} />
+                {erreurs.prix && <span className="mt-1 block text-xs font-medium text-erreur">{erreurs.prix}</span>}
                 {valeurMin > 0 && <span className="mt-1 block text-xs font-normal text-texte-secondaire">Les plats choisis séparément coûtent au moins {formaterPrix(valeurMin, e.devise)}.</span>}
               </label>
               <label className="block text-sm font-medium text-encre">
@@ -298,39 +333,21 @@ export function FicheFormule({ menu, formule }: { menu: MenuClient; formule: For
 
       <div className="sticky -bottom-5 z-20 -mx-4 mt-5 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {erreur && <p role="alert" className="mr-auto text-sm font-medium text-erreur">{erreur}</p>}
-          {message && !erreur && <p role="status" className="mr-auto text-sm text-succes-pastel-texte">{message}</p>}
           {formule && (
-            <Bouton variante="danger" icone={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={() => setSuppression(true)}>
+            <Bouton variante="danger" icone={<Trash2 className="h-4 w-4" aria-hidden="true" />} onClick={supprimer}>
               <span className="hidden sm:inline">Supprimer</span>
             </Bouton>
           )}
           <BoutonLien href={retour} variante="secondaire">
             Fermer
           </BoutonLien>
-          <Bouton onClick={enregistrer} disabled={occupe === "enregistrer" || !s.nom.trim() || prixLu === null}>
-            {occupe === "enregistrer" ? "Enregistrement…" : "Enregistrer"}
+          <Bouton onClick={enregistrer} etat={action.etat}>
+            Enregistrer
           </Bouton>
         </div>
       </div>
 
-      <Modale
-        ouvert={suppression}
-        largeur="sm"
-        titre="Supprimer cette formule ?"
-        description="Les plats qu'elle contient restent dans votre menu."
-        onFermer={() => setSuppression(false)}
-        actions={
-          <>
-            <Bouton variante="secondaire" onClick={() => setSuppression(false)}>
-              Annuler
-            </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={occupe === "supprimer"}>
-              Supprimer
-            </Bouton>
-          </>
-        }
-      />
+
     </div>
   );
 }

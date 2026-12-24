@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { notifier } from "@/components/ui";
 
 // Toujours le mois en cours (le CAC n'a de sens que pour le mois en cours
 // dans cette première version) : pas de double confirmation nécessaire,
@@ -11,18 +12,16 @@ export function DepenseAcquisitionForm({ moisISO, montantInitial }: { moisISO: s
   const router = useRouter();
   const [montant, setMontant] = useState(String(montantInitial));
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   async function enregistrer(e: React.FormEvent) {
     e.preventDefault();
     setChargement(true);
-    setMessage(null);
     const resultat = await ecrireAdmin("finances.saveDepenseAcquisition", {
       mois: moisISO,
       montant: Number(montant) || 0,
     });
     setChargement(false);
-    setMessage(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Dépense enregistrée");
     router.refresh();
   }
 
@@ -47,7 +46,6 @@ export function DepenseAcquisitionForm({ moisISO, montantInitial }: { moisISO: s
       >
         {chargement ? "..." : "Enregistrer"}
       </button>
-      {message && <p className="text-sm text-texte-secondaire">{message}</p>}
     </form>
   );
 }

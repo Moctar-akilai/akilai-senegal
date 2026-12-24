@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { ajouterUnMois } from "@/lib/admin/facturation";
+import { afficherErreur } from "@/components/ui";
 
 type ClientSansAbonnement = { id: string; nom: string; plan: string };
 
@@ -49,7 +50,7 @@ function FormulaireAjoutAbonnement({
   const [dateSignature, setDateSignature] = useState(aujourdHuiISO());
   const [dateProchainPaiement, setDateProchainPaiement] = useState(ajouterUnMois(aujourdHuiISO()));
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   function changerClient(id: string) {
     setGestionnaireId(id);
@@ -149,7 +150,6 @@ function FormulaireAjoutAbonnement({
               </div>
             </div>
 
-            {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
             <div className="flex gap-2 pt-2">
               <button

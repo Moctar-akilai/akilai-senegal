@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileSpreadsheet } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, Modale, notifier } from "@/components/ui";
 import { analyserCsvMenu, formaterPrix, modeleCsvMenu, type Etablissement } from "@/lib/restaurant/menu-commun";
 import { telecharger } from "./commun";
 
@@ -16,7 +16,7 @@ export function ImportCsv({ etablissement, onFermer }: { etablissement: Etabliss
   const [texte, setTexte] = useState<string | null>(null);
   const [nom, setNom] = useState("");
   const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const analyse = texte ? analyserCsvMenu(texte, etablissement.devise) : null;
 
   async function lire(f: File | undefined) {
@@ -33,6 +33,7 @@ export function ImportCsv({ etablissement, onFermer }: { etablissement: Etabliss
     const r = await ecrireDashboard<{ ajoutes: number }>("restaurant.csv.importer", { etablissementId: etablissement.id, texte });
     setOccupe(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(`Menu importé : ${r.data.ajoutes} plat${r.data.ajoutes > 1 ? "s" : ""} ajouté${r.data.ajoutes > 1 ? "s" : ""}`);
     router.refresh();
     onFermer();
   }
@@ -70,7 +71,6 @@ export function ImportCsv({ etablissement, onFermer }: { etablissement: Etabliss
           <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
           {nom || "Choisir un fichier CSV"}
         </button>
-        {erreur && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
         {analyse && (
           <>
             <p className="text-sm text-encre">

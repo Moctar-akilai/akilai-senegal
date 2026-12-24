@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, X } from "lucide-react";
-import { Bouton, Pastille } from "@/components/ui";
+import { Bouton, notifier, Pastille } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { formaterPrix, type Devise } from "@/lib/restaurant/menu-commun";
 import { LIBELLES_PROBLEME, type TypeProbleme } from "@/lib/restaurant/reclamations-commun";
@@ -15,7 +15,6 @@ import type { DossierReclamation } from "@/lib/restaurant/reclamations";
 export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierReclamation[]; fuseau: string }) {
   const router = useRouter();
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ id: string; texte: string; erreur?: boolean } | null>(null);
   if (!dossiers.length) return null;
   const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(iso));
   const aValider = dossiers.filter((d) => d.statut === "a_valider");
@@ -26,11 +25,11 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
   async function agir(id: string, action: "valider" | "refuser" | "annulerGeste") {
     if (action === "annulerGeste" && !window.confirm("Annuler ce code ? Le client ne pourra plus l'utiliser.")) return;
     setOccupe(id);
-    setMessage(null);
     const r = await ecrireDashboard<{ clientPrevenu?: boolean }>(`restaurant.reclamation.${action}`, { id });
     setOccupe(null);
-    if (!r.ok) setMessage({ id, texte: r.error, erreur: true });
-    else if (action !== "annulerGeste" && r.data?.clientPrevenu === false) setMessage({ id, texte: "Décision enregistrée, mais le client n'a pas pu être prévenu (plus de 24 h depuis son dernier message) : prévenez-le depuis la boîte de réception." });
+    if (!r.ok) notifier.erreur(r.error);
+    else if (action !== "annulerGeste" && r.data?.clientPrevenu === false) notifier.info("Décision enregistrée, mais le client n'a pas pu être prévenu (plus de 24 h depuis son dernier message) : prévenez-le depuis la boîte de réception.");
+    else notifier.succes(action === "valider" ? "Geste accordé : le client est prévenu" : action === "refuser" ? "Geste refusé" : "Code annulé");
     router.refresh();
   }
 
@@ -97,7 +96,6 @@ export function DossiersReclamation({ dossiers, fuseau }: { dossiers: DossierRec
             </Bouton>
           </div>
         )}
-        {message?.id === d.id && <p className={`mt-2 text-xs ${message.erreur ? "text-erreur" : "text-texte-secondaire"}`}>{message.texte}</p>}
       </li>
     );
   };

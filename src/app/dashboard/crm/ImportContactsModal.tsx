@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Upload } from "lucide-react";
-import { Bouton, CLASSES_CHAMP, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, CLASSES_CHAMP, Modale } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { LIBELLE_SOURCE, SOURCES_SAISIES, type SourceConsentement } from "@/lib/whatsapp/consentement-libelles";
 import {
@@ -31,7 +31,7 @@ export function ImportContactsModal() {
   const [preuve, setPreuve] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [resultat, setResultat] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const decoupe = useMemo(() => (texte ? decouperCsv(texte) : null), [texte]);
   const analyse = useMemo(() => (texte ? analyserCsv(texte, correspondance) : null), [texte, correspondance]);
@@ -221,7 +221,6 @@ export function ImportContactsModal() {
                 </p>
               </section>
             )}
-            {erreur && <p className="text-sm text-erreur">{erreur}</p>}
           </div>
         )}
       </Modale>

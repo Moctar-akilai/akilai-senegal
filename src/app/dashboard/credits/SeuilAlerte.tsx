@@ -3,11 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { afficherMessage } from "@/components/ui";
 
 export function SeuilAlerte({ seuilInitial }: { seuilInitial: number }) {
   const router = useRouter();
   const [seuil, setSeuil] = useState(String(seuilInitial));
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
 
   async function enregistrer() {
     const r = await ecrireDashboard("credits.setSeuil", { seuil: Number(seuil) });
@@ -31,7 +32,6 @@ export function SeuilAlerte({ seuilInitial }: { seuilInitial: number }) {
       <button type="button" onClick={enregistrer} className="rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60">
         Enregistrer
       </button>
-      {message && <p className={`text-xs ${message.ok ? "text-succes" : "text-erreur"}`}>{message.texte}</p>}
     </div>
   );
 }

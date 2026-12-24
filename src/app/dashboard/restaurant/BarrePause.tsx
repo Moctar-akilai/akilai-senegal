@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pause, Play } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Modale, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, Modale, notifier, Pastille } from "@/components/ui";
 import { DUREES_PAUSE, PAUSE_MANUELLE_JOURS } from "@/lib/restaurant/commandes-commun";
 
 type EtabPause = { fuseau?: string; id: string; nom: string; actives: boolean; pauseJusqua: string | null };
@@ -24,7 +24,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
   const router = useRouter();
   const [choix, setChoix] = useState<EtabPause | null>(null);
   const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [maintenant, setMaintenant] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setMaintenant(Date.now()), 30_000);
@@ -40,6 +40,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
     const r = await ecrireDashboard("restaurant.pause", { etablissement_id: e.id, minutes });
     setOccupe(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(minutes === "reprendre" ? `Commandes reprises : ${e.nom}` : `Commandes en pause : ${e.nom}`);
     setChoix(null);
     router.refresh();
   }
@@ -86,7 +87,6 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
           );
         })
       )}
-      {erreur && !choix && <p className="text-sm text-erreur">{erreur}</p>}
       <Modale
         ouvert={!!choix}
         titre="Mettre les commandes en pause"
@@ -100,7 +100,6 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
               {d.libelle}
             </Bouton>
           ))}
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
         </div>
       </Modale>
     </div>

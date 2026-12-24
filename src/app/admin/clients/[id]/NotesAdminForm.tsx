@@ -2,17 +2,16 @@
 
 import { useState } from "react";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { notifier } from "@/components/ui";
 
 export function NotesAdminForm({ gestionnaireId, notesInitiales }: { gestionnaireId: string; notesInitiales: string }) {
   const [notes, setNotes] = useState(notesInitiales);
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   async function enregistrer() {
     setChargement(true);
-    setMessage(null);
     const resultat = await ecrireAdmin("client.updateNotes", { gestionnaireId, notes });
-    setMessage(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Notes enregistrées");
     setChargement(false);
   }
 
@@ -35,7 +34,6 @@ export function NotesAdminForm({ gestionnaireId, notesInitiales }: { gestionnair
         >
           {chargement ? "Enregistrement..." : "Enregistrer"}
         </button>
-        {message && <p className="text-sm text-texte-secondaire">{message}</p>}
       </div>
     </div>
   );

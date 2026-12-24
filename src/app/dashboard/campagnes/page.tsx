@@ -8,7 +8,7 @@ import { libelleCredits } from "@/lib/credits/credits-commun";
 import { lireTarifs, tarifPour } from "@/lib/credits/credits";
 import { ACTION_IA_SEGMENT } from "@/lib/campagnes/audience-ia";
 import { chargerRappelsVue } from "@/lib/automatiques/rappels-vue";
-import { BoutonLien, EnTetePage, PageVide, Pastille } from "@/components/ui";
+import { BoutonLien, EnTetePage, Masquable, PageVide, Pastille } from "@/components/ui";
 import { RappelRendezVous } from "../agenda/RappelRendezVous";
 import { lireDonneesFormulaire, lireEtiquettesUtilisees } from "./donnees";
 import { Segments } from "./Segments";
@@ -154,7 +154,8 @@ export default async function CampagnesPage({ searchParams }: { searchParams: Pr
               </thead>
               <tbody>
                 {campagnes.map((c) => (
-                  <tr key={c.id} className="border-b border-bordure last:border-0 hover:bg-brume/50">
+                  <Masquable key={c.id} id={c.id}>
+                  <tr className="border-b border-bordure last:border-0 hover:bg-brume/50">
                     <td className="max-w-xs px-4 py-3">
                       <Link href={`/dashboard/campagnes/${c.id}`} className="block truncate font-medium text-encre hover:underline">
                         {c.nom}
@@ -176,13 +177,15 @@ export default async function CampagnesPage({ searchParams }: { searchParams: Pr
                     <td className={`px-3 py-3 text-right tabular-nums ${c.nb_echecs ? "text-erreur" : ""}`}>{c.nb_echecs}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-texte-secondaire">{c.credits_estimes !== null ? libelleCredits(Number(c.credits_estimes)) : "—"}</td>
                   </tr>
+                  </Masquable>
                 ))}
               </tbody>
             </table>
           </div>
           <ul className="space-y-2 lg:hidden">
             {campagnes.map((c) => (
-              <li key={c.id}>
+              <Masquable key={c.id} id={c.id}>
+              <li>
                 <Link href={`/dashboard/campagnes/${c.id}`} className="block rounded-lg border border-bordure bg-carte p-3">
                   <span className="flex items-start justify-between gap-2">
                     <span className="min-w-0 truncate font-medium text-encre">{c.nom}</span>
@@ -209,6 +212,7 @@ export default async function CampagnesPage({ searchParams }: { searchParams: Pr
                   {c.credits_estimes !== null && <span className="mt-2 block text-xs text-texte-secondaire">Coût estimé : {libelleCredits(Number(c.credits_estimes))}</span>}
                 </Link>
               </li>
+              </Masquable>
             ))}
           </ul>
         </>

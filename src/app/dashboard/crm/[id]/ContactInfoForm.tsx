@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { STATUT_CONTACT_LABEL, type StatutContact } from "@/lib/crm/statuts";
+import { notifier } from "@/components/ui";
 
 const STATUTS: StatutContact[] = ["prospect", "contacte", "client", "inactif"];
 
@@ -19,31 +20,27 @@ export function ContactInfoForm({
   const router = useRouter();
   const [statut, setStatut] = useState(statutInitial);
   const [notes, setNotes] = useState(notesInitial);
-  const [messageStatut, setMessageStatut] = useState<string | null>(null);
-  const [messageNotes, setMessageNotes] = useState<string | null>(null);
   const [chargementNotes, setChargementNotes] = useState(false);
 
   // Écriture via /api/dashboard/write (service_role côté serveur) : le
   // gestionnaire cible vient de getGestionnaireActuel(), jamais du navigateur.
   async function changerStatut(nouveauStatut: StatutContact) {
     setStatut(nouveauStatut);
-    setMessageStatut(null);
     const resultat = await ecrireDashboard("contact.updateStatut", {
       id: contactId,
       statut: nouveauStatut,
     });
-    setMessageStatut(!resultat.ok ? resultat.error : "Statut mis à jour.");
+    notifier.resultat(resultat, "Statut modifié");
     router.refresh();
   }
 
   async function enregistrerNotes() {
     setChargementNotes(true);
-    setMessageNotes(null);
     const resultat = await ecrireDashboard("contact.updateNotes", {
       id: contactId,
       notes: notes.trim() || null,
     });
-    setMessageNotes(!resultat.ok ? resultat.error : "Notes enregistrées.");
+    notifier.resultat(resultat, "Notes enregistrées");
     setChargementNotes(false);
   }
 
@@ -62,7 +59,6 @@ export function ContactInfoForm({
             </option>
           ))}
         </select>
-        {messageStatut && <p className="mt-1 text-xs text-texte-secondaire">{messageStatut}</p>}
       </div>
 
       <div>
@@ -83,7 +79,6 @@ export function ContactInfoForm({
           >
             {chargementNotes ? "Enregistrement..." : "Enregistrer"}
           </button>
-          {messageNotes && <p className="text-xs text-texte-secondaire">{messageNotes}</p>}
         </div>
       </div>
     </div>

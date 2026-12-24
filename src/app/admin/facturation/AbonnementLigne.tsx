@@ -12,6 +12,7 @@ import {
   type StatutPaiement,
   type SantePaiement,
 } from "@/lib/admin/facturation";
+import { afficherErreur } from "@/components/ui";
 
 function formatDate(date: string) {
   return new Date(date).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -201,7 +202,7 @@ function ModalePaiement({
   const [dateEncaissement, setDateEncaissement] = useState(aujourdHuiISO());
   const [montant, setMontant] = useState(String(montantHabituel));
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function enregistrer(e: React.FormEvent) {
     e.preventDefault();
@@ -256,7 +257,6 @@ function ModalePaiement({
               className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
             />
           </div>
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
           <div className="flex gap-2 pt-2">
             <button
               type="button"
@@ -284,7 +284,7 @@ function ModaleResiliation({ gestionnaireId, onFermer }: { gestionnaireId: strin
   const router = useRouter();
   const [raison, setRaison] = useState("");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function confirmer() {
     if (!raison.trim()) return;
@@ -320,7 +320,6 @@ function ModaleResiliation({ gestionnaireId, onFermer }: { gestionnaireId: strin
           placeholder="Raison de la résiliation…"
           className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
-        {erreur && <p className="mt-1 text-sm text-erreur">{erreur}</p>}
         <div className="mt-3 flex gap-2">
           <button
             type="button"

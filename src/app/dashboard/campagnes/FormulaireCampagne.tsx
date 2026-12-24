@@ -14,6 +14,7 @@ import {
 } from "@/lib/campagnes/campagnes-commun";
 import { utcVersLocal } from "@/lib/fuseau";
 import type { CampagneFormulaire, ModeleCampagne, NumeroCampagne, SegmentVue } from "./donnees";
+import { afficherErreur } from "@/components/ui";
 
 const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 
@@ -43,7 +44,7 @@ export function FormulaireCampagne({
   const [date, setDate] = useState(local?.date ?? "");
   const [heure, setHeure] = useState(local?.heure ?? "10:00");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const modelesNumero = useMemo(() => modeles.filter((m) => m.numeroId === numeroId), [modeles, numeroId]);
   const modele = modelesNumero.find((m) => m.id === modeleId) ?? null;
@@ -192,7 +193,6 @@ export function FormulaireCampagne({
         )}
       </div>
 
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <button

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LayoutTemplate } from "lucide-react";
-import { Bouton, ListeDeroulante, Modale, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, ListeDeroulante, Modale, Pastille } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   changementsModele,
@@ -39,7 +39,7 @@ export function AppliquerModeleMetier({ assistantId, etat, metier, tonInitial, l
   const [ton, setTon] = useState<TonMetier>(tonInitial);
   const [parties, setParties] = useState<PartiesModele>(TOUTES_LES_PARTIES);
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte, modules }), [metier, ton, langues, agendaConnecte, modules]);
   const c = useMemo(() => changementsModele(etat, config), [etat, config]);
@@ -173,11 +173,6 @@ export function AppliquerModeleMetier({ assistantId, etat, metier, tonInitial, l
             )}
           </Partie>
 
-          {erreur && (
-            <p role="alert" className="text-sm font-medium text-erreur">
-              {erreur}
-            </p>
-          )}
         </div>
       </Modale>
     </>

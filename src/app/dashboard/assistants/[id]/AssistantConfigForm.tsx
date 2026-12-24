@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Bouton, Carte, CLASSES_CHAMP, Champ, EnTeteCarte, ListeDeroulante } from "@/components/ui";
+import { afficherMessage, allerAuPremierChampEnErreur, Bouton, Carte, Champ, CLASSES_CHAMP, EnTeteCarte, ListeDeroulante, useEtatAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { champsACompleter, type QuestionFrequente } from "@/lib/metiers/metiers";
 import { AvertissementCrochets, ChoixOutils, CrochetsRestants, EditeurQuestions, EditeurSujets } from "../metier/composants";
@@ -56,10 +56,13 @@ export function AssistantConfigForm({
   parametresInitiaux: ParametresAssistant;
 }) {
   const [parametres, setParametres] = useState(parametresInitiaux);
-  const [message, setMessage] = useState<{ type: "succes" | "erreur"; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const [chargement, setChargement] = useState(false);
+  const etatChargement = useEtatAction(chargement);
   const [avertir, setAvertir] = useState(false);
   const [delaiHeures, setDelaiHeures] = useState(String(parametresInitiaux.delai_reprise_ia_minutes / 60));
+  const [erreurs, setErreurs] = useState<{ nom?: string; delai?: string }>({});
+  const { marquerEnregistre } = useModificationsNonEnregistrees({ parametres, delaiHeures });
 
   const restants = champsACompleter([parametres.prompt, ...parametres.questions_frequentes.flatMap((q) => [q.question, q.reponse])]);
 
@@ -78,12 +81,13 @@ export function AssistantConfigForm({
 
   async function enregistrer(forcer: boolean) {
     const heures = Number(delaiHeures.replace(",", "."));
-    if (delaiHeures.trim() === "" || !Number.isFinite(heures) || heures < 0 || heures > DELAI_MAX_HEURES) {
-      setMessage({ type: "erreur", texte: `Délai de reprise : entre 0 et ${DELAI_MAX_HEURES} heures (0 = jamais).` });
-      return;
-    }
-    if (!parametres.nom.trim()) {
-      setMessage({ type: "erreur", texte: "Donnez un nom à votre assistant." });
+    const fautes: typeof erreurs = {};
+    if (!parametres.nom.trim()) fautes.nom = "Donnez un nom à votre assistant.";
+    if (delaiHeures.trim() === "" || !Number.isFinite(heures) || heures < 0 || heures > DELAI_MAX_HEURES) fautes.delai = `Entre 0 et ${DELAI_MAX_HEURES} heures (0 = jamais).`;
+    setErreurs(fautes);
+    if (Object.keys(fautes).length) {
+      setMessage({ type: "erreur", texte: "La configuration n'est pas enregistrée : corrigez les champs en rouge." });
+      allerAuPremierChampEnErreur();
       return;
     }
     // Crochets non remplis : avertissement, sans blocage.
@@ -104,7 +108,8 @@ export function AssistantConfigForm({
     });
 
     setAvertir(false);
-    setMessage(!resultat.ok ? { type: "erreur", texte: resultat.error } : { type: "succes", texte: "Configuration mise à jour." });
+    setMessage(!resultat.ok ? { type: "erreur", texte: resultat.error } : { type: "succes", texte: "Configuration de l'assistant enregistrée" });
+    if (resultat.ok) marquerEnregistre();
     setChargement(false);
   }
 
@@ -119,7 +124,7 @@ export function AssistantConfigForm({
       <Carte>
         <EnTeteCarte titre="Général" />
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          <Champ label="Nom de l'assistant" required value={parametres.nom} maxLength={80} onChange={(e) => set("nom", e.target.value)} />
+          <Champ label="Nom de l'assistant" required value={parametres.nom} maxLength={80} erreur={erreurs.nom} onChange={(e) => set("nom", e.target.value)} />
           <ListeDeroulante label="Langue principale" value={parametres.langue} onChange={(e) => set("langue", e.target.value)}>
             <option value="Français">Français</option>
             <option value="Anglais">Anglais</option>
@@ -210,26 +215,22 @@ export function AssistantConfigForm({
                 step={0.5}
                 value={delaiHeures}
                 onChange={(e) => changerDelai(e.target.value)}
+                aria-invalid={erreurs.delai ? true : undefined}
                 className={`${CLASSES_CHAMP} h-10 w-24`}
               />
               <span className="text-sm text-encre">heures</span>
             </div>
-            <p className="mt-1.5 text-xs text-texte-secondaire">0 = l&apos;assistant ne reprend jamais seul. 2 heures par défaut.</p>
+            {erreurs.delai ? <p className="mt-1.5 text-xs font-medium text-erreur">{erreurs.delai}</p> : <p className="mt-1.5 text-xs text-texte-secondaire">0 = l&apos;assistant ne reprend jamais seul. 2 heures par défaut.</p>}
           </div>
         </div>
       </Carte>
 
       {avertir && restants.length > 0 && <AvertissementCrochets champs={restants} envoi={chargement} onEnregistrer={() => enregistrer(true)} onCompleter={() => setAvertir(false)} />}
 
-      {message && (
-        <p role={message.type === "erreur" ? "alert" : "status"} className={`text-sm font-medium ${message.type === "erreur" ? "text-erreur" : "text-succes"}`}>
-          {message.texte}
-        </p>
-      )}
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Bouton type="submit" disabled={chargement || avertir}>
-          {chargement ? "Enregistrement…" : "Enregistrer"}
+        <Bouton type="submit" disabled={avertir} etat={etatChargement}>
+          Enregistrer
         </Bouton>
         {restants.length > 0 && !avertir && (
           <span className="text-xs text-attention-pastel-texte">

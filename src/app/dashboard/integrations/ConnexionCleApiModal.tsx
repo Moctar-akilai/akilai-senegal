@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { connecterIntegration } from "@/lib/integrations/connecter";
 import type { Fournisseur } from "@/lib/integrations/fournisseurs";
+import { afficherErreur } from "@/components/ui";
 
 export function ConnexionCleApiModal({
   ouvert,
@@ -23,7 +24,7 @@ export function ConnexionCleApiModal({
   const [cleApi, setCleApi] = useState("");
   const [visible, setVisible] = useState(false);
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   if (!ouvert) return null;
 
@@ -105,7 +106,6 @@ export function ConnexionCleApiModal({
             </a>
           )}
 
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
           <div className="flex gap-2 pt-2">
             <button

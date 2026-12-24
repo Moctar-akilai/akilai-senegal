@@ -10,6 +10,7 @@ import { LIBELLE_CATEGORIE, remplirCorps, variablesDuCorps } from "@/lib/whatsap
 import { libelleCredits } from "@/lib/credits/credits-commun";
 import { ApercuWhatsApp } from "../modeles/ModelesWhatsApp";
 import type { ConversationDetail, ModeleEnvoyable } from "./types";
+import { afficherErreur } from "@/components/ui";
 
 // Prénom probable du contact (premier mot du nom, sans « @ »).
 function prenomDuContact(nom: string | null) {
@@ -34,7 +35,7 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
     modele ? valeursInitiales(modele, conversation.contact.nom) : {}
   );
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const noms = modele ? variablesDuCorps(modele.corps) : [];
   const marketingInterdit = modele?.categorie === "marketing" && conversation.consentementMarketing !== "oui";
@@ -155,11 +156,6 @@ export function EnvoiModele({ conversation }: { conversation: ConversationDetail
         )}
       </div>
 
-      {erreur && (
-        <p className="mt-3 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte" role="alert">
-          {erreur}
-        </p>
-      )}
       <div className="mt-3 flex justify-end">
         <button
           type="button"

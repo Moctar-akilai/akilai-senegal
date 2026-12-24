@@ -5,7 +5,7 @@ import { useMemo, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Camera, Download, FileSpreadsheet, GripVertical, Lock, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, Champ, Modale, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, BoutonLien, Carte, Champ, CLASSES_CHAMP, Modale, notifier, PageVide, Pastille, secoursDashboard, supprimerAvecAnnulation, useElementsMasques } from "@/components/ui";
 import { formaterPrix, libelleMention, STATUTS_VENTE, type Categorie, type Produit, type StatutVente } from "@/lib/restaurant/menu-commun";
 import type { MenuClient } from "../donnees";
 import { BoutonRupture, telecharger, Vignette } from "./commun";
@@ -20,15 +20,17 @@ type Filtre = "tous" | "rupture" | "masque" | "sans_photo";
 export function ListePlats({ menu }: { menu: MenuClient }) {
   const router = useRouter();
   const e = menu.etablissement;
-  const [produits, setProduits] = useState(menu.produits);
+  const [tousProduits, setProduits] = useState(menu.produits);
+  // Plats en cours de suppression (6 s pour annuler) : cachés de la liste.
+  const masques = useElementsMasques();
+  const produits = useMemo(() => tousProduits.filter((p) => !masques.has(p.id)), [tousProduits, masques]);
   const [categories, setCategories] = useState(() => [...menu.categories].sort((a, b) => a.position - b.position));
   const [recherche, setRecherche] = useState("");
   const [filtre, setFiltre] = useState<Filtre>("tous");
   const [reorganiser, setReorganiser] = useState(false);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [editionCategorie, setEditionCategorie] = useState<{ id?: string; nom: string; description: string } | null>(null);
-  const [suppression, setSuppression] = useState<Categorie | null>(null);
   const [photos, setPhotos] = useState(false);
   const [csv, setCsv] = useState(false);
   const [glisse, setGlisse] = useState<{ type: "produit" | "categorie"; id: string } | null>(null);
@@ -124,18 +126,22 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
     const r = await ecrireDashboard("restaurant.categorie.enregistrer", { etablissementId: e.id, ...editionCategorie });
     setOccupe(null);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes(editionCategorie.id ? "Catégorie modifiée" : "Catégorie ajoutée");
     setEditionCategorie(null);
     router.refresh();
   }
 
-  async function supprimerCategorie() {
-    if (!suppression) return;
-    setOccupe("categorie");
-    const r = await ecrireDashboard("restaurant.categorie.supprimer", { etablissementId: e.id, id: suppression.id });
-    setOccupe(null);
-    setSuppression(null);
-    if (!r.ok) return setErreur(r.error);
-    router.refresh();
+  // Catégorie (vide) retirée tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimerCategorie(c: Categorie) {
+    const avant = categories;
+    supprimerAvecAnnulation({
+      message: `Catégorie « ${c.nom} » supprimée`,
+      masquer: () => setCategories((l) => l.filter((x) => x.id !== c.id)),
+      restaurer: () => setCategories(avant),
+      executer: () => ecrireDashboard("restaurant.categorie.supprimer", { etablissementId: e.id, id: c.id }),
+      envoiDeSecours: secoursDashboard("restaurant.categorie.supprimer", { etablissementId: e.id, id: c.id }),
+      apres: () => router.refresh(),
+    });
   }
 
   async function exporter() {
@@ -196,7 +202,7 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
               <Bouton variante="secondaire" onClick={() => setEditionCategorie(null)}>
                 Annuler
               </Bouton>
-              <Bouton onClick={enregistrerCategorie} disabled={occupe === "categorie" || !editionCategorie?.nom.trim()}>
+              <Bouton onClick={enregistrerCategorie} disabled={!editionCategorie?.nom.trim()} etat={occupe === "categorie" ? "encours" : "repos"}>
                 Enregistrer
               </Bouton>
             </>
@@ -209,23 +215,6 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
             </div>
           )}
         </Modale>
-        <Modale
-          ouvert={!!suppression}
-          titre="Supprimer la catégorie ?"
-          description={suppression ? `« ${suppression.nom} » sera supprimée. Elle doit être vide.` : undefined}
-          onFermer={() => setSuppression(null)}
-          largeur="sm"
-          actions={
-            <>
-              <Bouton variante="secondaire" onClick={() => setSuppression(null)}>
-                Annuler
-              </Bouton>
-              <Bouton variante="danger" onClick={supprimerCategorie} disabled={occupe === "categorie"}>
-                Supprimer
-              </Bouton>
-            </>
-          }
-        />
         {photos && <PhotosPlats menu={menu} onFermer={() => setPhotos(false)} />}
         {csv && <ImportCsv etablissement={e} onFermer={() => setCsv(false)} />}
       </>
@@ -303,7 +292,6 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
         ))}
       </div>
 
-      {erreur && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       {glisserPermis && <p className="hidden text-xs text-texte-secondaire lg:block">Glissez les poignées pour changer l&apos;ordre des catégories et des plats.</p>}
 
       {categories.map((c, ic) => {
@@ -354,7 +342,7 @@ export function ListePlats({ menu }: { menu: MenuClient }) {
                 <Bouton variante="discret" taille="petit" aria-label={`Renommer ${c.nom}`} onClick={() => setEditionCategorie({ id: c.id, nom: c.nom, description: c.description ?? "" })} className="!px-2">
                   <Pencil className="h-4 w-4" aria-hidden="true" />
                 </Bouton>
-                <Bouton variante="discret" taille="petit" aria-label={`Supprimer ${c.nom}`} onClick={() => setSuppression(c)} className="!px-2">
+                <Bouton variante="discret" taille="petit" aria-label={`Supprimer ${c.nom}`} onClick={() => (tousProduits.some((p) => p.categorie_id === c.id) ? notifier.erreur(`« ${c.nom} » contient encore des plats : déplacez-les ou supprimez-les d'abord.`) : supprimerCategorie(c))} className="!px-2">
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Bouton>
                 </>)}

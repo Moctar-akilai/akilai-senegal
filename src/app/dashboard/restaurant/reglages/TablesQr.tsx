@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Pencil, Plus, QrCode, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, Modale, PageVide } from "@/components/ui";
+import { afficherErreur, Bouton, Carte, Champ, demasquerElement, EnTeteCarte, masquerElement, Modale, notifier, PageVide, secoursDashboard, supprimerAvecAnnulation, useElementsMasques } from "@/components/ui";
 import { messageTable } from "@/lib/restaurant/commandes-commun";
 
 type TableVue = { id: string; nom: string; position: number; svg: string | null; lien: string | null };
@@ -19,12 +19,29 @@ function nomsDepuisSaisie(t: string): string[] {
   return t.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
 }
 
-export function TablesQr({ etablissement, tables, numero, surPlace }: { etablissement: { id: string; nom: string }; tables: TableVue[]; numero: string | null; surPlace: boolean }) {
+export function TablesQr({ etablissement, tables: toutesTables, numero, surPlace }: { etablissement: { id: string; nom: string }; tables: TableVue[]; numero: string | null; surPlace: boolean }) {
+  const masques = useElementsMasques();
+  const tables = toutesTables.filter((t) => !masques.has(t.id));
   const router = useRouter();
   const [saisie, setSaisie] = useState("");
   const [renommage, setRenommage] = useState<{ id: string; nom: string } | null>(null);
   const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
+
+  // Table retirée tout de suite, supprimée au bout de 6 s sauf « Annuler ».
+  function supprimerTable(t: { id: string; nom: string }) {
+    supprimerAvecAnnulation({
+      message: `${/^\d+$/.test(t.nom) ? `Table ${t.nom}` : t.nom} supprimée`,
+      masquer: () => masquerElement(t.id),
+      restaurer: () => demasquerElement(t.id),
+      executer: () => ecrireDashboard("restaurant.table.supprimer", { id: t.id }),
+      envoiDeSecours: secoursDashboard("restaurant.table.supprimer", { id: t.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(t.id), 1500);
+      },
+    });
+  }
 
   async function action(nom: string, payload: Record<string, unknown>) {
     setOccupe(true);
@@ -35,6 +52,8 @@ export function TablesQr({ etablissement, tables, numero, surPlace }: { etabliss
       setErreur(r.error);
       return false;
     }
+    if (nom === "restaurant.table.ajouter") notifier.succes("Tables ajoutées");
+    else if (nom === "restaurant.table.renommer") notifier.succes("Table renommée");
     router.refresh();
     return true;
   }
@@ -69,7 +88,6 @@ export function TablesQr({ etablissement, tables, numero, surPlace }: { etabliss
             Ajouter
           </Bouton>
         </form>
-        {erreur && <p role="alert" className="mt-3 text-sm text-erreur">{erreur}</p>}
       </Carte>
 
       {tables.length === 0 ? (
@@ -106,7 +124,7 @@ export function TablesQr({ etablissement, tables, numero, surPlace }: { etabliss
                   <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Renommer ${t.nom}`} onClick={() => setRenommage({ id: t.id, nom: t.nom })}>
                     <Pencil className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
-                  <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${t.nom}`} disabled={occupe} onClick={() => action("restaurant.table.supprimer", { id: t.id })}>
+                  <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${t.nom}`} disabled={occupe} onClick={() => supprimerTable(t)}>
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Bouton>
                 </div>

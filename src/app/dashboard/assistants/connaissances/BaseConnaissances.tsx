@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FileText, Globe, ImageIcon, Search, Trash2, Eye, Pencil, Upload } from "lucide-react";
-import { Bouton, Carte, Champ, CLASSES_CHAMP, EnTeteCarte, Modale, Onglets, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, afficherMessage, Bouton, Carte, Champ, CLASSES_CHAMP, demasquerElement, EnTeteCarte, masquerElement, Modale, notifier, Onglets, PageVide, Pastille, secoursDashboard, supprimerAvecAnnulation, useElementsMasques } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { createClient } from "@/lib/supabase/client";
 import { libelleCredits } from "@/lib/credits/credits-commun";
@@ -165,14 +165,15 @@ function IconeSource({ type }: { type: TypeSource }) {
   );
 }
 
-function Documents({ documents, caracteres, tarifs, modeCredits }: { documents: SourceVue[]; caracteres: number; tarifs: { indexation: number; recherche: number }; modeCredits: "mesure" | "actif" }) {
+function Documents({ documents: tousDocuments, caracteres, tarifs, modeCredits }: { documents: SourceVue[]; caracteres: number; tarifs: { indexation: number; recherche: number }; modeCredits: "mesure" | "actif" }) {
+  const masques = useElementsMasques();
+  const documents = tousDocuments.filter((d) => !masques.has(d.id));
   const router = useRouter();
   const entree = useRef<HTMLInputElement>(null);
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<{ type: "erreur" | "succes"; texte: string } | null>(null);
+  const setMessage = afficherMessage;
   const [siteOuvert, setSiteOuvert] = useState(false);
   const [apercu, setApercu] = useState<SourceVue | null>(null);
-  const [aSupprimer, setASupprimer] = useState<SourceVue | null>(null);
 
   async function importer(fichiers: FileList | null) {
     if (!fichiers?.length) return;
@@ -184,6 +185,7 @@ function Documents({ documents, caracteres, tarifs, modeCredits }: { documents: 
         setMessage({ type: "erreur", texte: `${fichier.name} : ${erreur}` });
         break;
       }
+      setMessage({ type: "succes", texte: `« ${fichier.name} » ajouté : indexation en cours` });
     }
     setEnvoi(false);
     if (entree.current) entree.current.value = "";
@@ -221,7 +223,6 @@ function Documents({ documents, caracteres, tarifs, modeCredits }: { documents: 
           Coût : {libelleCredits(tarifs.indexation)} par tranche de {nombre(CARACTERES_PAR_TRANCHE)} caractères à l&apos;indexation, {libelleCredits(tarifs.recherche)} par question recherchée
           {modeCredits === "mesure" ? " (mesuré, jamais bloquant pour le moment)" : ""}.
         </p>
-        {message && <p className={`mt-3 text-sm ${message.type === "erreur" ? "text-erreur-pastel-texte" : "text-succes-pastel-texte"}`}>{message.texte}</p>}
       </Carte>
 
       {documents.length === 0 ? (
@@ -254,7 +255,7 @@ function Documents({ documents, caracteres, tarifs, modeCredits }: { documents: 
                 <Bouton variante="discret" taille="petit" icone={<Eye className="h-3.5 w-3.5" />} disabled={d.statut !== "pret"} onClick={() => setApercu(d)}>
                   Aperçu
                 </Bouton>
-                <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setASupprimer(d)} aria-label={`Supprimer ${d.titre}`}>
+                <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => supprimerSource(d, router)} aria-label={`Supprimer ${d.titre}`}>
                   <span className="sr-only sm:not-sr-only">Supprimer</span>
                 </Bouton>
               </div>
@@ -265,7 +266,6 @@ function Documents({ documents, caracteres, tarifs, modeCredits }: { documents: 
 
       <AjoutSite ouvert={siteOuvert} onFermer={() => setSiteOuvert(false)} />
       <Apercu source={apercu} onFermer={() => setApercu(null)} />
-      <Suppression source={aSupprimer} onFermer={() => setASupprimer(null)} />
     </>
   );
 }
@@ -275,13 +275,14 @@ function AjoutSite({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void
   const [url, setUrl] = useState("");
   const [titre, setTitre] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   async function valider() {
     setEnvoi(true);
     setErreur(null);
     const r = await ecrireDashboard("connaissances.ajouterSite", { url, titre });
     setEnvoi(false);
     if (!r.ok) return setErreur(r.error);
+    notifier.succes("Site ajouté : lecture et indexation en cours");
     setUrl("");
     setTitre("");
     onFermer();
@@ -307,7 +308,6 @@ function AjoutSite({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void
       <div className="space-y-3">
         <Champ label="Adresse du site" placeholder="https://www.votre-entreprise.sn" value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" />
         <Champ label="Nom (facultatif)" value={titre} maxLength={120} onChange={(e) => setTitre(e.target.value)} />
-        {erreur && <p className="text-sm text-erreur-pastel-texte">{erreur}</p>}
       </div>
     </Modale>
   );
@@ -350,46 +350,28 @@ function Apercu({ source, onFermer }: { source: SourceVue | null; onFermer: () =
   );
 }
 
-function Suppression({ source, onFermer }: { source: SourceVue | null; onFermer: () => void }) {
-  const router = useRouter();
-  const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
-  async function supprimer() {
-    if (!source) return;
-    setEnvoi(true);
-    const r = await ecrireDashboard("connaissances.supprimer", { id: source.id });
-    setEnvoi(false);
-    if (!r.ok) return setErreur(r.error);
-    onFermer();
-    router.refresh();
-  }
-  return (
-    <Modale
-      ouvert={!!source}
-      onFermer={onFermer}
-      titre={source?.type === "photo" ? "Supprimer cette photo ?" : "Supprimer ce document ?"}
-      description={`« ${source?.titre ?? ""} » sera retiré tout de suite : l'assistant ne pourra plus s'en servir. Les messages déjà envoyés restent dans les conversations.`}
-      largeur="sm"
-      actions={
-        <>
-          <Bouton variante="secondaire" onClick={onFermer}>
-            Annuler
-          </Bouton>
-          <Bouton variante="danger" onClick={supprimer} disabled={envoi}>
-            {envoi ? "Suppression…" : "Supprimer"}
-          </Bouton>
-        </>
-      }
-    >
-      {erreur && <p className="text-sm text-erreur-pastel-texte">{erreur}</p>}
-    </Modale>
-  );
+// Document, site ou photo retiré de la liste tout de suite, supprimé au bout de
+// 6 s sauf « Annuler » (passages et fichier effacés à ce moment-là).
+function supprimerSource(source: SourceVue, router: ReturnType<typeof useRouter>) {
+  supprimerAvecAnnulation({
+    message: `${source.type === "photo" ? "Photo" : source.type === "site" ? "Site" : "Document"} « ${source.titre} » supprimé${source.type === "photo" ? "e" : ""}`,
+    masquer: () => masquerElement(source.id),
+    restaurer: () => demasquerElement(source.id),
+    executer: () => ecrireDashboard("connaissances.supprimer", { id: source.id }),
+    envoiDeSecours: secoursDashboard("connaissances.supprimer", { id: source.id }),
+    apres: () => {
+      router.refresh();
+      setTimeout(() => demasquerElement(source.id), 1500);
+    },
+  });
 }
 
-function Photos({ photos }: { photos: SourceVue[] }) {
+function Photos({ photos: toutesPhotos }: { photos: SourceVue[] }) {
+  const router = useRouter();
+  const masques = useElementsMasques();
+  const photos = toutesPhotos.filter((p) => !masques.has(p.id));
   const [ajout, setAjout] = useState(false);
   const [edition, setEdition] = useState<SourceVue | null>(null);
-  const [aSupprimer, setASupprimer] = useState<SourceVue | null>(null);
   return (
     <>
       <Carte>
@@ -439,7 +421,7 @@ function Photos({ photos }: { photos: SourceVue[] }) {
                   <Bouton variante="discret" taille="petit" icone={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEdition(p)}>
                     Modifier
                   </Bouton>
-                  <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setASupprimer(p)}>
+                  <Bouton variante="discret" taille="petit" icone={<Trash2 className="h-3.5 w-3.5" />} onClick={() => supprimerSource(p, router)}>
                     Supprimer
                   </Bouton>
                 </div>
@@ -450,7 +432,6 @@ function Photos({ photos }: { photos: SourceVue[] }) {
       )}
       <FormulairePhoto ouvert={ajout} onFermer={() => setAjout(false)} />
       <FormulairePhoto key={edition?.id ?? "aucune"} ouvert={!!edition} photo={edition} onFermer={() => setEdition(null)} />
-      <Suppression source={aSupprimer} onFermer={() => setASupprimer(null)} />
     </>
   );
 }
@@ -462,7 +443,7 @@ function FormulairePhoto({ ouvert, onFermer, photo }: { ouvert: boolean; onFerme
   const [description, setDescription] = useState(photo?.description ?? "");
   const [etiquettes, setEtiquettes] = useState(photo?.etiquettes.join(", ") ?? "");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const edition = !!photo;
 
   async function valider() {
@@ -480,6 +461,7 @@ function FormulairePhoto({ ouvert, onFermer, photo }: { ouvert: boolean; onFerme
     }
     setEnvoi(false);
     if (e) return setErreur(e);
+    notifier.succes(edition ? "Photo modifiée" : "Photo ajoutée");
     setFichier(null);
     setTitre("");
     setDescription("");
@@ -536,7 +518,6 @@ function FormulairePhoto({ ouvert, onFermer, photo }: { ouvert: boolean; onFerme
           />
         </div>
         <Champ label="Étiquettes (facultatif, séparées par des virgules)" value={etiquettes} onChange={(e) => setEtiquettes(e.target.value)} placeholder="réalisations, cuisine" />
-        {erreur && <p className="text-sm text-erreur-pastel-texte">{erreur}</p>}
       </div>
     </Modale>
   );
@@ -546,7 +527,7 @@ function TesterQuestion({ tarif, desactive }: { tarif: number; desactive: boolea
   const [question, setQuestion] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [resultat, setResultat] = useState<{ reponse: string; passages: Passage[] } | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   async function tester() {
     setEnvoi(true);
     setErreur(null);
@@ -582,7 +563,6 @@ function TesterQuestion({ tarif, desactive }: { tarif: number; desactive: boolea
         </Bouton>
       </form>
       {desactive && <p className="mt-2 text-xs text-texte-secondaire">Disponible dès qu&apos;un document est prêt.</p>}
-      {erreur && <p className="mt-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
       {resultat && (
         <div className="mt-4 space-y-4">
           <div>

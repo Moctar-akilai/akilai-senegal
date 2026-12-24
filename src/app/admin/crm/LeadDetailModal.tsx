@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { STATUT_LEAD_LABEL, type Lead } from "@/lib/admin/leads";
+import { afficherErreur, notifier } from "@/components/ui";
 
 const PLANS = ["Essentiel", "Croissance", "Pro"];
 
@@ -26,14 +27,12 @@ export function LeadDetailModal({
   const [planEstime, setPlanEstime] = useState(lead.planEstime ?? "");
   const [notes, setNotes] = useState(lead.notes ?? "");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [conversionOuverte, setConversionOuverte] = useState(false);
 
   async function enregistrer() {
     setChargement(true);
     setErreur(null);
-    setMessage(null);
     const resultat = await ecrireAdmin("lead.update", {
       leadId: lead.id,
       nom,
@@ -49,7 +48,7 @@ export function LeadDetailModal({
       setErreur(resultat.error);
       return;
     }
-    setMessage("Enregistré.");
+    notifier.succes("Fiche du prospect enregistrée");
     onMisAJour({
       ...lead,
       nom,
@@ -173,8 +172,6 @@ export function LeadDetailModal({
                 </p>
               )}
 
-              {erreur && <p className="text-sm text-erreur">{erreur}</p>}
-              {message && <p className="text-sm text-texte-secondaire">{message}</p>}
 
               <div className="flex flex-wrap gap-2 pt-2">
                 <button
@@ -239,7 +236,7 @@ function ConvertirClientForm({
   const [nom, setNom] = useState(lead.nom);
   const [telephone, setTelephone] = useState(lead.telephone ?? "");
   const [chargement, setChargement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [resultatSucces, setResultatSucces] = useState<{ gestionnaireId: string; motDePasse: string } | null>(
     null
   );
@@ -336,7 +333,6 @@ function ConvertirClientForm({
           className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
       </div>
-      {erreur && <p className="text-sm text-erreur">{erreur}</p>}
       <div className="flex gap-2 pt-2">
         <button
           type="button"

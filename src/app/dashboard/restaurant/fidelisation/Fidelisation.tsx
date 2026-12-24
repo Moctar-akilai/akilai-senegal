@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, notifier, Pastille, useEtatAction } from "@/components/ui";
 import { DELAI_AVIS_DEFAUT, DELAI_RECEPTION_DEFAUT, type ReglagesFidelisation } from "@/lib/restaurant/fidelisation-commun";
 
 // Restaurant → Fidélisation (R4) : éléments interactifs de la page.
@@ -66,18 +66,17 @@ export function ReglagesFidelisationVue({
   const [inactif, setInactif] = useState(String(fidelisation.inactif_jours));
   const [gros, setGros] = useState(fidelisation.gros_panier ? String(fidelisation.gros_panier) : "");
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const etatOccupe = useEtatAction(occupe);
   const unite = etablissement.devise === "XOF" ? "FCFA" : "€";
 
   async function enregistrer() {
     setOccupe(true);
-    setMessage(null);
     const r = await ecrireDashboard("restaurant.fidelisation.enregistrer", {
       etablissement_id: etablissement.id,
       fidelisation: { avis: { actif, lien, delai_minutes: delai }, reception: { actif: reception, delai_minutes: delaiReception }, inactif_jours: Number(inactif), gros_panier: gros },
     });
     setOccupe(false);
-    setMessage(r.ok ? { ok: true, texte: "Réglages enregistrés." } : { ok: false, texte: r.error });
+    notifier.resultat(r, "Réglages de fidélisation enregistrés");
     if (r.ok) router.refresh();
   }
 
@@ -156,10 +155,9 @@ export function ReglagesFidelisationVue({
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Bouton onClick={enregistrer} disabled={occupe}>
-          {occupe ? "Enregistrement…" : "Enregistrer"}
+        <Bouton onClick={enregistrer} etat={etatOccupe}>
+          Enregistrer
         </Bouton>
-        {message && <p className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>{message.texte}</p>}
       </div>
     </Carte>
   );
@@ -197,11 +195,10 @@ export function RelanceInactifs({
   const [valeur, setValeur] = useState("10");
   const [duree, setDuree] = useState("14");
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
 
   async function preparer() {
     setOccupe(true);
-    setMessage(null);
     const r = await ecrireDashboard<{ etat: string; campagneId?: string; code?: string | null }>("restaurant.relance.preparer", {
       etablissement_id: etablissement.id,
       offre: avecOffre ? { type, valeur, jours: Number(duree) } : null,
@@ -213,7 +210,7 @@ export function RelanceInactifs({
       return;
     }
     setMessage({
-      ok: true,
+      type: "info",
       texte:
         r.data.etat === "modele_soumis"
           ? "Le modèle « Ça fait longtemps ! » vient d'être soumis à Meta. Revenez quand il sera approuvé (souvent quelques minutes, parfois jusqu'à 24 h)."
@@ -262,13 +259,12 @@ export function RelanceInactifs({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Bouton onClick={preparer} disabled={occupe || !numero || (modeleApprouve && (inactifs?.joignables ?? 0) === 0)} title={!numero ? "Choisissez d'abord le numéro WhatsApp des commandes." : undefined}>
-            {occupe ? "Préparation…" : modeleApprouve ? "Préparer la campagne" : modele ? "Vérifier le modèle" : "Créer le modèle et préparer"}
+          <Bouton onClick={preparer} disabled={!numero || (modeleApprouve && (inactifs?.joignables ?? 0) === 0)} etat={occupe ? "encours" : "repos"} libelleEncours="Préparation…" title={!numero ? "Choisissez d'abord le numéro WhatsApp des commandes." : undefined}>
+            {modeleApprouve ? "Préparer la campagne" : modele ? "Vérifier le modèle" : "Créer le modèle et préparer"}
           </Bouton>
           {!numero && <span className="text-xs text-texte-secondaire">Choisissez d&apos;abord le numéro WhatsApp des commandes (Réglages → Commandes).</span>}
           {numero && modeleApprouve && (inactifs?.joignables ?? 0) === 0 && <span className="text-xs text-texte-secondaire">Aucun client inactif avec accord marketing pour l&apos;instant.</span>}
         </div>
-        {message && <p className={`text-sm ${message.ok ? "text-encre" : "text-erreur"}`}>{message.texte}</p>}
         {relances.length > 0 && (
           <div>
             <h3 className="mb-2 text-sm font-medium text-encre">Dernières relances</h3>

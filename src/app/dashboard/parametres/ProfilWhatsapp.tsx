@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ChangeEvent } from "react";
 import { ExternalLink, ImagePlus } from "lucide-react";
-import { Bouton, Champ, ListeDeroulante, Modale, Pastille, CLASSES_CHAMP } from "@/components/ui";
+import { afficherSucces, Bouton, Champ, CLASSES_CHAMP, ListeDeroulante, Modale, Pastille } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   CATEGORIES_PROFIL,
@@ -94,7 +94,7 @@ function FicheProfil({ channelId, numero, onFermer }: { channelId: string; numer
   const [photo, setPhoto] = useState<{ apercu: string; base64: string } | null>(null);
   const [etat, setEtat] = useState<"chargement" | "pret" | "envoi">("chargement");
   const [erreur, setErreur] = useState<string | null>(null);
-  const [succes, setSucces] = useState<string | null>(null);
+  const setSucces = afficherSucces;
 
   // Lecture chez WhatsApp à l'ouverture de la fiche.
   useEffect(() => {
@@ -265,11 +265,6 @@ function FicheProfil({ channelId, numero, onFermer }: { channelId: string; numer
       {erreur && (
         <p role="alert" className="mt-4 rounded-lg bg-erreur-pastel px-3 py-2 text-sm text-erreur-pastel-texte">
           {erreur}
-        </p>
-      )}
-      {succes && (
-        <p role="status" className="mt-4 text-sm text-succes-pastel-texte">
-          {succes}
         </p>
       )}
     </Modale>

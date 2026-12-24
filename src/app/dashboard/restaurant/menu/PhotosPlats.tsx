@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ImagePlus, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, CLASSES_CHAMP, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, CLASSES_CHAMP, Modale, notifier } from "@/components/ui";
 import { LIMITES_MENU } from "@/lib/restaurant/menu-commun";
 import type { MenuClient } from "../donnees";
 import { cle, envoyerFichiersTemporaires } from "./commun";
@@ -20,7 +20,7 @@ export function PhotosPlats({ menu, onFermer }: { menu: MenuClient; onFermer: ()
   const [lignes, setLignes] = useState<Ligne[]>([]);
   const [occupe, setOccupe] = useState(false);
   const [avancement, setAvancement] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const plats = [...menu.produits].sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
 
   useEffect(() => () => lignes.forEach((l) => URL.revokeObjectURL(l.apercu)), [lignes]);
@@ -67,6 +67,7 @@ export function PhotosPlats({ menu, onFermer }: { menu: MenuClient; onFermer: ()
       }
     }
     setOccupe(false);
+    notifier.succes(retenues.length > 1 ? `${retenues.length} photos ajoutées` : "Photo ajoutée");
     router.refresh();
     onFermer();
   }
@@ -103,7 +104,6 @@ export function PhotosPlats({ menu, onFermer }: { menu: MenuClient; onFermer: ()
           <span className="font-medium text-encre">Choisir des photos</span>
           <span>JPEG, PNG ou WebP · 10 Mo par photo · {LIMITES_MENU.photosParEnvoi} à la fois. Nommez vos fichiers comme vos plats pour les rapprocher automatiquement.</span>
         </button>
-        {erreur && <p role="alert" className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">{erreur}</p>}
         {lignes.length > 0 && (
           <ul className="grid gap-3 sm:grid-cols-2">
             {lignes.map((l) => (

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/components/ui";
+import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille, useAction, useModificationsNonEnregistrees, type EtatBouton } from "@/components/ui";
 import { CHOIX_EN_LIGNE, DELAIS_LIEN, DELAIS_RAPPEL_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { ConnexionPaiement, type CompteAffiche } from "./PaiementEnLigne";
 import { ConnexionUberDirect, type CompteUberAffiche } from "./LivraisonUber";
@@ -17,28 +17,26 @@ import { MESSAGE_CAISSE_NON_CONNECTEE, MESSAGE_NUMERO_REQUIS, messageDoubleCours
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
 // l'assistant, modes, retrait, cadence ; livraison ; paiement.
 
+const SUCCES_SECTION = {
+  commande: "Réglages des commandes enregistrés",
+  livraison: "Réglages de livraison enregistrés",
+  paiement: "Réglages de paiement enregistrés",
+  experience: "Réglages de l'expérience enregistrés",
+} as const;
+
+// Enregistrement d'une section des réglages : bouton avec état, notification
+// de succès ou d'erreur ; `apres` (marquer le formulaire comme enregistré).
 export function useEnregistrer(etablissementId: string, section: "commande" | "livraison" | "paiement" | "experience") {
   const router = useRouter();
-  const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
-  async function enregistrer(valeurs: unknown) {
-    setOccupe(true);
-    setMessage(null);
-    const r = await ecrireDashboard("restaurant.reglagesCommande.enregistrer", { etablissement_id: etablissementId, section, valeurs });
-    setOccupe(false);
-    setMessage(r.ok ? { ok: true, texte: "Réglages enregistrés." } : { ok: false, texte: r.error });
-    if (r.ok) router.refresh();
+  const action = useAction();
+  async function enregistrer(valeurs: unknown, apres?: () => void) {
+    const r = await action.executer(() => ecrireDashboard("restaurant.reglagesCommande.enregistrer", { etablissement_id: etablissementId, section, valeurs }), { succes: SUCCES_SECTION[section] });
+    if (r?.ok) {
+      apres?.();
+      router.refresh();
+    }
   }
-  return { occupe, message, enregistrer };
-}
-
-function Retour({ message }: { message: { ok: boolean; texte: string } | null }) {
-  if (!message) return null;
-  return (
-    <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-      {message.texte}
-    </p>
-  );
+  return { etat: action.etat, enregistrer };
 }
 
 export function Case({ coche, onChange, children, aide, disabled }: { coche: boolean; onChange: (v: boolean) => void; children: React.ReactNode; aide?: string; disabled?: boolean }) {
@@ -53,13 +51,13 @@ export function Case({ coche, onChange, children, aide, disabled }: { coche: boo
   );
 }
 
-export function BarreEnregistrer({ occupe, message, onClick }: { occupe: boolean; message: { ok: boolean; texte: string } | null; onClick: () => void }) {
+export function BarreEnregistrer({ etat, onClick, modifie }: { etat: EtatBouton; onClick: () => void; modifie?: boolean }) {
   return (
     <div className="sticky -bottom-5 z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
-      <Bouton onClick={onClick} disabled={occupe}>
-        {occupe ? "Enregistrement…" : "Enregistrer"}
+      <Bouton onClick={onClick} etat={etat}>
+        Enregistrer
       </Bouton>
-      <Retour message={message} />
+      {modifie && etat === "repos" && <span className="text-xs text-texte-secondaire">Modifications non enregistrées</span>}
     </div>
   );
 }
@@ -99,7 +97,8 @@ export function ReglagesCommandes({
     cadence_max_par_creneau: reglages.cadence_max_par_creneau == null ? "" : String(reglages.cadence_max_par_creneau),
     channel_account_id: reglages.channel_account_id ?? "",
   });
-  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "commande");
+  const { etat, enregistrer } = useEnregistrer(etablissement.id, "commande");
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees(v);
   const basculerMode = (m: ModeCommande, on: boolean) => setV({ ...v, modes: on ? [...v.modes, m] : v.modes.filter((x) => x !== m) });
 
   return (
@@ -183,10 +182,10 @@ export function ReglagesCommandes({
         </div>
       </Carte>
       <BarreEnregistrer
-        occupe={occupe}
-        message={message}
+        etat={etat}
+        modifie={modifie}
         onClick={() =>
-          enregistrer({ ...v, cadence_max_par_creneau: v.cadence_max_par_creneau === "" ? null : v.cadence_max_par_creneau, channel_account_id: v.channel_account_id || null })
+          enregistrer({ ...v, cadence_max_par_creneau: v.cadence_max_par_creneau === "" ? null : v.cadence_max_par_creneau, channel_account_id: v.channel_account_id || null }, () => marquerEnregistre())
         }
       />
     </div>
@@ -243,7 +242,8 @@ export function ReglagesLivraisonVue({
   const connectes = { uber_direct: !!uber.compte, stuart: !!stuart.compte };
   const lesDeux = connectes.uber_direct && connectes.stuart;
   const tarifUber = !!prestataire && g.frais_mode === "uber";
-  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "livraison");
+  const { etat, enregistrer } = useEnregistrer(etablissement.id, "livraison");
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ g, zones, livreurs, ajustement });
   const devise = etablissement.devise === "EUR" ? "€" : "F CFA";
   const majZone = (i: number, p: Partial<ZoneSaisie>) => setZones(zones.map((z, n) => (n === i ? { ...z, ...p } : z)));
   const majLivreur = (i: number, p: Partial<LivreurSaisie>) => setLivreurs(livreurs.map((l, n) => (n === i ? { ...l, ...p } : l)));
@@ -558,8 +558,8 @@ export function ReglagesLivraisonVue({
         )}
       </Carte>
       <BarreEnregistrer
-        occupe={occupe}
-        message={message}
+        etat={etat}
+        modifie={modifie}
         onClick={() =>
           enregistrer({
             ...g,
@@ -567,7 +567,7 @@ export function ReglagesLivraisonVue({
             uber_ajustement: ajustement,
             zones: zones.map((z) => ({ ...(z.id ? { id: z.id } : {}), nom: z.nom, type: z.type, rayon_km: z.rayon_km, valeurs: z.valeurs, frais: z.frais || "0" })),
             livreurs: livreurs.map((l) => ({ ...(l.id ? { id: l.id } : {}), nom: l.nom, telephone: l.telephone, accord: l.accord, accord_le: l.accord ? l.accord_le : null })),
-          })
+          }, () => marquerEnregistre())
         }
       />
       {(g.expedition === "uber_direct" || uber.compte) && <ConnexionUberDirect etablissementId={etablissement.id} compte={uber.compte} urlWebhook={uber.urlWebhook} />}
@@ -592,7 +592,8 @@ export function ReglagesPaiementVue({
   urlsNotification: Record<Fournisseur, string>;
 }) {
   const [v, setV] = useState({ ...paiement, lien_texte: paiement.lien_texte ?? "" });
-  const { occupe, message, enregistrer } = useEnregistrer(etablissement.id, "paiement");
+  const { etat, enregistrer } = useEnregistrer(etablissement.id, "paiement");
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees(v);
   const modesAffiches = modes.length ? modes : MODES.map((m) => m.code);
   return (
     <div className="space-y-5">
@@ -674,7 +675,7 @@ export function ReglagesPaiementVue({
           </div>
         </Carte>
       )}
-      <BarreEnregistrer occupe={occupe} message={message} onClick={() => enregistrer({ ...v, en_ligne: compte ? v.en_ligne : { sur_place: "non", a_emporter: "non", livraison: "non" } })} />
+      <BarreEnregistrer etat={etat} modifie={modifie} onClick={() => enregistrer({ ...v, en_ligne: compte ? v.en_ligne : { sur_place: "non", a_emporter: "non", livraison: "non" } }, () => marquerEnregistre())} />
     </div>
   );
 }

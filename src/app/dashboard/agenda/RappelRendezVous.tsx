@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { variablesDuCorps } from "@/lib/whatsapp/modeles-commun";
+import { afficherMessage } from "@/components/ui";
 import {
   CHAMPS_RAPPEL,
   CHOIX_DELAI,
@@ -53,7 +54,7 @@ export function RappelRendezVous({
   const [delai, setDelai] = useState(valeurDuDelai(config?.delai ?? { mode: "veille", heure: "18:00" }));
   const [variables, setVariables] = useState<CorrespondancesRappel>(config?.variables ?? {});
   const [chargement, setChargement] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const setMessage = afficherMessage;
 
   const modelesNumero = useMemo(() => modeles.filter((m) => m.numeroId === numeroId && m.utilitaire), [modeles, numeroId]);
   const modele = modelesNumero.find((m) => m.id === modeleId) ?? null;
@@ -203,7 +204,6 @@ export function RappelRendezVous({
       )}
 
       {coutCredits && <p className="text-xs text-texte-secondaire">Coût d&apos;un rappel : {coutCredits}.</p>}
-      {message && <p className={`text-sm ${message.ok ? "text-succes" : "text-erreur"}`}>{message.texte}</p>}
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <button

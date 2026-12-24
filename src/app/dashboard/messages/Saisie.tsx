@@ -9,6 +9,7 @@ import { messageHorsFenetre } from "@/lib/canaux/boite";
 import type { ConversationDetail } from "./types";
 import { EnvoiModele } from "./EnvoiModele";
 import { BoutonReponsesRapides, useReponsesRapidesSaisie } from "./ReponsesRapides";
+import { afficherErreur } from "@/components/ui";
 
 
 function taille(octets: number) {
@@ -20,7 +21,7 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
   const [texte, setTexte] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const champ = useRef<HTMLTextAreaElement>(null);
   const selecteur = useRef<HTMLInputElement>(null);
   const rapides = useReponsesRapidesSaisie(texte, setTexte, champ);
@@ -118,11 +119,6 @@ export function Saisie({ conversation }: { conversation: ConversationDetail }) {
 
   return (
     <div className="shrink-0 border-t border-bordure bg-carte px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-4">
-      {erreur && (
-        <p className="mb-2 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte" role="alert">
-          {erreur}
-        </p>
-      )}
       {fichier && (
         <div className="mb-2 flex items-center gap-2 rounded-lg border border-bordure bg-brume px-3 py-2 text-xs text-encre">
           <FileText className="h-4 w-4 shrink-0 text-texte-secondaire" aria-hidden="true" />

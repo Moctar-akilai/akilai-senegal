@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Download, Search, SlidersHorizontal, Tag, Users, X } from "lucide-react";
-import { Bouton, BoutonLien, CLASSES_CHAMP, Modale, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, BoutonLien, CLASSES_CHAMP, Modale, PageVide, Pastille, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
   CANAUX_CONTACT,
@@ -99,6 +99,7 @@ export function ListeContacts({
   const [fenetre, setFenetre] = useState<null | "etiquette" | "segment">(null);
   const [message, setMessage] = useState<{ ton: "succes" | "erreur"; texte: string } | null>(null);
   const [exportEnCours, setExportEnCours] = useState(false);
+  const etatExportEnCours = useEtatAction(exportEnCours);
 
 
   function aller(modif: Partial<FiltresContacts>) {
@@ -202,8 +203,8 @@ export function ListeContacts({
               </Link>
             )}
             {selection.size === 0 && (
-              <Bouton variante="discret" taille="petit" icone={<Download className="h-4 w-4" />} onClick={exporter} disabled={exportEnCours || total === 0}>
-                {exportEnCours ? "Export…" : "Exporter en CSV"}
+              <Bouton variante="discret" taille="petit" icone={<Download className="h-4 w-4" />} onClick={exporter} disabled={total === 0} etat={etatExportEnCours} libelleEncours="Export…" libelleSucces="Exporté">
+                Exporter en CSV
               </Bouton>
             )}
           </div>
@@ -400,7 +401,7 @@ function Filtre({ label, valeur, onChange, options, tous }: { label: string; val
 function FenetreEtiquette({ ouvert, ids, etiquettes, onFermer, onFait }: { ouvert: boolean; ids: string[]; etiquettes: string[]; onFermer: () => void; onFait: (t: string) => void }) {
   const [valeur, setValeur] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function appliquer(operation: "ajouter" | "retirer") {
     setEnvoi(true);
@@ -441,7 +442,6 @@ function FenetreEtiquette({ ouvert, ids, etiquettes, onFermer, onFait }: { ouver
           <option key={e} value={e} />
         ))}
       </datalist>
-      {erreur && <p className="mt-2 text-sm text-erreur">{erreur}</p>}
     </Modale>
   );
 }
@@ -450,7 +450,7 @@ function FenetreSegment({ ouvert, ids, segments, onFermer, onFait }: { ouvert: b
   const [choix, setChoix] = useState<string>("nouveau");
   const [nom, setNom] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   async function ajouter() {
     setEnvoi(true);
@@ -491,7 +491,6 @@ function FenetreSegment({ ouvert, ids, segments, onFermer, onFait }: { ouvert: b
           </label>
         ))}
       </fieldset>
-      {erreur && <p className="mt-2 text-sm text-erreur">{erreur}</p>}
     </Modale>
   );
 }

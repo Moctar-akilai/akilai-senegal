@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plug, RefreshCw } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Carte, EnTeteCarte, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, EnTeteCarte, Modale, notifier, Pastille } from "@/components/ui";
 import { formaterDateHeure } from "@/lib/fuseau";
 import { SOURCES_MENU, type ElementSansRef, type SourceMenu } from "@/lib/restaurant/hubrise/hubrise-commun";
 
@@ -73,21 +73,23 @@ export function ConnexionsCaisse({
   const router = useRouter();
   const [ouvertLe] = useState(() => Date.now());
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ ton: "succes" | "erreur" | "neutre"; texte: string } | null>(() => {
-    if (!retour.etat) return null;
-    if (retour.etat === "erreur") return { ton: "erreur", texte: RAISONS[retour.raison ?? ""] ?? "La connexion n'a pas abouti. Réessayez." };
-    return RETOURS[retour.etat] ?? null;
-  });
+  // Retour de HubRise (connexion, annulation, erreur) : notification une fois.
+  const retourAnnonce = useRef(false);
+  useEffect(() => {
+    if (retourAnnonce.current || !retour.etat) return;
+    retourAnnonce.current = true;
+    const m = retour.etat === "erreur" ? { ton: "erreur" as const, texte: RAISONS[retour.raison ?? ""] ?? "La connexion n'a pas abouti. Réessayez." } : RETOURS[retour.etat];
+    if (m) afficherMessage({ type: m.ton === "neutre" ? "info" : m.ton, texte: m.texte });
+  }, [retour.etat, retour.raison]);
   const [confirmer, setConfirmer] = useState<"deconnecter" | "source" | null>(null);
 
   async function action(nom: string, payload: Record<string, unknown>, succes?: string) {
     setOccupe(nom);
-    setMessage(null);
     const r = await ecrireDashboard(nom, { etablissementId: etablissement.id, ...payload });
     setOccupe(null);
     setConfirmer(null);
-    if (!r.ok) return setMessage({ ton: "erreur", texte: r.error });
-    if (succes) setMessage({ ton: "succes", texte: succes });
+    if (!r.ok) return void notifier.erreur(r.error);
+    if (succes) notifier.succes(succes);
     router.refresh();
   }
 
@@ -96,11 +98,6 @@ export function ConnexionsCaisse({
 
   return (
     <div className="space-y-5">
-      {message && (
-        <p role="status" className={`rounded-lg p-3 text-sm ${message.ton === "succes" ? "bg-succes-pastel text-succes-pastel-texte" : message.ton === "erreur" ? "bg-erreur-pastel text-erreur-pastel-texte" : "bg-brume text-encre"}`}>
-          {message.texte}
-        </p>
-      )}
 
       <Carte>
         <EnTeteCarte

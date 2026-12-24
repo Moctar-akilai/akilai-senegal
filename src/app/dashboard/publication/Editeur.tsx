@@ -50,7 +50,7 @@ import {
   LIBELLE_STATUT_PUBLICATION,
   TON_STATUT_PUBLICATION,
 } from "@/lib/publication/interface-commun";
-import { Bouton, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
 import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
 import { BandeauSimulation } from "./BandeauSimulation";
@@ -270,9 +270,15 @@ export function Editeur({
   );
   const [choixMedias, setChoixMedias] = useState<CibleMedias | null>(null);
   const [occupe, setOccupe] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(
-    null,
-  );
+  // Message gardé dans la barre d'action seulement après un envoi en
+  // publication directe TikTok (délai de traitement, exigé par TikTok) ; les
+  // autres retours passent par les notifications de l'application.
+  const [messageTiktok, setMessageTiktok] = useState<string | null>(null);
+  const setMessage = (m: { ok: boolean; texte: string } | null) => {
+    if (!m) return setMessageTiktok(null);
+    if (m.ok && m.texte.includes(MESSAGE_DELAI_TIKTOK)) setMessageTiktok(m.texte);
+    afficherMessage({ ok: m.ok, texte: m.texte });
+  };
   const [refus, setRefus] = useState("");
   const [modifie, setModifie] = useState(false);
   const [etape, setEtape] = useState(0);
@@ -1094,12 +1100,9 @@ export function Editeur({
 
       {/* Barre d'action */}
       <div className="sticky -bottom-5 z-20 -mx-4 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
-        {message && (
-          <p
-            className={`mb-2 text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}
-            role="status"
-          >
-            {message.texte}
+        {messageTiktok && (
+          <p className="mb-2 text-sm text-succes-pastel-texte" role="status">
+            {messageTiktok}
           </p>
         )}
         {droits.valider && (
@@ -1152,7 +1155,7 @@ export function Editeur({
                     confirm(
                       "Annuler cette publication ? Rien ne sera publié.",
                     ) &&
-                    action("publication.annuler", {}, "Publication annulée.")
+                    action("publication.annuler", {}, "Publication annulée")
                   }
                 >
                   Annuler la publication
@@ -1166,7 +1169,7 @@ export function Editeur({
                   disabled={occupe}
                   onClick={() =>
                     confirm("Supprimer définitivement cette publication ?") &&
-                    action("publication.supprimer", {}, "Supprimée.")
+                    action("publication.supprimer", {}, "Publication supprimée")
                   }
                 >
                   Supprimer
@@ -1190,7 +1193,7 @@ export function Editeur({
                 variante="secondaire"
                 disabled={occupe || versions.length === 0}
                 onClick={() =>
-                  action("enregistrer", {}, "Brouillon enregistré.")
+                  action("enregistrer", {}, "Brouillon enregistré")
                 }
               >
                 <span>
@@ -1229,7 +1232,7 @@ export function Editeur({
                 disabled={occupe}
                 onClick={() =>
                   confirm("Annuler cette publication ? Rien ne sera publié.") &&
-                  action("publication.annuler", {}, "Publication annulée.")
+                  action("publication.annuler", {}, "Publication annulée")
                 }
               >
                 Annuler la publication
@@ -1242,7 +1245,7 @@ export function Editeur({
                 disabled={occupe}
                 onClick={() =>
                   confirm("Supprimer définitivement cette publication ?") &&
-                  action("publication.supprimer", {}, "Supprimée.")
+                  action("publication.supprimer", {}, "Publication supprimée")
                 }
               >
                 Supprimer

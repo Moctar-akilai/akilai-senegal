@@ -18,15 +18,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import {
-  Bouton,
-  classesBouton,
-  Champ,
-  ListeDeroulante,
-  Modale,
-  PageVide,
-  Pastille,
-} from "@/components/ui";
+import { afficherErreur, Bouton, Champ, classesBouton, ListeDeroulante, Modale, notifier, PageVide, Pastille } from "@/components/ui";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
 import { DEFINITIONS_PAIEMENT, nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import {
@@ -136,7 +128,7 @@ export function EcranCommandes({
     autre: string;
   } | null>(null);
   const [occupe, setOccupe] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   const nouvelles = commandes.filter((c) => c.statut === "nouvelle");
   const aRembourser = commandes.filter(
@@ -235,6 +227,21 @@ export function EcranCommandes({
     return () => clearInterval(t);
   }, [nouvelles.length, son]);
 
+  // Notification après chaque action réussie (la carte change aussi d'état).
+  const SUCCES_ACTIONS: Record<string, string> = {
+    "restaurant.commande.accepter": "Commande acceptée : le client est prévenu",
+    "restaurant.commande.refuser": "Commande refusée : le client est prévenu",
+    "restaurant.commande.statut": "Commande mise à jour",
+    "restaurant.commande.payee": "Commande marquée comme payée",
+    "restaurant.commande.courseCommandee": "Course notée comme commandée",
+    "restaurant.commande.envoyerLivreurs": "Course envoyée aux livreurs",
+    "restaurant.commande.remboursee": "Remboursement noté",
+    "restaurant.commande.renvoyerCaisse": "Commande renvoyée à la caisse",
+    "restaurant.commande.creerCourse": "Course demandée",
+    "restaurant.commande.annulerCourse": "Course annulée",
+    "restaurant.commande.livreur": "Livreur enregistré",
+  };
+
   async function action(nom: string, payload: Record<string, unknown>) {
     setOccupe(String(payload.id));
     setErreur(null);
@@ -245,6 +252,8 @@ export function EcranCommandes({
       router.refresh();
       return false;
     }
+    const succes = nom === "restaurant.commande.reclamation" ? (payload.reclamation ? "Réclamation notée" : "Réclamation retirée") : SUCCES_ACTIONS[nom];
+    if (succes) notifier.succes(succes);
     router.refresh();
     return true;
   }
@@ -307,14 +316,6 @@ export function EcranCommandes({
             ? "1 nouvelle commande à accepter"
             : `${nouvelles.length} nouvelles commandes à accepter`}
         </div>
-      )}
-      {erreur && (
-        <p
-          role="alert"
-          className="mb-4 rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte"
-        >
-          {erreur}
-        </p>
       )}
 
       {commandes.length === 0 ? (

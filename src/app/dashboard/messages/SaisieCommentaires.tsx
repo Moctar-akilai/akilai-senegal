@@ -7,6 +7,7 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { dateHeure } from "./format";
 import type { ConversationDetail } from "./types";
 import { BoutonReponsesRapides, useReponsesRapidesSaisie } from "./ReponsesRapides";
+import { afficherErreur } from "@/components/ui";
 
 // Réponse à un commentaire Facebook ou Instagram : publique (sous le
 // commentaire) ou privée (Messenger / Direct). Meta n'autorise qu'UNE
@@ -18,7 +19,7 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
   const [choisi, setChoisi] = useState<string | null>(null);
   const [texte, setTexte] = useState("");
   const [envoi, setEnvoi] = useState<"public" | "prive" | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const [maintenant] = useState(() => Date.now());
   const champ = useRef<HTMLTextAreaElement>(null);
   const rapides = useReponsesRapidesSaisie(texte, setTexte, champ);
@@ -62,11 +63,6 @@ export function SaisieCommentaires({ conversation }: { conversation: Conversatio
 
   return (
     <div className="shrink-0 border-t border-bordure bg-carte px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-4">
-      {erreur && (
-        <p className="mb-2 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte" role="alert">
-          {erreur}
-        </p>
-      )}
       {commentaires.length > 1 && (
         <label className="mb-2 block text-xs text-texte-secondaire">
           Répondre au commentaire

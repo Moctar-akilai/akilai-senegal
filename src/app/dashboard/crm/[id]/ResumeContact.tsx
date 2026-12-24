@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton } from "@/components/ui";
+import { Bouton, notifier, useEtatAction } from "@/components/ui";
 
 // Résumé client (migration 058) : écrit par l'assistant après chaque
 // conversation terminée, modifiable par l'entreprise ; donné à l'assistant
@@ -11,15 +11,14 @@ import { Bouton } from "@/components/ui";
 export function ResumeContact({ contactId, initial, source, le }: { contactId: string; initial: string; source: "ia" | "entreprise" | null; le: string | null }) {
   const router = useRouter();
   const [texte, setTexte] = useState(initial);
-  const [message, setMessage] = useState<string | null>(null);
   const [envoi, setEnvoi] = useState(false);
   const modifie = texte.trim() !== initial.trim();
+  const etat = useEtatAction(envoi);
 
   async function enregistrer() {
     setEnvoi(true);
-    setMessage(null);
     const r = await ecrireDashboard("contact.modifierResume", { id: contactId, resume: texte.trim() || null });
-    setMessage(r.ok ? (texte.trim() ? "Résumé enregistré." : "Résumé effacé.") : r.error);
+    notifier.resultat(r, texte.trim() ? "Résumé enregistré" : "Résumé effacé");
     setEnvoi(false);
     if (r.ok) router.refresh();
   }
@@ -42,14 +41,13 @@ export function ResumeContact({ contactId, initial, source, le }: { contactId: s
         {le ? `${source === "entreprise" ? "Modifié par votre équipe" : "Écrit par l'assistant"} le ${new Date(le).toLocaleDateString("fr-FR")}. ` : ""}
         Donné à l&apos;assistant au début des conversations suivantes.
       </p>
-      {(modifie || message) && (
+      {(modifie || etat !== "repos") && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          {modifie && (
-            <Bouton taille="petit" disabled={envoi} onClick={enregistrer}>
-              {envoi ? "Enregistrement…" : "Enregistrer le résumé"}
+          {(modifie || etat !== "repos") && (
+            <Bouton taille="petit" etat={etat} onClick={enregistrer}>
+              Enregistrer le résumé
             </Bouton>
           )}
-          {message && <p className="text-xs text-texte-secondaire">{message}</p>}
         </div>
       )}
     </div>

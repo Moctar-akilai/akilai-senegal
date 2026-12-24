@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
+import { afficherErreur, notifier } from "@/components/ui";
 import {
   STATUT_TICKET_LABEL,
   PRIORITE_TICKET_LABEL,
@@ -25,25 +26,22 @@ export function TicketAdminForm({
   const router = useRouter();
   const [statut, setStatut] = useState(statutInitial);
   const [priorite, setPriorite] = useState(prioriteInitiale);
-  const [messageStatut, setMessageStatut] = useState<string | null>(null);
 
   const [contenu, setContenu] = useState("");
   const [chargementReponse, setChargementReponse] = useState(false);
-  const [erreurReponse, setErreurReponse] = useState<string | null>(null);
+  const setErreurReponse = afficherErreur;
 
   async function changerStatut(nouveauStatut: StatutTicket) {
     setStatut(nouveauStatut);
-    setMessageStatut(null);
     const resultat = await ecrireAdmin("ticket.updateStatutPriorite", { ticketId, statut: nouveauStatut });
-    setMessageStatut(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Statut modifié");
     router.refresh();
   }
 
   async function changerPriorite(nouvellePriorite: PrioriteTicket) {
     setPriorite(nouvellePriorite);
-    setMessageStatut(null);
     const resultat = await ecrireAdmin("ticket.updateStatutPriorite", { ticketId, priorite: nouvellePriorite });
-    setMessageStatut(!resultat.ok ? resultat.error : "Enregistré.");
+    notifier.resultat(resultat, "Priorité modifiée");
     router.refresh();
   }
 
@@ -100,7 +98,6 @@ export function TicketAdminForm({
             ))}
           </select>
         </div>
-        {messageStatut && <p className="text-xs text-texte-secondaire">{messageStatut}</p>}
       </div>
 
       <form onSubmit={envoyerReponse} className="mt-4 border-t border-bordure pt-4">
@@ -111,7 +108,6 @@ export function TicketAdminForm({
           placeholder="Répondre au client…"
           className="w-full rounded-lg border border-bordure px-3 py-2 text-sm outline-none focus:border-bleu"
         />
-        {erreurReponse && <p className="mt-1 text-sm text-erreur">{erreurReponse}</p>}
         <div className="mt-2 flex items-center justify-between">
           <p className="text-xs text-texte-secondaire">
             Une notification par email sera envoyée au gestionnaire.

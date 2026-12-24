@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, Modale } from "@/components/ui";
+import { afficherErreur, Bouton, Modale, useEtatAction } from "@/components/ui";
 
 // Suppression définitive d'un contact depuis sa fiche. Ses conversations et
 // messages partent avec lui ; ses fiches clients HubRise sont anonymisées.
@@ -12,7 +12,8 @@ export function SupprimerContact({ contactId, nom }: { contactId: string; nom: s
   const router = useRouter();
   const [ouvert, setOuvert] = useState(false);
   const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const etatOccupe = useEtatAction(occupe);
+  const setErreur = afficherErreur;
 
   async function supprimer() {
     setOccupe(true);
@@ -39,13 +40,12 @@ export function SupprimerContact({ contactId, nom }: { contactId: string; nom: s
             <Bouton variante="secondaire" onClick={() => setOuvert(false)} disabled={occupe}>
               Annuler
             </Bouton>
-            <Bouton variante="danger" onClick={supprimer} disabled={occupe}>
-              {occupe ? "Suppression…" : "Supprimer"}
+            <Bouton variante="danger" onClick={supprimer} etat={etatOccupe} libelleEncours="Suppression…" libelleSucces="Supprimé">
+              Supprimer
             </Bouton>
           </>
         }
       >
-        {erreur && <p className="text-sm text-erreur-pastel-texte">{erreur}</p>}
       </Modale>
     </div>
   );

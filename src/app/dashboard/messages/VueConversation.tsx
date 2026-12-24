@@ -14,6 +14,7 @@ import { IconeCanal } from "./IconeCanal";
 import { usePanneauContact } from "./usePanneauContact";
 import { dateHeure, infosCanal, initiales, jourMessage, LIBELLES_PAUSE, nomContact } from "./format";
 import type { ConversationDetail, MessageVue, NoteVue } from "./types";
+import { afficherErreur } from "@/components/ui";
 
 const CLASSE_BOUTON =
   "inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-bordure bg-carte px-3 py-1.5 text-xs font-medium text-encre transition-colors hover:bg-brume disabled:opacity-50";
@@ -31,7 +32,7 @@ export function VueConversation({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [action, setAction] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
   const panneau = usePanneauContact();
   const fil = useRef<HTMLDivElement>(null);
   const nbElements = conversation.messages.length + conversation.notes.length;
@@ -169,11 +170,6 @@ export function VueConversation({
           </div>
         )}
 
-        {erreur && (
-          <p className="shrink-0 border-b border-erreur-pastel bg-erreur-pastel px-4 py-2 text-xs text-erreur-pastel-texte" role="alert">
-            {erreur}
-          </p>
-        )}
 
         {/* Fil */}
         <div ref={fil} className="min-h-0 flex-1 overflow-y-auto bg-brume px-3 py-4 sm:px-5">

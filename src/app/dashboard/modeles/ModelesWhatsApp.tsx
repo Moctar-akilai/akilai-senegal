@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, ExternalLink, Eye, Plus, Reply, Trash2 } from "lucide-react";
-import { Bouton as BoutonUi, Modale, Pastille, type TonPastille } from "@/components/ui";
+import { afficherErreur, Bouton as BoutonUi, demasquerElement, masquerElement, Modale, notifier, Pastille, secoursDashboard, supprimerAvecAnnulation, type TonPastille, useElementsMasques } from "@/components/ui";
 import { TelephoneWhatsApp } from "./TelephoneWhatsApp";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { BibliothequeModeles } from "./BibliothequeModeles";
@@ -148,7 +148,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
   const router = useRouter();
   const [b, setB] = useState<Brouillon>(initial);
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const setMessage = afficherErreur;
   const noms = useMemo(() => variablesDuCorps(b.corps), [b.corps]);
   const apercu = remplirCorps(b.corps, Object.fromEntries(noms.map((n) => [n, b.exemples[n] || `[${n}]`])));
 
@@ -182,6 +182,7 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
       router.refresh();
       return;
     }
+    notifier.succes("Modèle envoyé à Meta pour validation");
     onFermer();
     router.refresh();
   }
@@ -353,7 +354,6 @@ function Formulaire({ numeroId, initial, onFermer }: { numeroId: string; initial
         </div>
       </div>
 
-      {message && <p className="mt-4 rounded-lg bg-erreur-pastel px-3 py-2 text-sm text-erreur-pastel-texte">{message}</p>}
 
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onFermer} className="rounded-lg border border-bordure px-4 py-2 text-sm font-medium text-encre hover:bg-bordure/60">
@@ -389,7 +389,7 @@ function dateCourte(iso: string | null) {
 function ActionsModele({ modele, onApercu, onDupliquer, onSupprimer, peutDupliquer }: { modele: ModeleVue; onApercu: () => void; onDupliquer: () => void; onSupprimer: () => void; peutDupliquer: boolean }) {
   const router = useRouter();
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const setMessage = afficherErreur;
   return (
     <div>
       <div className="flex flex-wrap justify-end gap-1">
@@ -411,6 +411,7 @@ function ActionsModele({ modele, onApercu, onDupliquer, onSupprimer, peutDupliqu
               const r = await ecrireDashboard("modele.resoumettre", { id: modele.id });
               setEnvoi(false);
               if (!r.ok) setMessage(r.error);
+              else notifier.succes("Modèle renvoyé à Meta");
               router.refresh();
             }}
           >
@@ -421,7 +422,6 @@ function ActionsModele({ modele, onApercu, onDupliquer, onSupprimer, peutDupliqu
           <Trash2 className="h-4 w-4 text-erreur" aria-hidden="true" />
         </BoutonUi>
       </div>
-      {message && <p className="mt-1 text-right text-xs text-erreur">{message}</p>}
     </div>
   );
 }
@@ -440,12 +440,25 @@ function StatutModeleVue({ modele }: { modele: ModeleVue }) {
   );
 }
 
-function ListeModeles({ modeles, expediteur, peutCreer, onDupliquer }: { modeles: ModeleVue[]; expediteur: string; peutCreer: boolean; onDupliquer: (m: ModeleVue) => void }) {
+function ListeModeles({ modeles: tousModeles, expediteur, peutCreer, onDupliquer }: { modeles: ModeleVue[]; expediteur: string; peutCreer: boolean; onDupliquer: (m: ModeleVue) => void }) {
   const router = useRouter();
   const [apercu, setApercu] = useState<ModeleVue | null>(null);
-  const [suppression, setSuppression] = useState<ModeleVue | null>(null);
-  const [envoi, setEnvoi] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const masques = useElementsMasques();
+  const modeles = tousModeles.filter((m) => !masques.has(m.id));
+  // Modèle retiré tout de suite, supprimé (chez Twilio et dans AkilAI) au bout
+  // de 6 s sauf « Annuler ». Un refus du serveur (modèle utilisé) le remet.
+  const setSuppression = (m: ModeleVue) =>
+    supprimerAvecAnnulation({
+      message: `Modèle « ${m.nom} » supprimé`,
+      masquer: () => masquerElement(m.id),
+      restaurer: () => demasquerElement(m.id),
+      executer: () => ecrireDashboard("modele.supprimer", { id: m.id }),
+      envoiDeSecours: secoursDashboard("modele.supprimer", { id: m.id }),
+      apres: () => {
+        router.refresh();
+        setTimeout(() => demasquerElement(m.id), 1500);
+      },
+    });
   const exemples = (m: ModeleVue) => Object.fromEntries(m.variables.map((v) => [v.nom, v.exemple]));
 
   return (
@@ -506,45 +519,6 @@ function ListeModeles({ modeles, expediteur, peutCreer, onDupliquer }: { modeles
         {apercu && <TelephoneWhatsApp expediteur={expediteur} entete={apercu.entete} corps={remplirCorps(apercu.corps, exemples(apercu))} pied={apercu.pied} boutons={apercu.boutons} />}
       </Modale>
 
-      <Modale
-        ouvert={!!suppression}
-        titre="Supprimer ce modèle ?"
-        description={suppression ? `« ${suppression.nom} » sera retiré chez Twilio et dans AkilAI. Les messages déjà envoyés restent dans l'historique.` : undefined}
-        largeur="sm"
-        onFermer={() => {
-          setSuppression(null);
-          setErreur(null);
-        }}
-        actions={
-          <>
-            <BoutonUi
-              variante="secondaire"
-              onClick={() => {
-                setSuppression(null);
-                setErreur(null);
-              }}
-            >
-              Annuler
-            </BoutonUi>
-            <BoutonUi
-              variante="danger"
-              disabled={envoi}
-              onClick={async () => {
-                setEnvoi(true);
-                const r = await ecrireDashboard("modele.supprimer", { id: suppression!.id });
-                setEnvoi(false);
-                if (!r.ok) return setErreur(r.error);
-                setSuppression(null);
-                router.refresh();
-              }}
-            >
-              {envoi ? "Suppression…" : "Supprimer"}
-            </BoutonUi>
-          </>
-        }
-      >
-        {erreur && <p className="text-sm text-erreur">{erreur}</p>}
-      </Modale>
     </>
   );
 }

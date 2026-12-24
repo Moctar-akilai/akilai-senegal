@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import type { ConfigIntegration } from "@/lib/integrations/fournisseurs";
+import { afficherErreur } from "@/components/ui";
 
 const DATABASE_ID_EXEMPLE = "6346f57eb3834ecd8347fbacd69320dc";
 
@@ -50,7 +51,7 @@ function FormulaireConfigNotion({
   // dans l'effet pour le faire passer à true.
   const [chargementProprietes, setChargementProprietes] = useState(true);
   const [chargementEnregistrement, setChargementEnregistrement] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const setErreur = afficherErreur;
 
   // Ne fait aucun setState synchrone avant le premier await (uniquement
   // dans le finally/catch, après une frontière asynchrone) : appelable
@@ -186,7 +187,6 @@ function FormulaireConfigNotion({
             </>
           )}
 
-          {erreur && <p className="text-sm text-erreur">{erreur}</p>}
 
           <div className="flex gap-2 pt-2">
             <button

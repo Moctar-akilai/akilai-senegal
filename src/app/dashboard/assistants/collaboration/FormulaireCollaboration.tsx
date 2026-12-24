@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bouton, Carte, Champ, EnTeteCarte, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, Carte, Champ, EnTeteCarte, Pastille, useEtatAction } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { LIBELLES_CANAL_RECOMMANDATION, MAX_DESCRIPTION_COLLABORATION, type CanalRecommandation, type StatistiquesRecommandations } from "@/lib/assistant/collaboration-commun";
 
@@ -37,7 +37,8 @@ export function FormulaireCollaboration({ actifInitial, assistants, statistiques
   const [actif, setActif] = useState(actifInitial);
   const [lignes, setLignes] = useState(assistants);
   const [envoi, setEnvoi] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const etatEnvoi = useEtatAction(envoi);
+  const setMessage = afficherMessage;
 
   function maj(id: string, partiel: Partial<AssistantVue>) {
     setLignes((l) => l.map((a) => (a.id === id ? { ...a, ...partiel } : a)));
@@ -53,7 +54,7 @@ export function FormulaireCollaboration({ actifInitial, assistants, statistiques
       setMessage({ ok: false, texte: res.error });
       return;
     }
-    setMessage({ ok: true, texte: "Enregistré." });
+    setMessage({ ok: true, texte: "Collaboration entre assistants enregistrée" });
     router.refresh();
   }
 
@@ -111,14 +112,9 @@ export function FormulaireCollaboration({ actifInitial, assistants, statistiques
           <p className="mt-3 text-sm text-attention-pastel-texte">Au moins deux assistants actifs, participants et reliés à un canal en ligne sont nécessaires.</p>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Bouton onClick={enregistrer} disabled={envoi}>
-            {envoi ? "Enregistrement…" : "Enregistrer"}
+          <Bouton onClick={enregistrer} etat={etatEnvoi}>
+            Enregistrer
           </Bouton>
-          {message && (
-            <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}>
-              {message.texte}
-            </p>
-          )}
         </div>
       </Carte>
 
