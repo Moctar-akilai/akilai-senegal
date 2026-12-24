@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type FocusEvent, type MouseEvent } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Logo } from "@/components/ui";
 import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
@@ -20,6 +20,15 @@ import { COOKIE_MENU_DEPLIE, arriveeRubrique } from "@/lib/dashboard/navigation"
 // ============================================================================
 export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: string[]; parcours: ParcoursExamen | null; deplieInitial: boolean }) {
   const [deplie, setDeplie] = useState(deplieInitial);
+  // Libellé au survol de la barre repliée : affiché en position fixe pour
+  // ne pas être coupé par le défilement interne de la barre.
+  const [bulle, setBulle] = useState<{ texte: string; y: number } | null>(null);
+  const montrer = (texte: string) => (e: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
+    if (deplie) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    setBulle({ texte, y: r.top + r.height / 2 });
+  };
+  const cacher = () => setBulle(null);
   const { rubriques, rubrique: active, href: lienActif } = useNavigation(modules, parcours);
 
   function basculer() {
@@ -32,7 +41,7 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
 
   return (
     <aside
-      className={`sticky top-0 z-30 hidden h-screen shrink-0 flex-col border-r border-bordure bg-carte lg:flex ${deplie ? "w-60" : "w-16"}`}
+      className={`relative z-30 hidden h-full min-h-0 shrink-0 flex-col border-r border-bordure bg-carte lg:flex ${deplie ? "w-60" : "w-16"}`}
       aria-label="Menu principal"
     >
       <div className={`flex h-14 shrink-0 items-center border-b border-bordure ${deplie ? "px-5" : "justify-center"}`}>
@@ -41,7 +50,9 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
         </Link>
       </div>
 
-      <nav className={`flex-1 py-3 ${deplie ? "nav-scroll overflow-y-auto px-3" : "px-2"}`}>
+      {/* Défilement interne si la hauteur manque : logo en haut et bouton de
+          repli en bas restent toujours visibles. */}
+      <nav className={`nav-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-3 ${deplie ? "px-3" : "px-2"}`} onScroll={cacher}>
         <ul className="space-y-1">
           {rubriques.map((r) => {
             const Icone = iconeRubrique(r.icone);
@@ -50,6 +61,10 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
               <li key={r.id}>
                 <Link
                   href={arriveeRubrique(r)}
+                  onMouseEnter={montrer(r.label)}
+                  onMouseLeave={cacher}
+                  onFocus={montrer(r.label)}
+                  onBlur={cacher}
                   aria-current={estActive && r.liens.length === 1 ? "page" : undefined}
                   className={`group relative flex h-11 items-center rounded-lg text-sm font-medium transition-colors ${
                     deplie ? "gap-3 px-3" : "justify-center"
@@ -60,10 +75,8 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
                   {deplie ? (
                     <span className="truncate">{r.label}</span>
                   ) : (
-                    // Libellé au survol et au focus clavier ; toujours lu par les lecteurs d'écran.
-                    <span className="pointer-events-none absolute left-full top-1/2 z-40 ml-3 -translate-y-1/2 whitespace-nowrap rounded-md bg-encre px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-[var(--shadow-flottant)] transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                      {r.label}
-                    </span>
+                    // Libellé lu par les lecteurs d'écran ; affiché au survol par la bulle.
+                    <span className="sr-only">{r.label}</span>
                   )}
                 </Link>
                 {deplie && estActive && r.liens.length > 1 && (
@@ -92,7 +105,14 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
       <div className={`shrink-0 border-t border-bordure p-2 ${deplie ? "px-3" : ""}`}>
         <button
           type="button"
-          onClick={basculer}
+          onClick={() => {
+            cacher();
+            basculer();
+          }}
+          onMouseEnter={montrer("Déplier le menu")}
+          onMouseLeave={cacher}
+          onFocus={montrer("Déplier le menu")}
+          onBlur={cacher}
           aria-expanded={deplie}
           className={`group relative flex h-11 w-full items-center rounded-lg text-sm text-texte-secondaire transition-colors hover:bg-brume hover:text-encre ${deplie ? "gap-3 px-3" : "justify-center"}`}
         >
@@ -100,12 +120,19 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
           {deplie ? (
             <span>Replier le menu</span>
           ) : (
-            <span className="pointer-events-none absolute left-full top-1/2 z-40 ml-3 -translate-y-1/2 whitespace-nowrap rounded-md bg-encre px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-[var(--shadow-flottant)] transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-              Déplier le menu
-            </span>
+            <span className="sr-only">Déplier le menu</span>
           )}
         </button>
       </div>
+      {!deplie && bulle && (
+        <span
+          aria-hidden="true"
+          style={{ top: bulle.y }}
+          className="pointer-events-none fixed left-[4.75rem] z-50 -translate-y-1/2 whitespace-nowrap rounded-md bg-encre px-2.5 py-1.5 text-xs font-medium text-white shadow-[var(--shadow-flottant)]"
+        >
+          {bulle.texte}
+        </span>
+      )}
     </aside>
   );
 }

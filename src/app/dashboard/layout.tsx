@@ -70,14 +70,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const demarrage = parcours ? null : await lireEtatDemarrage(supabase, user.id, modules, { parcoursExamen: !!parcours });
 
   return (
-    <div className="flex min-h-screen bg-brume">
+    // Cadre en pleine hauteur (100dvh) : aucune barre de défilement de page ;
+    // chaque panneau (barre d'icônes, sous-menu, contenu) défile seul.
+    <div className="relative flex h-dvh overflow-hidden bg-brume">
       <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} />
       <SousMenu modules={modules} parcours={parcours} deplieInitial={deplie} />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Hauteur fixe (h-14) : la boîte de réception s'en sert pour
-            occuper exactement le reste de l'écran. */}
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-bordure bg-carte px-4 lg:px-8">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="relative z-20 flex h-14 shrink-0 items-center gap-3 border-b border-bordure bg-carte px-4 lg:px-8">
           <Link href="/dashboard" className="shrink-0 rounded-md lg:hidden" aria-label="Akilai, accueil">
             <Logo variante="symbole" hauteur={20} />
           </Link>
@@ -120,11 +120,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </div>
         </header>
 
-        {/* En bas, sur téléphone : place pour la barre de navigation fixe. */}
-        {/* Une page marquée data-pleine-largeur (boîte de réception) occupe
-            tout l'espace, sans marges ni largeur maximale. */}
-        <main className="flex-1 px-4 pb-[calc(var(--hauteur-barre-basse)+1.25rem)] pt-5 lg:px-8 lg:py-8 has-[[data-pleine-largeur]]:p-0 lg:has-[[data-pleine-largeur]]:p-0">
-          <div className="mx-auto max-w-6xl has-[[data-pleine-largeur]]:max-w-none">{children}</div>
+        {/* Seule zone de défilement du contenu ; sur téléphone, elle s'arrête
+            au-dessus de la barre de navigation du bas (marge). Une barre
+            collée en bas dans une page utilise « sticky -bottom-5 lg:-bottom-4 »
+            (rembourrage du bas de cette zone). Une page marquée
+            data-pleine-largeur (boîte de réception) occupe toute la hauteur
+            et la largeur, sans marges, et gère elle-même ses défilements. */}
+        <main
+          id="contenu"
+          className="relative min-h-0 flex-1 overflow-y-auto px-4 mb-[var(--hauteur-barre-basse)] pb-5 pt-5 [scrollbar-gutter:stable] lg:px-8 lg:py-8 has-[[data-pleine-largeur]]:overflow-hidden has-[[data-pleine-largeur]]:p-0 has-[[data-pleine-largeur]]:[scrollbar-gutter:auto] lg:has-[[data-pleine-largeur]]:p-0"
+        >
+          <div className="mx-auto max-w-6xl has-[[data-pleine-largeur]]:h-full has-[[data-pleine-largeur]]:max-w-none">{children}</div>
         </main>
       </div>
 

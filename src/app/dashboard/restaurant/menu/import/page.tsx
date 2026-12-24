@@ -1,6 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
-import { EnTetePage } from "@/components/ui";
 import { lireParametresCredits, lireTarifs, tarifPour } from "@/lib/credits/credits";
 import { ACTION_IMPORT_MENU } from "@/lib/restaurant/menu";
 import { normaliserBrouillon } from "@/lib/restaurant/menu-commun";
@@ -27,10 +26,6 @@ export default async function ImportMenuPage({ searchParams }: { searchParams: P
 
   return (
     <div className="mx-auto max-w-5xl">
-      <EnTetePage
-        titre="Importer un menu"
-        description="Prenez en photo votre menu (ou importez-le en PDF). L'IA prépare un brouillon : vous vérifiez chaque plat et chaque prix avant de valider."
-      />
       <ImportMenu etablissement={courant} importVue={importVue} creditsParPage={tarifPour(tarifs, null, "*")?.credits ?? 0} mode={parametres.mode} />
     </div>
   );

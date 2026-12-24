@@ -45,7 +45,7 @@ export function BoiteDeReception({
       <div
         data-pleine-largeur
         data-conversation-ouverte={conversationOuverte ? "" : undefined}
-        className="flex h-[calc(100dvh-3.5rem-var(--hauteur-barre-basse))] overflow-hidden bg-carte"
+        className="flex h-full overflow-hidden bg-carte"
       >
         <div className="hidden w-56 shrink-0 border-r border-bordure bg-brume/60 xl:block">
           <SousMenuBoite canaux={canaux} compteurs={compteurs} filtres={filtres} variante="colonne" />

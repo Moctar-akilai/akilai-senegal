@@ -152,7 +152,7 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
     if (min === null) return `Code ${code} : minimum invalide.`;
     codes.push({ code, type: t, valeur: val, minimum: min, actif: x.actif !== false, ...optionsCode(x) });
   }
-  const messages = validerMessagesSuivi(o.messages);
+  const messages = validerMessagesSuivi(o.messages, true);
   if (typeof messages === "string") return messages;
   const reclamations = validerReclamations(o.reclamations ?? RECLAMATIONS_DEFAUT, devise);
   if (typeof reclamations === "string") return reclamations;

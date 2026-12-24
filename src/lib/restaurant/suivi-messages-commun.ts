@@ -7,11 +7,11 @@
 // Réglages → Expérience ; les textes ci-dessous servent par défaut.
 // ============================================================================
 
-export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception";
+export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception" | "relance_paiement" | "rappel_panier";
 export type MessagesSuiviPerso = Partial<Record<TypeMessageSuivi, string>>;
 type Mode = "sur_place" | "a_emporter" | "livraison";
 
-export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee", "reception"];
+export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee", "reception", "relance_paiement", "rappel_panier"];
 
 export const LIBELLES_MESSAGES_SUIVI: Record<TypeMessageSuivi, { titre: string; aide: string }> = {
   envoyee: { titre: "Commande envoyée", aide: "Juste après la confirmation du client." },
@@ -25,10 +25,49 @@ export const LIBELLES_MESSAGES_SUIVI: Record<TypeMessageSuivi, { titre: string; 
     titre: "Bonne réception",
     aide: "Après la livraison ou le retrait, si le message est activé dans Restaurant → Fidélisation ({lien_avis} = lien d'avis Google ; sans lien, la phrase qui le contient est retirée).",
   },
+  relance_paiement: {
+    titre: "Relance de paiement",
+    aide: "Commande validée mais pas encore payée, au délai réglé dans Réglages → Paiement ({montant} = total, {lien_paiement} = lien de paiement). Le bouton « Payer » est ajouté automatiquement.",
+  },
+  rappel_panier: {
+    titre: "Rappel de panier abandonné",
+    aide: "Panier commencé mais pas validé, 1 h après le dernier message du client ({articles} = contenu du panier, {montant} = total des articles). Le panier est gardé encore 1 h.",
+  },
 };
 
 // Variables possibles dans les textes personnalisés.
-export const VARIABLES_MESSAGES_SUIVI = ["numero", "heure", "motif", "livreur", "lien_suivi", "lien_avis"] as const;
+export const VARIABLES_MESSAGES_SUIVI = ["numero", "heure", "motif", "livreur", "lien_suivi", "lien_avis", "montant", "lien_paiement", "articles"] as const;
+
+// Variables acceptées pour chaque type : les messages de commande gardent
+// les variables d'avant ; montant, lien de paiement et articles sont
+// réservés à la relance de paiement et au rappel de panier.
+const VARIABLES_COMMANDE = ["numero", "heure", "motif", "livreur", "lien_suivi", "lien_avis"] as const;
+export const VARIABLES_PAR_TYPE: Record<TypeMessageSuivi, readonly (typeof VARIABLES_MESSAGES_SUIVI)[number][]> = {
+  envoyee: VARIABLES_COMMANDE,
+  acceptee: VARIABLES_COMMANDE,
+  refusee: VARIABLES_COMMANDE,
+  prete: VARIABLES_COMMANDE,
+  en_livraison: VARIABLES_COMMANDE,
+  livree: VARIABLES_COMMANDE,
+  annulee: VARIABLES_COMMANDE,
+  reception: VARIABLES_COMMANDE,
+  relance_paiement: ["numero", "montant", "lien_paiement"],
+  rappel_panier: ["articles", "montant"],
+};
+
+// Variables proposées à l'écran sous chaque message.
+export const VARIABLES_PROPOSEES: Record<TypeMessageSuivi, readonly (typeof VARIABLES_MESSAGES_SUIVI)[number][]> = {
+  envoyee: ["numero"],
+  acceptee: ["numero", "heure"],
+  refusee: ["numero", "motif"],
+  prete: ["numero", "heure"],
+  en_livraison: ["numero", "heure", "livreur", "lien_suivi"],
+  livree: ["numero"],
+  annulee: ["numero", "motif"],
+  reception: ["numero", "lien_avis"],
+  relance_paiement: ["numero", "montant", "lien_paiement"],
+  rappel_panier: ["articles", "montant"],
+};
 export const LONGUEUR_MAX_MESSAGE_SUIVI = 400;
 
 export type DonneesSuivi = {
@@ -44,10 +83,22 @@ export type DonneesSuivi = {
   rembourse?: boolean;
   // Message de bonne réception : lien d'avis suivi (null = pas de lien).
   lienAvis?: string | null;
+  // Relance de paiement et rappel de panier : montant déjà formaté
+  // (« 12,50 € »), lien de paiement (https), contenu du panier.
+  montant?: string | null;
+  lienPaiement?: string | null;
+  articles?: string | null;
+  // Relance de paiement : paiement obligatoire pour partir en cuisine, et
+  // heure d'expiration du lien déjà formatée (texte par défaut seulement).
+  obligatoire?: boolean;
+  jusqua?: string | null;
 };
 
+// Contexte des textes par défaut qui ne dépend pas d'une variable.
+export type ContexteDefaut = { obligatoire?: boolean; jusqua?: string | null };
+
 // Texte par défaut, avec variables entre accolades.
-export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: boolean, avecHeure = true): string {
+export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: boolean, avecHeure = true, ctx: ContexteDefaut = {}): string {
   const t = (a: string, b: string) => (tu ? a : b);
   switch (type) {
     case "envoyee":
@@ -83,6 +134,19 @@ export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: bo
         "S'il y a le moindre souci, répondez-moi ici et nous nous en occupons. Et si vous vous êtes régalé, votre avis nous aide beaucoup : {lien_avis}"
       )}`;
     }
+    case "relance_paiement": {
+      const attente =
+        ctx.obligatoire === false
+          ? t("Le paiement en ligne de ta commande {numero} ({montant}) n'est pas encore fait.", "Le paiement en ligne de votre commande {numero} ({montant}) n'est pas encore fait.")
+          : t("Ta commande {numero} attend ton paiement ({montant}) pour partir en cuisine.", "Votre commande {numero} attend votre paiement ({montant}) pour partir en cuisine.");
+      const jusqua = ctx.jusqua ? ` : le lien est valable jusqu'à ${ctx.jusqua}` : "";
+      return `${attente} ${t("Touche", "Touchez")} « Payer » ci-dessous${jusqua}.`;
+    }
+    case "rappel_panier":
+      return t(
+        "Ton panier t'attend : {articles} ({montant}). Je le garde encore 1 heure : réponds à ce message pour terminer ta commande.",
+        "Votre panier vous attend : {articles} ({montant}). Je le garde encore 1 heure : répondez à ce message pour terminer votre commande."
+      );
   }
 }
 
@@ -123,13 +187,17 @@ export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts:
     livreur: d.livreur ?? null,
     lien_suivi: d.lienSuivi && /^https:\/\//.test(d.lienSuivi) ? d.lienSuivi : null,
     lien_avis: d.lienAvis && /^https:\/\//.test(d.lienAvis) ? d.lienAvis : null,
+    montant: d.montant ?? null,
+    lien_paiement: d.lienPaiement && /^https:\/\//.test(d.lienPaiement) ? d.lienPaiement : null,
+    articles: d.articles ?? null,
   };
+  const ctx: ContexteDefaut = { obligatoire: d.obligatoire, jusqua: d.jusqua };
   const sansLien = (m: string) => (type === "reception" && !valeurs.lien_avis ? sansPhraseLienAvis(m) : m);
   const perso = opts.perso?.[type]?.trim() ? sansLien(opts.perso[type]!.trim()) : undefined;
-  let modele = perso || sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure));
+  let modele = perso || sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure, ctx));
   let r = remplacer(modele, valeurs);
   if (r.manque && perso) {
-    modele = sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure));
+    modele = sansLien(messageSuiviParDefaut(type, d.mode, tu, !!d.heure, ctx));
     r = remplacer(modele, valeurs);
   }
   let texte = r.texte.replace(/[ \t]{2,}/g, " ").trim();
@@ -155,7 +223,10 @@ export function texteChangementLivreur(d: { livreur: string | null; lienSuivi: s
 
 // Validation des textes saisis dans Réglages → Expérience : vide = texte par
 // défaut ; variables connues seulement ; 400 caractères au plus.
-export function validerMessagesSuivi(v: unknown): MessagesSuiviPerso | string {
+// `parType` (enregistrement) : seules les variables du type sont acceptées ;
+// à la lecture, toutes les variables connues restent acceptées pour ne pas
+// perdre un texte enregistré avant.
+export function validerMessagesSuivi(v: unknown, parType = false): MessagesSuiviPerso | string {
   const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   const r: MessagesSuiviPerso = {};
   for (const type of TYPES_MESSAGES_SUIVI) {
@@ -165,8 +236,9 @@ export function validerMessagesSuivi(v: unknown): MessagesSuiviPerso | string {
     const texte = brut.replace(/\r/g, "").trim();
     if (!texte) continue;
     if (texte.length > LONGUEUR_MAX_MESSAGE_SUIVI) return `Message « ${LIBELLES_MESSAGES_SUIVI[type].titre} » : ${LONGUEUR_MAX_MESSAGE_SUIVI} caractères au plus.`;
-    const inconnue = [...texte.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]).find((n) => !(VARIABLES_MESSAGES_SUIVI as readonly string[]).includes(n));
-    if (inconnue !== undefined) return `Message « ${LIBELLES_MESSAGES_SUIVI[type].titre} » : variable {${inconnue}} inconnue (possibles : ${VARIABLES_MESSAGES_SUIVI.map((x) => `{${x}}`).join(", ")}).`;
+    const possibles: readonly string[] = parType ? VARIABLES_PAR_TYPE[type] : VARIABLES_MESSAGES_SUIVI;
+    const inconnue = [...texte.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]).find((n) => !possibles.includes(n));
+    if (inconnue !== undefined) return `Message « ${LIBELLES_MESSAGES_SUIVI[type].titre} » : variable {${inconnue}} inconnue (possibles : ${possibles.map((x) => `{${x}}`).join(", ")}).`;
     r[type] = texte;
   }
   return r;
@@ -183,7 +255,7 @@ export function lireMessagesSuivi(v: unknown): MessagesSuiviPerso {
 // modèles plus anciens de la bibliothèque restent en repli tant qu'elles ne
 // sont pas approuvées.
 
-export type CleModeleSuivi = "acceptee" | "refusee" | "prete" | "en_livraison" | "en_route" | "livree";
+export type CleModeleSuivi = "acceptee" | "refusee" | "prete" | "en_livraison" | "en_route" | "livree" | "relance_paiement";
 
 export const CORPS_MODELES_SUIVI: Record<CleModeleSuivi, { tu: string; vous: string; exemples: Record<string, string> }> = {
   acceptee: {
@@ -215,6 +287,11 @@ export const CORPS_MODELES_SUIVI: Record<CleModeleSuivi, { tu: string; vous: str
     tu: "Ta commande {{numero}} a été livrée. Bon appétit ! 😋 Merci pour ta commande.",
     vous: "Votre commande {{numero}} a été livrée. Bon appétit ! 😋 Merci pour votre commande.",
     exemples: { numero: "#042" },
+  },
+  relance_paiement: {
+    tu: "Ta commande {{numero}} attend ton paiement ({{montant}}). Pour la régler : {{lien_paiement}} . Écris-nous si tu as besoin d'aide.",
+    vous: "Votre commande {{numero}} attend votre paiement ({{montant}}). Pour la régler : {{lien_paiement}} . Écrivez-nous si vous avez besoin d'aide.",
+    exemples: { numero: "#042", montant: "12,50 €", lien_paiement: "https://app.akilai.sn/api/restaurant/payer/4f6c2a" },
   },
 };
 

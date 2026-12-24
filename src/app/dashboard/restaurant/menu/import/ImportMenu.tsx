@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, FileText, ImagePlus, Loader2, Plus, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, FileText, ImagePlus, Loader2, Plus, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
-import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, Pastille } from "@/components/ui";
+import { Bouton, BoutonLien, Carte, CLASSES_CHAMP, EnTeteCarte, EnTetePage, Modale, Pastille } from "@/components/ui";
+import type { ReactNode } from "react";
 import { formaterPrix, lirePrix, LIMITES_MENU, produitsSansPrix, resumeBrouillon, type BrouillonMenu, type Etablissement } from "@/lib/restaurant/menu-commun";
 
 export type ImportVue = {
@@ -110,9 +111,69 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
   const majProduit = (ci: number, pi: number, p: Partial<ProduitEdition>) =>
     edition && setEdition({ ...edition, categories: edition.categories.map((c, i) => (i === ci ? { ...c, produits: c.produits.map((x, j) => (j === pi ? { ...x, ...p } : x)) } : c)) });
 
+  // Brouillon d'import en cours (lecture, relecture ou erreur) : « Annuler »
+  // demande s'il faut le garder ou le supprimer.
+  const brouillonEnCours = !!importVue && importVue.statut !== "valide" && importVue.statut !== "abandonne";
+  const retourMenu = `/dashboard/restaurant/menu?e=${e.id}`;
+  const [confirmation, setConfirmation] = useState(false);
+
+  async function quitter(garder: boolean) {
+    if (!importVue) return router.push(retourMenu);
+    setOccupe(garder ? "garder" : "supprimer");
+    setErreur(null);
+    const r = garder
+      ? importVue.statut === "pret" && edition
+        ? await ecrireDashboard("restaurant.import.enregistrer", { id: importVue.id, brouillon: versBrouillon(edition, e.devise) })
+        : ({ ok: true } as const)
+      : await ecrireDashboard("restaurant.import.abandonner", { id: importVue.id });
+    setOccupe(null);
+    if (!r.ok) {
+      setConfirmation(false);
+      return setErreur(r.error);
+    }
+    router.push(retourMenu);
+  }
+
+  const cadre = (contenu: ReactNode) => (
+    <>
+      <nav aria-label="Fil d'Ariane" className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <BoutonLien href={retourMenu} variante="discret" taille="petit" icone={<ChevronLeft className="h-4 w-4" aria-hidden="true" />}>
+          Retour au menu
+        </BoutonLien>
+        <Bouton variante="secondaire" taille="petit" onClick={() => (brouillonEnCours ? setConfirmation(true) : router.push(retourMenu))} disabled={!!occupe}>
+          Annuler
+        </Bouton>
+      </nav>
+      <EnTetePage
+        titre="Importer un menu"
+        description="Prenez en photo votre menu (ou importez-le en PDF). L'IA prépare un brouillon : vous vérifiez chaque plat et chaque prix avant de valider."
+      />
+      {contenu}
+      <Modale
+        ouvert={confirmation}
+        onFermer={() => setConfirmation(false)}
+        titre="Quitter l'import ?"
+        description="Un brouillon d'import est en cours. Vous pouvez le garder pour le reprendre plus tard ici, ou le supprimer. Rien n'a été ajouté à votre menu."
+        actions={
+          <>
+            <Bouton variante="discret" onClick={() => setConfirmation(false)} disabled={!!occupe}>
+              Continuer l&apos;import
+            </Bouton>
+            <Bouton variante="danger" onClick={() => quitter(false)} disabled={!!occupe}>
+              {occupe === "supprimer" ? "Suppression…" : "Supprimer le brouillon"}
+            </Bouton>
+            <Bouton onClick={() => quitter(true)} disabled={!!occupe}>
+              {occupe === "garder" ? "Enregistrement…" : "Garder le brouillon"}
+            </Bouton>
+          </>
+        }
+      />
+    </>
+  );
+
   // --- Lecture en cours / erreur / validé -------------------------------------
   if (importVue && enCours) {
-    return (
+    return cadre(
       <Carte>
         <div className="flex flex-col items-center gap-3 py-10 text-center">
           <Loader2 className="h-8 w-8 animate-spin text-bleu" aria-hidden="true" />
@@ -123,7 +184,7 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
     );
   }
   if (importVue?.statut === "valide") {
-    return (
+    return cadre(
       <Carte>
         <div className="flex flex-col items-center gap-3 py-10 text-center">
           <CheckCircle2 className="h-8 w-8 text-succes" aria-hidden="true" />
@@ -140,7 +201,7 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
     const brouillon = versBrouillon(edition, e.devise);
     const resume = resumeBrouillon(brouillon);
     const sansPrix = produitsSansPrix(brouillon);
-    return (
+    return cadre(
       <div className="space-y-5">
         <Carte>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -229,7 +290,7 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
           </Carte>
         )}
 
-        <div className="sticky bottom-[var(--hauteur-barre-basse)] z-20 -mx-4 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:bottom-4">
+        <div className="sticky -bottom-5 z-20 -mx-4 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
           <div className="flex flex-wrap items-center justify-end gap-2">
             {(erreur || sansPrix.length > 0) && (
               <p role="alert" className="mr-auto text-sm font-medium text-erreur">
@@ -254,7 +315,7 @@ export function ImportMenu({ etablissement, importVue, creditsParPage, mode }: {
   // --- Envoi des fichiers -------------------------------------------------------
   const pages = fichiers.length;
   const estPdf = fichiers.some((f) => f.type === "application/pdf");
-  return (
+  return cadre(
     <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
       <Carte>
         {importVue?.statut === "erreur" && (

@@ -20,11 +20,11 @@ export function SousMenu({ modules, parcours, deplieInitial }: { modules: string
   if (deplie || !rubrique || rubrique.liens.length < 2) return null;
 
   return (
-    <nav aria-label={rubrique.label} className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-bordure bg-carte lg:flex">
+    <nav aria-label={rubrique.label} className="hidden h-full min-h-0 w-56 shrink-0 flex-col border-r border-bordure bg-carte lg:flex">
       <div className="flex h-14 shrink-0 items-center border-b border-bordure px-5">
         <p className="font-display text-base font-semibold text-encre">{rubrique.label}</p>
       </div>
-      <ul className="nav-scroll flex-1 space-y-0.5 overflow-y-auto p-3">
+      <ul className="nav-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3">
         {rubrique.liens.map((l) => {
           const actif = href === l.href;
           return (

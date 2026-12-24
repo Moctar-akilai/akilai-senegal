@@ -454,7 +454,7 @@ export function FichePlat({ menu, produit, categorieInitiale }: { menu: MenuClie
         </aside>
       </div>
 
-      <div className="sticky bottom-[var(--hauteur-barre-basse)] z-20 -mx-4 mt-5 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:bottom-4">
+      <div className="sticky -bottom-5 z-20 -mx-4 mt-5 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
         <div className="flex flex-wrap items-center justify-end gap-2">
           {erreur && <p role="alert" className="mr-auto text-sm font-medium text-erreur">{erreur}</p>}
           {message && !erreur && <p role="status" className="mr-auto text-sm text-succes-pastel-texte">{message}</p>}

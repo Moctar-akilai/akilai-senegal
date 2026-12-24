@@ -1093,7 +1093,7 @@ export function Editeur({
       </div>
 
       {/* Barre d'action */}
-      <div className="sticky bottom-[var(--hauteur-barre-basse)] z-20 -mx-4 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:bottom-4">
+      <div className="sticky -bottom-5 z-20 -mx-4 border-t border-bordure bg-carte/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-lg sm:border sm:shadow-[var(--shadow-flottant)] lg:-bottom-4">
         {message && (
           <p
             className={`mb-2 text-sm ${message.ok ? "text-succes-pastel-texte" : "text-erreur"}`}

@@ -8,7 +8,7 @@ import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, Pastille } from "@/
 import { MODES } from "@/lib/restaurant/commandes-commun";
 import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
-import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
+import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, VARIABLES_PROPOSEES, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
 import { DELAIS_VALIDATION, LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATION, MODES_RECLAMATION, TYPES_PROBLEME, type GesteReglage, type ModeReclamation, type ReglagesReclamations, type TypeGeste, type TypeProbleme } from "@/lib/restaurant/reclamations-commun";
 
@@ -212,7 +212,7 @@ function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" |
     <Carte>
       <EnTeteCarte
         titre="Messages de suivi de commande"
-        description="Envoyés au client dans la conversation, au nom de votre établissement. Laissez vide pour garder le texte proposé (adapté au mode de la commande et au ton choisi). Variables possibles : {numero}, {heure}, {motif}, {livreur}, {lien_suivi}."
+        description="Envoyés au client dans la conversation, au nom de votre établissement. Laissez vide pour garder le texte proposé (adapté au mode de la commande et au ton choisi). Les variables possibles sont indiquées sous chaque message ; une variable sans valeur fait repartir le texte proposé."
       />
       <div className="space-y-4">
         {TYPES_MESSAGES_SUIVI.map((t) => {
@@ -233,7 +233,7 @@ function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" |
                 aria-describedby={`${id}-aide`}
               />
               <p id={`${id}-aide`} className="mt-1 text-xs text-texte-secondaire">
-                {LIBELLES_MESSAGES_SUIVI[t].aide}
+                {LIBELLES_MESSAGES_SUIVI[t].aide} Variables : {VARIABLES_PROPOSEES[t].map((v) => `{${v}}`).join(", ")}.
               </p>
             </div>
           );

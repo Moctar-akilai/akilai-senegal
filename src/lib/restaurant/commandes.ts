@@ -1,4 +1,5 @@
 import { lireExperience, validerExperience } from "./experience-commun";
+import { texteMessageSuivi } from "./suivi-messages-commun";
 import { envoyerInteractifWhatsApp, type Interactif } from "./interactifs";
 import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -1157,6 +1158,58 @@ export async function envoyerModeleRestaurant(
   }
 }
 
+// Relance de paiement et rappel de panier (messages personnalisables de
+// Réglages → Expérience) : texte libre dans la fenêtre de 24 h (avec le
+// bouton éventuel), sinon premier modèle utilitaire approuvé de `noms` du
+// numéro de la conversation. Renvoie le moyen utilisé ; lève si l'envoi
+// échoue, ErreurHorsFenetre si aucun modèle ne peut partir.
+export async function envoyerTexteOuModele(
+  supabase: SupabaseClient,
+  conversation: Conversation,
+  texte: string,
+  e: {
+    metadonnees: Record<string, unknown>;
+    interactif?: Interactif | null;
+    noms: string[];
+    valeurs: Record<string, string | null | undefined>;
+    reference: string;
+    motif: string;
+  },
+  deps: DependancesSuivi = {}
+): Promise<{ moyen: "session" | "modele"; modele?: string }> {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
+    await envoyerTexteConversation(supabase, conversation, texte, e.metadonnees, deps, e.interactif);
+    return { moyen: "session" };
+  }
+  if (conversation.canal !== "whatsapp" || !e.noms.length) throw new ErreurHorsFenetre();
+  const { data: contact } = await supabase.from("contacts").select("telephone").eq("id", conversation.contact_id).eq("gestionnaire_id", conversation.gestionnaire_id).maybeSingle();
+  const r = await envoyerModeleRestaurant(
+    supabase,
+    {
+      conversation,
+      telephone: (contact as { telephone: string | null } | null)?.telephone ?? null,
+      noms: e.noms,
+      valeurs: (modele) => {
+        const v: Record<string, string> = {};
+        for (const nom of variablesDuCorps(modele.corps)) {
+          const val = e.valeurs[nom];
+          if (!val) return null;
+          v[nom] = nettoyerValeurVariable(val, nom.startsWith("lien") ? 500 : 200);
+        }
+        return v;
+      },
+      reference: e.reference,
+      motif: e.motif,
+      motifRemboursement: `${e.motif} : non envoyé, crédits rendus`,
+      metadonnees: e.metadonnees,
+    },
+    deps
+  );
+  if (!r.ok) throw new ErreurHorsFenetre();
+  return { moyen: "modele", modele: r.modele };
+}
+
 // Commande refusée par la caisse (rejet technique de HubRise ou envoi
 // impossible) : le client est prévenu que le restaurant confirme sa commande
 // manuellement. Texte libre dans la fenêtre de 24 h seulement (pas de modèle
@@ -1308,11 +1361,12 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   // 2. Paniers : rappel unique après 1 h d'inactivité, expiration après 2 h.
   const { data: paniers } = await supabase
     .from("restaurant_paniers")
-    .select("id, conversation_id, articles, derniere_activite_le, rappel_envoye_le")
+    .select("id, conversation_id, etablissement_id, articles, derniere_activite_le, rappel_envoye_le")
     .eq("statut", "actif")
     .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
     .limit(100);
-  for (const p of (paniers ?? []) as { id: string; conversation_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
+  const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<OptionsSuivi> }>();
+  for (const p of (paniers ?? []) as { id: string; conversation_id: string; etablissement_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
     const inactif = maintenant.getTime() - new Date(p.derniere_activite_le).getTime();
     if (inactif >= EXPIRATION_PANIER_MS) {
       await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("id", p.id).eq("statut", "actif");
@@ -1324,12 +1378,21 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     try {
       const conversation = await lireConversation(supabase, p.conversation_id);
       if (!conversation.ia_active) continue;
-      const resume = p.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ");
-      await envoyerTexteConversation(
+      let etab = etabsRappel.get(p.etablissement_id);
+      if (!etab) {
+        const { data } = await supabase.from("restaurant_etablissements").select("devise, experience, livraison").eq("id", p.etablissement_id).maybeSingle();
+        const ligne = data as { devise: Etablissement["devise"]; experience?: unknown; livraison?: unknown } | null;
+        etab = { devise: ligne?.devise ?? "XOF", options: optionsSuivi(ligne) };
+        etabsRappel.set(p.etablissement_id, etab);
+      }
+      const articles = p.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ");
+      const montant = formaterPrix(sousTotal(p.articles), etab.devise);
+      const texte = texteMessageSuivi("rappel_panier", { numero: "", mode: "a_emporter", heure: null, articles, montant }, { tutoiement: etab.options.tutoiement, perso: etab.options.perso });
+      await envoyerTexteOuModele(
         supabase,
         conversation,
-        `Votre panier vous attend : ${resume}. Il est gardé encore 1 heure : répondez à ce message pour terminer votre commande.`,
-        { restaurant: { rappel_panier: p.id } },
+        texte,
+        { metadonnees: { restaurant: { rappel_panier: p.id } }, noms: MODELES_SUIVI.rappel_panier, valeurs: { articles, montant }, reference: `panier:${p.id}`, motif: "Rappel de panier" },
         deps
       );
       bilan.rappels++;

@@ -55,7 +55,7 @@ export function Case({ coche, onChange, children, aide, disabled }: { coche: boo
 
 export function BarreEnregistrer({ occupe, message, onClick }: { occupe: boolean; message: { ok: boolean; texte: string } | null; onClick: () => void }) {
   return (
-    <div className="sticky bottom-[var(--hauteur-barre-basse)] z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
+    <div className="sticky -bottom-5 z-10 -mx-4 flex flex-wrap items-center gap-3 border-t border-bordure bg-brume/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
       <Bouton onClick={onClick} disabled={occupe}>
         {occupe ? "Enregistrement…" : "Enregistrer"}
       </Bouton>

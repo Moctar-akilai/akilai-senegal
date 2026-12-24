@@ -1104,9 +1104,15 @@ export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
   refusee: ["commande_refusee"],
   annulee: [],
   reception: [],
+  relance_paiement: [],
+  // Rappel de panier : aucun modèle soumis automatiquement (Meta le classe
+  // en marketing) ; un modèle utilitaire approuvé « rappel_panier » créé par
+  // l'entreprise sert s'il existe. En pratique le rappel part 1 h après le
+  // dernier message du client, donc toujours dans la fenêtre de 24 h.
+  rappel_panier: ["rappel_panier"],
 };
 
-const CLE_MODELE: Partial<Record<TypeSuiviCommande, CleModeleSuivi>> = { acceptee: "acceptee", prete: "prete", en_livraison: "en_livraison", livree: "livree", refusee: "refusee" };
+const CLE_MODELE: Partial<Record<TypeSuiviCommande, CleModeleSuivi>> = { acceptee: "acceptee", prete: "prete", en_livraison: "en_livraison", livree: "livree", refusee: "refusee", relance_paiement: "relance_paiement" };
 
 // Modèles possibles pour un suivi : en livraison avec un lien de suivi du
 // prestataire (Uber Direct, Stuart), les modèles avec le lien en variable

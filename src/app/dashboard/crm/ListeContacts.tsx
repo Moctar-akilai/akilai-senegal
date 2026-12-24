@@ -333,7 +333,7 @@ export function ListeContacts({
 
       {/* Barre des actions groupées */}
       {selection.size > 0 && (
-        <div className="fixed inset-x-0 bottom-[var(--hauteur-barre-basse)] z-30 border-t border-bordure bg-carte px-4 py-3 shadow-[var(--shadow-flottant)] lg:sticky lg:bottom-4 lg:rounded-lg lg:border">
+        <div className="fixed inset-x-0 bottom-[var(--hauteur-barre-basse)] z-30 border-t border-bordure bg-carte px-4 py-3 shadow-[var(--shadow-flottant)] lg:sticky lg:-bottom-4 lg:rounded-lg lg:border">
           <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-2">
             <p className="mr-auto text-sm font-medium text-encre">
               {selection.size} sélectionné{selection.size > 1 ? "s" : ""}
