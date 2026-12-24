@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
-import { rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
+import { rafraichirAvatar, rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
+import { ErreurProfil, lireProfilWhatsapp, modifierProfilWhatsapp } from "@/lib/whatsapp/profil";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { actionAutorisee, versionsAutorisees } from "@/lib/auth/parcours-examen";
@@ -486,6 +487,34 @@ export async function POST(request: Request) {
         if (e instanceof ErreurConnexion) return erreur(e.message, e.statutHttp);
         console.error("[dashboard/write] Relance WhatsApp impossible", { erreur: (e as Error).name });
         return erreur("Relance impossible pour le moment.", 500);
+      }
+    }
+
+    case "whatsapp.profil.lire":
+    case "whatsapp.profil.modifier": {
+      // Profil WhatsApp Business du numéro, lu et modifié chez Meta
+      // (contraintes revérifiées côté serveur, src/lib/whatsapp/profil.ts).
+      if (!estString(body.channelId)) return erreur("Requête invalide.");
+      try {
+        if (action === "whatsapp.profil.lire") return ok(await lireProfilWhatsapp(supabase, gestionnaire.id, body.channelId));
+        const r = await modifierProfilWhatsapp(supabase, gestionnaire.id, body.channelId, body);
+        if (r.photo) {
+          const channelId = body.channelId;
+          after(async () => {
+            const { data: compte } = await supabase
+              .from("channel_accounts")
+              .select("id, gestionnaire_id, canal, statut, phone_number_id, jeton_chiffre")
+              .eq("id", channelId)
+              .eq("gestionnaire_id", gestionnaire.id)
+              .maybeSingle();
+            if (compte) await rafraichirAvatar(supabase, compte);
+          });
+        }
+        return ok(await lireProfilWhatsapp(supabase, gestionnaire.id, body.channelId));
+      } catch (e) {
+        if (e instanceof ErreurProfil) return erreur(e.message, e.statutHttp);
+        console.error("[dashboard/write] Profil WhatsApp", { erreur: (e as Error).name });
+        return erreur("Profil WhatsApp indisponible pour le moment.", 502);
       }
     }
 

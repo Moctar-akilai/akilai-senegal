@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfilWhatsappBouton } from "./ProfilWhatsapp";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
@@ -48,6 +49,8 @@ export type ConnexionWhatsapp = {
   // Déconnecté depuis l'application WhatsApp Business : seule une nouvelle
   // connexion Meta le réactive (le Sender Twilio sera réenregistré).
   aReconnecter: boolean;
+  // Numéro relié à Meta (phone_number_id) : fiche « Profil WhatsApp Business ».
+  profilModifiable: boolean;
 };
 
 export type AssistantOption = { id: string; nom: string };
@@ -564,6 +567,8 @@ function CarteConnexion({
           </button>
         </div>
       )}
+
+      {connexion.profilModifiable && <ProfilWhatsappBouton channelId={connexion.id} numero={connexion.numero} />}
 
       {(connexion.statut === "erreur" || connexion.statut === "hors_ligne") && !connexion.aReconnecter && (
         <button
