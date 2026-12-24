@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { enregistrerJetonClient } from "@/lib/whatsapp/jeton-compte";
 import {
   dependancesConnexionParDefaut,
   enregistrerNumeroVerifie,
@@ -82,13 +83,15 @@ export async function POST(request: Request) {
   const supabase = createServiceClient();
 
   try {
-    // 1-3 bis. Le jeton ne vit que dans ce bloc : il n'est ni stocké, ni
-    // journalisé, ni renvoyé.
+    // 1-3 bis. Le jeton du client (utilisateur système d'intégration créé par
+    // Meta dans son portefeuille) est gardé chiffré pour gérer son compte
+    // (profil, menu) ; jamais journalisé ni renvoyé au navigateur.
     const { verifie, channelId, synchro } = await (async () => {
       const jeton = await echangerCode(code);
       const verifie = await verifierWabaEtNumero(jeton, { wabaId, phoneNumberId, evenement });
       // 3. Enregistrement (refus si numéro d'un autre gestionnaire).
       const channelId = await enregistrerNumeroVerifie(supabase, gestionnaire.id, verifie, automatisationId);
+      await enregistrerJetonClient(supabase, channelId, jeton, verifie.diagnostic.expires_at);
       // 3 bis. Obligations Meta de la coexistence. Un échec n'empêche pas la
       // suite (Twilio) : il est enregistré et affiché avec « Réessayer ».
       let synchro: EtatSynchro;

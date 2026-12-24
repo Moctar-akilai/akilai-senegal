@@ -2,11 +2,24 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
 import { VERSION_GRAPH } from "./meta-inscription";
 import { PHOTO_PROFIL, validerProfilWhatsapp, type ProfilWhatsapp } from "./profil-commun";
+import {
+  COLONNES_JETON,
+  etatJetonClient,
+  jetonGestionDepuisLigne,
+  marquerJetonClientRefuse,
+  type EtatJetonClient,
+  type LigneJeton,
+  type SourceJeton,
+} from "./jeton-compte";
 
 // ============================================================================
 // Profil WhatsApp Business d'un numéro, lu et modifié chez Meta avec le jeton
-// d'utilisateur système d'AkilAI (Tech Provider, accès au WABA du client :
-// META_SYSTEM_USER_TOKEN, jamais renvoyé au navigateur ni journalisé).
+// propre au client obtenu à l'Embedded Signup (jeton-compte.ts : utilisateur
+// système d'intégration, gardé chiffré). Sans lui, repli sur le jeton système
+// d'AkilAI, qui ne fait que lire le profil d'un compte client : la fiche
+// explique alors comment donner l'autorisation (reconnecter le numéro) ou
+// modifier depuis l'application WhatsApp Business. Jamais de jeton renvoyé au
+// navigateur ni journalisé.
 // - GET/POST /{phone_number_id}/whatsapp_business_profile ;
 // - photo : Resumable Upload sur l'app WhatsApp (POST /{app}/uploads puis
 //   POST /upload:… avec « Authorization: OAuth … ») → profile_picture_handle ;
@@ -86,13 +99,58 @@ async function lireChamps(chemin: string, champs: string[], deps: DepsProfil): P
   return null;
 }
 
-export type CompteProfil = { id: string; gestionnaire_id: string; numero_e164: string | null; phone_number_id: string; waba_id: string | null; mode: string | null };
+export type CompteProfil = LigneJeton & {
+  id: string;
+  gestionnaire_id: string;
+  numero_e164: string | null;
+  phone_number_id: string;
+  waba_id: string | null;
+  mode: string | null;
+};
+
+// Messages quand Meta refuse la modification (droits absents ou retirés).
+export function messageAutorisation(source: SourceJeton | null, etat: EtatJetonClient, coexistence: boolean): string {
+  const ailleurs = coexistence
+    ? "En attendant, vous pouvez modifier le profil depuis votre application WhatsApp Business (Paramètres → Outils professionnels → Profil)."
+    : "En attendant, vous pouvez modifier le profil depuis le Gestionnaire WhatsApp de Meta.";
+  if (source === "client") {
+    return `Meta n'accorde pas à AkilAI le droit de modifier ce profil. Reconnectez le numéro (Paramètres → WhatsApp → « Renouveler l'autorisation Meta ») en acceptant toutes les autorisations demandées. ${ailleurs}`;
+  }
+  const debut =
+    etat === "expire" || etat === "refuse"
+      ? "L'autorisation donnée à AkilAI chez Meta pour ce numéro a expiré ou a été retirée."
+      : "AkilAI n'a pas encore l'autorisation de modifier le profil de ce numéro chez Meta.";
+  return `${debut} Pour la donner, reconnectez une fois le numéro : Paramètres → WhatsApp → « Renouveler l'autorisation Meta » (vos messages et votre assistant continuent de fonctionner). ${ailleurs}`;
+}
+
+const CODES_AUTORISATION = new Set([10, 200, 190]);
+
+// Jeton à utiliser pour ce compte (celui fourni par les tests l'emporte).
+function jetonPourCompte(c: CompteProfil, deps: DepsProfil): { deps: DepsProfil; source: SourceJeton | null; etat: EtatJetonClient } {
+  const etat = etatJetonClient(c);
+  if (deps.jeton) return { deps, source: "client", etat };
+  const j = jetonGestionDepuisLigne(c);
+  return { deps: j ? { ...deps, jeton: j.jeton } : deps, source: j?.source ?? null, etat };
+}
+
+// Refus d'autorisation : message expliqué ; jeton du client refusé (190) noté.
+async function traduireRefus(supabase: SupabaseClient, c: CompteProfil, e: unknown, source: SourceJeton | null, etat: EtatJetonClient): Promise<never> {
+  if (e instanceof ErreurProfil && e.code !== null && CODES_AUTORISATION.has(e.code)) {
+    const coexistence = c.mode === "coexistence";
+    if (source === "client" && e.code === 190) {
+      await marquerJetonClientRefuse(supabase, c.id);
+      throw new ErreurProfil(messageAutorisation("akilai", "refuse", coexistence), 403, e.code);
+    }
+    throw new ErreurProfil(messageAutorisation(source, etat, coexistence), 403, e.code);
+  }
+  throw e;
+}
 
 // Numéro WhatsApp du compte (jamais celui d'AkilAI), avec ses identifiants Meta.
 export async function lireCompteProfil(supabase: SupabaseClient, gestionnaireId: string, compteId: string): Promise<CompteProfil> {
   const { data } = await supabase
     .from("channel_accounts")
-    .select("id, gestionnaire_id, numero_e164, phone_number_id, waba_id, mode")
+    .select(`id, gestionnaire_id, numero_e164, phone_number_id, waba_id, mode, ${COLONNES_JETON}`)
     .eq("id", compteId)
     .eq("gestionnaire_id", gestionnaireId)
     .eq("canal", "whatsapp")
@@ -114,6 +172,10 @@ export type VueProfilWhatsapp = {
   nouveauNom: string | null;
   statutNouveauNom: string | null;
   verification: string | null;
+  // Autorisation de gestion chez Meta : jeton du client valide → modifiable ;
+  // sinon avis expliquant comment la donner (la lecture reste possible).
+  modifiable: boolean;
+  avisAutorisation: string | null;
   lu_le: string;
 };
 
@@ -142,6 +204,8 @@ export async function lirePhotoProfil(phoneNumberId: string, deps: DepsProfil = 
 
 export async function lireProfilWhatsapp(supabase: SupabaseClient, gestionnaireId: string, compteId: string, deps: DepsProfil = {}): Promise<VueProfilWhatsapp> {
   const c = await lireCompteProfil(supabase, gestionnaireId, compteId);
+  const j = jetonPourCompte(c, deps);
+  deps = j.deps;
   const id = encodeURIComponent(c.phone_number_id);
   const [json, numero, waba] = await Promise.all([
     graph(`${id}/whatsapp_business_profile`, { champs: CHAMPS_PROFIL }, deps),
@@ -160,6 +224,8 @@ export async function lireProfilWhatsapp(supabase: SupabaseClient, gestionnaireI
     nouveauNom: t(numero?.new_display_name),
     statutNouveauNom: t(numero?.new_name_status),
     verification: t(waba?.business_verification_status),
+    modifiable: j.source === "client",
+    avisAutorisation: j.source === "client" ? null : messageAutorisation(j.source, j.etat, c.mode === "coexistence"),
     lu_le: new Date().toISOString(),
   };
 }
@@ -221,26 +287,32 @@ export async function modifierProfilWhatsapp(
   const v = validerProfilWhatsapp(corps);
   if (!v.ok) throw new ErreurProfil(v.erreur, 400);
   const c = await lireCompteProfil(supabase, gestionnaireId, compteId);
-  let handle: string | null = null;
-  if (typeof corps.photo === "string" && corps.photo) handle = await televerserPhoto(await preparerPhotoProfil(corps.photo), deps);
+  const j = jetonPourCompte(c, deps);
+  const photo = typeof corps.photo === "string" && corps.photo ? await preparerPhotoProfil(corps.photo) : null;
   const p = v.profil;
-  await graph(
-    `${encodeURIComponent(c.phone_number_id)}/whatsapp_business_profile`,
-    {
-      methode: "POST",
-      corps: {
-        messaging_product: "whatsapp",
-        about: p.about,
-        address: p.address,
-        description: p.description,
-        email: p.email,
-        websites: p.websites,
-        vertical: p.vertical,
-        ...(handle ? { profile_picture_handle: handle } : {}),
+  let handle: string | null = null;
+  try {
+    if (photo) handle = await televerserPhoto(photo, j.deps);
+    await graph(
+      `${encodeURIComponent(c.phone_number_id)}/whatsapp_business_profile`,
+      {
+        methode: "POST",
+        corps: {
+          messaging_product: "whatsapp",
+          about: p.about,
+          address: p.address,
+          description: p.description,
+          email: p.email,
+          websites: p.websites,
+          vertical: p.vertical,
+          ...(handle ? { profile_picture_handle: handle } : {}),
+        },
       },
-    },
-    deps
-  );
+      j.deps
+    );
+  } catch (e) {
+    await traduireRefus(supabase, c, e, j.source, j.etat);
+  }
   // Photo changée : l'avatar affiché dans AkilAI sera relu.
   if (handle) await supabase.from("channel_accounts").update({ avatar_maj_le: null }).eq("id", c.id).eq("gestionnaire_id", gestionnaireId);
   console.info("[whatsapp] Profil modifié", { compte: c.id, photo: !!handle });

@@ -11,6 +11,7 @@ import { comptesProposesSansJeton, fournisseurDuCompte } from "@/lib/publication
 import { FOURNISSEURS_COMPTES, fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
 import { limitesActuelles } from "@/lib/publication/comptes/limites";
 import { lireReglagesPublication } from "@/lib/publication/modules";
+import { etatJetonClient } from "@/lib/whatsapp/jeton-compte";
 import { urlsAvatars } from "@/lib/comptes/avatars-stockage";
 import { FOURNISSEURS_PARCOURS } from "@/lib/auth/parcours-examen";
 
@@ -33,7 +34,7 @@ export default async function ParametresPage({
     supabase
       .from("channel_accounts")
       .select(
-        "id, numero_e164, statut, derniere_erreur, automatisation_id, mode, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression, synchro_prise_en_charge_le, sender_a_reenregistrer, phone_number_id, avatar_chemin"
+        "id, numero_e164, statut, derniere_erreur, automatisation_id, mode, meta_synchro_limite_le, meta_abonnement_le, meta_abonnement_erreur, synchro_contacts_le, synchro_contacts_erreur, synchro_historique_le, synchro_historique_erreur, historique_statut, historique_progression, synchro_prise_en_charge_le, sender_a_reenregistrer, phone_number_id, avatar_chemin, jeton_chiffre, jeton_expire_le, jeton_invalide_le, numero_interne"
       )
       .eq("gestionnaire_id", user.id)
       .eq("canal", "whatsapp")
@@ -113,6 +114,8 @@ export default async function ParametresPage({
     synchro: etatSynchro(c as Partial<LigneSynchro>),
     aReconnecter: c.sender_a_reenregistrer === true && c.statut === "hors_ligne",
     profilModifiable: !!c.phone_number_id && c.statut !== "en_cours",
+    // Seul l'état du jeton de gestion est calculé ici, jamais sa valeur.
+    autorisationMeta: c.phone_number_id ? etatJetonClient(c) : null,
   }));
   // Photo du profil WhatsApp Business (copie réduite, URL signée 1 h).
   const avatarsWhatsapp = await urlsAvatars(supabase, (connexions ?? []).map((c) => c.avatar_chemin));

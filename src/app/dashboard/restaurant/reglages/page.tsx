@@ -13,6 +13,7 @@ import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPa
 import { TablesQr } from "./TablesQr";
 import { ReglagesExperienceVue } from "./ReglagesExperience";
 import { jetonMetaDisponible, lireFlow, messageFlowPourClient } from "@/lib/restaurant/flows/flows";
+import { COLONNES_JETON, jetonGestionDisponible, type LigneJeton } from "@/lib/whatsapp/jeton-compte";
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
 import { FOURNISSEURS_PAIEMENT, type Fournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import { connexionsHubrise } from "@/lib/restaurant/hubrise/connexion";
@@ -100,10 +101,13 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "experience") {
-      const [numeros, flow, { data: produits }] = await Promise.all([
+      const [numeros, flow, { data: produits }, { data: ligneJeton }] = await Promise.all([
         numerosWhatsApp(supabase, user.id),
         etab.reglages.channel_account_id ? lireFlow(supabase, user.id, etab.reglages.channel_account_id) : Promise.resolve(null),
         supabase.from("restaurant_produits").select("id, nom").eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id).order("nom").limit(500),
+        etab.reglages.channel_account_id
+          ? supabase.from("channel_accounts").select(COLONNES_JETON).eq("id", etab.reglages.channel_account_id).eq("gestionnaire_id", user.id).maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
       const numero = numeros.find((n) => n.id === etab.reglages.channel_account_id)?.numero_e164 ?? null;
       contenu = (
@@ -115,7 +119,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             modes={etab.reglages.modes}
             produits={(produits ?? []) as { id: string; nom: string }[]}
             numero={numero}
-            metaDisponible={jetonMetaDisponible()}
+            metaDisponible={jetonMetaDisponible() || (!!ligneJeton && jetonGestionDisponible(ligneJeton as LigneJeton))}
             flow={
               flow
                 ? { statut: flow.statut, erreur: messageFlowPourClient(flow.erreur_code, flow.erreur), publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }

@@ -33,6 +33,8 @@ type Vue = {
   nouveauNom: string | null;
   statutNouveauNom: string | null;
   verification: string | null;
+  modifiable: boolean;
+  avisAutorisation: string | null;
 };
 
 // Image choisie → dimensions vérifiées, puis carré JPEG réduit dans le
@@ -172,6 +174,9 @@ function FicheProfil({ channelId, numero, onFermer }: { channelId: string; numer
       {etat === "chargement" && <p className="text-sm text-texte-secondaire">Lecture du profil chez WhatsApp…</p>}
       {vue && saisie && (
         <div className="space-y-5">
+          {vue.avisAutorisation && (
+            <p className="rounded-lg bg-attention-pastel/60 px-3 py-2 text-sm text-attention-pastel-texte">{vue.avisAutorisation}</p>
+          )}
           {vue.coexistence && (
             <p className="rounded-lg bg-bleu-pale px-3 py-2 text-sm text-encre">
               Ce numéro est aussi utilisé dans l&apos;application WhatsApp Business : vous pouvez y modifier le profil également. La dernière modification l&apos;emporte, d&apos;un côté comme de l&apos;autre.

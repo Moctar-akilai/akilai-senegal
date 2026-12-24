@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { urlApplication } from "@/lib/url-application";
 import { VERSION_GRAPH } from "@/lib/whatsapp/meta-inscription";
+import { jetonGestionCompte } from "@/lib/whatsapp/jeton-compte";
 import { construireArticle } from "@/lib/assistant/outils-restaurant";
 import { ajouterArticle, panierVide, type Panier } from "../commandes-commun";
 import { BUCKET_RESTAURANT, menuDisponible } from "../menu";
@@ -30,9 +31,11 @@ import {
 //    flow_json, endpoint_uri et publish = true ;
 // 3. suggestions de départ (ice breakers, 4 au plus, 80 caractères, sans
 //    emoji) : POST /{phone_number_id}/conversational_automation.
-// Ces appels demandent un jeton d'utilisateur système de l'entreprise AkilAI
-// (Tech Provider) ayant accès au WABA du client : META_SYSTEM_USER_TOKEN.
-// Sans lui, rien n'est appelé et le menu reste la liste interactive.
+// Ces appels utilisent le jeton propre au client obtenu à l'Embedded Signup
+// (utilisateur système d'intégration, whatsapp_business_management sur son
+// WABA, gardé chiffré : whatsapp/jeton-compte.ts) ; à défaut, le jeton système
+// d'AkilAI (META_SYSTEM_USER_TOKEN, comptes de notre portefeuille). Sans
+// aucun jeton, rien n'est appelé et le menu reste la liste interactive.
 //
 // Envoi dans la conversation : contenu Twilio « whatsapp/flows » (possible
 // en session sans approbation, flow_id et flow_token en variables), un jeton
@@ -73,6 +76,15 @@ export function jetonMetaDisponible() {
 }
 
 type DepsGraph = { fetch?: typeof fetch; jeton?: string };
+
+// Jeton de gestion du numéro : celui du client (Embedded Signup, chiffré en
+// base) s'il est valide, sinon le jeton système d'AkilAI (comptes de notre
+// portefeuille). Un jeton fourni (tests) l'emporte.
+async function depsDuCompte(supabase: SupabaseClient, channelAccountId: string, deps: DepsGraph): Promise<DepsGraph> {
+  if (deps.jeton) return deps;
+  const j = await jetonGestionCompte(supabase, channelAccountId);
+  return j ? { ...deps, jeton: j.jeton } : deps;
+}
 
 async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
@@ -165,6 +177,7 @@ async function lireChamps(chemin: string, champs: string[], deps: DepsGraph): Pr
 }
 
 export async function diagnostiquerFlow(supabase: SupabaseClient, channelAccountId: string, deps: DepsGraph = {}): Promise<DiagnosticFlow | null> {
+  deps = await depsDuCompte(supabase, channelAccountId, deps);
   const [{ data: ligne }, { data: compte }] = await Promise.all([
     supabase.from("restaurant_flows").select("flow_id, flow_brouillon_id").eq("channel_account_id", channelAccountId).maybeSingle(),
     supabase.from("channel_accounts").select("waba_id, phone_number_id").eq("id", channelAccountId).maybeSingle(),
@@ -220,6 +233,7 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
   const c = compte as { id: string; waba_id: string | null; phone_number_id: string | null; canal: string; numero_interne: boolean | null } | null;
   if (!c || c.canal !== "whatsapp" || c.numero_interne) throw new ErreurFlow("Numéro WhatsApp introuvable.");
   if (!c.waba_id || !c.phone_number_id) throw new ErreurFlow("Ce numéro n'est pas encore relié à son compte WhatsApp Business chez Meta.");
+  deps = await depsDuCompte(supabase, c.id, deps);
   if (!deps.jeton && !jetonMetaDisponible()) throw new ErreurFlow("Le menu WhatsApp n'est pas encore disponible : la configuration Meta d'AkilAI est en cours.");
 
   const { publique, privee } = genererClesFlow();
@@ -300,6 +314,7 @@ export async function enregistrerSuggestions(supabase: SupabaseClient, gestionna
   const { data: compte } = await supabase.from("channel_accounts").select("id, phone_number_id, canal").eq("id", channelAccountId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
   const c = compte as { id: string; phone_number_id: string | null; canal: string } | null;
   if (!c || c.canal !== "whatsapp") throw new ErreurFlow("Numéro WhatsApp introuvable.");
+  deps = await depsDuCompte(supabase, c.id, deps);
   const maintenant = new Date().toISOString();
   let appliquees: string | null = null;
   let erreur: string | null = null;

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { appelGraph } from "@/lib/meta-social/graph";
 import { lirePhotoProfil, profilDisponible } from "@/lib/whatsapp/profil";
+import { jetonGestionDepuisLigne } from "@/lib/whatsapp/jeton-compte";
 import { COLONNES_COMPTE_PUBLICATION, fournisseurDuCompte, jetonValide, type ComptePublication } from "@/lib/publication/comptes/comptes";
 import { fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
 import type { Requete } from "@/lib/publication/comptes/http";
@@ -29,7 +30,7 @@ export { BUCKET_AVATARS, cheminAvatar };
 export const TAILLE_AVATAR = 128;
 const INTERVALLE_MS = 24 * 3600_000;
 const POIDS_MAX_SOURCE = 5 * 1024 * 1024;
-// WhatsApp : photo du profil WhatsApp Business (jeton système d'AkilAI).
+// WhatsApp : photo du profil WhatsApp Business (jeton du client, sinon d'AkilAI).
 export const CANAUX_AVATAR = ["facebook", "instagram", "linkedin", "tiktok", "youtube", "whatsapp"] as const;
 
 // WhatsApp seulement si le jeton système est configuré (sinon rien à lire).
@@ -45,6 +46,8 @@ type CompteAvatar = {
   compte_externe_id?: string | null;
   phone_number_id?: string | null;
   jeton_chiffre: string | null;
+  jeton_expire_le?: string | null;
+  jeton_invalide_le?: string | null;
 };
 
 export type DependancesAvatars = { requete?: Requete; maintenant?: () => number };
@@ -52,10 +55,12 @@ export type DependancesAvatars = { requete?: Requete; maintenant?: () => number 
 // URL actuelle de l'avatar chez le réseau (null : le compte n'en a pas).
 async function urlSource(supabase: SupabaseClient, compte: CompteAvatar, deps: DependancesAvatars): Promise<string | null> {
   if (compte.canal === "whatsapp") {
-    // Sans jeton système ou sans numéro Meta : erreur (l'image déjà
-    // stockée est gardée), jamais « absent ».
-    if (!compte.phone_number_id || !profilDisponible()) throw new Error("profil WhatsApp non lisible");
-    return lirePhotoProfil(compte.phone_number_id);
+    // Jeton du client (Embedded Signup), sinon jeton système d'AkilAI. Sans
+    // jeton ou sans numéro Meta : erreur (l'image déjà stockée est gardée),
+    // jamais « absent ».
+    const j = jetonGestionDepuisLigne(compte);
+    if (!compte.phone_number_id || !j) throw new Error("profil WhatsApp non lisible");
+    return lirePhotoProfil(compte.phone_number_id, { jeton: j.jeton });
   }
   if (compte.canal === "facebook" || compte.canal === "instagram") {
     if (!compte.jeton_chiffre) return null;
@@ -136,7 +141,7 @@ export async function rafraichirAvatarsAFaire(supabase: SupabaseClient, limite =
   const avant = new Date((deps.maintenant ?? Date.now)() - INTERVALLE_MS).toISOString();
   const { data } = await supabase
     .from("channel_accounts")
-    .select("id, gestionnaire_id, canal, statut, page_id, ig_user_id, compte_externe_id, phone_number_id, jeton_chiffre")
+    .select("id, gestionnaire_id, canal, statut, page_id, ig_user_id, compte_externe_id, phone_number_id, jeton_chiffre, jeton_expire_le, jeton_invalide_le")
     .in("canal", canauxAvatar())
     .eq("statut", "en_ligne")
     .or(`avatar_maj_le.is.null,avatar_maj_le.lt.${avant}`)
@@ -156,7 +161,7 @@ export async function rafraichirAvatarsAFaire(supabase: SupabaseClient, limite =
 export async function rafraichirAvatarsDuGestionnaire(supabase: SupabaseClient, gestionnaireId: string, deps: DependancesAvatars = {}) {
   const { data } = await supabase
     .from("channel_accounts")
-    .select("id, gestionnaire_id, canal, statut, page_id, ig_user_id, compte_externe_id, phone_number_id, jeton_chiffre")
+    .select("id, gestionnaire_id, canal, statut, page_id, ig_user_id, compte_externe_id, phone_number_id, jeton_chiffre, jeton_expire_le, jeton_invalide_le")
     .eq("gestionnaire_id", gestionnaireId)
     .in("canal", canauxAvatar())
     .eq("statut", "en_ligne")

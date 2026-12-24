@@ -13,6 +13,7 @@ import { assurerSegmentsTous } from "@/lib/restaurant/fidelisation";
 import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
 import { rafraichirAvatarsAFaire } from "@/lib/comptes/avatars";
+import { surveillerJetonsWhatsapp } from "@/lib/whatsapp/jeton-compte";
 import { synchroniserRendezVous } from "@/lib/agenda/rendez-vous";
 import { resumerConversationsTerminees } from "@/lib/contacts/resume";
 
@@ -173,6 +174,15 @@ async function reprendre(request: NextRequest) {
     jetons = b.renouveles + b.a_reconnecter + b.alertes;
   } catch (erreur) {
     console.error("[reprise] Surveillance des comptes de publication impossible", { erreur: (erreur as Error).name });
+  }
+
+  // Numéros WhatsApp : alerte unique 7 jours avant l'échéance du jeton de
+  // gestion du client (Embedded Signup).
+  try {
+    const b = await surveillerJetonsWhatsapp(supabase);
+    jetons += b.alertes;
+  } catch (erreur) {
+    console.error("[reprise] Surveillance des jetons WhatsApp impossible", { erreur: (erreur as Error).name });
   }
 
   // Avatars des comptes connectés : au plus une fois par jour par compte,

@@ -1,10 +1,11 @@
 // ============================================================================
 // Embedded Signup Meta : vérifications côté serveur (règle n° 10 de CLAUDE.md).
 //
-// Le jeton « business » obtenu en échange du code sert UNIQUEMENT pendant
-// l'inscription : il est échangé ici, utilisé pour vérifier le WABA et le
-// numéro, puis oublié. Il n'est jamais stocké, jamais journalisé, jamais
-// renvoyé au navigateur.
+// Le jeton « business » obtenu en échange du code est celui de l'utilisateur
+// système d'intégration créé par Meta dans le portefeuille du client. Il sert
+// ici à vérifier le WABA et le numéro, puis il est gardé chiffré par la route
+// de finalisation (jeton-compte.ts) pour gérer le compte du client ; jamais
+// journalisé, jamais renvoyé au navigateur.
 //
 // Sources (Meta, décembre 2026) :
 // - échange du code : GET https://graph.facebook.com/<version>/oauth/access_token
