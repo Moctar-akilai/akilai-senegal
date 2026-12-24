@@ -137,7 +137,7 @@ export default async function AccueilPage() {
     { data: prochainsRdv },
     { data: prochainesPublications },
   ] = await Promise.all([
-    lireEtatDemarrage(supabase, user.id, modules),
+    lireEtatDemarrage(supabase, user.id, modules, { parcoursExamen: !!user.parcoursExamen }),
     supabase.from("conversations").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).gte("dernier_message_le", debutJour.toISOString()),
     supabase.from("messages").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("auteur", "ia").gte("created_at", debutJour.toISOString()),
     // Même règle que la boîte de réception (estTransfereeNonTraitee).

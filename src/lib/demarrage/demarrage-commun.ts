@@ -30,6 +30,8 @@ export type EtapeDemarrage = {
 
 type Definition = Omit<EtapeDemarrage, "faite" | "href"> & {
   module?: Module;
+  // Jamais proposée aux comptes de parcours d'examen (démos des examinateurs).
+  horsParcoursExamen?: boolean;
   href: (f: FaitsDemarrage) => string;
   faite: (f: FaitsDemarrage) => boolean;
 };
@@ -37,6 +39,7 @@ type Definition = Omit<EtapeDemarrage, "faite" | "href"> & {
 const ETAPES: Definition[] = [
   {
     id: "fuseau",
+    horsParcoursExamen: true,
     titre: "Choisir votre fuseau horaire",
     aide: "Vérifiez le fuseau horaire de votre entreprise : il sert à l'agenda, aux campagnes, aux rappels et aux publications programmées.",
     action: "Choisir le fuseau",
@@ -87,9 +90,13 @@ const ETAPES: Definition[] = [
   },
 ];
 
+// Options du compte : un compte de parcours d'examen ne voit jamais l'étape
+// du fuseau horaire.
+export type OptionsDemarrage = { parcoursExamen?: boolean };
+
 // Étapes du compte (seulement celles des modules actifs), dans l'ordre.
-export function etapesDemarrage(faits: FaitsDemarrage, modules: readonly string[]): EtapeDemarrage[] {
-  return ETAPES.filter((e) => !e.module || modules.includes(e.module)).map((e) => ({
+export function etapesDemarrage(faits: FaitsDemarrage, modules: readonly string[], options: OptionsDemarrage = {}): EtapeDemarrage[] {
+  return ETAPES.filter((e) => (!e.module || modules.includes(e.module)) && !(options.parcoursExamen && e.horsParcoursExamen)).map((e) => ({
     id: e.id,
     titre: e.titre,
     aide: e.aide,
@@ -114,9 +121,10 @@ export type EtatDemarrage = {
 export function etatDemarrage(
   faits: FaitsDemarrage,
   modules: readonly string[],
-  reglages: { masqueLe: string | null; termineVuLe: string | null }
+  reglages: { masqueLe: string | null; termineVuLe: string | null },
+  options: OptionsDemarrage = {}
 ): EtatDemarrage {
-  const etapes = etapesDemarrage(faits, modules);
+  const etapes = etapesDemarrage(faits, modules, options);
   const faites = etapes.filter((e) => e.faite).length;
   const termine = faites === etapes.length;
   const masque = !!reglages.masqueLe;

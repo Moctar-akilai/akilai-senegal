@@ -67,7 +67,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   // Démarrage guidé : compteur de la barre du haut, jamais pour un compte
   // d'examen (mêmes écrans qu'avant pour les examinateurs).
-  const demarrage = parcours ? null : await lireEtatDemarrage(supabase, user.id, modules);
+  const demarrage = parcours ? null : await lireEtatDemarrage(supabase, user.id, modules, { parcoursExamen: !!parcours });
 
   return (
     <div className="flex min-h-screen bg-brume">

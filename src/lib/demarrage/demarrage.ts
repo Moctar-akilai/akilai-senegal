@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { etatDemarrage, type EtatDemarrage, type FaitsDemarrage } from "./demarrage-commun";
+import { etatDemarrage, type EtatDemarrage, type FaitsDemarrage, type OptionsDemarrage } from "./demarrage-commun";
 
 // Canaux de messages et réseaux de publication (channel_accounts.canal).
 const CANAUX_MESSAGES = ["whatsapp", "facebook", "instagram"];
@@ -35,11 +35,11 @@ export async function lireFaitsDemarrage(supabase: SupabaseClient, gestionnaireI
   };
 }
 
-export async function lireEtatDemarrage(supabase: SupabaseClient, gestionnaireId: string, modules: readonly string[]): Promise<EtatDemarrage> {
+export async function lireEtatDemarrage(supabase: SupabaseClient, gestionnaireId: string, modules: readonly string[], options: OptionsDemarrage = {}): Promise<EtatDemarrage> {
   const [faits, { data: profil }] = await Promise.all([
     lireFaitsDemarrage(supabase, gestionnaireId),
     supabase.from("profils_entreprise").select("demarrage_masque_le, demarrage_termine_vu_le").eq("gestionnaire_id", gestionnaireId).maybeSingle(),
   ]);
   const p = profil as { demarrage_masque_le: string | null; demarrage_termine_vu_le: string | null } | null;
-  return etatDemarrage(faits, modules, { masqueLe: p?.demarrage_masque_le ?? null, termineVuLe: p?.demarrage_termine_vu_le ?? null });
+  return etatDemarrage(faits, modules, { masqueLe: p?.demarrage_masque_le ?? null, termineVuLe: p?.demarrage_termine_vu_le ?? null }, options);
 }

@@ -50,6 +50,13 @@ describe("démarrage guidé", () => {
     expect(etapesDemarrage({ ...RIEN, fuseauConfirme: true }, [])[0].faite).toBe(true);
   });
 
+  it("compte de parcours d'examen : jamais d'étape du fuseau", () => {
+    expect(etapesDemarrage(RIEN, [], { parcoursExamen: true }).map((e) => e.id)).toEqual(["canal", "assistant", "test"]);
+    const etat = etatDemarrage({ ...RIEN, canalMessagesConnecte: true }, ["publication"], SANS_REGLAGE, { parcoursExamen: true });
+    expect(etat.total).toBe(5);
+    expect(etat.etapes.some((e) => e.id === "fuseau")).toBe(false);
+  });
+
   it("masqué avant la fin : ni carte ni compteur", () => {
     const etat = etatDemarrage(RIEN, ["publication"], { masqueLe: "2026-12-18T10:00:00Z", termineVuLe: null });
     expect(etat.carteVisible).toBe(false);
