@@ -267,6 +267,7 @@ async function traiterMessaging(
     automatisation,
     contactNom: contact.nom,
     capacites: canal === "instagram" ? CAPACITES_INSTAGRAM : CAPACITES_MESSENGER,
+    dernierTexte: message.contenu,
     genererReponse: deps.genererReponse,
     googleCalendarConnecte: deps.googleCalendarConnecte,
     envoyer: async (corps, auteur, metadonnees) => {

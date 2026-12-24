@@ -17,7 +17,7 @@ export async function lireMemoireContact(supabase: SupabaseClient, gestionnaireI
   return lireMemoire((data as { memoire?: unknown } | null)?.memoire);
 }
 
-async function ecrireMemoire(supabase: SupabaseClient, gestionnaireId: string, contactId: string, memoire: MemoireContact) {
+export async function ecrireMemoire(supabase: SupabaseClient, gestionnaireId: string, contactId: string, memoire: MemoireContact) {
   const { error } = await supabase.from("contacts").update({ memoire }).eq("id", contactId).eq("gestionnaire_id", gestionnaireId);
   if (error) console.error("[memoire] Mémoire du contact non enregistrée", { contact: contactId, code: error.code });
 }

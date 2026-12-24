@@ -7,7 +7,7 @@ import { AssistantConfigForm } from "./AssistantConfigForm";
 import { NotificationEquipe, type NumeroEquipeVue } from "./NotificationEquipe";
 import { lireModeleInterne } from "@/lib/whatsapp/modeles";
 import { AppliquerModeleMetier } from "./AppliquerModeleMetier";
-import { libelleMetier, lireQuestionsFrequentes, metierDuCompte, modeleMetier, tonMetierDepuis } from "@/lib/metiers/metiers";
+import { estCodeMetier, libelleMetier, lireQuestionsFrequentes, metiersOuverts, modeleMetier, tonMetierDepuis } from "@/lib/metiers/metiers";
 import { Pastille } from "@/components/ui";
 
 export default async function AssistantConfigPage({ params }: { params: Promise<{ id: string }> }) {
@@ -22,7 +22,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
     supabase
       .from("automatisations")
       .select(
-        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp, questions_frequentes, metier_code, metier_applique_le"
+        "id, nom, langue, prompt, ton, numero_whatsapp, outil_faq_actif, outil_prise_rdv_actif, outil_transfert_humain_actif, outil_infos_pratiques_actif, outil_connaissances_actif, outil_photos_actif, outil_localisation_actif, outil_demandes_actif, sujets_sensibles, delai_reprise_ia_minutes, notifier_transfert_whatsapp, questions_frequentes, metier_code, metier_applique_le, metier_propose_le"
       )
       .eq("id", id)
       .eq("gestionnaire_id", user.id)
@@ -35,19 +35,20 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
       .eq("gestionnaire_id", user.id)
       .order("created_at", { ascending: true }),
     lireModeleInterne(supabase),
-    supabase.from("profils_entreprise").select("secteur_code, langues, metier_propose_le").eq("gestionnaire_id", user.id).maybeSingle(),
+    supabase.from("profils_entreprise").select("secteur_code, langues, metiers_supplementaires").eq("gestionnaire_id", user.id).maybeSingle(),
     supabase.from("parametres_compte").select("modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
   ]);
 
   if (!automatisation) notFound();
 
   const questions = lireQuestionsFrequentes(automatisation.questions_frequentes);
-  // Métier : toujours celui du secteur du compte (verrouillé, migration 068),
-  // même si l'assistant garde la consigne d'un autre métier.
-  const metierPropose = metierDuCompte(profil?.secteur_code);
-  // Nouveau modèle proposé par AkilAI après un changement de secteur, pas
-  // encore appliqué à cet assistant.
-  const proposeLe = (profil as { metier_propose_le?: string | null } | null)?.metier_propose_le ?? null;
+  // Métier : celui de l'assistant, fixé à sa création (migration 069). Un
+  // assistant encore sans métier se voit proposer le métier principal.
+  const metierAssistant = estCodeMetier(automatisation.metier_code) ? automatisation.metier_code : null;
+  const metierPropose = metierAssistant ?? metiersOuverts(profil?.secteur_code, profil?.metiers_supplementaires)[0];
+  // Nouveau modèle proposé par AkilAI après un changement du métier de cet
+  // assistant, pas encore appliqué.
+  const proposeLe = automatisation.metier_propose_le ?? null;
   const modelePropose = !!proposeLe && (!automatisation.metier_applique_le || automatisation.metier_applique_le < proposeLe);
 
   return (
@@ -61,9 +62,11 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h1 className="font-display text-2xl font-semibold text-encre">{automatisation.nom}</h1>
-          <p className="mt-1 flex items-center gap-2 text-sm text-texte-secondaire">
-            Métier : <Pastille ton="neutre">{libelleMetier(metierPropose)}</Pastille>
-          </p>
+          {metierAssistant && (
+            <p className="mt-1 flex items-center gap-2 text-sm text-texte-secondaire">
+              Métier : <Pastille ton="neutre">{libelleMetier(metierAssistant)}</Pastille>
+            </p>
+          )}
         </div>
         <AppliquerModeleMetier
           assistantId={automatisation.id}
@@ -93,7 +96,7 @@ export default async function AssistantConfigPage({ params }: { params: Promise<
         <div role="status" className="rounded-lg border border-bleu/30 bg-bleu-pale p-4 text-sm text-encre">
           <p className="font-medium">Nouveau modèle disponible pour le métier « {libelleMetier(metierPropose)} »</p>
           <p className="mt-1 text-texte-secondaire">
-            Le métier de votre entreprise a changé. Avec « Appliquer un modèle de métier », vous choisissez ce que vous reprenez du nouveau modèle : rien n&apos;est retiré et rien ne change sans votre confirmation.
+            AkilAI a changé le métier de cet assistant. Avec « Appliquer un modèle de métier », vous choisissez ce que vous reprenez du nouveau modèle : rien n&apos;est retiré et rien ne change sans votre confirmation.
           </p>
         </div>
       )}

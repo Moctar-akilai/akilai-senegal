@@ -6,10 +6,10 @@ import { Bouton, Champ, ListeDeroulante, Modale } from "@/components/ui";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { MAX_SECTEUR_AUTRE, SECTEURS } from "@/lib/entreprise/profil-commun";
 
-// Changement du secteur d'un compte par un administrateur (migration 068) :
-// fenêtre de confirmation (ce qui change / ce qui est conservé), option
-// « Proposer le nouveau modèle aux assistants ». Rien d'autre n'est modifié
-// automatiquement (assistants, modules, données).
+// Changement du secteur (métier principal) d'un compte par un administrateur
+// (migrations 068-069) : fenêtre de confirmation (ce qui change / ce qui est
+// conservé). Les assistants gardent leur métier ; l'ancien secteur reste
+// ouvert s'il est encore utilisé. Modules et données jamais modifiés.
 export function ChangerSecteurAdmin({
   gestionnaireId,
   secteurActuel,
@@ -27,7 +27,6 @@ export function ChangerSecteurAdmin({
   const [ouvert, setOuvert] = useState(false);
   const [secteur, setSecteur] = useState("");
   const [autre, setAutre] = useState("");
-  const [proposer, setProposer] = useState(true);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const nouveau = SECTEURS.find((s) => s.code === secteur);
@@ -37,7 +36,7 @@ export function ChangerSecteurAdmin({
   async function confirmer() {
     setErreur(null);
     setEnvoi(true);
-    const res = await ecrireAdmin("client.changerSecteur", { gestionnaireId, secteur_code: secteur, secteur_autre: autre, proposerModele: proposer });
+    const res = await ecrireAdmin("client.changerSecteur", { gestionnaireId, secteur_code: secteur, secteur_autre: autre });
     setEnvoi(false);
     if (!res.ok) {
       setErreur(res.error);
@@ -56,7 +55,6 @@ export function ChangerSecteurAdmin({
         onClick={() => {
           setSecteur("");
           setAutre("");
-          setProposer(true);
           setErreur(null);
           setOuvert(true);
         }}
@@ -97,15 +95,15 @@ export function ChangerSecteurAdmin({
               <div className="rounded-lg border border-bordure p-3">
                 <p className="text-sm font-medium text-encre">Ce qui change</p>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-texte-secondaire">
-                  <li>Le métier affiché du compte et de ses {nbAssistants} assistant{nbAssistants > 1 ? "s" : ""} devient « {libelleNouveau} ».</li>
-                  <li>Les modèles proposés (nouvel assistant, bibliothèque de modèles WhatsApp, formulaire de demande) suivent le nouveau métier.</li>
-                  {proposer && <li>Un bandeau « Appliquer un modèle de métier » apparaît sur chaque assistant, avec une notification au client.</li>}
+                  <li>Le métier principal du compte devient « {libelleNouveau} » (métier proposé par défaut pour un nouvel assistant).</li>
+                  <li>Les modèles proposés (bibliothèque de modèles WhatsApp, formulaire de demande) suivent le nouveau métier.</li>
+                  {secteurActuel && secteur !== secteurActuel && <li>L&apos;ancien métier reste ouvert s&apos;il est encore utilisé par un assistant.</li>}
                 </ul>
               </div>
               <div className="rounded-lg border border-bordure p-3">
                 <p className="text-sm font-medium text-encre">Ce qui est conservé</p>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-texte-secondaire">
-                  <li>Les consignes, questions, sujets et outils des assistants (rien n&apos;est appliqué sans le client).</li>
+                  <li>Le métier de chacun des {nbAssistants} assistant{nbAssistants > 1 ? "s" : ""} (à changer un par un ci-dessous), ses consignes, questions, sujets et outils.</li>
                   <li>Les modules actifs ({modules.length ? modules.join(", ") : "aucun"}) : jamais modifiés automatiquement.</li>
                   <li>Contacts, conversations, commandes, menu, modèles WhatsApp, campagnes.</li>
                 </ul>
@@ -117,13 +115,6 @@ export function ChangerSecteurAdmin({
               Le module Restaurant reste actif. Désactivez-le séparément dans Publication et modules si le client n&apos;en a plus besoin.
             </p>
           )}
-          <label className="flex items-start gap-2 text-sm text-encre">
-            <input type="checkbox" checked={proposer} onChange={(e) => setProposer(e.target.checked)} className="mt-0.5 h-4 w-4 accent-encre" />
-            <span>
-              Proposer le nouveau modèle aux assistants
-              <span className="block text-xs text-texte-secondaire">Le client choisit ce qu&apos;il reprend ; rien n&apos;est retiré.</span>
-            </span>
-          </label>
           {erreur && (
             <p role="alert" className="text-sm text-erreur">
               {erreur}

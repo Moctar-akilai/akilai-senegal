@@ -5,6 +5,7 @@ import type { StatutTicket, PrioriteTicket } from "@/lib/crm/statuts";
 import { ClientTabs } from "./ClientTabs";
 import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
 import { ChangerSecteurAdmin } from "./ChangerSecteurAdmin";
+import { MetiersCompteAdmin } from "./MetiersCompteAdmin";
 import { libelleSecteurCompte } from "@/lib/entreprise/secteur";
 import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
 import { MESSAGES_ALERTE_SOCIAL } from "@/lib/meta-social/surveillance";
@@ -63,7 +64,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
     supabase.from("parametres_compte").select("plan, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
-    supabase.from("automatisations").select("id, nom, type, statut, description").eq("gestionnaire_id", id),
+    supabase.from("automatisations").select("id, nom, type, statut, description, metier_code").eq("gestionnaire_id", id),
     supabase
       .from("tickets")
       .select("id, titre, statut, priorite, created_at")
@@ -111,7 +112,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .in("canal", ["facebook", "instagram"])
       .order("page_id", { ascending: true })
       .order("canal", { ascending: true }),
-    supabase.from("profils_entreprise").select("secteur_code, secteur_libelle").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("profils_entreprise").select("secteur_code, secteur_libelle, metiers_supplementaires").eq("gestionnaire_id", id).maybeSingle(),
   ]);
 
   const email = authUser?.user?.email ?? "";
@@ -183,6 +184,14 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
             nbAssistants={(automatisations ?? []).length}
             modules={(parametresCompte?.modules_actifs as string[] | null) ?? []}
           />
+          <div className="mt-3">
+            <MetiersCompteAdmin
+              gestionnaireId={id}
+              principal={(profilEntreprise?.secteur_code as string | null) ?? null}
+              supplementaires={(profilEntreprise?.metiers_supplementaires as string[] | null) ?? []}
+              assistants={(automatisations ?? []).map((a) => ({ id: a.id, nom: a.nom, metier: (a.metier_code as string | null) ?? null, statut: a.statut }))}
+            />
+          </div>
         </div>
       </div>
 

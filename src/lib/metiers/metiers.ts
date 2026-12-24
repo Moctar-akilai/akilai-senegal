@@ -45,6 +45,24 @@ export function metierDuCompte(secteur: string | null | undefined): CodeSecteur 
   return estCodeMetier(secteur) ? secteur : "autre";
 }
 
+// Métiers ouverts sur le compte (migration 069) : le métier principal (le
+// secteur, « autre » s'il n'est pas choisi et qu'aucun autre métier n'est
+// ouvert) puis ceux ajoutés par AkilAI. Un nouvel assistant ne peut être
+// créé que dans l'un d'eux ; chaque assistant garde ensuite SON métier.
+export function metiersOuverts(secteur: string | null | undefined, supplementaires: readonly string[] | null | undefined): CodeSecteur[] {
+  const liste: CodeSecteur[] = [];
+  if (estCodeMetier(secteur)) liste.push(secteur);
+  for (const m of supplementaires ?? []) if (estCodeMetier(m) && !liste.includes(m)) liste.push(m);
+  return liste.length ? liste : ["autre"];
+}
+
+// Métier d'un nouvel assistant : celui demandé s'il est ouvert, sinon le
+// métier principal (premier ouvert). null = métier demandé non ouvert.
+export function metierPourCreation(demande: unknown, ouverts: readonly CodeSecteur[]): CodeSecteur | null {
+  if (demande === undefined || demande === null || demande === "") return ouverts[0];
+  return estCodeMetier(demande) && ouverts.includes(demande) ? demande : null;
+}
+
 export function estTonMetier(v: unknown): v is TonMetier {
   return v === "formel" || v === "chaleureux";
 }

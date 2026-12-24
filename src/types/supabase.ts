@@ -120,6 +120,9 @@ export type Database = {
           langue: string
           metier_applique_le: string | null
           metier_code: string | null
+          metier_propose_le: string | null
+          collaboration_active: boolean
+          collaboration_description: string | null
           metier_version: number | null
           nom: string
           notifier_transfert_whatsapp: boolean
@@ -149,6 +152,9 @@ export type Database = {
           langue?: string
           metier_applique_le?: string | null
           metier_code?: string | null
+          metier_propose_le?: string | null
+          collaboration_active?: boolean
+          collaboration_description?: string | null
           metier_version?: number | null
           nom: string
           notifier_transfert_whatsapp?: boolean
@@ -177,6 +183,9 @@ export type Database = {
           langue?: string
           metier_applique_le?: string | null
           metier_code?: string | null
+          metier_propose_le?: string | null
+          collaboration_active?: boolean
+          collaboration_description?: string | null
           metier_version?: number | null
           nom?: string
           notifier_transfert_whatsapp?: boolean
@@ -2762,6 +2771,7 @@ export type Database = {
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           plan: string
+          collaboration_assistants: boolean
           publication_simulation: boolean
           updated_at: string
           validation_publication: boolean
@@ -2789,6 +2799,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
+          collaboration_assistants?: boolean
           publication_simulation?: boolean
           updated_at?: string
           validation_publication?: boolean
@@ -2815,6 +2826,7 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
+          collaboration_assistants?: boolean
           publication_simulation?: boolean
           updated_at?: string
           validation_publication?: boolean
@@ -2872,6 +2884,7 @@ export type Database = {
           gestionnaire_id: string
           langue_autre: string | null
           metier_propose_le: string | null
+          metiers_supplementaires: string[]
           langues: string[]
           objectifs: string[]
           questionnaire_passe_le: string | null
@@ -2891,6 +2904,7 @@ export type Database = {
           gestionnaire_id: string
           langue_autre?: string | null
           metier_propose_le?: string | null
+          metiers_supplementaires?: string[]
           langues?: string[]
           objectifs?: string[]
           questionnaire_passe_le?: string | null
@@ -2909,6 +2923,7 @@ export type Database = {
           gestionnaire_id?: string
           langue_autre?: string | null
           metier_propose_le?: string | null
+          metiers_supplementaires?: string[]
           langues?: string[]
           objectifs?: string[]
           questionnaire_passe_le?: string | null
@@ -3294,6 +3309,63 @@ export type Database = {
           fournisseur?: string
           jour?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      recommandations_assistants: {
+        Row: {
+          assistant_cible_id: string | null
+          assistant_source_id: string | null
+          canal_cible: string
+          compte_cible_id: string | null
+          contact_id: string | null
+          contact_ouvert_id: string | null
+          conversation_id: string | null
+          conversation_ouverte_id: string | null
+          created_at: string
+          demande: string | null
+          gestionnaire_id: string
+          id: string
+          lien: string
+          nom_cible: string
+          nom_source: string
+          ouverte_le: string | null
+        }
+        Insert: {
+          assistant_cible_id?: string | null
+          assistant_source_id?: string | null
+          canal_cible: string
+          compte_cible_id?: string | null
+          contact_id?: string | null
+          contact_ouvert_id?: string | null
+          conversation_id?: string | null
+          conversation_ouverte_id?: string | null
+          created_at?: string
+          demande?: string | null
+          gestionnaire_id: string
+          id?: string
+          lien: string
+          nom_cible: string
+          nom_source: string
+          ouverte_le?: string | null
+        }
+        Update: {
+          assistant_cible_id?: string | null
+          assistant_source_id?: string | null
+          canal_cible?: string
+          compte_cible_id?: string | null
+          contact_id?: string | null
+          contact_ouvert_id?: string | null
+          conversation_id?: string | null
+          conversation_ouverte_id?: string | null
+          created_at?: string
+          demande?: string | null
+          gestionnaire_id?: string
+          id?: string
+          lien?: string
+          nom_cible?: string
+          nom_source?: string
+          ouverte_le?: string | null
         }
         Relationships: []
       }
@@ -5666,9 +5738,21 @@ export type Database = {
           p_code: string
           p_gestionnaire: string
           p_libelle: string
-          p_proposer_modele: boolean
         }
         Returns: undefined
+      }
+      modifier_metiers_compte: {
+        Args: { p_gestionnaire: string; p_metiers: string[] }
+        Returns: undefined
+      }
+      changer_metier_assistant: {
+        Args: {
+          p_assistant: string
+          p_code: string
+          p_gestionnaire: string
+          p_proposer_modele: boolean
+        }
+        Returns: boolean
       }
       appliquer_mouvement_credits: {
         Args: {

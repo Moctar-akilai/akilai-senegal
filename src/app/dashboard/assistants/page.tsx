@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { BoutonLien } from "@/components/ui";
 import { AssistantsListe } from "./AssistantsListe";
 
 export default async function AssistantsPage() {
@@ -23,7 +24,15 @@ export default async function AssistantsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-encre">Assistants WhatsApp</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-semibold text-encre">Assistants WhatsApp</h1>
+        {/* Collaboration (migration 069) : utile à partir de deux assistants. */}
+        {(automatisations ?? []).length >= 2 && (
+          <BoutonLien href="/dashboard/assistants/collaboration" variante="secondaire" taille="petit">
+            Collaboration
+          </BoutonLien>
+        )}
+      </div>
 
       <AssistantsListe
         assistants={(automatisations ?? []).map((a) => ({

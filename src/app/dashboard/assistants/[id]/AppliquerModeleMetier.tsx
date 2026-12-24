@@ -21,7 +21,7 @@ const LIBELLES_TON: Record<string, string> = { professionnel: "Formel", amical: 
 type Props = {
   assistantId: string;
   etat: EtatAssistant;
-  // Métier du compte (secteur verrouillé) : jamais choisi ici.
+  // Métier de l'assistant (fixé à sa création) : seul son modèle est proposé.
   metier: string;
   tonInitial: TonMetier;
   langues: string[];
@@ -103,7 +103,7 @@ export function AppliquerModeleMetier({ assistantId, etat, metier, tonInitial, l
             <div>
               <p className="mb-1.5 block text-sm font-medium text-encre">Métier</p>
               <p className="flex min-h-11 items-center rounded-lg border border-bordure bg-brume px-3 text-sm text-encre">{libelleMetier(metier)}</p>
-              <p className="mt-1 text-xs text-texte-secondaire">Celui de votre entreprise.</p>
+              <p className="mt-1 text-xs text-texte-secondaire">Celui de cet assistant.</p>
             </div>
             <ListeDeroulante label="Ton" value={ton} onChange={(e) => setTon(e.target.value as TonMetier)}>
               {TONS_METIER.map((t) => (

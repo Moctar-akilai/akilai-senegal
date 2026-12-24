@@ -1,3 +1,4 @@
+import { libelleMetier } from "@/lib/metiers/metiers";
 import { History, UsersRound } from "lucide-react";
 import { BoutonLien, Carte, EnTeteCarte, EnTetePage, PageVide } from "@/components/ui";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
@@ -13,6 +14,17 @@ const LIBELLES_ACTION: Record<string, string> = {
   "secteur.changer": "Secteur d'activité changé par AkilAI",
   "secteur.changer_modele_propose": "Secteur d'activité changé par AkilAI (nouveau modèle proposé aux assistants)",
 };
+// Actions suivies d'un code de métier (« metier.ajouter:restauration »).
+function libelleAction(action: string) {
+  if (LIBELLES_ACTION[action]) return LIBELLES_ACTION[action];
+  const [base, code] = action.split(":");
+  const metier = code ? libelleMetier(code) : "";
+  if (base === "secteur.changer") return `Secteur d'activité changé par AkilAI : ${metier}`;
+  if (base === "metier.ajouter") return `Métier ouvert par AkilAI : ${metier}`;
+  if (base === "metier.retirer") return `Métier retiré par AkilAI : ${metier}`;
+  if (base === "assistant.changer_metier") return `Métier d'un assistant changé par AkilAI : ${metier}`;
+  return action;
+}
 const LIBELLES_ROLE: Record<string, string> = { proprietaire: "propriétaire du compte", administrateur: "administrateur" };
 
 export default async function EquipePage() {
@@ -44,7 +56,7 @@ export default async function EquipePage() {
             {journal.map((l) => (
               <li key={l.id} className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:justify-between">
                 <span className="text-encre">
-                  {LIBELLES_ACTION[l.action] ?? l.action}
+                  {libelleAction(l.action)}
                   {l.cible_id && <span className="ml-2 font-mono text-xs text-texte-secondaire">{l.cible_id.slice(0, 8)}</span>}
                 </span>
                 <span className="text-xs text-texte-secondaire">

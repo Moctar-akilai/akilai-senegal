@@ -1,4 +1,6 @@
 import { textePromptMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { consignesCollaboration, NOM_OUTIL_RECOMMANDER, OUTIL_RECOMMANDER } from "./collaboration-commun";
+import { executerRecommandation, type ContexteCollaboration } from "./collaboration";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import { chronoActuel, mesurer } from "@/lib/mesures/chrono";
 import OpenAI from "openai";
@@ -270,6 +272,10 @@ export type ContexteAssistant = {
   // Mémoire client (migration 057) : préférences et allergies dites lors
   // d'échanges précédents, rappelées au modèle (tous modules).
   memoireContact?: MemoireContact;
+  // Collaboration entre assistants (migration 069) : autres assistants du
+  // compte à recommander (lien ajouté à la réponse par repondre.ts).
+  collaboration?: ContexteCollaboration | null;
+  conversationId?: string | null;
 };
 
 // Message de l'historique tel que lu en base, pour compter les échecs
@@ -283,7 +289,7 @@ export type MessageAvecTraces = {
 // Met à jour les compteurs d'échecs consécutifs avec une trace : un succès
 // remet le compteur de l'outil à zéro, un créneau occupé ne compte pas.
 function compterTrace(compteurs: Record<string, number>, t: TraceOutil) {
-  if (NOMS_OUTILS_MODULE.has(t.outil) || NOMS_OUTILS_RESTAURANT.has(t.outil)) return;
+  if (NOMS_OUTILS_MODULE.has(t.outil) || NOMS_OUTILS_RESTAURANT.has(t.outil) || t.outil === NOM_OUTIL_RECOMMANDER) return;
   if (t.succes) compteurs[t.outil] = 0;
   else if (!t.indisponible) compteurs[t.outil] = (compteurs[t.outil] ?? 0) + 1;
 }
@@ -315,6 +321,7 @@ export type DependancesAssistant = {
   executerOutil?: typeof executerOutilRendezVous;
   executerOutilModule?: typeof executerOutilModule;
   executerOutilRestaurant?: typeof executerOutilRestaurant;
+  executerRecommandation?: typeof executerRecommandation;
 };
 
 // Réponse convenue quand l'assistant ne doit rien publier (commentaire
@@ -486,6 +493,8 @@ async function genererReponseInterne(
       content: (m.direction === "entrant" ? contenuAvecChoix(m.contenu, m.metadonnees) : m.contenu) ?? "",
     }));
 
+  // Jamais sur une réponse publique à un commentaire.
+  const collaboration = contexte.collaboration && !contexte.commentairePublic && contexte.collaboration.partenaires.length ? contexte.collaboration : null;
   const messages: ChatCompletionMessageParam[] = [
     {
       role: "system",
@@ -500,7 +509,8 @@ async function genererReponseInterne(
           contexte.commentairePublic ? undefined : contexte.module,
           contexte.commentairePublic ? undefined : contexte.restaurant
         ) +
-        (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : textePromptMemoire(contexte.memoireContact ?? contexte.restaurant?.contact.memoire ?? {})),
+        (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : textePromptMemoire(contexte.memoireContact ?? contexte.restaurant?.contact.memoire ?? {})) +
+        (collaboration ? consignesCollaboration(collaboration.partenaires) : ""),
     },
     ...messagesHistorique,
   ];
@@ -510,6 +520,7 @@ async function genererReponseInterne(
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
     ...(contexte.module && !contexte.commentairePublic ? definitionsOutilsModule(contexte.module) : []),
     ...(contexte.restaurant && !contexte.commentairePublic ? definitionsOutilsRestaurant(contexte.restaurant) : []),
+    ...(collaboration ? [OUTIL_RECOMMANDER] : []),
   ];
   const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
   const piecesResto = piecesRestaurantVides();
@@ -695,8 +706,20 @@ async function genererReponseInterne(
         if (appel.type !== "function") continue;
         const estModule = NOMS_OUTILS_MODULE.has(appel.function.name);
         const estResto = NOMS_OUTILS_RESTAURANT.has(appel.function.name);
+        const estCollaboration = appel.function.name === NOM_OUTIL_RECOMMANDER;
         const resultat = await mesurer(`outil:${appel.function.name}`, async () =>
-          estResto && restaurant && contexte.supabase
+          estCollaboration
+            ? collaboration && contexte.supabase
+              ? await (deps.executerRecommandation ?? executerRecommandation)(appel.function.arguments, {
+                  supabase: contexte.supabase,
+                  gestionnaireId: contexte.gestionnaireId,
+                  contactId: contexte.contactId,
+                  conversationId: contexte.conversationId ?? null,
+                  collaboration,
+                  maintenant,
+                })
+              : JSON.stringify({ succes: false, erreur: "Recommandation indisponible." })
+            : estResto && restaurant && contexte.supabase
             ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant })
             : estModule && contexte.module && contexte.supabase
             ? await executerModule(appel.function.name, appel.function.arguments, {

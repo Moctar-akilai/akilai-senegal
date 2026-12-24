@@ -638,6 +638,7 @@ async function traiterMessageEntrant(
     automatisation,
     contactNom: contact.nom,
     capacites: CAPACITES_WHATSAPP,
+    dernierTexte: params.Body ?? null,
     genererReponse: deps.genererReponse,
     googleCalendarConnecte: deps.googleCalendarConnecte,
     envoyer: (corps, auteur, metadonnees) =>

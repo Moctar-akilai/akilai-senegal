@@ -8,7 +8,7 @@ import { STATUTS_LEAD } from "@/lib/admin/leads";
 import { POSTES_INFRA } from "@/lib/admin/finances";
 import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-credits";
 import { estActionModules, traiterActionModules } from "@/lib/admin/actions-modules";
-import { changerSecteurParAdmin } from "@/lib/entreprise/secteur";
+import { changerMetierAssistantParAdmin, changerSecteurParAdmin, modifierMetiersParAdmin } from "@/lib/entreprise/secteur";
 
 // ============================================================================
 // Route d'écriture générique du backoffice admin
@@ -117,6 +117,19 @@ export async function POST(request: Request) {
       // administrateur le change, avec trace dans le journal du compte.
       if (!estString(body.gestionnaireId)) return erreur("Requête invalide.");
       const r = await changerSecteurParAdmin(supabase, admin.id, body.gestionnaireId, body);
+      if (!r.ok) return erreur(r.erreur, r.status ?? 400);
+      return ok(undefined);
+    }
+
+    case "client.modifierMetiers":
+    case "client.changerMetierAssistant": {
+      // Métiers ouverts sur le compte et métier d'un assistant (migration
+      // 069) : seulement par un administrateur, tracés dans le journal.
+      if (!estString(body.gestionnaireId)) return erreur("Requête invalide.");
+      const r =
+        action === "client.modifierMetiers"
+          ? await modifierMetiersParAdmin(supabase, admin.id, body.gestionnaireId, body)
+          : await changerMetierAssistantParAdmin(supabase, admin.id, body.gestionnaireId, body);
       if (!r.ok) return erreur(r.erreur, r.status ?? 400);
       return ok(undefined);
     }

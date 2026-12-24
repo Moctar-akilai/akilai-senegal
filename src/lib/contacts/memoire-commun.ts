@@ -26,15 +26,20 @@ export type Preference = { texte: string; type: TypePreference; le: string };
 // après chaque conversation terminée, ou modifié par l'entreprise.
 export type ResumeContact = { texte: string; le: string; source: "ia" | "entreprise" };
 
+// Recommandation d'un autre assistant du compte (migration 069) : ajoutée au
+// résumé pour l'assistant suivant (« recommandé par l'assistant Hôtel le … »).
+export type RecommandationMemoire = { par: string; vers: string; le: string; demande?: string | null };
+
 export type MemoireContact = {
   resume?: ResumeContact | null;
+  recommandations?: RecommandationMemoire[];
   adresse?: AdresseMemoire | null;
   preferences?: Preference[];
   nom_source?: "profil_whatsapp" | "client";
   oubli_le?: string | null;
 };
 
-export const LIMITES_MEMOIRE = { preferences: 10, texte: 120, nom: 40, resume: 300, resumeEntreprise: 500 } as const;
+export const LIMITES_MEMOIRE = { recommandations: 5, preferences: 10, texte: 120, nom: 40, resume: 300, resumeEntreprise: 500 } as const;
 
 const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 export const normaliserMemoire = (t: string) => sansAccents(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -59,6 +64,13 @@ export function lireMemoire(v: unknown): MemoireContact {
   const r = o.resume as Record<string, unknown> | null | undefined;
   if (r && typeof r === "object" && typeof r.texte === "string" && r.texte.trim()) {
     m.resume = { texte: r.texte.trim().slice(0, LIMITES_MEMOIRE.resumeEntreprise), le: typeof r.le === "string" ? r.le : "", source: r.source === "entreprise" ? "entreprise" : "ia" };
+  }
+  if (Array.isArray(o.recommandations)) {
+    const recos = o.recommandations
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && typeof (x as Record<string, unknown>).par === "string" && typeof (x as Record<string, unknown>).vers === "string")
+      .map((x) => ({ par: String(x.par).slice(0, 80), vers: String(x.vers).slice(0, 80), le: typeof x.le === "string" ? x.le : "", demande: typeof x.demande === "string" ? x.demande.slice(0, 300) : null }))
+      .slice(-LIMITES_MEMOIRE.recommandations);
+    if (recos.length) m.recommandations = recos;
   }
   if (o.nom_source === "profil_whatsapp" || o.nom_source === "client") m.nom_source = o.nom_source;
   if (typeof o.oubli_le === "string") m.oubli_le = o.oubli_le;
@@ -167,16 +179,29 @@ export function remarqueAvecAllergies(remarque: string | null | undefined, memoi
 
 // Paragraphe du prompt système : ce que le client a dit lors d'échanges
 // précédents (aucun autre détail personnel).
+// « Recommandé par l'assistant Hôtel le 24/12 (demande : …) ».
+export function texteRecommandation(r: RecommandationMemoire): string {
+  const d = /^\d{4}-\d{2}-\d{2}/.test(r.le) ? `${r.le.slice(8, 10)}/${r.le.slice(5, 7)}` : "";
+  return `Recommandé par l'assistant ${r.par} vers l'assistant ${r.vers}${d ? ` le ${d}` : ""}${r.demande ? ` (demande : ${r.demande})` : ""}`;
+}
+
+// Ajoute une recommandation à la mémoire (5 dernières gardées).
+export function ajouterRecommandation(memoire: MemoireContact, r: RecommandationMemoire): MemoireContact {
+  return { ...memoire, recommandations: [...(memoire.recommandations ?? []), r].slice(-LIMITES_MEMOIRE.recommandations) };
+}
+
 export function textePromptMemoire(memoire: MemoireContact): string {
   const prefs = memoire.preferences ?? [];
   const resume = memoire.resume?.texte?.trim();
-  if (!prefs.length && !resume) return "";
+  const recos = memoire.recommandations ?? [];
+  if (!prefs.length && !resume && !recos.length) return "";
   const allergies = prefs.filter((p) => p.type === "allergie").map((p) => p.texte);
   const autres = prefs.filter((p) => p.type !== "allergie").map((p) => p.texte);
   return [
     "",
     "Ce que ce client t'a dit lors d'échanges précédents (à respecter sans le lui réciter ; s'il dit que ce n'est plus vrai, tiens-en compte) :",
     ...(resume ? [`- Résumé des échanges précédents : ${resume}`] : []),
+    ...recos.map((r) => `- ${texteRecommandation(r)}.`),
     ...(allergies.length ? [`- Allergies : ${allergies.join(", ")}. Ne propose jamais un plat qui en contient d'après les informations du menu ; en cas de doute, dis-le et propose le transfert à l'équipe.`] : []),
     ...(autres.length ? [`- Préférences : ${autres.join(" ; ")}. Quand c'est pertinent pour un plat commandé, ajoute-les en remarque de la ligne.`] : []),
   ].join("\n");

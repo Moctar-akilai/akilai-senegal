@@ -1,5 +1,7 @@
 import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/contacts/memoire";
 import { intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
+import { ajouterLiens } from "./collaboration-commun";
+import { chargerCollaboration, detecterOuvertureRecommandation, type ContexteCollaboration } from "./collaboration";
 import { contraintesDepuisMessage, contraintesPourCommandesEnCours, texteAllergieClient } from "@/lib/restaurant/allergie-commande-commun";
 import { signalerAllergieCommandes } from "@/lib/restaurant/allergie-commande";
 import { reclamationTransferee, traiterReclamation } from "@/lib/restaurant/reclamations";
@@ -100,6 +102,8 @@ export type DemandeReponse = {
   // R1-d : carte de localisation (adresse de livraison à confirmer).
   envoyerPosition?: (p: { latitude: number; longitude: number; label: string; adresse: string }) => Promise<unknown>;
   chargerRestaurant?: typeof chargerContexteRestaurant;
+  chargerCollaboration?: typeof chargerCollaboration;
+  detecterOuverture?: typeof detecterOuvertureRecommandation;
   oublierContact?: typeof oublierInformationsContact;
   signalerAllergie?: typeof signalerAllergieCommandes;
   traiterReclamation?: typeof traiterReclamation;
@@ -108,6 +112,9 @@ export type DemandeReponse = {
   preparerPhoto?: typeof preparerPhotoPourEnvoi;
   genererReponse?: typeof genererReponseAssistant;
   googleCalendarConnecte: (supabase: SupabaseClient, gestionnaireId: string) => Promise<boolean>;
+  // Texte du message reçu (repérage du message pré-rempli d'une
+  // recommandation venue d'un autre canal).
+  dernierTexte?: string | null;
   maintenant?: Date;
   // Réponse publique à un commentaire : pas de message d'absence public, pas
   // de phrase de transfert publique, rien sur un commentaire à ignorer.
@@ -160,6 +167,20 @@ async function repriseApresReclamation(demande: DemandeReponse, maintenant: Date
 export async function repondreAuClient(demande: DemandeReponse): Promise<ResultatReponse> {
   const { supabase, conversation, automatisation } = demande;
   const maintenant = demande.maintenant ?? new Date();
+
+  // 0. Conversation ouverte grâce à la recommandation d'un autre assistant du
+  // compte (migration 069) : comptée et ajoutée à la mémoire, même pendant
+  // une pause. Sans incidence sur la réponse.
+  if (!demande.commentairePublic && conversation.channel_account_id) {
+    await (demande.detecterOuverture ?? detecterOuvertureRecommandation)(supabase, {
+      gestionnaireId: automatisation.gestionnaire_id,
+      compteId: conversation.channel_account_id,
+      conversationId: conversation.id,
+      contactId: conversation.contact_id,
+      texte: demande.dernierTexte ?? null,
+      maintenant,
+    }).catch((erreur) => console.error("[assistant] Repérage d'une recommandation impossible", { erreur: (erreur as Error)?.name }));
+  }
 
   // 1. Passage de main : pendant la pause, le message est enregistré (et
   // compté comme non lu) mais l'IA ne répond pas.
@@ -397,7 +418,15 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       return undefined;
     }
   };
-  const [contexteModule, contexteRestaurant] = await Promise.all([chargementModule(), chargementRestaurant()]);
+  // Collaboration entre assistants (migration 069) : jamais sur un commentaire.
+  const chargementCollaboration = async (): Promise<ContexteCollaboration | null> => {
+    if (demande.commentairePublic) return null;
+    return (demande.chargerCollaboration ?? chargerCollaboration)(supabase, automatisation.gestionnaire_id, automatisation.id).catch((erreur) => {
+      console.error("[assistant] Collaboration illisible : réponse sans recommandation", { erreur: (erreur as Error)?.name });
+      return null;
+    });
+  };
+  const [contexteModule, contexteRestaurant, contexteCollaboration] = await Promise.all([chargementModule(), chargementRestaurant(), chargementCollaboration()]);
   // « En train d'écrire » : envoyé dès la réception par le connecteur
   // WhatsApp ; ici seulement pour un canal qui le fournit autrement.
   if (contexteRestaurant && demande.indiquerSaisie) void demande.indiquerSaisie().catch(() => undefined);
@@ -420,8 +449,12 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       supabase,
       restaurant: contexteRestaurant,
       memoireContact,
+      collaboration: contexteCollaboration,
+      conversationId: conversation.id,
     }
   );
+  // Lien vers l'autre assistant : toujours écrit par le serveur.
+  if (contexteCollaboration?.envoyees.length && !reponse.transfert) reponse.texte = ajouterLiens(reponse.texte, contexteCollaboration.envoyees);
   const resto = reponse.restaurant;
   // Lien de paiement en ligne (R1-c) : paragraphe fixe écrit par le serveur,
   // ajouté à la réponse de l'assistant (jamais un lien écrit par l'IA).
