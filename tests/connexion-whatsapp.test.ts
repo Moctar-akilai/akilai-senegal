@@ -11,7 +11,7 @@ import { traiterCompteMeta } from "@/lib/whatsapp/meta-traitement";
 import type { ClientSenders, SenderTwilio } from "@/lib/whatsapp/twilio-senders";
 import { versE164, type NumeroVerifie } from "@/lib/whatsapp/meta-inscription";
 import { statutChannelDepuisSender } from "@/lib/whatsapp/twilio-senders";
-import { nomSousCompte } from "@/lib/whatsapp/sous-comptes";
+import { ErreurTwilio, nomSousCompte, wabaDepuisErreur63102 } from "@/lib/whatsapp/sous-comptes";
 import { creerFauxSupabase } from "./faux-supabase";
 
 const VERIFIE: NumeroVerifie = {
@@ -300,5 +300,146 @@ describe("reconnexion après une déconnexion Meta", () => {
     } finally {
       delete process.env.TWILIO_ACCOUNT_SID;
     }
+  });
+});
+
+// --- Un sous-compte Twilio par WABA (migration 071) ----------------------------
+
+describe("sous-compte Twilio par WABA", () => {
+  const SC_221 = "AC" + "2".repeat(32);
+  const SC_33 = "AC" + "3".repeat(32);
+  const WABA_221 = "964488046369627";
+  const WABA_33 = "948798601557449";
+
+  // Faux client : ligne channel_accounts + table sous_comptes_twilio suivies.
+  function fauxBase(ligneInitiale: Record<string, unknown>, sousComptes: { gestionnaire_id: string; account_sid: string; waba_id: string | null; nom_convivial?: string }[]) {
+    let ligne = { ...ligneInitiale };
+    const sc = sousComptes.map((s) => ({ ...s }));
+    const fake = creerFauxSupabase((appel) => {
+      const filtre = (nom: string) => appel.filtres.find((f) => f[0] === "eq" && f[1] === nom)?.[2];
+      if (appel.table === "channel_accounts") {
+        if (appel.operation === "update") {
+          ligne = { ...ligne, ...(appel.valeurs as Record<string, unknown>) };
+          return {};
+        }
+        return { data: { ...ligne } };
+      }
+      if (appel.table === "sous_comptes_twilio") {
+        if (appel.operation === "insert") {
+          sc.push({ ...(appel.valeurs as (typeof sc)[number]) });
+          return {};
+        }
+        if (appel.operation === "update") {
+          const cible = sc.find((s) => s.account_sid === filtre("account_sid") && s.waba_id === null);
+          if (cible) Object.assign(cible, appel.valeurs);
+          return { data: cible ? [{ account_sid: cible.account_sid }] : [] };
+        }
+        const parSid = filtre("account_sid");
+        if (parSid) return { data: sc.find((s) => s.account_sid === parSid) ?? null };
+        const g = filtre("gestionnaire_id");
+        const w = filtre("waba_id");
+        const lignes = sc.filter((s) => s.gestionnaire_id === g && (w === undefined || s.waba_id === w));
+        return { data: appel.unique ? lignes[0] ?? null : lignes };
+      }
+      if (appel.table === "profils") return { data: { nom: "Mohamed Diop" } };
+      return {};
+    });
+    return { ...fake, ligne: () => ligne, sousComptes: () => sc };
+  }
+
+  const LIGNE_33 = {
+    id: "ch-33",
+    gestionnaire_id: "g-1",
+    statut: "erreur",
+    etape: "sous_compte",
+    numero_e164: "+33659888191",
+    waba_id: WABA_33,
+    phone_number_id: "111",
+    twilio_sous_compte_sid: SC_221,
+    twilio_sender_sid: null,
+    automatisation_id: null,
+    tentatives: 1,
+    created_at: "2026-12-25T01:11:08Z",
+    meta_connecte_le: "2026-12-25T01:11:08Z",
+    sender_a_reenregistrer: false,
+  };
+
+  it("« Réessayer » après 63102 : nouveau sous-compte pour le WABA du numéro, Sender créé dedans, +221 inchangé", async () => {
+    const base = fauxBase(LIGNE_33, [{ gestionnaire_id: "g-1", account_sid: SC_221, waba_id: WABA_221 }]);
+    const { senders } = fauxSenders("CREATING");
+    const creerSousCompte = vi.fn(async () => SC_33);
+    process.env.APP_URL = "https://akilai.test";
+    const deps: DependancesConnexion = {
+      supabase: base.client,
+      senders,
+      chercherSousCompteParNom: vi.fn(async () => null),
+      creerSousCompte,
+      maintenant: () => new Date("2026-12-25T02:00:00Z"),
+    };
+    await relancerConnexion("ch-33", "g-1", deps);
+
+    expect(creerSousCompte).toHaveBeenCalledTimes(1);
+    expect((creerSousCompte.mock.calls[0] as unknown as [string])[0]).toBe("AkilAI – Mohamed Diop – g-1 – WABA 01557449");
+    expect((senders.creer as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(SC_33);
+    expect((senders.creer as ReturnType<typeof vi.fn>).mock.calls[0][1]).toMatchObject({ wabaId: WABA_33 });
+    expect(base.ligne()).toMatchObject({ twilio_sous_compte_sid: SC_33, twilio_sender_sid: NOUVEAU_SENDER });
+    expect(base.sousComptes()).toEqual([
+      { gestionnaire_id: "g-1", account_sid: SC_221, waba_id: WABA_221 },
+      expect.objectContaining({ gestionnaire_id: "g-1", account_sid: SC_33, waba_id: WABA_33 }),
+    ]);
+    // Le Sender n'est jamais cherché ni créé dans le sous-compte du +221.
+    expect((senders.listerWhatsapp as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([SC_33]);
+  });
+
+  it("même WABA : le sous-compte existant est réutilisé, aucun nouveau", async () => {
+    const base = fauxBase(
+      { ...LIGNE_33, waba_id: WABA_221, twilio_sous_compte_sid: null, etape: "verifie", statut: "en_cours", tentatives: 0 },
+      [{ gestionnaire_id: "g-1", account_sid: SC_221, waba_id: WABA_221 }]
+    );
+    const { senders } = fauxSenders("CREATING");
+    const creerSousCompte = vi.fn();
+    process.env.APP_URL = "https://akilai.test";
+    await poursuivreConnexion("ch-33", {
+      supabase: base.client,
+      senders,
+      chercherSousCompteParNom: vi.fn(),
+      creerSousCompte,
+      maintenant: () => new Date(),
+    });
+    expect(creerSousCompte).not.toHaveBeenCalled();
+    expect(base.ligne().twilio_sous_compte_sid).toBe(SC_221);
+  });
+
+  it("erreur 63102 : message clair, WABA noté, ligne libérée pour « Réessayer »", async () => {
+    const base = fauxBase(
+      { ...LIGNE_33, statut: "en_cours", tentatives: 0 },
+      [{ gestionnaire_id: "g-1", account_sid: SC_221, waba_id: null }]
+    );
+    // Sous-compte encore sans WABA connu : rien ne le signale avant Twilio.
+    const { senders } = fauxSenders();
+    (senders.creer as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new ErreurTwilio("Account already linked with another WABA ID, 964488046369627, with 1 sender", 400, 63102)
+    );
+    process.env.APP_URL = "https://akilai.test";
+    const r = await poursuivreConnexion("ch-33", {
+      supabase: base.client,
+      senders,
+      chercherSousCompteParNom: vi.fn(),
+      creerSousCompte: vi.fn(),
+      maintenant: () => new Date(),
+    });
+    expect(r.statut).toBe("erreur");
+    expect(r.derniereErreur).toMatch(/un compte WhatsApp Business par sous-compte/);
+    expect(r.derniereErreur).toMatch(/Réessayer/);
+    expect(r.derniereErreur).not.toMatch(/Account already linked/);
+    expect(base.sousComptes()[0].waba_id).toBe(WABA_221);
+    expect(base.ligne()).toMatchObject({ twilio_sous_compte_sid: null, etape: "verifie" });
+  });
+
+  it("nomme les sous-comptes suivants avec la fin du WABA, en 64 caractères au plus", () => {
+    const nom = nomSousCompte("Un nom d'entreprise vraiment très très long", "0123456789abcdef", "948798601557449");
+    expect(nom).toBe("AkilAI – Un nom d'entreprise vraime – 01234567 – WABA 01557449");
+    expect(nom.length).toBeLessThanOrEqual(64);
+    expect(wabaDepuisErreur63102("Account already linked with another WABA ID, 964488046369627, with 1 sender")).toBe("964488046369627");
   });
 });

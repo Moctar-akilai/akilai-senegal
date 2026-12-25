@@ -7,7 +7,10 @@ import {
   chercherSousCompteParNom,
   creerSousCompteTwilio,
   ErreurTwilio,
+  noterWabaSousCompte,
   obtenirSousCompte,
+  wabaDepuisErreur63102,
+  wabaDuSousCompte,
 } from "./sous-comptes";
 import {
   creerClientSenders,
@@ -25,7 +28,8 @@ import { variantesNumeroWhatsApp } from "./twilio";
 //
 // Parcours, rejouable sans doublon (channel_accounts.etape) :
 //   verifie     → numéro vérifié auprès de Meta, ligne channel_accounts créée
-//   sous_compte → sous-compte Twilio du client obtenu (créé s'il manquait)
+//   sous_compte → sous-compte Twilio du WABA du numéro obtenu (créé s'il
+//                 manquait : Twilio n'accepte qu'un WABA par sous-compte)
 //   sender      → Sender créé (ou retrouvé) dans ce sous-compte
 //   termine     → numéro rattaché à l'assistant choisi
 // Ensuite, le statut du Sender est suivi jusqu'à « en ligne » par le job
@@ -378,6 +382,19 @@ export async function poursuivreConnexion(channelId: string, deps: DependancesCo
       ligne = await reinitialiserSender(deps, ligne);
     }
 
+    // Pas encore de Sender dans un sous-compte rattaché à un AUTRE WABA (ex. :
+    // sous-compte du premier numéro du client) : on change de sous-compte.
+    if (ligne.twilio_sous_compte_sid && !ligne.twilio_sender_sid) {
+      const waba = await wabaDuSousCompte(supabase, ligne.twilio_sous_compte_sid);
+      if (waba && waba !== ligne.waba_id) {
+        console.info("[connexion-whatsapp] Sous-compte d'un autre WABA : changement de sous-compte", {
+          channel_account: ligne.id,
+        });
+        await majLigne(supabase, ligne.id, { twilio_sous_compte_sid: null, etape: "verifie" });
+        ligne = { ...ligne, twilio_sous_compte_sid: null, etape: "verifie" };
+      }
+    }
+
     if (ligne.etape === "verifie" || !ligne.twilio_sous_compte_sid) {
       const { data: profil } = await supabase
         .from("profils")
@@ -386,6 +403,7 @@ export async function poursuivreConnexion(channelId: string, deps: DependancesCo
         .maybeSingle();
       const sid = await obtenirSousCompte(
         { id: ligne.gestionnaire_id, nom: (profil?.nom as string | null) ?? null },
+        ligne.waba_id,
         { supabase, chercherParNom: deps.chercherSousCompteParNom, creer: deps.creerSousCompte }
       );
       await majLigne(supabase, ligne.id, { twilio_sous_compte_sid: sid, etape: "sous_compte" });
@@ -442,6 +460,18 @@ export async function poursuivreConnexion(channelId: string, deps: DependancesCo
     const relue = await lireStatut(supabase, ligne.id);
     return relue;
   } catch (erreur) {
+    // 63102 : le sous-compte est déjà relié à un autre WABA. On note ce WABA
+    // et on libère la ligne : « Réessayer » prendra un sous-compte dédié.
+    if (erreur instanceof ErreurTwilio && erreur.code === 63102 && ligne.twilio_sous_compte_sid && !ligne.twilio_sender_sid) {
+      const autreWaba = wabaDepuisErreur63102(erreur.message);
+      if (autreWaba && autreWaba !== ligne.waba_id) {
+        await noterWabaSousCompte(supabase, ligne.twilio_sous_compte_sid, autreWaba);
+        await supabase
+          .from("channel_accounts")
+          .update({ twilio_sous_compte_sid: null, etape: "verifie" })
+          .eq("id", ligne.id);
+      }
+    }
     const tentatives = ligne.tentatives + 1;
     const definitive = estDefinitive(erreur) || tentatives >= MAX_TENTATIVES_CONNEXION;
     const message = messageLisible(erreur);

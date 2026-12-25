@@ -5655,6 +5655,7 @@ export type Database = {
           created_at: string
           gestionnaire_id: string
           nom_convivial: string
+          waba_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -5662,18 +5663,20 @@ export type Database = {
           created_at?: string
           gestionnaire_id: string
           nom_convivial: string
+          waba_id?: string | null
         }
         Update: {
           account_sid?: string
           created_at?: string
           gestionnaire_id?: string
           nom_convivial?: string
+          waba_id?: string | null
         }
         Relationships: [
           {
             foreignKeyName: "sous_comptes_twilio_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
-            isOneToOne: true
+            isOneToOne: false
             referencedRelation: "profils"
             referencedColumns: ["id"]
           },

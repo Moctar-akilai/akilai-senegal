@@ -68,6 +68,8 @@ export function statutChannelDepuisSender(statut: string | null | undefined): St
 // création d'un Sender (liste de la doc Senders, « Monitoring errors »).
 const MESSAGES_ERREURS: Record<string, string> = {
   "63100": "Twilio a refusé les informations du numéro (erreur de validation).",
+  "63102":
+    "Ce numéro dépend d'un autre compte WhatsApp Business que le sous-compte Twilio utilisé, et Twilio n'accepte qu'un compte WhatsApp Business par sous-compte. AkilAI crée un sous-compte dédié à ce compte : cliquez sur « Réessayer ».",
   "63104": "Le compte WhatsApp Business a atteint son nombre maximum de numéros.",
   "63110": "Ce numéro est déjà enregistré sur WhatsApp et n'a pas pu être rattaché (coexistence non acceptée par Twilio ?).",
   "63111": "Meta ne trouve pas ce numéro ou ce compte WhatsApp Business.",

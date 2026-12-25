@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CompteTwilio } from "./twilio";
 
 // ============================================================================
-// Sous-comptes Twilio (un par client, règle n° 6 de CLAUDE.md).
+// Sous-comptes Twilio (un par client et par WABA, règle n° 6 de CLAUDE.md).
 //
 // Option A retenue pour leurs identifiants : AUCUN auth token de sous-compte
 // n'est stocké. Quand on en a besoin (API Senders sur messaging.twilio.com,
@@ -96,11 +96,27 @@ export function viderCacheJetonsSousComptes() {
   cacheJetons.clear();
 }
 
-// --- Création (idempotente) du sous-compte d'un client ------------------------
+// --- Création (idempotente) du sous-compte d'un WABA ---------------------------
+//
+// Twilio n'accepte qu'UN compte WhatsApp Business (WABA) par compte ou
+// sous-compte (erreur 63102 « Account already linked with another WABA ID »).
+// Un sous-compte par WABA, donc : un client qui relie un numéro d'un autre
+// WABA reçoit un sous-compte de plus. Le premier sous-compte d'un client
+// garde son nom d'origine (sans WABA).
 
-export function nomSousCompte(nomClient: string | null | undefined, gestionnaireId: string) {
-  const nom = (nomClient ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || "Client";
-  return `AkilAI – ${nom} – ${gestionnaireId.slice(0, 8)}`;
+const MOTIF_WABA = /^[0-9]{5,25}$/;
+
+export function nomSousCompte(nomClient: string | null | undefined, gestionnaireId: string, wabaId?: string | null) {
+  const limite = wabaId ? 26 : 40;
+  const nom = (nomClient ?? "").replace(/\s+/g, " ").trim().slice(0, limite) || "Client";
+  const base = `AkilAI – ${nom} – ${gestionnaireId.slice(0, 8)}`;
+  return wabaId ? `${base} – WABA ${wabaId.slice(-8)}` : base;
+}
+
+// WABA cité par Twilio dans l'erreur 63102 (« …another WABA ID, 1234…, … »).
+export function wabaDepuisErreur63102(message: string | null | undefined): string | null {
+  const m = /WABA ID,?\s*([0-9]{5,25})/i.exec(message ?? "");
+  return m ? m[1] : null;
 }
 
 export type DependancesSousCompte = {
@@ -135,39 +151,76 @@ export async function creerSousCompteTwilio(nom: string) {
   return compte.sid;
 }
 
-// Renvoie le SID du sous-compte du client, en le créant si besoin.
+type LigneSousCompte = { account_sid: string; waba_id: string | null };
+
+// Renvoie le SID du sous-compte de ce WABA pour ce client, en le créant si
+// besoin. Un sous-compte encore sans WABA (créé avant la migration 071 et
+// jamais utilisé) est attribué à ce WABA plutôt que d'en créer un autre.
 export async function obtenirSousCompte(
   gestionnaire: { id: string; nom: string | null },
+  wabaId: string,
   deps: DependancesSousCompte
 ): Promise<string> {
-  const { data: existant, error } = await deps.supabase
+  if (!MOTIF_WABA.test(wabaId)) throw new Error("Identifiant de compte WhatsApp Business invalide.");
+  const { data, error } = await deps.supabase
     .from("sous_comptes_twilio")
-    .select("account_sid")
-    .eq("gestionnaire_id", gestionnaire.id)
-    .maybeSingle();
+    .select("account_sid, waba_id")
+    .eq("gestionnaire_id", gestionnaire.id);
   if (error) throw new Error("Lecture du sous-compte impossible.");
-  if (existant?.account_sid) return existant.account_sid as string;
+  const lignes = (data ?? []) as LigneSousCompte[];
+  const duWaba = lignes.find((l) => l.waba_id === wabaId);
+  if (duWaba) return duWaba.account_sid;
 
-  const nom = nomSousCompte(gestionnaire.nom, gestionnaire.id);
+  const libre = lignes.find((l) => !l.waba_id);
+  if (libre) {
+    const { data: pris } = await deps.supabase
+      .from("sous_comptes_twilio")
+      .update({ waba_id: wabaId })
+      .eq("account_sid", libre.account_sid)
+      .is("waba_id", null)
+      .select("account_sid");
+    if ((pris as unknown[] | null)?.length) return libre.account_sid;
+  }
+
+  // Premier sous-compte du client : nom d'origine ; les suivants portent le WABA.
+  const nom = nomSousCompte(gestionnaire.nom, gestionnaire.id, lignes.length ? wabaId : null);
   const sid = (await deps.chercherParNom(nom)) ?? (await deps.creer(nom));
 
   const { error: erreurInsertion } = await deps.supabase
     .from("sous_comptes_twilio")
-    .insert({ gestionnaire_id: gestionnaire.id, account_sid: sid, nom_convivial: nom });
+    .insert({ gestionnaire_id: gestionnaire.id, account_sid: sid, nom_convivial: nom, waba_id: wabaId });
   if (erreurInsertion && erreurInsertion.code !== "23505") {
     throw new Error("Enregistrement du sous-compte impossible.");
   }
   if (erreurInsertion) {
-    // Course entre deux requêtes : on relit la ligne gagnante.
+    // Course entre deux requêtes : on relit la ligne gagnante de ce WABA.
     const { data: relu } = await deps.supabase
       .from("sous_comptes_twilio")
       .select("account_sid")
       .eq("gestionnaire_id", gestionnaire.id)
+      .eq("waba_id", wabaId)
       .maybeSingle();
     if (relu?.account_sid) return relu.account_sid as string;
     throw new Error("Enregistrement du sous-compte impossible.");
   }
   return sid;
+}
+
+// WABA auquel un sous-compte est rattaché (null : inconnu).
+export async function wabaDuSousCompte(supabase: SupabaseClient, accountSid: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("sous_comptes_twilio")
+    .select("waba_id")
+    .eq("account_sid", accountSid)
+    .maybeSingle();
+  if (error) throw new Error("Lecture du sous-compte impossible.");
+  return ((data as { waba_id: string | null } | null)?.waba_id) ?? null;
+}
+
+// Note le WABA d'un sous-compte appris de Twilio (erreur 63102).
+export async function noterWabaSousCompte(supabase: SupabaseClient, accountSid: string, wabaId: string) {
+  if (!MOTIF_WABA.test(wabaId)) return;
+  await supabase.from("sous_comptes_twilio").update({ waba_id: wabaId }).eq("account_sid", accountSid).is("waba_id", null);
 }
 
 // --- Identification du compte d'un webhook ------------------------------------

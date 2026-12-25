@@ -57,7 +57,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: historiqueBrut },
     { data: factures },
     { data: abonnement },
-    { data: sousCompteTwilio },
+    { data: sousComptesTwilio },
     { data: connexionsWhatsapp },
     { data: comptesSociaux },
     { data: profilEntreprise },
@@ -93,7 +93,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
       .eq("gestionnaire_id", id)
       .order("date_emission", { ascending: false }),
     supabase.from("abonnements").select("date_prochain_paiement").eq("gestionnaire_id", id).maybeSingle(),
-    supabase.from("sous_comptes_twilio").select("account_sid, nom_convivial").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("sous_comptes_twilio").select("account_sid, nom_convivial, waba_id").eq("gestionnaire_id", id).order("created_at", { ascending: true }),
     supabase
       .from("channel_accounts")
       .select(
@@ -206,15 +206,20 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
 
       <div className="rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)] p-5">
         <h2 className="font-display text-lg font-semibold text-encre">WhatsApp (Twilio)</h2>
-        <p className="mt-1 text-sm text-texte-secondaire break-all">
-          Sous-compte :{" "}
-          {sousCompteTwilio ? (
-            <span className="font-mono text-encre">{sousCompteTwilio.account_sid}</span>
-          ) : (
-            "aucun"
-          )}
-          {sousCompteTwilio?.nom_convivial && ` · ${sousCompteTwilio.nom_convivial}`}
-        </p>
+        {/* Un sous-compte par WABA (Twilio n'en accepte qu'un par sous-compte). */}
+        {(sousComptesTwilio ?? []).length === 0 ? (
+          <p className="mt-1 text-sm text-texte-secondaire">Sous-compte : aucun</p>
+        ) : (
+          <ul className="mt-1 space-y-0.5 text-sm text-texte-secondaire break-all">
+            {(sousComptesTwilio ?? []).map((s) => (
+              <li key={s.account_sid}>
+                Sous-compte : <span className="font-mono text-encre">{s.account_sid}</span>
+                {s.nom_convivial && ` · ${s.nom_convivial}`}
+                {` · WABA ${s.waba_id ?? "non renseigné"}`}
+              </li>
+            ))}
+          </ul>
+        )}
         {(connexionsWhatsapp ?? []).length === 0 ? (
           <p className="mt-3 text-sm text-texte-secondaire">Aucun numéro WhatsApp connecté.</p>
         ) : (
