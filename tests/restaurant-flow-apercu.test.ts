@@ -59,6 +59,15 @@ describe("menu WhatsApp : aperçu du Gestionnaire WhatsApp", () => {
     const r = requete({ action: "INIT", flow_token: "flows-builder-9339ac44", version: "3.0" });
     const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU, images: false });
     expect(rep.statut).toBe(200);
+    // INIT : seul l'écran d'entrée ACCUEIL est permis.
+    expect(r.lire(rep.corps).screen).toBe("ACCUEIL");
+    expect(appels.some((a) => a.table === "restaurant_paniers")).toBe(false);
+  });
+
+  it("« Voir le menu » depuis l'accueil : catégories du menu de l'établissement", async () => {
+    const { client, appels } = base();
+    const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "ACCUEIL", data: { action: "menu" } });
+    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU, images: false });
     const ecran = r.lire(rep.corps);
     expect(ecran.screen).toBe("CATEGORIES");
     expect(ecran.data.categories[0].title).toBe("Burgers");

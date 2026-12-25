@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { compteEmetteur, envoyerTexteLibreWhatsApp, type DependancesEnvoi } from "@/lib/whatsapp/envoi";
 import { creerContenuBrut } from "@/lib/whatsapp/modeles";
 import { couper } from "./menu-commun";
+import { ECRAN_ACCUEIL_FLOW } from "./flows/flow-commun";
 
 // ============================================================================
 // Messages interactifs WhatsApp du module Restaurant (API Content de Twilio) :
@@ -52,7 +53,10 @@ export function definitionContenu(i: Interactif): Record<string, unknown> {
         button_text: couper(i.bouton, 20),
         flow_id: i.flowId,
         flow_token: "{{2}}",
-        is_flow_first_page_endpoint: true,
+        // Ouverture en « navigate » sur l'écran statique ACCUEIL : aucun
+        // appel au point de terminaison avant le bouton « Voir le menu ».
+        flow_first_page_id: ECRAN_ACCUEIL_FLOW,
+        is_flow_first_page_endpoint: false,
       },
     };
   }
@@ -157,7 +161,7 @@ async function envoyerInteractifSimple(
       content_sid: contentSid,
       compte: cle,
       contenu_neuf: !data,
-      premier_ecran_point_de_terminaison: (types["whatsapp/flows"] as { is_flow_first_page_endpoint?: boolean } | undefined)?.is_flow_first_page_endpoint === true,
+      premier_ecran: (types["whatsapp/flows"] as { flow_first_page_id?: string } | undefined)?.flow_first_page_id ?? null,
     });
   }
   let corps = entree.corps.trim() || "Faites votre choix :";

@@ -67,16 +67,19 @@ describe("menu WhatsApp (Flow) : chiffrement du point de terminaison (doc Meta)"
 });
 
 describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
-  it("Flow JSON : 4 écrans, routage, panier terminal, 6 groupes d'options", () => {
+  it("Flow JSON : accueil statique + 4 écrans, routage, panier terminal, 6 groupes d'options", () => {
     const f = construireFlowJson();
-    expect(f.screens.map((s) => s.id)).toEqual(["CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"]);
+    expect(f.screens.map((s) => s.id)).toEqual(["ACCUEIL", "CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"]);
+    // Écran d'entrée sans donnée dynamique : ouvert en « navigate » sans le point de terminaison.
+    expect((f.screens[0] as { data?: unknown }).data).toBeUndefined();
+    expect(JSON.stringify(f.screens[0])).not.toContain("${data.");
     // Meta : routes en avant seulement, sans retour ni cycle.
     const routes = f.routing_model as Record<string, string[]>;
     expect(routes.PANIER).toEqual([]);
-    const ordre = ["CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"];
+    const ordre = ["ACCUEIL", "CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"];
     for (const [de, vers] of Object.entries(routes)) for (const v of vers) expect(ordre.indexOf(v)).toBeGreaterThan(ordre.indexOf(de));
-    expect(f.screens[3].terminal).toBe(true);
-    const enfants = (f.screens[2].layout.children as { type: string }[]).filter((c) => c.type === "RadioButtonsGroup" || c.type === "CheckboxGroup");
+    expect(f.screens[4].terminal).toBe(true);
+    const enfants = (f.screens[3].layout.children as { type: string }[]).filter((c) => c.type === "RadioButtonsGroup" || c.type === "CheckboxGroup");
     expect(enfants).toHaveLength(SLOTS_FLOW * 2);
     expect(JSON.stringify(f).length).toBeLessThan(1_000_000);
   });
@@ -119,7 +122,7 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
   });
   it("contenu Twilio whatsapp/flows : flow_token en variable, repli en liste numérotée", () => {
     const i = { type: "flow" as const, flowId: "123", jeton: "tok", bouton: "Voir le menu", repli: { type: "liste" as const, bouton: "Catégories", items: [{ id: "CAT:1", titre: "Burgers" }] } };
-    expect(definitionContenu(i)).toEqual({ "whatsapp/flows": { body: "{{1}}", button_text: "Voir le menu", flow_id: "123", flow_token: "{{2}}", is_flow_first_page_endpoint: true } });
+    expect(definitionContenu(i)).toEqual({ "whatsapp/flows": { body: "{{1}}", button_text: "Voir le menu", flow_id: "123", flow_token: "{{2}}", flow_first_page_id: "ACCUEIL", is_flow_first_page_endpoint: false } });
     expect(texteAvecChoix("Voici le menu", i)).toBe("Voici le menu\n\n1. Burgers");
   });
 });

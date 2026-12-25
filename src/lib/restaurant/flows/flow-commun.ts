@@ -21,7 +21,14 @@
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 
-export const FLOW_VERSION = 1;
+// v2 (25/12) : premier écran ACCUEIL statique (aucune donnée dynamique), ouvert
+// en « navigate » sans appel au point de terminaison ; le bouton « Voir le
+// menu » appelle ensuite le point de terminaison. Envoyé par Twilio, un Flow
+// dont le premier écran dépend du point de terminaison s'ouvrait en erreur sans
+// qu'aucune requête n'arrive (test du 25/12 à 02:21), alors que l'aperçu du
+// Gestionnaire WhatsApp appelait bien le point de terminaison.
+export const FLOW_VERSION = 2;
+export const ECRAN_ACCUEIL_FLOW = "ACCUEIL";
 export const FLOW_JSON_VERSION = "7.1";
 export const SLOTS_FLOW = 6;
 export const LIMITES_FLOW = { options: 20, titre: 30, description: 300, imageListeOctets: 100_000, imageOctets: 300_000 };
@@ -79,8 +86,20 @@ export function construireFlowJson() {
     data_api_version: "3.0",
     // Meta n'accepte que des routes en avant (pas de retour ni de cycle) :
     // le retour passe par la flèche native de WhatsApp (refresh_on_back).
-    routing_model: { CATEGORIES: ["PRODUITS", "PANIER"], PRODUITS: ["PRODUIT", "PANIER"], PRODUIT: ["PANIER"], PANIER: [] },
+    routing_model: { ACCUEIL: ["CATEGORIES"], CATEGORIES: ["PRODUITS", "PANIER"], PRODUITS: ["PRODUIT", "PANIER"], PRODUIT: ["PANIER"], PANIER: [] },
     screens: [
+      {
+        id: "ACCUEIL",
+        title: "Menu",
+        layout: {
+          type: "SingleColumnLayout",
+          children: [
+            { type: "TextHeading", text: "Notre menu" },
+            { type: "TextBody", text: "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
+            { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { action: "menu" } } },
+          ],
+        },
+      },
       {
         id: "CATEGORIES",
         title: "Menu",

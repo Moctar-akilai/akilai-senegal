@@ -18,6 +18,7 @@ import {
   ecranPanier,
   ecranProduit,
   ecranProduits,
+  ECRAN_ACCUEIL_FLOW,
   FLOW_VERSION,
   type Miniatures,
 } from "./flow-commun";
@@ -527,7 +528,10 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
 
   // Les réponses respectent le routing_model (routes en avant seulement) :
   // un écran ne renvoie que vers lui-même ou vers un écran suivant.
-  if (d.action === "INIT" || d.action === "BACK") return menuEcran();
+  // INIT (ouverture en data_exchange, par ex. l'aperçu du Flow Builder) :
+  // seul l'écran d'entrée ACCUEIL est permis par le routing_model.
+  if (d.action === "INIT") return repondre({ screen: ECRAN_ACCUEIL_FLOW, data: {} });
+  if (d.action === "BACK") return menuEcran();
   if (d.action !== "data_exchange") return menuEcran();
   const ecranPanierActuel = () => repondre(ecranPanier(panier, menu.devise, { tutoiement }));
   const charge = d.data ?? {};
@@ -594,7 +598,13 @@ export async function terminerFlow(supabase: SupabaseClient, g: string, conversa
 
 // Flow actif pour ce numéro (identifiant Meta), ou null.
 export async function flowActif(supabase: SupabaseClient, g: string, channelAccountId: string): Promise<string | null> {
-  const { data } = await supabase.from("restaurant_flows").select("statut, flow_id").eq("gestionnaire_id", g).eq("channel_account_id", channelAccountId).maybeSingle();
-  const f = data as { statut: string; flow_id: string | null } | null;
-  return f?.statut === "actif" && f.flow_id ? f.flow_id : null;
+  const { data } = await supabase.from("restaurant_flows").select("statut, flow_id, flow_version").eq("gestionnaire_id", g).eq("channel_account_id", channelAccountId).maybeSingle();
+  const f = data as { statut: string; flow_id: string | null; flow_version: number | null } | null;
+  // Un Flow d'une version antérieure (sans écran ACCUEIL) n'est plus envoyé :
+  // la liste sert de repli jusqu'à la republication.
+  return f?.statut === "actif" && f.flow_id && flowAJour(f.flow_version) ? f.flow_id : null;
+}
+
+export function flowAJour(version: number | null | undefined) {
+  return (version ?? 0) >= FLOW_VERSION;
 }
