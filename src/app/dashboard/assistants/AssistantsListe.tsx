@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Bouton, BoutonLien } from "@/components/ui";
+import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { notifier } from "@/lib/interface/notifications";
 
 type Statut = "actif" | "inactif" | "erreur";
 
@@ -24,12 +27,52 @@ const BADGE_LABELS: Record<Statut, string> = {
   erreur: "Erreur",
 };
 
+// Interrupteur Actif/Inactif (ancienne page Automatisations, même action
+// `automatisation.setStatut`) ; un assistant en erreur ne se bascule pas.
+function Interrupteur({ assistant }: { assistant: Assistant }) {
+  const [statut, setStatut] = useState<Statut>(assistant.statut);
+  const [enCours, setEnCours] = useState(false);
+  const actif = statut === "actif";
+  async function basculer() {
+    const nouveau = actif ? "inactif" : "actif";
+    setEnCours(true);
+    const r = await ecrireDashboard("automatisation.setStatut", { id: assistant.id, statut: nouveau });
+    setEnCours(false);
+    if (r.ok) {
+      setStatut(nouveau);
+      notifier.succes(nouveau === "actif" ? `${assistant.nom} activé` : `${assistant.nom} désactivé`);
+    } else notifier.erreur(r.error);
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[statut]}`}>{BADGE_LABELS[statut]}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={actif}
+        aria-label={`${actif ? "Désactiver" : "Activer"} ${assistant.nom}`}
+        title={statut === "erreur" ? "Assistant en erreur : contactez le support" : undefined}
+        disabled={enCours || statut === "erreur"}
+        onClick={basculer}
+        className={`relative h-6 w-11 shrink-0 rounded-full p-0 transition-colors disabled:opacity-50 ${actif ? "bg-encre" : "bg-bordure-forte"}`}
+      >
+        <span
+          aria-hidden
+          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-carte shadow transition-transform ${actif ? "translate-x-5" : ""}`}
+        />
+      </button>
+    </div>
+  );
+}
+
 export function AssistantsListe({
   assistants,
   limiteAssistants,
+  avecInterrupteur = false,
 }: {
   assistants: Assistant[];
   limiteAssistants: number;
+  avecInterrupteur?: boolean;
 }) {
   const limiteAtteinte = assistants.length >= limiteAssistants;
 
@@ -60,7 +103,21 @@ export function AssistantsListe({
         </div>
       ) : (
         <div className="space-y-3">
-          {assistants.map((a) => (
+          {avecInterrupteur && assistants.map((a) => (
+            <div
+              key={a.id}
+              className="flex items-center justify-between gap-4 rounded-lg border border-bordure bg-carte shadow-[var(--shadow-carte)]"
+            >
+              <Link href={`/dashboard/assistants/${a.id}`} className="min-w-0 flex-1 rounded-l-lg p-5 transition-colors hover:bg-bordure/20">
+                <p className="truncate font-medium text-encre">{a.nom}</p>
+                <p className="truncate text-sm text-texte-secondaire">{a.numeroWhatsapp || "Numéro non configuré"}</p>
+              </Link>
+              <div className="pr-5">
+                <Interrupteur assistant={a} />
+              </div>
+            </div>
+          ))}
+          {!avecInterrupteur && assistants.map((a) => (
             <Link
               key={a.id}
               href={`/dashboard/assistants/${a.id}`}

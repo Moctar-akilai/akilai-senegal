@@ -1,3 +1,4 @@
+import { FournisseurAncienMenu } from "./cadre/useNavigation";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Search } from "lucide-react";
@@ -78,6 +79,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     // Cadre en pleine hauteur (100dvh) : aucune barre de défilement de page ;
     // chaque panneau (barre d'icônes, sous-menu, contenu) défile seul.
+    <FournisseurAncienMenu actif={user.compteExamen}>
     <div className="relative flex h-dvh overflow-hidden bg-brume">
       <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} identite={identite} />
       <SousMenu modules={modules} parcours={parcours} deplieInitial={deplie} />
@@ -149,5 +151,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <BarreBasMobile modules={modules} parcours={parcours} />
       <ZoneNotifications />
     </div>
+    </FournisseurAncienMenu>
   );
 }

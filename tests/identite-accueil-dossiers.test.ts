@@ -91,3 +91,24 @@ describe("dupliquer une campagne", () => {
     expect([...nomCopie("x".repeat(120))].length).toBe(120);
   });
 });
+
+import { navigationActive, rubriquesVisibles } from "@/lib/dashboard/navigation";
+
+describe("fusion Assistants / Automatisations", () => {
+  it("compte standard : une seule entrée « Assistants », sans Automatisations", () => {
+    const r = rubriquesVisibles([], null).filter((x) => x.id === "assistant");
+    expect(r).toHaveLength(1);
+    expect(r[0].label).toBe("Assistants");
+    expect(r[0].liens.map((l) => l.href)).toEqual(["/dashboard/assistants"]);
+    for (const chemin of ["/dashboard/automatisations", "/dashboard/assistants/horaires", "/dashboard/programmation"]) {
+      expect(navigationActive(rubriquesVisibles([], null), chemin, null).rubrique?.label).toBe("Assistants");
+    }
+  });
+  it("compte d'examen : ancien menu « Assistant IA » avec Automatisations", () => {
+    const r = rubriquesVisibles([], null, true).filter((x) => x.id === "assistant");
+    expect(r).toHaveLength(1);
+    expect(r[0].label).toBe("Assistant IA");
+    expect(r[0].liens.map((l) => l.label)).toContain("Automatisations");
+    expect(navigationActive(rubriquesVisibles([], null, true), "/dashboard/automatisations", null).href).toBe("/dashboard/automatisations");
+  });
+});

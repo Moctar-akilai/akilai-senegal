@@ -26,8 +26,9 @@ export default async function AssistantsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold text-encre">Assistants WhatsApp</h1>
-        {/* Collaboration (migration 069) : utile à partir de deux assistants. */}
-        {(automatisations ?? []).length >= 2 && (
+        {/* Collaboration (migration 069) : onglet de la rubrique ; bouton gardé
+            pour l'ancien affichage des comptes d'examen. */}
+        {user.compteExamen && (automatisations ?? []).length >= 2 && (
           <BoutonLien href="/dashboard/assistants/collaboration" variante="secondaire" taille="petit">
             Collaboration
           </BoutonLien>
@@ -42,6 +43,7 @@ export default async function AssistantsPage() {
           statut: a.statut as "actif" | "inactif" | "erreur",
         }))}
         limiteAssistants={parametresCompte?.limite_assistants ?? 1}
+        avecInterrupteur={!user.compteExamen}
       />
     </div>
   );

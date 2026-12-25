@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/service";
+import { redirect } from "next/navigation";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { AutomatisationCard } from "./AutomatisationCard";
 
@@ -7,6 +8,9 @@ export default async function AutomatisationsPage() {
   // et chaque requête filtre explicitement par gestionnaire_id.
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
+  // Fusionnée dans Assistants (interrupteur dans la liste) ; les comptes
+  // d'examen gardent l'ancienne page pendant les examens.
+  if (!user.compteExamen) redirect("/dashboard/assistants");
 
   const [{ data: automatisations }, { data: parametresCompte }] = await Promise.all([
     supabase

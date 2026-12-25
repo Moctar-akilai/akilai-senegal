@@ -28,6 +28,9 @@ export type RubriqueNavigation = {
   // `aussi` : autres chemins qui allument ce lien (onglets d'une même page).
   liens: { href: string; label: string; horsParcours?: boolean; aussi?: string[] }[];
   arrivee?: string;
+  // `ancienMenu` : "seulement" = rubrique gardée pour les comptes d'examen
+  // (ancien affichage pendant les examens), "jamais" = leur est cachée.
+  ancienMenu?: "seulement" | "jamais";
 };
 
 // Page ouverte par un clic sur la rubrique.
@@ -70,10 +73,26 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/campagnes?vue=rappels", label: "Rappels de RDV" },
     ],
   },
+  // Assistants : une seule entrée, les sections sont des onglets dans la page
+  // (assistants/layout.tsx). Les comptes d'examen gardent l'ancien sous-menu.
+  {
+    id: "assistant",
+    label: "Assistants",
+    icone: "Bot",
+    ancienMenu: "jamais",
+    liens: [
+      {
+        href: "/dashboard/assistants",
+        label: "Assistants",
+        aussi: ["/dashboard/programmation", "/dashboard/automatisations"],
+      },
+    ],
+  },
   {
     id: "assistant",
     label: "Assistant IA",
     icone: "Bot",
+    ancienMenu: "seulement",
     liens: [
       { href: "/dashboard/assistants", label: "Assistants" },
       { href: "/dashboard/assistants/connaissances", label: "Base de connaissances" },
@@ -129,15 +148,21 @@ function cheminDe(href: string) {
 }
 
 // Rubriques visibles pour le compte, avec seulement leurs liens autorisés.
-export function rubriquesVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): RubriqueNavigation[] {
+// `ancienMenu` : compte d'examen (getGestionnaireActuel().compteExamen).
+export function rubriquesVisibles(
+  modules: readonly string[],
+  parcours: ParcoursExamen | null = null,
+  ancienMenu = false
+): RubriqueNavigation[] {
   return RUBRIQUES_DASHBOARD.filter((r) => !r.module || modules.includes(r.module))
+    .filter((r) => (ancienMenu ? r.ancienMenu !== "jamais" : r.ancienMenu !== "seulement"))
     .map((r) => ({ ...r, liens: r.liens.filter((l) => !parcours || (!l.horsParcours && pageAutorisee(parcours, cheminDe(l.href)))) }))
     .filter((r) => r.liens.length > 0);
 }
 
 // Liste à plat des pages accessibles depuis le menu (une entrée par lien).
-export function liensVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null): LienNavigation[] {
-  return rubriquesVisibles(modules, parcours).flatMap((r) =>
+export function liensVisibles(modules: readonly string[], parcours: ParcoursExamen | null = null, ancienMenu = false): LienNavigation[] {
+  return rubriquesVisibles(modules, parcours, ancienMenu).flatMap((r) =>
     r.liens.map((l) => ({ href: l.href, label: l.label, icone: r.icone, module: r.module }))
   );
 }
