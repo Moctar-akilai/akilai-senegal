@@ -18,8 +18,11 @@ import {
   ecranPanier,
   ecranProduit,
   ecranProduits,
+  actionDepuisEcran,
+  donneesCompletes,
   ECRAN_ACCUEIL_FLOW,
   FLOW_VERSION,
+  routePermise,
   type Miniatures,
 } from "./flow-commun";
 
@@ -498,13 +501,29 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     throw e;
   }
   const d = req.donnees as { action?: string; flow_token?: string; screen?: string; data?: Record<string, unknown> };
-  const actionJournal = `${d.action ?? "?"}${d.data && typeof d.data.action === "string" ? `:${d.data.action}` : ""}`;
+  const actionJournal = `${d.action ?? "?"}${d.screen ? `@${d.screen}` : ""}${d.data && typeof d.data.action === "string" ? `:${d.data.action}` : ""}${d.data && typeof d.data === "object" ? ` [${Object.keys(d.data).slice(0, 12).join(",")}]` : ""}`;
   const repondre = (r: unknown): ReponseEndpoint => {
-    const ecran = (r as { screen?: string } | null)?.screen;
-    return { statut: 200, corps: chiffrerReponseFlow(r, req.cle, req.iv), type: "text/plain", motif: ecran ? `ecran:${ecran}` : "ok", action: actionJournal };
+    let rep = r as { screen?: string; data?: Record<string, unknown> } | null;
+    const ecran = rep?.screen;
+    if (rep && ecran) {
+      // Tous les champs déclarés de l'écran, et jamais un écran hors du routing_model.
+      rep = { ...rep, data: donneesCompletes(ecran, rep.data ?? {}) };
+      if (d.action === "data_exchange" && !routePermise(d.screen, ecran)) console.error("[restaurant] Flow : écran hors du routing_model", { de: d.screen ?? null, vers: ecran });
+    }
+    return { statut: 200, corps: chiffrerReponseFlow(rep, req.cle, req.iv), type: "text/plain", motif: ecran ? `ecran:${ecran}` : "ok", action: actionJournal };
   };
   if (d.action === "ping") return repondre({ data: { status: "active" } });
-  if (d.data && typeof d.data === "object" && "error" in d.data) return repondre({ data: { acknowledged: true } });
+  // Notification d'erreur du client WhatsApp (réponse précédente refusée) :
+  // accusé de réception obligatoire ; code et message techniques journalisés.
+  if (d.data && typeof d.data === "object" && "error" in d.data) {
+    console.error("[restaurant] Flow : erreur signalée par WhatsApp", {
+      compte: channelAccountId,
+      ecran: d.screen ?? null,
+      erreur: String(d.data.error ?? "").slice(0, 80),
+      message: String((d.data as { error_message?: unknown }).error_message ?? "").slice(0, 300),
+    });
+    return { ...repondre({ data: { acknowledged: true } }), motif: "erreur_signalee" };
+  }
 
   const maintenant = (deps.maintenant ?? (() => new Date()))();
   const jetonRecu = String(d.flow_token ?? "");
@@ -535,7 +554,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   if (d.action !== "data_exchange") return menuEcran();
   const ecranPanierActuel = () => repondre(ecranPanier(panier, menu.devise, { tutoiement }));
   const charge = d.data ?? {};
-  const action = String(charge.action ?? "");
+  const action = actionDepuisEcran(d.screen, charge);
 
   if (action === "categorie") {
     const categorie = String(charge.categorie ?? "");

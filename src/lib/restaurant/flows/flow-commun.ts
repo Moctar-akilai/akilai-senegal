@@ -177,6 +177,48 @@ export function construireFlowJson() {
 
 // --- Données des écrans (réponses du point de terminaison) ---------------------------
 
+// Champs déclarés par écran (Flow JSON publié) et routes permises : chaque
+// réponse du point de terminaison doit viser un écran permis depuis l'écran
+// d'origine et fournir tous les champs déclarés, du bon type (sinon WhatsApp
+// renvoie une notification d'erreur et affiche « Une erreur s'est produite »).
+let flowJsonCache: ReturnType<typeof construireFlowJson> | null = null;
+function flowJson() {
+  return (flowJsonCache ??= construireFlowJson());
+}
+
+export function champsDeclares(ecran: string): Record<string, { type: string }> {
+  const s = flowJson().screens.find((x) => x.id === ecran) as { data?: Record<string, { type: string }> } | undefined;
+  return s?.data ?? {};
+}
+
+export function routePermise(de: string | undefined, vers: string): boolean {
+  if (!de || de === vers) return true;
+  return ((flowJson().routing_model as Record<string, string[]>)[de] ?? []).includes(vers);
+}
+
+// Complète les champs déclarés absents (texte vide, faux, zéro, liste vide).
+export function donneesCompletes(ecran: string, data: Record<string, unknown>): Record<string, unknown> {
+  const sortie = { ...data };
+  for (const [nom, def] of Object.entries(champsDeclares(ecran))) {
+    if (sortie[nom] !== undefined) continue;
+    sortie[nom] = def.type === "boolean" ? false : def.type === "number" ? 0 : def.type === "array" ? [] : "";
+  }
+  return sortie;
+}
+
+// Action du bouton, même si WhatsApp ne renvoie pas le champ « action » de la
+// charge (test du 25/12 à 02:32 : data_exchange depuis ACCUEIL sans « action »,
+// la réponse PANIER était hors du routing_model) : déduite de l'écran d'origine.
+export function actionDepuisEcran(ecran: string | undefined, charge: Record<string, unknown>): string {
+  const brute = typeof charge.action === "string" ? charge.action : "";
+  if (ecran === "ACCUEIL") return "menu";
+  if (brute) return brute;
+  if (ecran === "CATEGORIES") return typeof charge.categorie === "string" && charge.categorie ? "categorie" : "panier";
+  if (ecran === "PRODUITS") return "produit";
+  if (ecran === "PRODUIT") return "ajouter";
+  return "";
+}
+
 export type Miniatures = Record<string, string>; // id du plat ou de la formule → JPEG base64
 type ProduitMenu = MenuCompact["categories"][number]["produits"][number];
 type FormuleMenu = MenuCompact["formules"][number];
