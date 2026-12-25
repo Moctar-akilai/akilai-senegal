@@ -39,7 +39,7 @@ export type ModeVentes = "menu" | "apres" | "les_deux" | "aucune";
 export type ReglagesVentes = { mode: ModeVentes; suggestion_generale: string | null };
 export const MODES_VENTES: ModeVentes[] = ["apres", "menu", "les_deux", "aucune"];
 export const LIBELLES_MODES_VENTES: Record<ModeVentes, { titre: string; detail: string }> = {
-  apres: { titre: "Après le récapitulatif", detail: "Une seule proposition avant la confirmation, avec photo : « Si tu veux compléter ta commande »." },
+  apres: { titre: "Après le récapitulatif", detail: "Une seule proposition dans le récapitulatif, avec un bouton « Ajouter » : « Une boisson avec ça ? »." },
   menu: { titre: "Dans le menu", detail: "Groupe facultatif « Un petit extra ? » sur la fiche d'un plat (suggestions du plat) ; aucune relance après." },
   les_deux: { titre: "Les deux", detail: "Le groupe « Un petit extra ? » dans le menu, puis une proposition après le récapitulatif." },
   aucune: { titre: "Aucune", detail: "Aucune vente additionnelle." },

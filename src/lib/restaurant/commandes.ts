@@ -802,7 +802,7 @@ export async function appliquerStatutCaisse(
     const maj = await majCommande(supabase, g, c.id, [c.statut], {
       statut: "refusee",
       refusee_le: iso,
-      motif_refus: details.motif ?? "la commande a été annulée par le restaurant",
+      motif_refus: details.motif ?? "nous avons dû l'annuler",
       refus_automatique: false,
       ...(c.paiement_statut === "payee" && c.paiement_mode === "en_ligne" ? { paiement_statut: "a_rembourser" } : {}),
     });
@@ -1306,7 +1306,7 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
 
 // --- Tâches automatiques (pg_cron « akilai-restaurant ») -------------------------
 
-export const MOTIF_REFUS_AUTO = "le restaurant n'a pas pu confirmer votre commande à temps";
+export const MOTIF_REFUS_AUTO = "nous n'avons pas pu la confirmer à temps";
 
 export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();

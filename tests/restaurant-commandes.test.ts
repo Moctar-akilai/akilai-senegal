@@ -190,14 +190,14 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(b.table("restaurant_paniers")).toHaveLength(1);
 
     // Vente additionnelle « après le récapitulatif » (réglage par défaut) :
-    // le récapitulatif part d'abord, puis une seule proposition.
+    // une seule proposition, intégrée au récapitulatif (un seul message).
     await appeler(b, ctx, pieces, "gerer_panier", { action: "preciser", mode: "a_emporter", creneau: "asap", paiement: "sur_place", nom_client: "Awa" });
     pieces = piecesRestaurantVides();
     expect((await appeler(b, ctx, pieces, "gerer_panier", { action: "recapitulatif" })).succes).toBe(true);
-    expect(pieces.avant?.[0].texte).toContain("2 × Yassa");
-    expect(pieces.avant?.[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
-    expect(pieces.recap).toMatch(/^Si vous souhaitez compléter votre commande : Bissap/);
-    expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: expect.stringMatching(/^VENTE:P\d+$/) }] });
+    expect(pieces.avant ?? []).toHaveLength(0);
+    expect(pieces.recap).toContain("2 × Yassa");
+    expect(pieces.recap).toContain("Une boisson avec cela ? Bissap");
+    expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: expect.stringMatching(/^VENTE:P\d+$/) }] });
     expect((await appeler(b, ctx, pieces, "proposer_vente_additionnelle", {})).deja_faite).toBe(true);
 
     // Tour suivant : le client répond, récapitulatif complet.
@@ -207,7 +207,7 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(pieces.recap).toContain("2 × Yassa");
     expect(pieces.recap).toContain("Remarque : sans piment");
     expect(pieces.recap).toContain("À emporter");
-    expect(pieces.recap).toContain("Paiement : Sur place");
+    expect(pieces.recap).toContain("💳 Paiement sur place");
     expect(pieces.recap).toMatch(/Total : 6\s000 F CFA/);
     expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
 

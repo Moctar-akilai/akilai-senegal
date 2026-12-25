@@ -182,7 +182,9 @@ describe("1. Nom : profil WhatsApp ou réponse du client", () => {
     const r = await tour("À emporter", "À emporter (MODE:a_emporter)", 1);
     expect(r.texte).toContain("À quel nom je mets la commande ?");
     const recap = await tour("C'est Awa", undefined, 2);
-    expect(recap.texte).toContain("Nom : Awa");
+    // Le prénom vient d'être donné : remercié une fois, pas répété au récapitulatif.
+    expect(recap.texte).toMatch(/^Merci Awa\.\n\n\*Ta commande\*/);
+    expect(recap.texte).not.toContain("👤");
     expect(b.table("contacts")[0]).toMatchObject({ nom: "Awa", memoire: { nom_source: "client" } });
   });
 
@@ -204,8 +206,8 @@ describe("1. Nom : profil WhatsApp ou réponse du client", () => {
     await tour("Burger Royal", "Burger Royal (P1)");
     await tour("À emporter", "À emporter (MODE:a_emporter)", 1);
     const r = await tour("non merci c'est bon", undefined, 2);
-    expect(r.texte).toContain("Récapitulatif");
-    expect(r.texte).not.toContain("Nom :");
+    expect(r.texte).toContain("*Ta commande*");
+    expect(r.texte).not.toContain("👤");
     expect((b.table("contacts")[0] as { nom: string | null }).nom).toBeNull();
   });
 });
@@ -273,20 +275,28 @@ describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    // Test réel du 25/12 à 15:34 : un seul message. Livraison remise à la
-    // dernière adresse, conditions et menu ; « Comme la dernière fois » est
-    // la première ligne de la liste du menu (plus de message séparé).
+    // Test du 25/12 à 16:03 : une seule question, l'adresse habituelle
+    // proposée ; le menu vient après le choix.
     expect(r.restaurant?.avant ?? []).toHaveLength(0);
-    expect(r.texte).toMatch(/^Je l'ai remis en livraison au 6 rue de la Pomme, 31000 Toulouse, comme la dernière fois\. Si l'adresse ou le mode a changé, écris-le moi !\n\nTa commande sera préparée par \*Restaurant test\*\./);
-    expect(r.texte).toContain("Compose ta commande dans le menu, ou écris-la moi directement !");
-    const premiere = (r.restaurant?.interactif as { items: { id: string; titre: string; description?: string }[] }).items[0];
+    expect(r.texte).toBe("Avec plaisir Awa ! 😊 Je te livre au 6 rue de la Pomme comme d'habitude, ou tu passes la récupérer ?");
+    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
+    const t1 = new Date(T.getTime() + 15_000);
+    historique.push({ direction: "entrant", contenu: "Livraison", metadonnees: { interactif_choix: "Livraison (ADRESSE_HABITUELLE)" }, created_at: t1.toISOString() });
+    const ctx1 = await contexte(b, historique, t1);
+    const r1 = await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t1, supabase: b.client(), restaurant: ctx1 }, {
+      creerCompletion: async () => {
+        throw new Error("OpenAI ne doit pas être appelé");
+      },
+    });
+    expect(r1.texte).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    const premiere = (r1.restaurant?.interactif as { items: { id: string; titre: string; description?: string }[] }).items[0];
     expect(premiere).toMatchObject({ id: "recommander_pareil", titre: "Comme la dernière fois" });
     expect(premiere.description?.replace(/\s/g, " ")).toBe("2 × Burger Royal, 1 × Coca-cola · 28,50 €");
-    expect(r.restaurant?.interactif?.type).toBe("liste");
-    expect(ctx.panier.mode).toBe("livraison");
-    expect(ctx.panier.adresse?.confirmee).toBe(true);
+    expect(r1.restaurant?.interactif?.type).toBe("liste");
+    expect(ctx1.panier.mode).toBe("livraison");
+    expect(ctx1.panier.adresse?.confirmee).toBe(true);
 
-    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
+    historique.push({ direction: "sortant", contenu: r1.texte, metadonnees: {}, created_at: new Date(T.getTime() + 20000).toISOString() });
     const t2 = new Date(T.getTime() + 30_000);
     historique.push({ direction: "entrant", contenu: "Oui", metadonnees: { interactif_choix: "Oui (recommander_pareil)" }, created_at: t2.toISOString() });
     const ctx2 = await contexte(b, historique, t2);
@@ -298,10 +308,10 @@ describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
     expect(ctx2.panier.articles.map((a) => [a.nom, a.quantite, a.prix_unitaire])).toEqual([["Burger Royal", 2, 13], ["Coca-cola", 1, 2.5]]);
     expect(ctx2.panier.mode).toBe("livraison");
     // Mode et adresse déjà connus : récapitulatif tout de suite, sans question.
-    expect(r2.restaurant?.avant?.[0].texte).toBe("C'est noté, je reprends ta dernière commande.");
-    expect(r2.texte).toContain("Récapitulatif");
+    expect(r2.restaurant?.avant ?? []).toHaveLength(0);
+    expect(r2.texte).toMatch(/^C'est noté, je reprends ta dernière commande\.\n\n\*Ta commande\*/);
     expect(r2.texte).toContain("6 rue de la Pomme");
-    expect(r2.texte).toContain("Nom : Awa");
+    expect(r2.texte).not.toContain("👤");
   });
 
   it("« À emporter » à la question de l'adresse : la commande reprise passe en retrait", async () => {
@@ -646,8 +656,18 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
     // Plus de liste séparée : « Comme la dernière fois » (la plus récente)
     // en tête de la liste du menu ; les 3 dernières sont dans le menu WhatsApp.
     expect(r.restaurant?.avant ?? []).toHaveLength(0);
-    expect(r.texte).toContain("Compose ta commande dans le menu");
-    const menuListe = r.restaurant!.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
+    expect(r.texte).toMatch(/^Avec plaisir Awa ! 😊 Je te livre au 6 rue de la Pomme/);
+    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
+    const t1 = new Date(T.getTime() + 15_000);
+    historique.push({ direction: "entrant", contenu: "Livraison", metadonnees: { interactif_choix: "Livraison (ADRESSE_HABITUELLE)" }, created_at: t1.toISOString() });
+    const ctx1 = await contexte(b, historique, t1);
+    const r1 = await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t1, supabase: b.client(), restaurant: ctx1 }, {
+      creerCompletion: async () => {
+        throw new Error("OpenAI ne doit pas être appelé");
+      },
+    });
+    expect(r1.texte).toContain("Choisis tes plats dans le menu");
+    const menuListe = r1.restaurant!.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
     expect(menuListe.items[0]).toMatchObject({ id: "recommander_pareil", titre: "Comme la dernière fois" });
     // Liste des dernières commandes (encore comprise si le client la renvoie).
     const proposition = propositionHabituelle(ctx2Vide(ctx), "fr")!;
@@ -659,7 +679,7 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
     // l'adresse déjà choisis au début de la commande sont gardés.
     const choisie = liste.items[1].id;
     const t2 = new Date(T.getTime() + 30_000);
-    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
+    historique.push({ direction: "sortant", contenu: r1.texte, metadonnees: {}, created_at: new Date(T.getTime() + 20000).toISOString() });
     historique.push({ direction: "entrant", contenu: "Coca · 2,50 €", metadonnees: { interactif_choix: `Coca · 2,50 € (${choisie})` }, created_at: t2.toISOString() });
     const ctx2 = await contexte(b, historique, t2);
     await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t2, supabase: b.client(), restaurant: ctx2 }, {

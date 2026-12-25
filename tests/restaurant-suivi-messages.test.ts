@@ -33,11 +33,11 @@ describe("1. heure : récapitulatif et acceptation cohérents", () => {
   it("d'où venait 16:00 : premier créneau de 15 min après préparation (20) + trajet (30) ; le récapitulatif dit maintenant « dès que possible (vers 15:55) »", () => {
     const panier = { etablissement_id: E, articles: [{ type: "produit", ref_id: "p1", nom: "Burger Royal", quantite: 1, prix_unitaire: 12, options: [], choix: [], remarque: null }], mode: "livraison", table_nom: null, creneau: null, adresse: { texte: "6 rue de la pomme", code_postal: "31000", ville: "Toulouse", quartier: null, zone: null, latitude: null, longitude: null }, paiement: "livraison", nom_client: null, remarque: null, vente_additionnelle: "aucune", recap_empreinte: null, recap_le: null } as unknown as Panier;
     const recap = texteRecapitulatif(panier, { devise: "EUR", frais: 3, zoneOfferte: false, creneau: null, estimation: new Date("2026-12-23T15:55:00Z"), paiementTexte: null, maintenant: RECUE, fuseau: FUSEAU, tutoiement: true });
-    expect(recap).toContain("Livraison : dès que possible (vers 15:55)");
+    expect(recap).toContain("🕒 Livraison 3,00\u00a0€, vers 15:55");
     expect(recap).not.toContain("16:00");
     // Créneau choisi par le client : l'heure telle quelle.
     const choisi = texteRecapitulatif({ ...panier, creneau: "2026-12-23T19:30:00Z" }, { devise: "EUR", frais: 3, zoneOfferte: false, creneau: new Date("2026-12-23T19:30:00Z"), paiementTexte: null, maintenant: RECUE, fuseau: FUSEAU, tutoiement: true });
-    expect(choisi).toContain("Livraison : 19:30");
+    expect(choisi).toContain("🕒 Livraison 3,00\u00a0€, pour 19:30");
   });
 
   it("acceptation en livraison : prête à 15:20 + 30 min de trajet = arrivée vers 15:50 (plus « livrée vers 15:20 »)", () => {

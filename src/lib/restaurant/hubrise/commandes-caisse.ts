@@ -352,7 +352,7 @@ export async function traiterMiseAJourCaisse(
   }
   if (!cible || !changementPossible(c.statut, cible)) return livraisonTraitee ? "livraison" : "inchange";
   const confirmedTime = etat?.confirmed_time ? new Date(etat.confirmed_time) : null;
-  await appliquer(c, cible, { confirmedTime: confirmedTime && !Number.isNaN(confirmedTime.getTime()) ? confirmedTime : null, motif: cible === "refusee" ? "la commande a été annulée par le restaurant" : null });
+  await appliquer(c, cible, { confirmedTime: confirmedTime && !Number.isNaN(confirmedTime.getTime()) ? confirmedTime : null, motif: cible === "refusee" ? "nous avons dû l'annuler" : null });
   await marquerHubriseFonctionnel(supabase, cx.id);
   return cible;
 }

@@ -887,11 +887,6 @@ export function propositionVente(
 // --- Récapitulatif -------------------------------------------------------------
 
 export type Langue = "fr" | "en";
-const MOTS: Record<Langue, Record<string, string>> = {
-  fr: { titre: "Récapitulatif de votre commande", sousTotal: "Sous-total", frais: "Livraison", offerte: "offerte", total: "Total", mode: "Mode", table: "Table", retrait: "Retrait", livraison: "Livraison", adresse: "Adresse", paiement: "Paiement", asap: "dès que possible", remarque: "Remarque", nom: "Nom", question: "Confirmez-vous cette commande ?" },
-  en: { titre: "Your order summary", sousTotal: "Subtotal", frais: "Delivery", offerte: "free", total: "Total", mode: "Mode", table: "Table", retrait: "Pick-up", livraison: "Delivery", adresse: "Address", paiement: "Payment", asap: "as soon as possible", remarque: "Note", nom: "Name", question: "Do you confirm this order?" },
-};
-const MODES_EN: Record<ModeCommande, string> = { sur_place: "Dine in", a_emporter: "Takeaway", livraison: "Delivery" };
 const PAIEMENTS_EN: Record<ModePaiement, string> = { sur_place: "On site", livraison: "Cash on delivery", lien: "Payment link or number", en_ligne: "Online payment (link sent after confirmation)" };
 
 export function ligneArticle(a: ArticlePanier, devise: Devise) {
@@ -902,6 +897,13 @@ export function ligneArticle(a: ArticlePanier, devise: Devise) {
   return `${a.quantite} × ${a.nom}${details.length ? ` — ${details.join(", ")}` : ""} : ${formaterPrix(a.prix_unitaire * a.quantite, devise)}${a.remarque ? `\n   Remarque : ${a.remarque}` : ""}`;
 }
 
+// Récapitulatif écrit par le restaurant à la première personne (parcours du
+// 25/12 à 16:03) : plats, mode et adresse, délai (« Livraison offerte,
+// compte 50 à 70 min », « Prête dans 20 min »), paiement, total ; le nom de
+// l'établissement seulement s'il y en a plusieurs sur le numéro, le
+// téléphone seulement s'il a été écrit (hors WhatsApp). Une vente
+// additionnelle éventuelle est intégrée au même message, juste avant la
+// question de confirmation.
 export function texteRecapitulatif(
   p: Panier,
   entree: {
@@ -909,69 +911,91 @@ export function texteRecapitulatif(
     frais: number;
     zoneOfferte: boolean;
     creneau: Date | null;
-    // Dès que possible : première heure possible d'après les délais de
-    // l'établissement (préparation + trajet), affichée comme estimation.
+    // Dès que possible : heure estimée (préparation + trajet).
     estimation?: Date | null;
-    // Fin de la fourchette annoncée (« entre 15:47 et 16:02 »).
     estimationFin?: Date | null;
+    // Délai annoncé en minutes (dès que possible, établissement ouvert).
+    delaiMinutes?: { min: number; max: number } | null;
     // Économies réalisées (remises + valeur du produit offert).
     economie?: number;
     paiementTexte: string | null;
     maintenant: Date;
     fuseau: string;
     langue?: Langue;
-    // R1-d : établissement, téléphone pour le coursier, frais de service,
-    // remises et produit offert (calculés par le serveur).
+    // Seulement quand plusieurs établissements partagent le numéro.
     etablissementNom?: string | null;
+    // Adresse du restaurant pour le retrait.
+    adresseRetrait?: string | null;
+    // Seulement s'il a été écrit par le client (hors WhatsApp).
     telephone?: string | null;
+    // Nom affiché seulement s'il diffère de celui de la fiche.
+    afficherNom?: boolean;
     fraisService?: number;
     remises?: Remise[];
     produitOffert?: { nom: string } | null;
     tutoiement?: boolean;
+    // Vente additionnelle intégrée (« Une boisson avec ça ? Coca-cola (2,50 €) »).
+    vente?: string | null;
   }
 ) {
   const l = entree.langue ?? "fr";
-  const m = MOTS[l];
-  const tu = l === "fr" && !!entree.tutoiement;
+  const en = l === "en";
+  const tu = !en && !!entree.tutoiement;
+  const T = (formeTu: string, formeVous: string, formeEn: string) => (en ? formeEn : tu ? formeTu : formeVous);
   const prix = (v: number) => formaterPrix(v, entree.devise);
+  const h = (d: Date) => libelleCreneau(d, entree.maintenant, entree.fuseau);
   const st = sousTotal(p.articles);
   const frais = p.mode === "livraison" ? entree.frais : 0;
   const service = entree.fraisService ?? 0;
   const remises = (entree.remises ?? []).filter((r) => r.montant > 0);
   const remise = remises.reduce((x, r) => x + r.montant, 0);
-  const lignes = [`*${tu ? "Récapitulatif de ta commande" : m.titre}*`];
-  if (entree.etablissementNom) lignes.push(`${l === "en" ? "Restaurant" : "Établissement"} : ${entree.etablissementNom}`);
-  lignes.push("", ...regrouperArticles(p.articles).map((a) => ligneArticle(a, entree.devise)));
-  if (entree.produitOffert) lignes.push(`1 × ${entree.produitOffert.nom} (${l === "en" ? "free" : "offert"}) : ${prix(0)}`);
+  const lignes = [`*${T("Ta commande", "Votre commande", "Your order")}*${entree.etablissementNom ? ` · ${entree.etablissementNom}` : ""}`];
+  lignes.push(...regrouperArticles(p.articles).map((a) => ligneArticle(a, entree.devise)));
+  if (entree.produitOffert) lignes.push(`1 × ${entree.produitOffert.nom} (${en ? "free" : "offert"})`);
+  if (p.remarque) lignes.push(`${en ? "Note" : "Remarque"} : ${p.remarque}`);
   lignes.push("");
-  if (p.mode) lignes.push(`${m.mode} : ${l === "en" ? MODES_EN[p.mode] : libelleMode(p.mode)}`);
-  if (p.mode === "sur_place" && p.table_nom) lignes.push(`${m.table} : ${p.table_nom}`);
-  if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
-  if (p.mode === "a_emporter" || p.mode === "livraison") {
-    const h = (d: Date) => libelleCreneau(d, entree.maintenant, entree.fuseau);
-    if (!entree.creneau && entree.estimation && entree.estimationFin) {
-      lignes.push(
-        l === "en"
-          ? `${p.mode === "a_emporter" ? "Pick-up" : "Delivery"} expected between ${h(entree.estimation)} and ${h(entree.estimationFin)}`
-          : `${p.mode === "a_emporter" ? "Retrait prévu" : "Livraison prévue"} entre ${h(entree.estimation)} et ${h(entree.estimationFin)}`
-      );
-    } else {
-      const estimation = entree.estimation ? ` (${l === "en" ? "around" : "vers"} ${h(entree.estimation)})` : "";
-      const quand = entree.creneau ? h(entree.creneau) : `${m.asap}${estimation}`;
-      lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
+  // Quand : délai en minutes, heure choisie ou première heure possible.
+  const quand = (estLivraison: boolean) => {
+    if (entree.creneau) return `${en ? "at" : estLivraison ? "pour" : "à"} ${h(entree.creneau)}`;
+    if (entree.delaiMinutes) {
+      const { min, max } = entree.delaiMinutes;
+      return estLivraison ? (en ? `allow ${min} to ${max} min` : `compte ${min} à ${max} min`) : `${en ? "in" : "dans"} ${min} min`;
     }
+    if (entree.estimation) return `${en ? "around" : "vers"} ${h(entree.estimation)}`;
+    return en ? "as soon as possible" : "dès que possible";
+  };
+  if (p.mode === "livraison") {
+    if (p.adresse?.texte) {
+      const adr = adresseComplete(p.adresse);
+      lignes.push(`📍 ${en ? `Delivery to ${adr}` : `Livraison ${/^\d/.test(adr) ? "au" : "à"} ${adr}`}`);
+    }
+    const tarif = frais > 0 ? `${en ? "Delivery" : "Livraison"} ${prix(frais)}` : en ? "Free delivery" : "Livraison offerte";
+    lignes.push(`🕒 ${tarif}, ${quand(true)}`);
+  } else if (p.mode === "a_emporter") {
+    lignes.push(`🛍️ ${en ? "Takeaway" : "À emporter"}${entree.adresseRetrait ? ` ${en ? "at" : "au"} ${entree.adresseRetrait}` : ""}`);
+    lignes.push(`🕒 ${en ? "Ready" : "Prête"} ${quand(false)}`);
+  } else if (p.mode === "sur_place") {
+    lignes.push(`🍽️ ${en ? "Dine in" : "Sur place"}${p.table_nom ? `, table ${p.table_nom}` : ""}`);
+    lignes.push(`🕒 ${en ? "Served" : "Servie"} ${quand(false)}`);
   }
-  if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
-  if (p.mode === "livraison" && entree.telephone) lignes.push(`${l === "en" ? "Phone" : "Téléphone"} : ${entree.telephone} (${l === "en" ? "used by the courier" : "utilisé par le coursier"})`);
-  if (p.paiement) lignes.push(`${m.paiement} : ${l === "en" ? PAIEMENTS_EN[p.paiement] : libellePaiement(p.paiement)}${p.paiement === "lien" && entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}${p.paiement === "en_ligne" && l !== "en" ? (tu ? " (lien envoyé après ta confirmation)" : " (lien envoyé après votre confirmation)") : ""}`);
-  if (p.remarque) lignes.push(`${m.remarque} : ${p.remarque}`);
-  lignes.push("", `${m.sousTotal} : ${prix(st)}`);
-  if (p.mode === "livraison") lignes.push(`${m.frais} : ${frais > 0 ? prix(frais) : m.offerte}`);
-  if (service > 0) lignes.push(`${l === "en" ? "Service fee" : "Frais de service"} : ${prix(service)}`);
-  for (const r of remises) lignes.push(`${l === "en" ? "Discount" : "Remise"} (${r.libelle}) : -${prix(r.montant)}`);
-  lignes.push(`*${m.total} : ${prix(Math.max(0, st + frais + service - remise))}*`);
-  if ((entree.economie ?? 0) > 0) lignes.push(l === "en" ? `You save ${prix(entree.economie!)}` : tu ? `Tu économises ${prix(entree.economie!)}` : `Vous économisez ${prix(entree.economie!)}`);
-  lignes.push("", tu ? "Tu confirmes ta commande ?" : m.question, l === "en" ? "To change anything, write to me or send a voice message." : tu ? "Pour modifier, écris-moi ou envoie un vocal." : "Pour modifier, écrivez-moi ou envoyez un vocal.");
+  if (service > 0) lignes.push(`${en ? "Service fee" : "Frais de service"} : ${prix(service)}`);
+  for (const r of remises) lignes.push(`${en ? "Discount" : "Remise"} ${r.libelle} : -${prix(r.montant)}`);
+  if (p.paiement) {
+    const fr: Record<ModePaiement, string> = {
+      sur_place: "Paiement sur place",
+      livraison: "Paiement à la livraison",
+      lien: `Paiement par lien ou numéro${entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}`,
+      en_ligne: "Paiement en ligne (lien envoyé juste après)",
+    };
+    lignes.push(`💳 ${en ? PAIEMENTS_EN[p.paiement] : fr[p.paiement]}`);
+  }
+  if (entree.afficherNom && p.nom_client) lignes.push(`👤 ${p.nom_client}`);
+  if (p.mode === "livraison" && entree.telephone) lignes.push(`📞 ${entree.telephone}`);
+  const economie = (entree.economie ?? 0) > 0 ? ` (${T(`tu économises ${prix(entree.economie!)}`, `vous économisez ${prix(entree.economie!)}`, `you save ${prix(entree.economie!)}`)})` : "";
+  lignes.push(`*Total : ${prix(Math.max(0, st + frais + service - remise))}*${economie}`);
+  lignes.push("");
+  if (entree.vente) lignes.push(entree.vente);
+  lignes.push(T("Je lance ta commande ? Pour modifier, écris-moi (même en vocal).", "Je lance votre commande ? Pour modifier, écrivez-moi (même en vocal).", "Shall I place your order? To change anything, just write to me (voice messages work too)."));
   return lignes.join("\n");
 }
 

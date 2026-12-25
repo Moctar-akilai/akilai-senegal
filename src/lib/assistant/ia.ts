@@ -585,7 +585,7 @@ async function genererReponseInterne(
     const tu = restaurant.tutoiement;
     if (restaurant.choixApplique?.type === "etablissement" && restaurant.interactifs) {
       // Restaurant choisi : mode et adresse, puis conditions et menu.
-      const r = await debutCommande({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, `${restaurant.etablissement.nom} : c'est noté.`);
+      const r = await debutCommande({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, piecesResto.langue === "en" ? "Noted! 😊" : "C'est noté ! 😊");
       if (r) {
         for (const o of r.outils) traces.push({ outil: o, succes: true });
         return avecTraces({ texte: r.texte });
