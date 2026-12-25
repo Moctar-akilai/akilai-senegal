@@ -18,7 +18,6 @@ import type { EtatTiktok } from "./useInfosTiktok";
 //   maximale et blocage « ne peut pas publier pour le moment ». La
 //   déclaration (Music Usage Confirmation, Branded Content Policy) est
 //   affichée juste avant le bouton d'envoi (DeclarationTiktok).
-//   Sans audit TikTok : « Moi uniquement » seulement.
 // ============================================================================
 
 const LIEN_MUSIQUE = "https://www.tiktok.com/legal/page/global/music-usage-confirmation/en";
@@ -64,7 +63,6 @@ export function OptionsTiktok({
   const proposees = (infos ? infos.confidentialites : simulation && !compteId ? Object.keys(CONFIDENTIALITES_TIKTOK) : []).filter(
     (k): k is Confidentialite => k in CONFIDENTIALITES_TIKTOK
   );
-  const audite = infos ? infos.audite : true;
   const commercial = options.contenu_commercial === true;
   const marque = estContenuDeMarque(options);
   const titre = typeof options.titre === "string" ? options.titre : "";
@@ -166,11 +164,10 @@ export function OptionsTiktok({
               </option>
               {proposees.map((k) => {
                 const pourMarque = marque && k === "SELF_ONLY";
-                const nonAudite = !audite && k !== "SELF_ONLY";
                 return (
-                  <option key={k} value={k} disabled={pourMarque || nonAudite} title={pourMarque ? MOI_UNIQUEMENT_GRISE : nonAudite ? "Disponible une fois l'audit TikTok validé." : undefined}>
+                  <option key={k} value={k} disabled={pourMarque} title={pourMarque ? MOI_UNIQUEMENT_GRISE : undefined}>
                     {CONFIDENTIALITES_TIKTOK[k]}
-                    {pourMarque ? " — impossible pour un contenu de marque" : nonAudite ? " — après l'audit TikTok" : ""}
+                    {pourMarque ? " — impossible pour un contenu de marque" : ""}
                   </option>
                 );
               })}
@@ -178,11 +175,6 @@ export function OptionsTiktok({
           </label>
           {marque && proposees.includes("SELF_ONLY") && (
             <p className="-mt-2 text-xs text-texte-secondaire">{MOI_UNIQUEMENT_GRISE}</p>
-          )}
-          {infos && !infos.audite && (
-            <p className="-mt-2 text-xs text-attention-pastel-texte">
-              Tant que l&apos;audit TikTok n&apos;est pas validé, la publication directe est visible par vous seul et votre compte TikTok doit être privé.
-            </p>
           )}
 
           {/* Interactions : non cochées par défaut, grisées si désactivées dans TikTok */}
@@ -231,14 +223,12 @@ export function OptionsTiktok({
                     <span className="block text-xs text-texte-secondaire">Vous faites la promotion de vous-même ou de votre entreprise.</span>
                   </span>
                 </label>
-                <label className={`flex items-start gap-2 ${!audite ? "opacity-50" : ""}`}>
-                  <input type="checkbox" disabled={!audite} checked={options.contenu_de_marque === true} onChange={(e) => choisirContenuDeMarque(e.target.checked)} className="mt-0.5 accent-encre" />
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={options.contenu_de_marque === true} onChange={(e) => choisirContenuDeMarque(e.target.checked)} className="mt-0.5 accent-encre" />
                   <span>
                     Contenu de marque
                     <span className="block text-xs text-texte-secondaire">
-                      {audite
-                        ? "Vous faites la promotion d'une autre marque ou d'un tiers (partenariat)."
-                        : "Indisponible tant que l'audit TikTok n'est pas validé : un contenu de marque ne peut pas être visible par « Moi uniquement »."}
+                      Vous faites la promotion d&apos;une autre marque ou d&apos;un tiers (partenariat).
                     </span>
                   </span>
                 </label>

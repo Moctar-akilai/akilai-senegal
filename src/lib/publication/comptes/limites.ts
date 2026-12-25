@@ -5,7 +5,6 @@ import type { IdFournisseur } from "./fournisseurs";
 // Paramètres et appliquées par les connecteurs. Elles dépendent de l'état des
 // validations chez chaque réseau, signalé par des variables d'environnement
 // serveur (« 1 » quand la validation est obtenue) :
-// - TIKTOK_AUDIT_VALIDE : audit de la Content Posting API passé ;
 // - YOUTUBE_OAUTH_VERIFIE : écran de consentement du projet « AkilAI
 //   YouTube » publié et vérifié par Google ;
 // - LINKEDIN_NIVEAU_STANDARD : Community Management API au niveau Standard.
@@ -13,7 +12,6 @@ import type { IdFournisseur } from "./fournisseurs";
 
 const vrai = (v: string | undefined) => v === "1" || v === "true";
 
-export const tiktokAudite = () => vrai(process.env.TIKTOK_AUDIT_VALIDE);
 export const youtubeVerifie = () => vrai(process.env.YOUTUBE_OAUTH_VERIFIE);
 export const linkedinStandard = () => vrai(process.env.LINKEDIN_NIVEAU_STANDARD);
 
@@ -27,12 +25,7 @@ export function limitesActuelles(fournisseur: IdFournisseur): string[] {
     case "linkedin-profil":
       return ["LinkedIn ne donne pas les statistiques des publications d'un profil personnel."];
     case "tiktok":
-      return tiktokAudite()
-        ? ["Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.", "Les statistiques des vidéos TikTok ne sont pas relevées par AkilAI."]
-        : [
-            "Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.", "Les statistiques des vidéos TikTok ne sont pas relevées par AkilAI.",
-            "Publication directe : visible par vous seul (« Moi uniquement ») et compte TikTok privé, tant que l'audit TikTok n'est pas validé.",
-          ];
+      return ["Par défaut, la vidéo arrive en brouillon dans l'application TikTok : vous la finalisez et la publiez depuis l'app.", "Les statistiques des vidéos TikTok ne sont pas relevées par AkilAI."];
     case "youtube":
       return youtubeVerifie()
         ? ["Quota YouTube partagé : 100 envois de vidéos par jour pour tous les comptes AkilAI."]

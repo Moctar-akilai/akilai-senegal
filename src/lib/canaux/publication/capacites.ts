@@ -173,7 +173,7 @@ export const CAPACITES_PUBLICATION: Record<Reseau, CapacitesPublication> = {
     tailleMaxVideoOctets: 4096 * MO,
     remarques: [
       "Par défaut, la publication arrive en brouillon dans l'application TikTok : AkilAI vous prévient pour la finaliser.",
-      "Publication directe : la confidentialité est à choisir à chaque fois (pas de valeur par défaut) ; « Moi uniquement » seulement tant que l'audit TikTok n'est pas validé.",
+      "Publication directe : la confidentialité est à choisir à chaque fois parmi celles que TikTok propose pour votre compte (pas de valeur par défaut).",
       "5 publications en attente au plus par compte et par 24 h.",
       "Photos : 35 au plus, JPEG ou WEBP (PNG converti automatiquement en JPEG), 1080 × 1920 px et 20 Mo au plus chacune.",
     ],

@@ -16,7 +16,6 @@ export type InfosCreateurTiktok = {
   duoDesactive: boolean;
   stitchDesactive: boolean;
   dureeMaxSecondes: number | null;
-  audite: boolean;
 };
 
 export type EtatTiktok = { chargement: boolean; infos: InfosCreateurTiktok | null; erreur: string | null };
