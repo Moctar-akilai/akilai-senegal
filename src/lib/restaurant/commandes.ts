@@ -71,6 +71,8 @@ import {
   type ModeCommande,
   type ReglagesCommande,
   type StatutCommande,
+  ajoutCommandePossible,
+  ajouterArticle,
 } from "./commandes-commun";
 
 // ============================================================================
@@ -1464,4 +1466,45 @@ export async function alerterCommandesCaisseNonRecues(supabase: SupabaseClient, 
     n++;
   }
   return n;
+}
+
+// Plat ajouté à une commande pas encore acceptée (vente additionnelle touchée
+// après la confirmation) : ligne ajoutée, sous-total et total mis à jour
+// (remises et frais inchangés), équipe prévenue sur le tableau de bord. La
+// mise à jour est conditionnelle : une commande acceptée entre-temps n'est
+// pas modifiée.
+export async function ajouterACommande(
+  supabase: SupabaseClient,
+  gestionnaireId: string,
+  commandeId: string,
+  article: ArticlePanier
+): Promise<{ ok: true; commande: Commande } | { ok: false; raison: "introuvable" | "impossible" }> {
+  const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  if (!data) return { ok: false, raison: "introuvable" };
+  const c = lireCommande(data as Record<string, unknown>);
+  if (!ajoutCommandePossible(c)) return { ok: false, raison: "impossible" };
+  const articles = [...c.articles];
+  ajouterArticle(articles, article);
+  const ajout = article.prix_unitaire * article.quantite;
+  const arrondi = (v: number) => Math.round(v * 100) / 100;
+  const { data: maj } = await supabase
+    .from("restaurant_commandes")
+    .update({ articles, sous_total: arrondi(c.sous_total + ajout), total: arrondi(c.total + ajout) })
+    .eq("id", c.id)
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("statut", "nouvelle")
+    .select(COLONNES_COMMANDE)
+    .maybeSingle();
+  if (!maj) return { ok: false, raison: "impossible" };
+  const commande = lireCommande(maj as Record<string, unknown>);
+  const { error } = await supabase.from("notifications").insert({
+    gestionnaire_id: gestionnaireId,
+    type: "commande_modifiee",
+    titre: `Commande ${numeroCourt(c.numero)} : un article ajouté`,
+    message: `Ajouté par le client : ${article.quantite} × ${article.nom} (+${formaterPrix(ajout, c.devise)}). Nouveau total : ${formaterPrix(commande.total, commande.devise)}.${c.hubrise_statut === "erreur" || c.hubrise_statut === "echec" ? " La commande n'est pas encore à la caisse : vérifiez-la avant de la renvoyer." : ""}`,
+    lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
+  });
+  if (error) console.error("[restaurant] Notification d'ajout non créée", { commande: c.id, code: error.code });
+  console.info("[restaurant] Article ajouté à une commande", { commande: c.id });
+  return { ok: true, commande };
 }

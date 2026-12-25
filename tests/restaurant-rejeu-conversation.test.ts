@@ -634,7 +634,7 @@ describe("clics et choix sans IA", () => {
     expect(valider.avant[0].texte).toContain("Pour modifier, écris-moi ou envoie un vocal.");
     expect(valider.avant[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
     expect(valider.texte).toBe("Si tu veux compléter ta commande : Tiramisu (5,00 €).".replace(" €", "\u00a0€"));
-    expect(valider.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "AJOUTER:P1" }, { id: "VALIDER", titre: "Non merci" }] });
+    expect(valider.interactif).toEqual({ type: "boutons", boutons: [{ id: "VENTE:P1", titre: "Ajouter" }] });
     expect(nonMerci.texte).toBe("Pas de souci ! Tout est prêt. Je confirme ta commande ?");
     expect(nonMerci.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
     expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
@@ -1173,7 +1173,7 @@ describe("parcours de commande du 25 décembre", () => {
       [
         { client: "Je veux commander", script: sansIA },
         finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 2 }]),
-        { client: "Ajouter", choix: "Ajouter (AJOUTER:P3)", script: sansIA },
+        { client: "Ajouter", choix: "Ajouter (VENTE:P3)", script: sansIA },
         { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
       ],
       {
@@ -1213,7 +1213,8 @@ describe("parcours de commande du 25 décembre", () => {
     expect(recap).toContain("Tu économises 5,00");
     expect(recap).toMatch(/Tu confirmes ta commande \?\nPour modifier, écris-moi ou envoie un vocal\.$/);
     expect(fin.texte).toBe("Si tu veux compléter ta commande : Coca-cola (2,50\u00a0€).");
-    expect(fin.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "AJOUTER:P3" }, { id: "VALIDER", titre: "Non merci" }] });
+    // Un seul bouton « Ajouter », à charge propre (plus de « Non merci »).
+    expect(fin.interactif).toEqual({ type: "boutons", boutons: [{ id: "VENTE:P3", titre: "Ajouter" }] });
 
     // 5. « Ajouter » : nouveau récapitulatif à jour, plus de proposition.
     expect(ajout.texte).toContain("1 × Coca-cola : 2,50");
@@ -1223,6 +1224,84 @@ describe("parcours de commande du 25 décembre", () => {
     const commande = b.table("restaurant_commandes").find((c) => c.numero === 1)!;
     expect(commande).toMatchObject({ mode: "livraison", total: 27.5 });
     expect(commande.vente_additionnelle).toMatchObject({ proposee: true, acceptee: true });
+  });
+
+  // Test réel du 25/12 à 16:03 (commande #011) : récapitulatif et vente
+  // additionnelle arrivés ensemble ; « Je confirme » puis « Non merci »
+  // (charge VALIDER) relançait une commande.
+  const sequence011 = (suite: Tour[], preparer?: (b: BaseMemoire) => void) =>
+    rejouer(
+      [
+        { client: "Je veux commander", script: sansIA },
+        finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 1 }]),
+        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+        ...suite,
+      ],
+      {
+        debut: DEBUT_25,
+        deps,
+        memoire: { adresse: adresseMemoireDepuis(ADRESSE, DEBUT_25)! },
+        preparer: (bb) => {
+          bb.origineDates = DEBUT_25.getTime();
+          ancienneLivraison(bb);
+          bb.table("restaurant_etablissements")[0].experience = { ventes: { mode: "apres", suggestion_generale: COCA } };
+          preparer?.(bb);
+        },
+      }
+    );
+
+  it("rejeu de #011 : « Je confirme » puis l'ancien « Non merci » (VALIDER) ne relance jamais une commande", async () => {
+    const { b, resultats } = await sequence011([{ client: "Non merci", choix: "Non merci (VALIDER)", script: sansIA }]);
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [, fin, confirme, nonMerci] = resultats;
+    expect(fin.texte).toBe("Si tu veux compléter ta commande : Coca-cola (2,50\u00a0€).");
+    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(nonMerci.texte).toBe("Ta commande #001 est déjà transmise en cuisine 👨‍🍳");
+    expect(nonMerci.texte).not.toMatch(/sur place, à emporter ou livraison/);
+    expect(nonMerci.interactif).toBeNull();
+    // Aucun nouveau panier ni nouvelle commande.
+    expect(b.table("restaurant_paniers").filter((p) => p.statut === "actif")).toHaveLength(0);
+    expect(b.table("restaurant_commandes").filter((c) => c.numero === 1)).toHaveLength(1);
+  });
+
+  it("rejeu de #011 : « Ajouter » après la confirmation, commande pas encore acceptée → proposé puis ajouté, équipe prévenue", async () => {
+    const { b, resultats } = await sequence011([
+      { client: "Ajouter", choix: "Ajouter (VENTE:P3)", script: sansIA },
+      { client: "Oui, l'ajouter", choix: "Oui, l'ajouter (AJOUT_COMMANDE:P3)", script: sansIA },
+      { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+    ]);
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [, , , ajouter, oui, reconfirme] = resultats;
+    expect(ajouter.texte).toBe("Ta commande #001 n'est pas encore acceptée par le restaurant : je peux y ajouter Coca-cola (2,50\u00a0€). On l'ajoute ?");
+    expect(ajouter.interactif).toEqual({ type: "boutons", boutons: [{ id: "AJOUT_COMMANDE:P3", titre: "Oui, l'ajouter" }] });
+    expect(oui.texte).toMatch(/^C'est ajouté : Coca-cola est dans ta commande #001\. Nouveau total : 15,00\s€\. Le restaurant est prévenu\.$/);
+    const commande = b.table("restaurant_commandes").find((c) => c.numero === 1)!;
+    expect((commande.articles as { nom: string }[]).map((a: { nom: string }) => a.nom)).toEqual(["Burger Royal", "Coca-cola"]);
+    expect(commande).toMatchObject({ sous_total: 15, total: 15 });
+    expect(b.table("notifications").some((n) => n.type === "commande_modifiee")).toBe(true);
+    expect(reconfirme.texte).toBe("Ta commande #001 est déjà transmise en cuisine 👨‍🍳");
+    expect(b.table("restaurant_commandes")).toHaveLength(2); // l'ancienne commande de test + #001
+  });
+
+  it("rejeu de #011 : « Ajouter » après l'acceptation par le restaurant → nouvelle commande proposée avec le plat", async () => {
+    const { b, resultats } = await sequence011([
+      {
+        client: "Ajouter",
+        choix: "Ajouter (VENTE:P3)",
+        script: sansIA,
+        avant: (bb) => {
+          bb.table("restaurant_commandes").find((c) => c.numero === 1)!.statut = "acceptee";
+        },
+      },
+      { client: "Nouvelle commande", choix: "Nouvelle commande (NOUVELLE_AVEC:P3)", script: sansIA },
+    ]);
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [, , , ajouter, nouvelle] = resultats;
+    expect(ajouter.texte).toBe("Ta commande #001 est déjà en préparation, je ne peux plus la modifier. Tu veux une nouvelle commande avec Coca-cola (2,50\u00a0€) ?");
+    expect(ajouter.interactif).toEqual({ type: "boutons", boutons: [{ id: "NOUVELLE_AVEC:P3", titre: "Nouvelle commande" }] });
+    expect(b.table("restaurant_commandes").find((c) => c.numero === 1)!.articles).toHaveLength(1);
+    expect(nouvelle.texte).toMatch(/^Coca-cola est dans ta nouvelle commande\./);
+    expect((b.table("restaurant_paniers").find((p) => p.statut === "actif")!.articles as { nom: string }[]).map((a: { nom: string }) => a.nom)).toEqual(["Coca-cola"]);
   });
 
   it("adresse remise d'office : le client écrit « à emporter » ou une autre adresse, le serveur met à jour et renvoie les conditions", async () => {

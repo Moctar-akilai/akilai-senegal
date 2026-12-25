@@ -197,7 +197,7 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(pieces.avant?.[0].texte).toContain("2 × Yassa");
     expect(pieces.avant?.[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
     expect(pieces.recap).toMatch(/^Si vous souhaitez compléter votre commande : Bissap/);
-    expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: expect.stringMatching(/^AJOUTER:P\d+$/) }, { id: "VALIDER" }] });
+    expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: expect.stringMatching(/^VENTE:P\d+$/) }] });
     expect((await appeler(b, ctx, pieces, "proposer_vente_additionnelle", {})).deja_faite).toBe(true);
 
     // Tour suivant : le client répond, récapitulatif complet.

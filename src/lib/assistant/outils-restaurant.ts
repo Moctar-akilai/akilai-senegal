@@ -11,6 +11,7 @@ import {
   adresseEtablissement,
   chargerContexteCreneaux,
   creerCommande,
+  ajouterACommande,
   ErreurLienPaiement,
   etablissementsCommande,
   evaluerCreneaux,
@@ -61,6 +62,8 @@ import {
   ecartFourchette,
   instantSuivi,
   type StatutCommande,
+  CHOIX_PARCOURS,
+  ajoutCommandePossible,
 } from "@/lib/restaurant/commandes-commun";
 import type { Interactif } from "@/lib/restaurant/interactifs";
 import { nomFournisseur, texteLienPaiement } from "@/lib/restaurant/paiements/paiements-commun";
@@ -151,6 +154,10 @@ export type ContexteRestaurant = {
   // Identifiant du bouton ou de l'élément de liste touché par le client pour
   // CE message (non encore traité) : traité par le serveur sans l'IA.
   choix?: string | null;
+  // Bouton d'un message dépassé (récapitulatif déjà confirmé, proposition
+  // faite avant la confirmation) : jamais appliqué au panier, le serveur
+  // répond avec l'état de la commande transmise (test réel du 25/12, 16:03).
+  boutonAncien?: CommandeRecente | null;
 };
 
 export type CommandeRecente = {
@@ -163,6 +170,9 @@ export type CommandeRecente = {
   livraison_arrivee_eta?: string | null;
   livraison_suivi_url?: string | null;
   terminee_le?: string | null;
+  paiement_mode?: string | null;
+  paiement_statut?: string | null;
+  hubrise_statut?: string | null;
 };
 
 export function commandeEnCoursDepuis(c: CommandeRecente | null, maintenant: Date): CommandeRecente | null {
@@ -312,7 +322,7 @@ export async function chargerContexteRestaurant(
     // ou en cours (état rappelé au client qui remercie).
     supabase
       .from("restaurant_commandes")
-      .select("id, numero, statut, mode, created_at, pret_estime_le, livraison_arrivee_eta, livraison_suivi_url, terminee_le")
+      .select("id, numero, statut, mode, created_at, pret_estime_le, livraison_arrivee_eta, livraison_suivi_url, terminee_le, paiement_mode, paiement_statut, hubrise_statut")
       .eq("gestionnaire_id", entree.gestionnaireId)
       .eq("conversation_id", entree.conversation.id)
       .gte("created_at", new Date(maintenant.getTime() - 6 * 3600_000).toISOString())
@@ -388,11 +398,15 @@ export async function chargerContexteRestaurant(
   // (le message doit être plus récent que la dernière activité du panier).
   const choix = choixInteractif(dernier?.metadonnees);
   const dejaTraite = !!existant && !!dernier?.created_at && Date.parse(dernier.created_at) <= Date.parse(existant.derniere_activite_le);
+  // Bouton du parcours touché alors qu'aucun panier n'est en cours et qu'une
+  // commande vient d'être transmise : il vient d'un message dépassé.
+  const recente = enAttente as CommandeRecente | null;
+  const boutonAncien = !!choix && !existant && !tableDetectee && CHOIX_PARCOURS.test(choix) && !!recente && !["refusee", "annulee"].includes(recente.statut ?? "") ? recente : null;
   let choixApplique: ContexteRestaurant["choixApplique"] = null;
   const ajoutsMessage: string[] = [];
-  if (choix && !dejaTraite && !tableDetectee) {
+  if (choix && !dejaTraite && !tableDetectee && !boutonAncien) {
     choixApplique = appliquerChoix(choix, panier, etablissement, menu, memoireContact);
-    const ref = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(choix)?.[1];
+    const ref = /^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)$/i.exec(choix)?.[1];
     if (choixApplique?.succes && ref) ajoutsMessage.push(ref.toUpperCase());
   }
 
@@ -446,6 +460,7 @@ export async function chargerContexteRestaurant(
     photos: Object.fromEntries([...donnees.produits, ...donnees.formules].filter((x) => x.photo_chemin).map((x) => [x.id, x.photo_chemin as string])),
     candidats,
     choix: choix && !dejaTraite && !tableDetectee ? choix : null,
+    boutonAncien,
   };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
   if (tableDetectee || choixApplique?.succes || choisi) await sauverPanier(supabase, ctx, maintenant);
@@ -501,7 +516,7 @@ export function appliquerChoix(id: string, panier: Panier, etablissement: Etabli
     panier.adresse = null;
     return { type: "adresse", succes: false, texte: "Le client veut corriger son adresse : redemande-la (numéro, rue, code postal et ville) ou propose-lui de partager sa localisation." };
   }
-  const m = /^(?:AJOUTER:)?([PF]\d+)$/i.exec(id);
+  const m = /^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)$/i.exec(id);
   if (m) {
     const r = construireArticle(menu, { ref: m[1] });
     if ("erreur" in r) return { type: "article", succes: false, texte: r.erreur };
@@ -1120,11 +1135,13 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     p.vente_detail = { type: prop.type, ref_id: "ref" in prop ? (ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === prop.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === prop.ref)?.id ?? null) : null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((y) => y.id), menu_vu: p.vente_detail?.menu_vu };
     const texteProp = texteVenteApres(prop, ctx, pieces.langue);
     if (texteProp) {
-      const nonMerci = { id: "VALIDER", titre: pieces.langue === "en" ? "No thanks" : "Non merci" };
-      const boutons: Interactif = { type: "boutons", boutons: "ref" in prop ? [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, nonMerci] : [{ id: "MENU", titre: b.autre }, nonMerci] };
+      // Test réel du 25/12 à 16:03 : « Non merci » (charge VALIDER) touché
+      // après « Je confirme » relançait une commande. Un seul bouton
+      // « Ajouter » à charge propre (VENTE:<ref>) : ignorer la proposition suffit.
+      const boutons: Interactif = { type: "boutons", boutons: "ref" in prop ? [{ id: `VENTE:${prop.ref}`, titre: b.ajouter }] : [{ id: "MENU", titre: b.autre }] };
       pieces.avant = [...(pieces.avant ?? []), { texte: recap, interactif: boutonsRecap }];
       pieces.recap = texteProp;
-      pieces.interactif = ctx.interactifs ? ("ref" in prop ? ((await carrouselVente(supabase, ctx, prop.ref, pieces.langue, boutons)) ?? boutons) : boutons) : null;
+      pieces.interactif = ctx.interactifs ? ("ref" in prop ? ((await carrouselVente(supabase, ctx, prop.ref, pieces.langue, boutons, true)) ?? boutons) : boutons) : null;
       pieces.venteCeTour = true;
     }
   }
@@ -1450,7 +1467,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
       pieces.venteCeTour = true;
       await sauverPanier(supabase, ctx, maintenant);
       if (prop.type !== "aucune" && "ref" in prop && ctx.interactifs) {
-        const boutons = { type: "boutons" as const, boutons: [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, { id: "VALIDER", titre: pieces.langue === "en" ? "No thanks" : "Non merci" }] };
+        const boutons = { type: "boutons" as const, boutons: [{ id: `AJOUTER:${prop.ref}`, titre: b.ajouter }, { id: "VENTE_NON", titre: pieces.langue === "en" ? "No thanks" : "Non merci" }] };
         pieces.interactif = (await carrouselVente(supabase, ctx, prop.ref, pieces.langue, boutons)) ?? boutons;
       }
       return sortie({ succes: true, proposition: prop });
@@ -2219,7 +2236,7 @@ export function messageMinimum(ctx: ContexteRestaurant): { texte: string; intera
 // une ou deux autres idées avec photo (carrousel : 2 cartes au moins chez
 // Meta). Une seule proposition par commande. Boutons « Ajouter » et « Non
 // merci » sur chaque carte ; repli en boutons simples si refusé.
-export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, langue: Langue, repli: Interactif): Promise<Interactif | null> {
+export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, langue: Langue, repli: Interactif, apresRecap = false): Promise<Interactif | null> {
   const photos = ctx.photos ?? {};
   const produits = ctx.menu.categories.flatMap((c) => c.produits);
   const premier = produits.find((x) => x.ref === ref) ?? null;
@@ -2238,7 +2255,11 @@ export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRest
       titre: x.nom,
       corps: `${x.description ? `${couper(x.description, 90)} — ` : ""}${formaterPrix(x.prix, ctx.etablissement.devise)}`,
       image: urls[photos[x.id]],
-      boutons: [{ id: `AJOUTER:${x.ref}`, titre: langue === "en" ? "Add" : "Ajouter" }, { id: "VALIDER", titre: langue === "en" ? "No thanks" : "Non merci" }],
+      // Après le récapitulatif : « Ajouter » seul (VENTE:<ref>) ; avant :
+      // « Ajouter » + « Non merci » (VENTE_NON, jamais VALIDER).
+      boutons: apresRecap
+        ? [{ id: `VENTE:${x.ref}`, titre: langue === "en" ? "Add" : "Ajouter" }]
+        : [{ id: `AJOUTER:${x.ref}`, titre: langue === "en" ? "Add" : "Ajouter" }, { id: "VENTE_NON", titre: langue === "en" ? "No thanks" : "Non merci" }],
     }));
   return cartes.length >= 2 ? { type: "carrousel", cartes, repli } : null;
 }
@@ -2724,6 +2745,12 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   const { exec, fin } = run;
   const continuer = (prefixe: string) => suiteCommande(x, prefixe, run);
 
+  // Bouton d'un message dépassé : jamais de nouveau parcours.
+  if (ctx.boutonAncien) return reponseBoutonAncien(x, run, choix, ctx.boutonAncien);
+  // « Oui, l'ajouter » : plat ajouté à la commande pas encore acceptée.
+  const ajoutCommande = /^AJOUT_COMMANDE:([PF]\d+)$/i.exec(choix)?.[1];
+  if (ajoutCommande) return ajouterACommandeEnCours(x, run, ajoutCommande.toUpperCase());
+
   // R4 : « Recommander pareil » (bouton de la relance) : la dernière commande
   // du client, plats encore disponibles et prix actuels, puis la suite.
   if (estChoixRecommander(choix)) return recommanderPareil(x, run);
@@ -2743,7 +2770,7 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     return fin(en ? `${c.nom}: choose from the list below.` : `${c.nom} : ${tu ? "choisis" : "choisissez"} dans la liste ci-dessous.`);
   }
   const ap = ctx.choixApplique;
-  if (/^(?:AJOUTER:)?[PF]\d+$/i.test(choix)) {
+  if (/^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?[PF]\d+$/i.test(choix)) {
     if (!ap?.succes) return null;
     run.outils.push("gerer_panier");
     noterAction(pieces, ctx, maintenant, "ajouter");
@@ -2752,9 +2779,17 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     // Vente additionnelle acceptée : la commande continue.
     const ref = /([PF]\d+)$/i.exec(choix)?.[1]?.toUpperCase();
     const refId = ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === ref)?.id ?? ctx.menu.formules.find((f) => f.ref === ref)?.id;
-    if (/^AJOUTER:/i.test(choix) && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId) {
+    // Ajouté depuis la proposition faite après le récapitulatif (VENTE:) :
+    // nouveau récapitulatif à jour.
+    if (/^VENTE:/i.test(choix) || (/^AJOUTER:/i.test(choix) && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId)) {
       pieces.interactif = null;
       return continuer(ajout);
+    }
+    // Nouvelle commande avec le plat proposé (commande précédente déjà en
+    // préparation) : la suite de la commande.
+    if (/^NOUVELLE_AVEC:/i.test(choix)) {
+      pieces.interactif = null;
+      return continuer(en ? `${nom} is in your new order.` : `${nom} est dans ${tu ? "ta" : "votre"} nouvelle commande.`);
     }
     pieces.interactif = boutonsApresAjout(pieces.langue);
     return fin(joindre(ajout, en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
@@ -2769,7 +2804,7 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     const lignes = p.articles.map((a) => `• ${ligneArticle(a, ctx.etablissement.devise)}`);
     return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
   }
-  if (choix === "VALIDER") {
+  if (choix === "VALIDER" || choix === "VENTE_NON") {
     // « Non merci » à la proposition faite après le récapitulatif.
     const apresRecap = !!p.recap_le && p.recap_empreinte === empreintePanier(p) && p.vente_detail?.type !== "aucune";
     return continuer(apresRecap ? T("Pas de souci !", "Pas de souci !", "No problem!") : "");
@@ -2821,6 +2856,68 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     return fin(joindre(en ? "No problem." : "Pas de souci.", poserEtape(pieces, prochaineEtape(ctx, maintenant, pieces.langue))));
   }
   return null;
+}
+
+// Bouton touché après la transmission de la commande (récapitulatif déjà
+// confirmé, proposition faite avant la confirmation) : « Ajouter » propose
+// d'ajouter le plat à la commande si le restaurant ne l'a pas encore
+// acceptée, sinon une nouvelle commande avec ce plat ; tout autre bouton
+// reçoit simplement l'état de la commande.
+async function reponseBoutonAncien(x: ContexteExecutionRestaurant, run: Execution, choix: string, c: CommandeRecente): Promise<ReponseServeur> {
+  const { ctx, pieces, maintenant } = x;
+  const T = ton(ctx, pieces.langue);
+  const n = numeroCourt(c.numero);
+  const ref = /^(?:AJOUTER|VENTE):([PF]\d+)$/i.exec(choix)?.[1]?.toUpperCase();
+  const produit = ref ? [...ctx.menu.categories.flatMap((y) => y.produits), ...ctx.menu.formules].find((y) => y.ref === ref) : undefined;
+  if (ref && produit) {
+    const prix = formaterPrix(produit.prix, ctx.etablissement.devise);
+    if (ajoutCommandePossible(c)) {
+      pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: `AJOUT_COMMANDE:${ref}`, titre: T("Oui, l'ajouter", "Oui, l'ajouter", "Yes, add it") }] } : null;
+      return run.fin(
+        T(
+          `Ta commande ${n} n'est pas encore acceptée par le restaurant : je peux y ajouter ${produit.nom} (${prix}). On l'ajoute ?`,
+          `Votre commande ${n} n'est pas encore acceptée par le restaurant : je peux y ajouter ${produit.nom} (${prix}). On l'ajoute ?`,
+          `Your order ${n} hasn't been accepted by the restaurant yet: I can add ${produit.nom} (${prix}). Shall I add it?`
+        )
+      );
+    }
+    pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: `NOUVELLE_AVEC:${ref}`, titre: T("Nouvelle commande", "Nouvelle commande", "New order") }] } : null;
+    return run.fin(
+      T(
+        `Ta commande ${n} est déjà en préparation, je ne peux plus la modifier. Tu veux une nouvelle commande avec ${produit.nom} (${prix}) ?`,
+        `Votre commande ${n} est déjà en préparation, je ne peux plus la modifier. Souhaitez-vous une nouvelle commande avec ${produit.nom} (${prix}) ?`,
+        `Your order ${n} is already being prepared, I can't change it anymore. Would you like a new order with ${produit.nom} (${prix})?`
+      )
+    );
+  }
+  pieces.interactif = null;
+  if (c.statut === "attente_paiement" || c.statut === "terminee" || c.statut === "en_livraison" || c.statut === "prete") return run.fin(texteEtatCommande(ctx, c, maintenant, pieces.langue).replace(/^(Avec plaisir|You're welcome) ! ?|^You're welcome! ?/, ""));
+  return run.fin(T(`Ta commande ${n} est déjà transmise en cuisine 👨‍🍳`, `Votre commande ${n} est déjà transmise en cuisine 👨‍🍳`, `Your order ${n} has already been sent to the kitchen 👨‍🍳`));
+}
+
+async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Execution, ref: string): Promise<ReponseServeur | null> {
+  const { ctx, pieces, supabase } = x;
+  const T = ton(ctx, pieces.langue);
+  const c = ctx.commandeEnCours;
+  if (!c) return null;
+  const n = numeroCourt(c.numero);
+  const r = construireArticle(ctx.menu, { ref });
+  if ("erreur" in r) return run.fin(T(`Ce plat n'est plus disponible, ta commande ${n} reste inchangée.`, `Ce plat n'est plus disponible, votre commande ${n} reste inchangée.`, `This dish is no longer available, your order ${n} is unchanged.`));
+  const res = await ajouterACommande(supabase, ctx.gestionnaireId, c.id, r.article);
+  pieces.interactif = null;
+  if (!res.ok) {
+    if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: `NOUVELLE_AVEC:${ref}`, titre: T("Nouvelle commande", "Nouvelle commande", "New order") }] };
+    return run.fin(
+      T(
+        `Ta commande ${n} vient de passer en préparation, je ne peux plus la modifier. Tu veux une nouvelle commande avec ${r.article.nom} ?`,
+        `Votre commande ${n} vient de passer en préparation, je ne peux plus la modifier. Souhaitez-vous une nouvelle commande avec ${r.article.nom} ?`,
+        `Your order ${n} has just gone into preparation, I can't change it anymore. Would you like a new order with ${r.article.nom}?`
+      )
+    );
+  }
+  run.outils.push("ajout_commande");
+  const total = formaterPrix(res.commande.total, res.commande.devise);
+  return run.fin(T(`C'est ajouté : ${r.article.nom} est dans ta commande ${n}. Nouveau total : ${total}. Le restaurant est prévenu.`, `C'est ajouté : ${r.article.nom} est dans votre commande ${n}. Nouveau total : ${total}. Le restaurant est prévenu.`, `Done: ${r.article.nom} is in your order ${n}. New total: ${total}. The restaurant has been notified.`));
 }
 
 async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
@@ -2947,7 +3044,7 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
   if (incomprehension(msg) && (p.articles.length > 0 || etape)) {
     if (etape === "vente" && p.articles.length > 0) {
       const ref = venteRef();
-      if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [ref ? { id: `AJOUTER:${ref}`, titre: b.ajouter } : { id: "MENU", titre: b.autre }, { id: "VALIDER", titre: en ? "No thanks" : "Non merci" }] };
+      if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [ref ? { id: `AJOUTER:${ref}`, titre: b.ajouter } : { id: "MENU", titre: b.autre }, { id: "VENTE_NON", titre: en ? "No thanks" : "Non merci" }] };
       pieces.etapePosee = "vente";
       return fin(
         T(

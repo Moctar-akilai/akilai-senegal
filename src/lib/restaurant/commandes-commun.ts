@@ -1204,3 +1204,16 @@ export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_u
 export function resumeArticles(articles: ArticlePanier[], max = 80) {
   return couper(articles.map((a) => `${a.quantite} ${a.nom}`).join(", "), max);
 }
+
+// Ajout d'un plat à une commande déjà transmise (vente additionnelle touchée
+// après « Je confirme », test réel du 25/12 à 16:03) : seulement tant que le
+// restaurant ne l'a pas acceptée, sans paiement en ligne (le montant du lien
+// est fixé) et pas encore partie à la caisse HubRise (non modifiable par
+// l'API) ; sinon une nouvelle commande est proposée.
+export function ajoutCommandePossible(c: { statut?: string | null; paiement_mode?: string | null; paiement_statut?: string | null; hubrise_statut?: string | null }): boolean {
+  return c.statut === "nouvelle" && c.paiement_mode !== "en_ligne" && c.paiement_statut !== "payee" && c.hubrise_statut !== "envoyee";
+}
+
+// Bouton d'un message déjà dépassé (récapitulatif confirmé, proposition faite
+// avant la confirmation…) : ne relance jamais un parcours.
+export const CHOIX_PARCOURS = /^(?:VALIDER|VENTE_NON|CONFIRMER|MODIFIER|ADRESSE_(?:OK|KO|HABITUELLE|AUTRE)|(?:MODE|PAIEMENT):[a-z_]+|(?:AJOUTER|VENTE):[PF]\d+)$/i;
