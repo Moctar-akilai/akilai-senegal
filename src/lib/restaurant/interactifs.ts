@@ -150,6 +150,16 @@ async function envoyerInteractifSimple(
       { onConflict: "compte_cle,empreinte" }
     );
   }
+  if (entree.interactif.type === "flow") {
+    // Identifiants techniques seulement (ni numéro, ni texte, ni jeton).
+    console.info("[restaurant] Flow : message envoyé", {
+      flow_id: entree.interactif.flowId,
+      content_sid: contentSid,
+      compte: cle,
+      contenu_neuf: !data,
+      premier_ecran_point_de_terminaison: (types["whatsapp/flows"] as { is_flow_first_page_endpoint?: boolean } | undefined)?.is_flow_first_page_endpoint === true,
+    });
+  }
   let corps = entree.corps.trim() || "Faites votre choix :";
   let metadonnees = entree.metadonnees ?? {};
   // Texte trop long pour un message interactif (récapitulatif détaillé) : il

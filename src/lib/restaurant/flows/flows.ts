@@ -357,7 +357,37 @@ export async function creerSessionFlow(
   return jeton;
 }
 
-type Session = { jeton: string; gestionnaire_id: string; channel_account_id: string; conversation_id: string; contact_id: string; etablissement_id: string; expire_le: string; termine_le: string | null };
+type Session = { jeton: string; gestionnaire_id: string; channel_account_id: string; conversation_id: string; contact_id: string; etablissement_id: string; expire_le: string; termine_le: string | null; apercu?: boolean };
+
+// Aperçu interactif du Gestionnaire WhatsApp (Flow Builder) : jeton
+// « flows-builder-… » sans session chez nous. Menu de l'établissement qui
+// prend les commandes sur ce numéro, panier vide, rien n'est enregistré.
+export const PREFIXE_JETON_APERCU = "flows-builder-";
+
+async function sessionApercu(supabase: SupabaseClient, jeton: string, channelAccountId: string, gestionnaireId: string, maintenant: Date): Promise<Session | null> {
+  if (!jeton.startsWith(PREFIXE_JETON_APERCU) || jeton.length > 120) return null;
+  const { data } = await supabase
+    .from("restaurant_etablissements")
+    .select("id")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("channel_account_id", channelAccountId)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  const etablissementId = (data as { id: string } | null)?.id;
+  if (!etablissementId) return null;
+  return {
+    jeton,
+    gestionnaire_id: gestionnaireId,
+    channel_account_id: channelAccountId,
+    conversation_id: "",
+    contact_id: "",
+    etablissement_id: etablissementId,
+    expire_le: new Date(maintenant.getTime() + 60_000).toISOString(),
+    termine_le: null,
+    apercu: true,
+  };
+}
 
 async function lireSession(supabase: SupabaseClient, jeton: string, channelAccountId: string, maintenant: Date): Promise<Session | null> {
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(jeton)) return null;
@@ -370,6 +400,7 @@ async function lireSession(supabase: SupabaseClient, jeton: string, channelAccou
 // --- Panier de la conversation -----------------------------------------------------
 
 async function lirePanierSession(supabase: SupabaseClient, s: Session): Promise<Panier> {
+  if (s.apercu) return panierVide(s.etablissement_id);
   const { data } = await supabase
     .from("restaurant_paniers")
     .select("*")
@@ -382,6 +413,8 @@ async function lirePanierSession(supabase: SupabaseClient, s: Session): Promise<
 }
 
 async function sauverPanierSession(supabase: SupabaseClient, s: Session, p: Panier, maintenant: Date) {
+  // Aperçu : le panier ne vit que le temps de la réponse (rien en base).
+  if (s.apercu) return;
   const ligne = {
     gestionnaire_id: s.gestionnaire_id,
     etablissement_id: s.etablissement_id,
@@ -473,10 +506,11 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   if (d.data && typeof d.data === "object" && "error" in d.data) return repondre({ data: { acknowledged: true } });
 
   const maintenant = (deps.maintenant ?? (() => new Date()))();
-  const session = await lireSession(supabase, String(d.flow_token ?? ""), channelAccountId, maintenant);
+  const jetonRecu = String(d.flow_token ?? "");
+  const session = (await lireSession(supabase, jetonRecu, channelAccountId, maintenant)) ?? (await sessionApercu(supabase, jetonRecu, channelAccountId, ligne.gestionnaire_id, maintenant));
   // Jeton inconnu ou expiré : 427 (WhatsApp affiche un message d'erreur générique).
   if (!session || session.gestionnaire_id !== ligne.gestionnaire_id) {
-    const forme = /^[A-Za-z0-9_-]{16,80}$/.test(String(d.flow_token ?? "")) ? "inconnu_ou_expire" : "forme_invalide";
+    const forme = jetonRecu.startsWith(PREFIXE_JETON_APERCU) ? "apercu_sans_etablissement" : /^[A-Za-z0-9_-]{16,80}$/.test(jetonRecu) ? "inconnu_ou_expire" : "forme_invalide";
     return { statut: 427, corps: "", type: "text/plain", motif: `jeton_${forme}`, action: actionJournal };
   }
 
