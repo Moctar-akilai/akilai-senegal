@@ -356,6 +356,54 @@ describe("Publier maintenant", () => {
     ).toContain("changement_date");
   });
 
+  it("validation obligatoire : « Publier maintenant » envoyé à valider sans date, publié dès la validation", async () => {
+    const { base, supabase } = creerBase(true);
+    const { id } = await enregistrerPublication(
+      supabase,
+      { id: G },
+      corps({ date: null }),
+      horloge(DEPART),
+    );
+    // Sans le mode immédiat, la date reste exigée.
+    await expect(
+      demanderValidation(supabase, { id: G }, id, horloge(DEPART)),
+    ).rejects.toThrow(/date et l'heure/);
+    const r = await demanderValidation(supabase, { id: G }, id, horloge(DEPART), true);
+    expect(r.statut).toBe("a_valider");
+    expect(base.table("publications").find((p) => p.id === id)).toMatchObject({
+      statut: "a_valider",
+      prevue_le: null,
+    });
+    const VALIDATION = new Date(DEPART.getTime() + 3 * 3600_000);
+    const v = await validerPublication(supabase, { id: G }, id, null, horloge(VALIDATION));
+    expect(v).toMatchObject({ statut: "planifie", immediat: true });
+    expect(base.table("publications").find((p) => p.id === id)!.prevue_le).toBe(
+      VALIDATION.toISOString(),
+    );
+    expect(
+      base
+        .table("publication_versions")
+        .every((x) => x.statut === "planifie" && x.prochain_essai_le === VALIDATION.toISOString()),
+    ).toBe(true);
+    await traiterPublications(supabase, {
+      maintenant: () => new Date(VALIDATION.getTime() + 60_000),
+      attenteSimulationMs: 0,
+    });
+    expect(
+      base.table("publication_versions").every((x) => x.statut === "publie"),
+    ).toBe(true);
+  });
+
+  it("sans validation : le mode immédiat de « Envoyer » publie tout de suite", async () => {
+    const { base, supabase } = creerBase(false);
+    const { id } = await enregistrerPublication(supabase, { id: G }, corps({ date: null }), horloge(DEPART));
+    await demanderValidation(supabase, { id: G }, id, horloge(DEPART), true);
+    expect(base.table("publications").find((p) => p.id === id)).toMatchObject({
+      statut: "planifie",
+      prevue_le: DEPART.toISOString(),
+    });
+  });
+
   it("à valider : il faut d'abord valider ; en attente dans TikTok : refus expliqué", async () => {
     const { base, supabase } = creerBase(true);
     const { id } = await enregistrerPublication(

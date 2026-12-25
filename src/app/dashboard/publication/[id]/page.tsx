@@ -100,6 +100,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
         nomEntreprise={contexte.nomEntreprise}
         aujourdhui={utcVersLocal(new Date(), reglages.fuseau).date}
         reseaux={user.parcoursExamen ? (RESEAUX_PARCOURS[user.parcoursExamen] as Reseau[]) : undefined}
+        choixImmediat={!user.compteExamen}
       />
     </div>
   );

@@ -87,7 +87,7 @@ export async function traiterActionPublication(action: string, body: Record<stri
         return ok(await verifierPublication(supabase, publication, versions, reglages));
       }
       case "publication.envoyer":
-        return ok(await demanderValidation(supabase, acteur, body.id));
+        return ok(await demanderValidation(supabase, acteur, body.id, {}, body.immediat === true));
       case "publication.publierMaintenant":
         return ok(await publierMaintenant(supabase, acteur, body.id));
       case "publication.valider":

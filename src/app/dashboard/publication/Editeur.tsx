@@ -19,6 +19,7 @@ import {
   Upload,
   X,
   Zap,
+  CalendarClock,
 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import {
@@ -228,7 +229,11 @@ export function Editeur({
   videoYoutube = null,
   reprenable = false,
   dossiers = [],
+  choixImmediat = false,
 }: {
+  // Choix « Publier maintenant » / « Programmer » en haut de la Programmation
+  // (faux pour les comptes d'examen : écran inchangé).
+  choixImmediat?: boolean;
   // Dossiers de la médiathèque (migration 070) ; vide pour les comptes d'examen.
   dossiers?: DossierMedia[];
   // Vidéo déjà envoyée à YouTube : publication verrouillée (YouTube Studio).
@@ -262,6 +267,17 @@ export function Editeur({
   const [theme, setTheme] = useState(publication?.theme ?? "");
   const [date, setDate] = useState(publicationInitiale?.date ?? "");
   const [heure, setHeure] = useState(publicationInitiale?.heure ?? "10:00");
+  // « Publier maintenant » : sans date (envoi tout de suite, ou dès la
+  // validation si elle est obligatoire). Proposé par défaut sans date prévue.
+  const [mode, setMode] = useState<"maintenant" | "programmer">(
+    publicationInitiale?.date ? "programmer" : "maintenant",
+  );
+  const choixVisible =
+    choixImmediat && modifiable && (statut === "brouillon" || statut === "echec");
+  // Publication envoyée à valider avec « Publier maintenant » (sans date).
+  const attenteImmediate =
+    choixImmediat && statut === "a_valider" && !publicationInitiale?.date;
+  const immediat = choixVisible ? mode === "maintenant" : attenteImmediate;
   const [versions, setVersions] = useState<VersionEditeur[]>(versionsInitiales);
   const [onglet, setOnglet] = useState<Reseau | null>(
     versionsInitiales[0]?.reseau ?? null,
@@ -371,7 +387,8 @@ export function Editeur({
         ? "Vérification du compte TikTok en cours…"
         : (premiereErreur ?? null);
   const raisonEnvoi =
-    raisonSansDate ?? (!date ? "Choisissez la date de publication." : null);
+    raisonSansDate ??
+    (!date && !immediat ? "Choisissez la date de publication." : null);
   const raisonValidation = chargementTiktok
     ? "Vérification du compte TikTok en cours…"
     : erreursTiktok[0]
@@ -379,7 +396,7 @@ export function Editeur({
       : null;
   const erreursTotales =
     Object.values(verifications).reduce((n, r) => n + r.erreurs.length, 0) +
-    (date ? 0 : 1);
+    (date || immediat ? 0 : 1);
   const version = versions.find((v) => v.reseau === onglet) ?? null;
   const droits = droitsBarre({
     statut,
@@ -401,13 +418,19 @@ export function Editeur({
     ].includes(statut) ||
       reprenable);
   const supprimable = !!publication && ["brouillon", "annule"].includes(statut);
+  // Mode « Publier maintenant » : un seul bouton principal (Publier
+  // maintenant, ou Envoyer à valider si la validation est obligatoire).
+  const envoiImmediat =
+    choixVisible && immediat && (droits.envoyerAValider || droits.programmer);
   const envoiPossible =
     droits.envoyerAValider ||
     droits.programmer ||
     droits.publierMaintenant ||
     droits.valider;
   const raisonAffichee = modifiable
-    ? droits.valider
+    ? envoiImmediat
+      ? raisonSansDate
+      : droits.valider
       ? raisonValidation
       : droits.envoyerAValider || droits.programmer
         ? raisonEnvoi
@@ -543,7 +566,7 @@ export function Editeur({
       titre,
       texteCommun,
       theme,
-      date: date || null,
+      date: immediat ? null : date || null,
       heure,
       versions: liste.map((v) => ({
         reseau: v.reseau,
@@ -610,14 +633,15 @@ export function Editeur({
   function envoyer(
     nom: "publication.envoyer" | "publication.publierMaintenant",
     succes: string,
+    payload: Record<string, unknown> = {},
   ) {
-    if (!tiktokDirect) return action(nom, {}, succes);
+    if (!tiktokDirect) return action(nom, payload, succes);
     const liste = versions.map((v) =>
       v.reseau === "tiktok"
         ? { ...v, options: { ...v.options, consentement_tiktok: true } }
         : v,
     );
-    return action(nom, {}, `${succes} ${MESSAGE_DELAI_TIKTOK}`, liste);
+    return action(nom, payload, `${succes} ${MESSAGE_DELAI_TIKTOK}`, liste);
   }
 
   function publierMaintenant() {
@@ -648,7 +672,33 @@ export function Editeur({
     (statut === "brouillon" || statut === "echec" || statut === "a_valider");
   const boutonsEnvoi = (
     <>
-      {droits.publierMaintenant && (
+      {envoiImmediat && (
+        <span title={raisonSansDate ?? undefined} className="inline-flex">
+          <Bouton
+            aria-describedby={raisonSansDate ? "raison-blocage" : undefined}
+            disabled={occupe || !!raisonSansDate}
+            onClick={() =>
+              droits.envoyerAValider
+                ? envoyer(
+                    "publication.envoyer",
+                    "Envoyée à valider : elle sera publiée dès sa validation.",
+                    { immediat: true },
+                  )
+                : publierMaintenant()
+            }
+            icone={
+              droits.envoyerAValider ? (
+                <Send className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Zap className="h-4 w-4" aria-hidden="true" />
+              )
+            }
+          >
+            {droits.envoyerAValider ? "Envoyer à valider" : "Publier maintenant"}
+          </Bouton>
+        </span>
+      )}
+      {droits.publierMaintenant && !choixVisible && (
         <span
           title={(statut === "planifie" ? null : raisonSansDate) ?? undefined}
           className="inline-flex"
@@ -668,7 +718,7 @@ export function Editeur({
           </Bouton>
         </span>
       )}
-      {(droits.envoyerAValider || droits.programmer) && (
+      {(droits.envoyerAValider || droits.programmer) && !envoiImmediat && (
         <span title={raisonEnvoi ?? undefined} className="inline-flex">
           <Bouton
             aria-describedby={raisonEnvoi ? "raison-blocage" : undefined}
@@ -696,7 +746,7 @@ export function Editeur({
               action(
                 "publication.valider",
                 {},
-                `Publication validée et programmée.${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`,
+                `${attenteImmediate ? "Publication validée : elle part maintenant." : "Publication validée et programmée."}${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`,
               )
             }
             icone={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
@@ -1015,12 +1065,53 @@ export function Editeur({
             <h2 className="font-display text-lg font-semibold text-encre">
               Programmation
             </h2>
-            <p className="mb-4 text-sm text-texte-secondaire">
-              {validationRequise
-                ? "La publication part à l'heure prévue une fois validée."
-                : "La publication part à l'heure prévue, ou tout de suite avec « Publier maintenant »."}
+            {choixVisible && (
+              <div
+                role="radiogroup"
+                aria-label="Quand publier"
+                className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-bordure bg-brume p-1"
+              >
+                {(
+                  [
+                    ["maintenant", "Publier maintenant", Zap],
+                    ["programmer", "Programmer", CalendarClock],
+                  ] as const
+                ).map(([valeur, libelle, Icone]) => (
+                  <button
+                    key={valeur}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === valeur}
+                    onClick={() => {
+                      if (mode !== valeur) setModifie(true);
+                      setMode(valeur);
+                    }}
+                    className={`flex min-h-10 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors ${
+                      mode === valeur
+                        ? "bg-carte text-encre shadow-[var(--shadow-carte)]"
+                        : "text-texte-secondaire hover:text-encre"
+                    }`}
+                  >
+                    <Icone className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {libelle}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className={`${choixVisible ? "mt-3" : ""} mb-4 text-sm text-texte-secondaire`}>
+              {immediat
+                ? validationRequise
+                  ? "La publication est envoyée à valider, puis part dès sa validation."
+                  : "La publication part dans la minute sur les réseaux choisis."
+                : choixImmediat
+                  ? validationRequise
+                    ? "La publication part à l'heure prévue une fois validée."
+                    : "La publication part à l'heure prévue."
+                  : validationRequise
+                    ? "La publication part à l'heure prévue une fois validée."
+                    : "La publication part à l'heure prévue, ou tout de suite avec « Publier maintenant »."}
             </p>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className={`${immediat ? "hidden" : ""} grid gap-4 sm:grid-cols-2`}>
               <div>
                 <label htmlFor="pub-date" className={LIBELLE}>
                   Date

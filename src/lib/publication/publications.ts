@@ -475,11 +475,15 @@ export async function verifierPublication(
   publication: Publication,
   versions: Version[],
   reglages: ReglagesPublication,
-  deps: DependancesPublication = {}
+  deps: DependancesPublication = {},
+  // « Publier maintenant » envoyé à valider : pas de date (publiée dès la validation).
+  options: { immediat?: boolean } = {}
 ): Promise<Verification> {
   const erreurs: string[] = [];
   if (versions.length === 0) erreurs.push("Choisissez au moins un réseau.");
-  if (!publication.prevue_le) erreurs.push("Choisissez la date et l'heure de publication.");
+  if (options.immediat) {
+    // Aucune date demandée.
+  } else if (!publication.prevue_le) erreurs.push("Choisissez la date et l'heure de publication.");
   else if (new Date(publication.prevue_le).getTime() < maintenantDe(deps).getTime() - 60_000) {
     erreurs.push("La date de publication est passée : choisissez une date à venir.");
   }
@@ -579,13 +583,31 @@ async function planifier(
 // ---------------------------------------------------------------------------
 
 // « Envoyer à valider » (ou « Planifier » si la validation est désactivée).
-export async function demanderValidation(supabase: SupabaseClient, acteur: Acteur, id: unknown, deps: DependancesPublication = {}) {
+// immediat : « Publier maintenant » avec validation obligatoire ; la date est
+// effacée (prevue_le null) et la publication part dès sa validation.
+export async function demanderValidation(supabase: SupabaseClient, acteur: Acteur, id: unknown, deps: DependancesPublication = {}, immediat = false) {
   const reglages = await exigerModule(supabase, acteur.id);
+  if (immediat && !reglages.validationRequise) return publierMaintenant(supabase, acteur, id, deps);
   const { publication, versions } = await lirePublication(supabase, acteur.id, id);
   if (!["brouillon", "echec"].includes(publication.statut)) throw new ErreurPublication("Cette publication a déjà été envoyée.", 409);
-  exigerVerification(await verifierPublication(supabase, publication, versions, reglages, deps));
+  if (immediat) await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
+  exigerVerification(await verifierPublication(supabase, publication, versions, reglages, deps, { immediat }));
   const maintenant = maintenantDe(deps).toISOString();
   const titre = titrePublication(publication);
+
+  if (immediat) {
+    await changerStatut(supabase, publication, "a_valider", { prevue_le: null, validation_requise: true, validation_demandee_le: maintenant, refus_commentaire: null }, {}, deps, ["brouillon", "echec"]);
+    await historiser(supabase, publication, "demande", acteur.id, "À publier dès la validation.");
+    await notifier(
+      supabase,
+      publication.gestionnaire_id,
+      "publication_a_valider",
+      `Publication à valider : ${titre}`,
+      `${versions.map((v) => LIBELLE_RESEAU[v.reseau]).join(", ")} — publiée dès sa validation.`,
+      publication.id
+    );
+    return { statut: "a_valider" as const };
+  }
 
   if (!reglages.validationRequise) {
     await planifier(supabase, publication, { validation_requise: false, validee_par: acteur.id, validee_le: maintenant, refus_commentaire: null }, deps, ["brouillon", "echec"]);
@@ -618,9 +640,13 @@ export async function validerPublication(
   const { publication, versions } = await lirePublication(supabase, acteur.id, id);
   if (!peutValider(acteur, publication)) throw new ErreurPublication("Vous n'êtes pas autorisé à valider cette publication.", 403);
   if (publication.statut !== "a_valider") throw new ErreurPublication("Cette publication n'attend pas de validation.", 409);
-  exigerVerification(await verifierPublication(supabase, publication, versions, reglages, deps));
   const maintenant = maintenantDe(deps).toISOString();
-  await planifier(supabase, publication, { validee_par: acteur.id, validee_le: maintenant, refus_commentaire: null }, deps, ["a_valider"]);
+  // Sans date : envoyée avec « Publier maintenant », elle part dès la validation.
+  const immediat = !publication.prevue_le;
+  if (immediat) await exigerVideoYoutubeNonEnvoyee(supabase, acteur.id, versions);
+  const aPlanifier = immediat ? { ...publication, prevue_le: maintenant } : publication;
+  exigerVerification(await verifierPublication(supabase, aPlanifier, versions, reglages, deps));
+  await planifier(supabase, aPlanifier, { ...(immediat ? { prevue_le: maintenant } : {}), validee_par: acteur.id, validee_le: maintenant, refus_commentaire: null }, deps, ["a_valider"]);
   const note = typeof commentaire === "string" ? commentaire.trim().slice(0, 1000) : "";
   await historiser(supabase, publication, "validation", acteur.id, note || null);
   await notifier(
@@ -628,10 +654,10 @@ export async function validerPublication(
     publication.gestionnaire_id,
     "publication_validee",
     `Publication validée : ${titrePublication(publication)}`,
-    `Elle partira le ${formaterDateHeure(publication.prevue_le!, publication.fuseau_horaire)}.`,
+    immediat ? "Elle part maintenant sur les réseaux choisis." : `Elle partira le ${formaterDateHeure(publication.prevue_le!, publication.fuseau_horaire)}.`,
     publication.id
   );
-  return { statut: "planifie" as const };
+  return { statut: "planifie" as const, immediat };
 }
 
 export async function refuserPublication(

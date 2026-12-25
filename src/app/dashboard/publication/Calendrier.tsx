@@ -147,7 +147,8 @@ export function Calendrier({
       ),
     [publications, reseaux, statut, theme],
   );
-  const brouillons = publications.filter((p) => p.statut === "brouillon");
+  // Avec les publications « Publier maintenant » qui attendent leur validation (sans date).
+  const brouillons = publications.filter((p) => p.statut === "brouillon" || (p.statut === "a_valider" && !p.prevueLe));
   const parJour = useMemo(() => {
     const m = new Map<string, (PublicationCalendrier & { heure: string })[]>();
     for (const p of visibles) {
@@ -657,7 +658,9 @@ export function Calendrier({
                     })}
                     {!p.prevueLe && (
                       <p className="mt-0.5 px-1 text-[11px] text-texte-secondaire">
-                        Sans date{grandEcran ? " : glissez-le sur un jour" : ""}
+                        {p.statut === "a_valider"
+                          ? "À valider : publiée dès sa validation"
+                          : `Sans date${grandEcran ? " : glissez-le sur un jour" : ""}`}
                       </p>
                     )}
                   </div>

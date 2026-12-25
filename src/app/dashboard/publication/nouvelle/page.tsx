@@ -49,6 +49,7 @@ export default async function NouvellePublicationPage({ searchParams }: { search
         nomEntreprise={contexte.nomEntreprise}
         aujourdhui={aujourdhui}
         reseaux={user.parcoursExamen ? (RESEAUX_PARCOURS[user.parcoursExamen] as Reseau[]) : undefined}
+        choixImmediat={!user.compteExamen}
       />
     </div>
   );
