@@ -14,6 +14,8 @@ import { CompteurDemarrage } from "./cadre/CompteurDemarrage";
 import { BarreBasMobile } from "./cadre/BarreBasMobile";
 import { libelleCredits } from "@/lib/credits/credits-commun";
 import { lireEtatDemarrage } from "@/lib/demarrage/demarrage";
+import { lireIdentite } from "@/lib/entreprise/identite";
+import { IdentiteCadre } from "./cadre/IdentiteCadre";
 
 const NB_NOTIFICATIONS_AFFICHEES = 20;
 
@@ -63,6 +65,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
     .order("created_at", { ascending: false })
     .limit(NB_NOTIFICATIONS_AFFICHEES);
 
+  // Identité de l'entreprise (nom + logo) en haut du menu ; les comptes
+  // d'examen gardent le logo Akilai.
+  const identite = user.compteExamen ? null : await lireIdentite(supabase, user.id, nom);
+
   const deplie = (await cookies()).get(COOKIE_MENU_DEPLIE)?.value === "1";
 
   // Démarrage guidé : compteur de la barre du haut, jamais pour un compte
@@ -73,15 +79,21 @@ export default async function DashboardLayout({ children }: { children: React.Re
     // Cadre en pleine hauteur (100dvh) : aucune barre de défilement de page ;
     // chaque panneau (barre d'icônes, sous-menu, contenu) défile seul.
     <div className="relative flex h-dvh overflow-hidden bg-brume">
-      <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} />
+      <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} identite={identite} />
       <SousMenu modules={modules} parcours={parcours} deplieInitial={deplie} />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="relative z-20 flex h-14 shrink-0 items-center gap-3 border-b border-bordure bg-carte px-4 lg:px-8">
-          <Link href="/dashboard" className="shrink-0 rounded-md lg:hidden" aria-label="Akilai, accueil">
-            <Logo variante="symbole" hauteur={20} />
-          </Link>
-          <div className="min-w-0 flex-1">
+          {identite ? (
+            <div className="flex min-w-0 shrink items-center lg:hidden">
+              <IdentiteCadre identite={identite} deplie mobile />
+            </div>
+          ) : (
+            <Link href="/dashboard" className="shrink-0 rounded-md lg:hidden" aria-label="Akilai, accueil">
+              <Logo variante="symbole" hauteur={20} />
+            </Link>
+          )}
+          <div className={`min-w-0 flex-1 ${identite ? "max-sm:invisible" : ""}`}>
             <TitrePage modules={modules} parcours={parcours} />
           </div>
 

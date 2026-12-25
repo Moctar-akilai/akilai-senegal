@@ -112,6 +112,8 @@ export type Database = {
       }
       automatisations: {
         Row: {
+          collaboration_active: boolean
+          collaboration_description: string | null
           created_at: string
           delai_reprise_ia_minutes: number
           description: string | null
@@ -121,8 +123,6 @@ export type Database = {
           metier_applique_le: string | null
           metier_code: string | null
           metier_propose_le: string | null
-          collaboration_active: boolean
-          collaboration_description: string | null
           metier_version: number | null
           nom: string
           notifier_transfert_whatsapp: boolean
@@ -144,6 +144,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          collaboration_active?: boolean
+          collaboration_description?: string | null
           created_at?: string
           delai_reprise_ia_minutes?: number
           description?: string | null
@@ -153,8 +155,6 @@ export type Database = {
           metier_applique_le?: string | null
           metier_code?: string | null
           metier_propose_le?: string | null
-          collaboration_active?: boolean
-          collaboration_description?: string | null
           metier_version?: number | null
           nom: string
           notifier_transfert_whatsapp?: boolean
@@ -175,6 +175,8 @@ export type Database = {
           type?: string
         }
         Update: {
+          collaboration_active?: boolean
+          collaboration_description?: string | null
           created_at?: string
           delai_reprise_ia_minutes?: number
           description?: string | null
@@ -184,8 +186,6 @@ export type Database = {
           metier_applique_le?: string | null
           metier_code?: string | null
           metier_propose_le?: string | null
-          collaboration_active?: boolean
-          collaboration_description?: string | null
           metier_version?: number | null
           nom?: string
           notifier_transfert_whatsapp?: boolean
@@ -2020,39 +2020,6 @@ export type Database = {
           },
         ]
       }
-      journal_activite: {
-        Row: {
-          action: string
-          cible_id: string | null
-          cible_type: string
-          created_at: string
-          gestionnaire_id: string
-          id: string
-          role: string
-          utilisateur_id: string
-        }
-        Insert: {
-          action: string
-          cible_id?: string | null
-          cible_type: string
-          created_at?: string
-          gestionnaire_id: string
-          id?: string
-          role: string
-          utilisateur_id: string
-        }
-        Update: {
-          action?: string
-          cible_id?: string | null
-          cible_type?: string
-          created_at?: string
-          gestionnaire_id?: string
-          id?: string
-          role?: string
-          utilisateur_id?: string
-        }
-        Relationships: []
-      }
       integrations: {
         Row: {
           cle_api_chiffree: string | null
@@ -2094,6 +2061,48 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "integrations_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      journal_activite: {
+        Row: {
+          action: string
+          cible_id: string | null
+          cible_type: string
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          role: string
+          utilisateur_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          cible_id?: string | null
+          cible_type: string
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          role: string
+          utilisateur_id: string
+        }
+        Update: {
+          action?: string
+          cible_id?: string | null
+          cible_type?: string
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          role?: string
+          utilisateur_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "journal_activite_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
             isOneToOne: false
             referencedRelation: "profils"
@@ -2158,10 +2167,54 @@ export type Database = {
           },
         ]
       }
+      medias_dossiers: {
+        Row: {
+          created_at: string
+          gestionnaire_id: string
+          id: string
+          nom: string
+          parent_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          gestionnaire_id: string
+          id?: string
+          nom: string
+          parent_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          gestionnaire_id?: string
+          id?: string
+          nom?: string
+          parent_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "medias_dossiers_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "medias_dossiers_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "medias_dossiers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       medias_publication: {
         Row: {
           chemin: string
           created_at: string
+          dossier_id: string | null
           duree_secondes: number | null
           erreur: string | null
           etiquettes: string[]
@@ -2182,6 +2235,7 @@ export type Database = {
         Insert: {
           chemin: string
           created_at?: string
+          dossier_id?: string | null
           duree_secondes?: number | null
           erreur?: string | null
           etiquettes?: string[]
@@ -2201,6 +2255,7 @@ export type Database = {
         Update: {
           chemin?: string
           created_at?: string
+          dossier_id?: string | null
           duree_secondes?: number | null
           erreur?: string | null
           etiquettes?: string[]
@@ -2218,6 +2273,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "medias_publication_dossier_id_fkey"
+            columns: ["dossier_id"]
+            isOneToOne: false
+            referencedRelation: "medias_dossiers"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "medias_publication_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
@@ -2753,13 +2815,14 @@ export type Database = {
       }
       parametres_compte: {
         Row: {
-          fuseau_confirme_le: string | null
           assistant_nom: string
           assistant_prompt: string
           assistant_ton: string
           assistant_whatsapp_actif: boolean
+          collaboration_assistants: boolean
           created_at: string
           crm_actif: string
+          fuseau_confirme_le: string | null
           fuseau_horaire: string
           gestionnaire_id: string
           id: string
@@ -2771,7 +2834,6 @@ export type Database = {
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           plan: string
-          collaboration_assistants: boolean
           publication_simulation: boolean
           updated_at: string
           validation_publication: boolean
@@ -2781,13 +2843,14 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          fuseau_confirme_le?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
           assistant_whatsapp_actif?: boolean
+          collaboration_assistants?: boolean
           created_at?: string
           crm_actif?: string
+          fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id: string
           id?: string
@@ -2799,7 +2862,6 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
-          collaboration_assistants?: boolean
           publication_simulation?: boolean
           updated_at?: string
           validation_publication?: boolean
@@ -2808,13 +2870,14 @@ export type Database = {
           whatsapp_waba_id?: string | null
         }
         Update: {
-          fuseau_confirme_le?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
           assistant_whatsapp_actif?: boolean
+          collaboration_assistants?: boolean
           created_at?: string
           crm_actif?: string
+          fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id?: string
           id?: string
@@ -2826,7 +2889,6 @@ export type Database = {
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
-          collaboration_assistants?: boolean
           publication_simulation?: boolean
           updated_at?: string
           validation_publication?: boolean
@@ -2877,16 +2939,19 @@ export type Database = {
       }
       profils_entreprise: {
         Row: {
-          pays: string | null
           created_at: string
           demarrage_masque_le: string | null
           demarrage_termine_vu_le: string | null
           gestionnaire_id: string
           langue_autre: string | null
+          langues: string[]
+          logo_chemin: string | null
+          logo_maj_le: string | null
           metier_propose_le: string | null
           metiers_supplementaires: string[]
-          langues: string[]
+          nom_entreprise: string | null
           objectifs: string[]
+          pays: string | null
           questionnaire_passe_le: string | null
           questionnaire_rempli_le: string | null
           secteur_code: string | null
@@ -2897,16 +2962,19 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          pays?: string | null
           created_at?: string
           demarrage_masque_le?: string | null
           demarrage_termine_vu_le?: string | null
           gestionnaire_id: string
           langue_autre?: string | null
+          langues?: string[]
+          logo_chemin?: string | null
+          logo_maj_le?: string | null
           metier_propose_le?: string | null
           metiers_supplementaires?: string[]
-          langues?: string[]
+          nom_entreprise?: string | null
           objectifs?: string[]
+          pays?: string | null
           questionnaire_passe_le?: string | null
           questionnaire_rempli_le?: string | null
           secteur_code?: string | null
@@ -2916,16 +2984,19 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          pays?: string | null
           created_at?: string
           demarrage_masque_le?: string | null
           demarrage_termine_vu_le?: string | null
           gestionnaire_id?: string
           langue_autre?: string | null
+          langues?: string[]
+          logo_chemin?: string | null
+          logo_maj_le?: string | null
           metier_propose_le?: string | null
           metiers_supplementaires?: string[]
-          langues?: string[]
+          nom_entreprise?: string | null
           objectifs?: string[]
+          pays?: string | null
           questionnaire_passe_le?: string | null
           questionnaire_rempli_le?: string | null
           secteur_code?: string | null
@@ -3331,6 +3402,7 @@ export type Database = {
           nom_source: string
           ouverte_le: string | null
         }
+        ComputedFields: never
         Insert: {
           assistant_cible_id?: string | null
           assistant_source_id?: string | null
@@ -3367,16 +3439,73 @@ export type Database = {
           nom_source?: string
           ouverte_le?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "recommandations_assistants_assistant_cible_id_fkey"
+            columns: ["assistant_cible_id"]
+            isOneToOne: false
+            referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_assistant_source_id_fkey"
+            columns: ["assistant_source_id"]
+            isOneToOne: false
+            referencedRelation: "automatisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_compte_cible_id_fkey"
+            columns: ["compte_cible_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_contact_ouvert_id_fkey"
+            columns: ["contact_ouvert_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_conversation_ouverte_id_fkey"
+            columns: ["conversation_ouverte_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recommandations_assistants_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       rendez_vous: {
         Row: {
-          etablissement_id: string | null
           annule_le: string | null
           contact_id: string | null
           created_at: string
           debut: string
           deplace_le: string | null
+          etablissement_id: string | null
           evenement_id: string
           fin: string | null
           fournisseur: string
@@ -3391,12 +3520,12 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          etablissement_id?: string | null
           annule_le?: string | null
           contact_id?: string | null
           created_at?: string
           debut: string
           deplace_le?: string | null
+          etablissement_id?: string | null
           evenement_id: string
           fin?: string | null
           fournisseur?: string
@@ -3410,12 +3539,12 @@ export type Database = {
           verifie_le?: string | null
         }
         Update: {
-          etablissement_id?: string | null
           annule_le?: string | null
           contact_id?: string | null
           created_at?: string
           debut?: string
           deplace_le?: string | null
+          etablissement_id?: string | null
           evenement_id?: string
           fin?: string | null
           fournisseur?: string
@@ -3434,6 +3563,13 @@ export type Database = {
             columns: ["contact_id"]
             isOneToOne: false
             referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rendez_vous_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
             referencedColumns: ["id"]
           },
           {
@@ -5733,27 +5869,6 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      changer_secteur_compte: {
-        Args: {
-          p_code: string
-          p_gestionnaire: string
-          p_libelle: string
-        }
-        Returns: undefined
-      }
-      modifier_metiers_compte: {
-        Args: { p_gestionnaire: string; p_metiers: string[] }
-        Returns: undefined
-      }
-      changer_metier_assistant: {
-        Args: {
-          p_assistant: string
-          p_code: string
-          p_gestionnaire: string
-          p_proposer_modele: boolean
-        }
-        Returns: boolean
-      }
       appliquer_mouvement_credits: {
         Args: {
           p_action?: string
@@ -5780,6 +5895,19 @@ export type Database = {
       campagnes_a_traiter: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      changer_metier_assistant: {
+        Args: {
+          p_assistant: string
+          p_code: string
+          p_gestionnaire: string
+          p_proposer_modele: boolean
+        }
+        Returns: boolean
+      }
+      changer_secteur_compte: {
+        Args: { p_code: string; p_gestionnaire: string; p_libelle: string }
+        Returns: undefined
       }
       consommer_quota_api: {
         Args: {
@@ -5812,6 +5940,10 @@ export type Database = {
       migrer_conversations_whatsapp: {
         Args: Record<PropertyKey, never>
         Returns: Json
+      }
+      modifier_metiers_compte: {
+        Args: { p_gestionnaire: string; p_metiers: string[] }
+        Returns: undefined
       }
       publications_a_traiter: {
         Args: Record<PropertyKey, never>

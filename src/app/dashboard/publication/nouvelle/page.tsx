@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { utcVersLocal } from "@/lib/fuseau";
+import { lireDossiers } from "@/lib/publication/dossiers";
 import { exigerModulePage, lireMediatheque } from "../donnees";
 import { lireContexteEditeur, libelleFuseau } from "../editeur-donnees";
 import { Editeur } from "../Editeur";
@@ -14,7 +15,11 @@ export default async function NouvellePublicationPage({ searchParams }: { search
   const supabase = createServiceClient();
   const user = await getGestionnaireActuel();
   const reglages = await exigerModulePage(supabase, user.id);
-  const [medias, contexte] = await Promise.all([lireMediatheque(supabase, user.id), lireContexteEditeur(supabase, user.id)]);
+  const [medias, contexte, dossiers] = await Promise.all([
+    lireMediatheque(supabase, user.id),
+    lireContexteEditeur(supabase, user.id),
+    user.compteExamen ? Promise.resolve([]) : lireDossiers(supabase, user.id),
+  ]);
   const aujourdhui = utcVersLocal(new Date(), reglages.fuseau).date;
   const dateInitiale = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= aujourdhui ? date : "";
 
@@ -36,6 +41,7 @@ export default async function NouvellePublicationPage({ searchParams }: { search
         versionsInitiales={[]}
         historique={[]}
         medias={medias}
+        dossiers={dossiers}
         comptes={contexte.comptes}
         simulation={reglages.simulation}
         validationRequise={reglages.validationRequise}

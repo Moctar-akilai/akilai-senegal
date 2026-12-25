@@ -5,6 +5,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import type { StatistiquesCampagne, StatutCampagne, RaisonPause, Correspondances } from "@/lib/campagnes/campagnes-commun";
 import { lireDonneesFormulaire } from "../donnees";
 import { DetailCampagne } from "./DetailCampagne";
+import { BoutonDupliquer } from "./BoutonDupliquer";
 
 export default async function CampagnePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -35,7 +36,10 @@ export default async function CampagnePage({ params }: { params: Promise<{ id: s
         <Link href="/dashboard/campagnes" className="text-sm text-texte-secondaire hover:text-encre">
           ← Campagnes
         </Link>
-        <h1 className="mt-1 font-display text-2xl font-semibold text-encre">{c.nom}</h1>
+        <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
+          <h1 className="min-w-0 font-display text-2xl font-semibold text-encre">{c.nom}</h1>
+          {!user.compteExamen && <BoutonDupliquer id={c.id} />}
+        </div>
         <p className="mt-1 text-sm text-texte-secondaire">
           Modèle : {modele?.nom ?? "supprimé"} · Segment : {segment?.nom ?? "supprimé"}
         </p>

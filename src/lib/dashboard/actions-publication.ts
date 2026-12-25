@@ -18,6 +18,7 @@ import {
 } from "@/lib/publication/publications";
 import { ErreurMedia, finaliserImport, modifierEtiquettes, preparerImport, supprimerMedia } from "@/lib/publication/medias";
 import { lireReglagesPublication } from "@/lib/publication/modules";
+import { creerDossier, deplacerMedias, renommerDossier, supprimerDossier } from "@/lib/publication/dossiers";
 import { connecterComptesChoisis, deconnecterComptePublication, ErreurCompte, jetonValide, lireComptePublication } from "@/lib/publication/comptes/comptes";
 import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
 import { messageErreurCreateurTiktok } from "@/lib/publication/tiktok-direct";
@@ -106,11 +107,22 @@ export async function traiterActionPublication(action: string, body: Record<stri
       case "publication.confirmer":
         return ok(await confirmerPublication(supabase, acteur, body.versionId));
       case "media.preparerImport":
-        return ok(await preparerImport(supabase, gestionnaireId, { typeMime: body.typeMime, taille: body.taille, nomFichier: body.nomFichier, etiquettes: body.etiquettes }));
+        return ok(await preparerImport(supabase, gestionnaireId, { typeMime: body.typeMime, taille: body.taille, nomFichier: body.nomFichier, etiquettes: body.etiquettes, dossierId: body.dossierId }));
       case "media.finaliserImport": {
         const media = await finaliserImport(supabase, gestionnaireId, body.id);
         return ok({ id: media.id, type: media.type, statut: media.statut });
       }
+      // Dossiers de la médiathèque (migration 070).
+      case "media.dossier.creer":
+        return ok(await creerDossier(supabase, gestionnaireId, { nom: body.nom, parentId: body.parentId }));
+      case "media.dossier.renommer":
+        await renommerDossier(supabase, gestionnaireId, { id: body.id, nom: body.nom });
+        return ok(undefined);
+      case "media.dossier.supprimer":
+        await supprimerDossier(supabase, gestionnaireId, body.id);
+        return ok(undefined);
+      case "media.deplacer":
+        return ok(await deplacerMedias(supabase, gestionnaireId, { ids: body.ids, dossierId: body.dossierId }));
       case "media.setEtiquettes":
         return ok(await modifierEtiquettes(supabase, gestionnaireId, body.id, body.etiquettes));
       case "media.supprimer":

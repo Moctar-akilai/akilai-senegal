@@ -7,6 +7,8 @@ import { Logo } from "@/components/ui";
 import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { iconeRubrique } from "./icones";
 import { useNavigation } from "./useNavigation";
+import { IdentiteCadre } from "./IdentiteCadre";
+import type { IdentiteEntreprise } from "@/lib/entreprise/identite-commun";
 
 import { COOKIE_MENU_DEPLIE, arriveeRubrique } from "@/lib/dashboard/navigation";
 
@@ -18,7 +20,18 @@ import { COOKIE_MENU_DEPLIE, arriveeRubrique } from "@/lib/dashboard/navigation"
 // Le choix est gardé dans un cookie (lu par le layout : pas de saut à
 // l'affichage).
 // ============================================================================
-export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: string[]; parcours: ParcoursExamen | null; deplieInitial: boolean }) {
+export function BarreLaterale({
+  modules,
+  parcours,
+  deplieInitial,
+  identite,
+}: {
+  modules: string[];
+  parcours: ParcoursExamen | null;
+  deplieInitial: boolean;
+  // Nom et logo de l'entreprise ; null (comptes d'examen) = logo Akilai.
+  identite: IdentiteEntreprise | null;
+}) {
   const [deplie, setDeplie] = useState(deplieInitial);
   // Libellé au survol de la barre repliée : affiché en position fixe pour
   // ne pas être coupé par le défilement interne de la barre.
@@ -45,9 +58,13 @@ export function BarreLaterale({ modules, parcours, deplieInitial }: { modules: s
       aria-label="Menu principal"
     >
       <div className={`flex h-14 shrink-0 items-center border-b border-bordure ${deplie ? "px-5" : "justify-center"}`}>
-        <Link href="/dashboard" className="rounded-md" aria-label="Akilai, accueil">
-          {deplie ? <Logo variante="logo" hauteur={33} /> : <Logo variante="symbole" hauteur={20} />}
-        </Link>
+        {identite ? (
+          <IdentiteCadre identite={identite} deplie={deplie} />
+        ) : (
+          <Link href="/dashboard" className="rounded-md" aria-label="Akilai, accueil">
+            {deplie ? <Logo variante="logo" hauteur={33} /> : <Logo variante="symbole" hauteur={20} />}
+          </Link>
+        )}
       </div>
 
       {/* Défilement interne si la hauteur manque : logo en haut et bouton de

@@ -119,8 +119,11 @@ function MenuCommande({
           </button>
         ))
       )}
-      <p className="border-t border-bordure px-3 pb-1 pt-2 text-[11px] text-texte-secondaire">
-        ↑ ↓ pour choisir · Entrée pour insérer · Échap pour fermer
+      <p className="flex flex-wrap items-center justify-between gap-2 border-t border-bordure px-3 pb-1 pt-2 text-[11px] text-texte-secondaire">
+        <span>↑ ↓ pour choisir · Entrée pour insérer · Échap pour fermer</span>
+        <Link href="/dashboard/messages/reponses-rapides" onMouseDown={(e) => e.preventDefault()} className="font-medium text-bleu-texte hover:underline">
+          Gérer les réponses rapides
+        </Link>
       </p>
     </div>
   );
@@ -166,13 +169,13 @@ export function BoutonReponsesRapides({ onChoisir, desactive }: { onChoisir: (r:
         >
           <div className="flex items-center justify-between border-b border-bordure px-3 py-2">
             <p className="text-xs font-semibold text-encre">Réponses rapides</p>
-            <Link href="/dashboard/parametres/reponses-rapides" className="text-xs font-medium text-bleu-texte hover:underline">
-              Gérer
+            <Link href="/dashboard/messages/reponses-rapides" className="text-xs font-medium text-bleu-texte hover:underline">
+              Gérer les réponses rapides
             </Link>
           </div>
           {reponses.length === 0 ? (
             <p className="px-3 py-3 text-xs text-texte-secondaire">
-              Aucune réponse rapide. Enregistrez vos textes fréquents dans Paramètres → Réponses rapides, puis tapez « / » pour les insérer.
+              Aucune réponse rapide. Enregistrez vos textes fréquents avec « Gérer les réponses rapides », puis tapez « / » pour les insérer.
             </p>
           ) : (
             <>

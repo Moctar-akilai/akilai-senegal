@@ -11,11 +11,12 @@ export type LigneProfilEntreprise = ProfilEntreprise & {
   questionnaire_rempli_le: string | null;
   questionnaire_passe_le: string | null;
   demarrage_masque_le: string | null;
+  nom_entreprise?: string | null;
   demarrage_termine_vu_le: string | null;
 };
 
 const COLONNES =
-  "secteur_code, secteur_libelle, taille, site_web, objectifs, langues, langue_autre, pays, questionnaire_rempli_le, questionnaire_passe_le, demarrage_masque_le, demarrage_termine_vu_le";
+  "secteur_code, secteur_libelle, taille, site_web, objectifs, langues, langue_autre, pays, questionnaire_rempli_le, questionnaire_passe_le, demarrage_masque_le, demarrage_termine_vu_le, nom_entreprise";
 
 export async function lireProfilEntreprise(supabase: SupabaseClient, gestionnaireId: string): Promise<LigneProfilEntreprise | null> {
   const { data } = await supabase.from("profils_entreprise").select(COLONNES).eq("gestionnaire_id", gestionnaireId).maybeSingle();

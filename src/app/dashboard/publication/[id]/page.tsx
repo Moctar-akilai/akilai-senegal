@@ -7,6 +7,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { formaterDateHeure, utcVersLocal } from "@/lib/fuseau";
 import { COLONNES_PUBLICATION, COLONNES_VERSION, enCoursReprenable, titrePublication, videoYoutubeEnvoyee, type Publication, type Version } from "@/lib/publication/publications";
 import { RESEAUX } from "@/lib/canaux/publication/types";
+import { lireDossiers } from "@/lib/publication/dossiers";
 import { exigerModulePage, lireMediatheque } from "../donnees";
 import { lireContexteEditeur, libelleFuseau } from "../editeur-donnees";
 import { Editeur, type VersionEditeur } from "../Editeur";
@@ -24,12 +25,13 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
   if (!pub) notFound();
   const publication = pub as unknown as Publication;
 
-  const [{ data: versionsBrutes }, { data: historique }, { data: stats }, medias, contexte] = await Promise.all([
+  const [{ data: versionsBrutes }, { data: historique }, { data: stats }, medias, contexte, dossiers] = await Promise.all([
     supabase.from("publication_versions").select(COLONNES_VERSION).eq("publication_id", id).eq("gestionnaire_id", user.id),
     supabase.from("publication_validations").select("action, commentaire, created_at").eq("publication_id", id).eq("gestionnaire_id", user.id).order("created_at", { ascending: false }).limit(100),
     supabase.from("publication_statistiques").select("version_id, portee, reactions, commentaires, vues, releve_le").eq("gestionnaire_id", user.id).order("releve_le", { ascending: false }).limit(200),
     lireMediatheque(supabase, user.id),
     lireContexteEditeur(supabase, user.id),
+    user.compteExamen ? Promise.resolve([]) : lireDossiers(supabase, user.id),
   ]);
   const versions = ((versionsBrutes ?? []) as unknown as Version[]).sort((a, b) => RESEAUX.indexOf(a.reseau) - RESEAUX.indexOf(b.reseau));
   // Vidéo déjà chez YouTube : publication verrouillée (à gérer dans YouTube Studio).
@@ -90,6 +92,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
           date: formaterDateHeure(h.created_at, reglages.fuseau),
         }))}
         medias={medias}
+        dossiers={dossiers}
         comptes={contexte.comptes}
         simulation={reglages.simulation}
         validationRequise={reglages.validationRequise}

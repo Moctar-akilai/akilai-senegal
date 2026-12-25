@@ -1,9 +1,12 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { sousDossiers, type DossierMedia } from "@/lib/publication/dossiers-commun";
+import { FilAriane } from "./medias/DossiersMediatheque";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Folder,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
@@ -224,7 +227,10 @@ export function Editeur({
   reseaux = RESEAUX,
   videoYoutube = null,
   reprenable = false,
+  dossiers = [],
 }: {
+  // Dossiers de la médiathèque (migration 070) ; vide pour les comptes d'examen.
+  dossiers?: DossierMedia[];
   // Vidéo déjà envoyée à YouTube : publication verrouillée (YouTube Studio).
   videoYoutube?: string | null;
   // Envoi anticipé commencé mais rien n'est encore parti : modifiable et annulable.
@@ -1280,6 +1286,7 @@ export function Editeur({
           })}
           choisir={ajouterMedia}
           fermer={() => setChoixMedias(null)}
+          dossiers={dossiers}
         />
       )}
     </div>
@@ -2239,12 +2246,18 @@ function SelecteurMedias({
   medias,
   choisir,
   fermer,
+  dossiers = [],
 }: {
   titre: string;
   medias: MediaClient[];
   choisir: (m: MediaClient) => void;
   fermer: () => void;
+  dossiers?: DossierMedia[];
 }) {
+  // Parcours des dossiers (sans étiquette choisie) ; une étiquette cherche
+  // dans tous les dossiers.
+  const avecDossiers = dossiers.length > 0;
+  const [courant, setCourant] = useState<string | null>(null);
   const router = useRouter();
   const selecteur = useRef<HTMLInputElement>(null);
   const [etiquette, setEtiquette] = useState<string | null>(null);
@@ -2253,21 +2266,28 @@ function SelecteurMedias({
   const etiquettes = [...new Set(medias.flatMap((m) => m.etiquettes))].sort();
   const filtres = etiquette
     ? medias.filter((m) => m.etiquettes.includes(etiquette))
-    : medias;
+    : avecDossiers
+      ? medias.filter((m) => importes.includes(m.id) || (m.dossierId ?? null) === courant)
+      : medias;
   const liste = [
     ...filtres.filter((m) => importes.includes(m.id)),
     ...filtres.filter((m) => !importes.includes(m.id)),
   ];
+  const dossiersIci = avecDossiers && !etiquette ? sousDossiers(dossiers, courant) : [];
 
   async function importer(fichiers: FileList | null) {
     if (!fichiers || fichiers.length === 0) return;
     const l = [...fichiers];
     setEnvois(l.map((f) => ({ nom: f.name, etat: "envoi" })));
     for (const [i, f] of l.entries()) {
-      const id = await importerFichier(f, [], (etat, message) =>
-        setEnvois((e) =>
-          e.map((x, j) => (j === i ? { ...x, etat, message } : x)),
-        ),
+      const id = await importerFichier(
+        f,
+        [],
+        (etat, message) =>
+          setEnvois((e) =>
+            e.map((x, j) => (j === i ? { ...x, etat, message } : x)),
+          ),
+        avecDossiers ? courant : null,
       );
       if (id) setImportes((x) => [id, ...x]);
     }
@@ -2313,6 +2333,23 @@ function SelecteurMedias({
             </button>
           ))}
         </div>
+        {avecDossiers && !etiquette && <FilAriane dossiers={dossiers} courant={courant} onAller={setCourant} />}
+        {dossiersIci.length > 0 && (
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Dossiers">
+            {dossiersIci.map((d) => (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  onClick={() => setCourant(d.id)}
+                  className="flex w-full items-center gap-2 rounded-lg border border-bordure bg-carte px-3 py-2.5 text-left text-sm text-encre hover:border-bordure-forte focus-visible:outline-2 focus-visible:outline-bleu"
+                >
+                  <Folder className="h-4 w-4 shrink-0 text-bleu-texte" aria-hidden="true" />
+                  <span className="truncate">{d.nom}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <ListeEnvois envois={envois} />
         {envois.some((e) => e.etat === "termine") && (
           <p className="text-xs text-texte-secondaire">
@@ -2320,9 +2357,11 @@ function SelecteurMedias({
           </p>
         )}
         {liste.length === 0 ? (
+          dossiersIci.length > 0 ? null : (
           <p className="p-6 text-center text-sm text-texte-secondaire">
-            Aucun média adapté à ce format pour l&apos;instant : importez-en un.
+            {avecDossiers && courant ? "Aucun média adapté à ce format dans ce dossier." : "Aucun média adapté à ce format pour l\u2019instant : importez-en un."}
           </p>
+          )
         ) : (
           <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {liste.map((m) => (

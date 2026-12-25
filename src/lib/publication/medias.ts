@@ -41,7 +41,7 @@ export class ErreurMedia extends Error {
 }
 
 export const COLONNES_MEDIA =
-  "id, gestionnaire_id, type, statut, erreur, chemin, nom_fichier, type_mime, taille_octets, largeur, hauteur, duree_secondes, formats, etiquettes, origine, created_at";
+  "id, gestionnaire_id, type, statut, erreur, chemin, nom_fichier, type_mime, taille_octets, largeur, hauteur, duree_secondes, formats, etiquettes, origine, created_at, dossier_id";
 
 export type FormatStocke = { chemin: string; largeur: number; hauteur: number; mode: "recadrage" | "fond_flou" };
 
@@ -62,6 +62,7 @@ export type Media = {
   etiquettes: string[];
   origine: "importe" | "ia";
   created_at: string;
+  dossier_id?: string | null;
 };
 
 export function versMediaPublication(m: Media): MediaPublication {
@@ -104,12 +105,23 @@ async function exigerModule(supabase: SupabaseClient, gestionnaireId: string) {
   if (!r.moduleActif) throw new ErreurMedia("Le module de publication n'est pas activé pour votre compte.", 403);
 }
 
+// Dossier de la médiathèque appartenant au compte (null = racine).
+export async function dossierDuCompte(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<string | null> {
+  if (id === undefined || id === null || id === "") return null;
+  if (typeof id !== "string") throw new ErreurMedia("Dossier invalide.");
+  const { data } = await supabase.from("medias_dossiers").select("id").eq("id", id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  if (!data) throw new ErreurMedia("Dossier introuvable.", 404);
+  return (data as { id: string }).id;
+}
+
 export async function preparerImport(
   supabase: SupabaseClient,
   gestionnaireId: string,
-  demande: { typeMime: unknown; taille: unknown; nomFichier: unknown; etiquettes?: unknown }
+  demande: { typeMime: unknown; taille: unknown; nomFichier: unknown; etiquettes?: unknown; dossierId?: unknown }
 ) {
   await exigerModule(supabase, gestionnaireId);
+  // Dossier choisi à l'import (migration 070) : revérifié côté serveur.
+  const dossierId = await dossierDuCompte(supabase, gestionnaireId, demande.dossierId);
   const typeMime = typeof demande.typeMime === "string" ? demande.typeMime : "";
   const estImage = TYPES_IMAGE.includes(typeMime);
   if (!estImage && !TYPES_VIDEO.includes(typeMime)) {
@@ -135,6 +147,7 @@ export async function preparerImport(
     taille_octets: taille,
     etiquettes: normaliserEtiquettes(demande.etiquettes),
     origine: "importe",
+    dossier_id: dossierId,
   });
   if (errInsert) throw new ErreurMedia("Préparation de l'envoi impossible.", 500);
   return { id, bucket: BUCKET_MEDIAS_PUBLICATION, chemin: data.path, jeton: data.token };

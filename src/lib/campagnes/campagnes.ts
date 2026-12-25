@@ -283,6 +283,39 @@ export async function enregistrerBrouillon(supabase: SupabaseClient, gestionnair
   return (data as { id: string }).id;
 }
 
+// « Dupliquer » : copie en brouillon (« Copie de … »), même numéro, modèle,
+// segment, variables et réglages ; ni date d'envoi, ni test, ni statistiques.
+// Le modèle et le segment sont revérifiés comme pour tout brouillon (test
+// obligatoire puis confirmation).
+export function nomCopie(nom: string) {
+  const n = `Copie de ${nom.trim()}`;
+  return [...n].length > 120 ? [...n].slice(0, 119).join("") + "…" : n;
+}
+
+export async function dupliquerCampagne(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
+  const source = await lireCampagne(supabase, gestionnaireId, id);
+  const { data: extra } = await supabase.from("campagnes").select("origine, etablissement_id").eq("id", source.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const { data, error } = await supabase
+    .from("campagnes")
+    .insert({
+      gestionnaire_id: gestionnaireId,
+      statut: "brouillon",
+      nom: nomCopie(source.nom),
+      channel_account_id: source.channel_account_id,
+      modele_id: source.modele_id,
+      segment_id: source.segment_id,
+      variables: source.variables,
+      fuseau_horaire: source.fuseau_horaire,
+      categorie: source.categorie,
+      origine: (extra as { origine?: string | null } | null)?.origine ?? null,
+      etablissement_id: (extra as { etablissement_id?: string | null } | null)?.etablissement_id ?? null,
+    })
+    .select("id")
+    .single();
+  if (error || !data) throw new ErreurCampagne("Duplication de la campagne impossible.", 500);
+  return (data as { id: string }).id;
+}
+
 export async function supprimerBrouillon(supabase: SupabaseClient, gestionnaireId: string, id: unknown) {
   const campagne = await lireCampagne(supabase, gestionnaireId, id);
   if (campagne.statut !== "brouillon") throw new ErreurCampagne("Seul un brouillon peut être supprimé. Annulez la campagne à la place.", 409);

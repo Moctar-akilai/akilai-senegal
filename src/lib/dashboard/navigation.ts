@@ -113,7 +113,6 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/parametres/entreprise", label: "Profil de l'entreprise", horsParcours: true },
       { href: "/dashboard/parametres/compte", label: "Mon compte" },
       { href: "/dashboard/parametres", label: "Canaux et réseaux" },
-      { href: "/dashboard/parametres/reponses-rapides", label: "Réponses rapides", horsParcours: true },
       { href: "/dashboard/equipe", label: "Équipe" },
       { href: "/dashboard/credits", label: "Crédits et facturation", aussi: ["/dashboard/factures"] },
       { href: "/dashboard/parametres/notifications", label: "Notifications", horsParcours: true },

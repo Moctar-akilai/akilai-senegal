@@ -4,7 +4,10 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CheckSquare,
   Film,
+  FolderPlus,
+  FolderInput,
   ImageIcon,
   Images,
   Search,
@@ -24,7 +27,9 @@ import {
   TON_STATUT_PUBLICATION,
   type UtilisationMedia,
 } from "@/lib/publication/interface-commun";
-import { afficherErreur, Bouton, CLASSES_CHAMP, Modale, notifier, PageVide, Pastille } from "@/components/ui";
+import { afficherErreur, Bouton, CLASSES_CHAMP, Modale, notifier, PageVide, Pastille, supprimerAvecAnnulation, secoursDashboard } from "@/components/ui";
+import { libelleChemin, sousDossiers, type DossierMedia } from "@/lib/publication/dossiers-commun";
+import { FilAriane, ModaleDeplacer, ModaleNomDossier, TuileDossier, TYPE_GLISSER } from "./DossiersMediatheque";
 import { classeFiltre } from "../filtres";
 import type { MediaClient } from "../donnees";
 
@@ -71,6 +76,7 @@ export async function importerFichier(
   fichier: File,
   etiquettes: string[],
   suivi: (e: Envoi["etat"], message?: string) => void,
+  dossierId: string | null = null,
 ): Promise<string | null> {
   const prep = await ecrireDashboard<{
     id: string;
@@ -82,6 +88,7 @@ export async function importerFichier(
     taille: fichier.size,
     nomFichier: fichier.name,
     etiquettes,
+    ...(dossierId ? { dossierId } : {}),
   });
   if (!prep.ok) {
     suivi("erreur", prep.error);
@@ -187,9 +194,14 @@ export function ListeEnvois({ envois }: { envois: Envoi[] }) {
 export function Mediatheque({
   medias,
   utilisations = {},
+  dossiers = [],
+  avecDossiers = false,
 }: {
   medias: MediaClient[];
   utilisations?: Record<string, UtilisationMedia[]>;
+  // Dossiers (migration 070) ; absents pour les comptes d'examen.
+  dossiers?: DossierMedia[];
+  avecDossiers?: boolean;
 }) {
   const router = useRouter();
   const selecteur = useRef<HTMLInputElement>(null);
@@ -199,12 +211,24 @@ export function Mediatheque({
   const [type, setType] = useState<"tous" | "image" | "video">("tous");
   const [etiquette, setEtiquette] = useState<string | null>(null);
   const [ouvert, setOuvert] = useState<string | null>(null);
+  // Dossiers : dossier ouvert, sélection multiple, fenêtres.
+  const [courant, setCourant] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [modeSelection, setModeSelection] = useState(false);
+  const [fenetre, setFenetre] = useState<{ type: "nouveau" } | { type: "renommer"; dossier: DossierMedia } | { type: "deplacer" } | null>(null);
+  const [enCours, setEnCours] = useState(false);
+  const [masques, setMasques] = useState<Set<string>>(new Set());
+  const dossiersVisibles = dossiers.filter((d) => !masques.has(d.id));
+  const enRecherche = recherche.trim() !== "";
 
   const toutesEtiquettes = useMemo(
     () => [...new Set(medias.flatMap((m) => m.etiquettes))].sort(),
     [medias],
   );
   const filtres = medias.filter((m) => {
+    // Sans recherche, seulement le dossier ouvert ; la recherche porte sur
+    // tous les dossiers.
+    if (avecDossiers && !enRecherche && (m.dossierId ?? null) !== courant) return false;
     if (type !== "tous" && m.type !== type) return false;
     if (etiquette && !m.etiquettes.includes(etiquette)) return false;
     const q = recherche.trim().toLowerCase();
@@ -229,15 +253,77 @@ export function Mediatheque({
     setEnvois(liste.map((f) => ({ nom: f.name, etat: "envoi" })));
     // Un fichier à la fois : les connexions mobiles sont souvent lentes.
     for (const [i, f] of liste.entries()) {
-      await importerFichier(f, etiquettesImport, (etat, message) =>
-        setEnvois((e) =>
-          e.map((x, j) => (j === i ? { ...x, etat, message } : x)),
-        ),
+      await importerFichier(
+        f,
+        etiquettesImport,
+        (etat, message) =>
+          setEnvois((e) =>
+            e.map((x, j) => (j === i ? { ...x, etat, message } : x)),
+          ),
+        avecDossiers ? courant : null,
       );
     }
     if (selecteur.current) selecteur.current.value = "";
     router.refresh();
   }
+
+  // Nombre d'éléments directs d'un dossier (sous-dossiers + fichiers).
+  const nombreDans = (id: string) => dossiersVisibles.filter((d) => d.parentId === id).length + medias.filter((m) => m.dossierId === id).length;
+
+  async function deplacer(ids: string[], dossierId: string | null) {
+    const aDeplacer = ids.filter((id) => (medias.find((m) => m.id === id)?.dossierId ?? null) !== dossierId);
+    if (aDeplacer.length === 0) return;
+    setEnCours(true);
+    const r = await ecrireDashboard<{ deplaces: number }>("media.deplacer", { ids: aDeplacer, dossierId });
+    setEnCours(false);
+    if (!r.ok) return afficherErreur(r.error);
+    notifier.succes(`${r.data.deplaces} fichier${r.data.deplaces > 1 ? "s" : ""} déplacé${r.data.deplaces > 1 ? "s" : ""} dans « ${libelleChemin(dossiers, dossierId)} »`);
+    setSelection(new Set());
+    setModeSelection(false);
+    setFenetre(null);
+    router.refresh();
+  }
+
+  async function enregistrerDossier(nom: string) {
+    if (!fenetre || fenetre.type === "deplacer") return;
+    setEnCours(true);
+    const r =
+      fenetre.type === "nouveau"
+        ? await ecrireDashboard("media.dossier.creer", { nom, parentId: courant })
+        : await ecrireDashboard("media.dossier.renommer", { id: fenetre.dossier.id, nom });
+    setEnCours(false);
+    if (!r.ok) return afficherErreur(r.error);
+    notifier.succes(fenetre.type === "nouveau" ? "Dossier créé" : "Dossier renommé");
+    setFenetre(null);
+    router.refresh();
+  }
+
+  function supprimerDossier(d: DossierMedia) {
+    supprimerAvecAnnulation({
+      message: `Dossier « ${d.nom} » supprimé`,
+      masquer: () => setMasques((m) => new Set(m).add(d.id)),
+      restaurer: () =>
+        setMasques((m) => {
+          const n = new Set(m);
+          n.delete(d.id);
+          return n;
+        }),
+      executer: () => ecrireDashboard("media.dossier.supprimer", { id: d.id }),
+      envoiDeSecours: secoursDashboard("media.dossier.supprimer", { id: d.id }),
+      apres: () => router.refresh(),
+    });
+  }
+
+  function basculerSelection(id: string) {
+    setSelection((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  const dossiersIci = avecDossiers && !enRecherche ? sousDossiers(dossiersVisibles, courant) : [];
 
   return (
     <div className="space-y-4">
@@ -251,6 +337,12 @@ export function Mediatheque({
               Photos JPEG, PNG ou WebP (20 Mo), vidéos MP4 ou MOV (50 Mo).
               Chaque photo est déclinée aux 4 formats des réseaux.
             </p>
+            {avecDossiers && (
+              <p className="mt-1 text-xs text-encre">
+                Dossier d&apos;import : <span className="font-medium">{libelleChemin(dossiers, courant)}</span>
+                <span className="text-texte-secondaire"> (ouvrez un autre dossier pour y importer)</span>
+              </p>
+            )}
           </div>
           <Bouton
             onClick={() => selecteur.current?.click()}
@@ -345,8 +437,60 @@ export function Mediatheque({
         </div>
       )}
 
+      {avecDossiers && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {enRecherche ? (
+            <p className="text-sm text-texte-secondaire">Résultats dans tous les dossiers</p>
+          ) : (
+            <FilAriane dossiers={dossiersVisibles} courant={courant} onAller={(id) => (setCourant(id), setSelection(new Set()))} onDeposer={deplacer} />
+          )}
+          <div className="flex flex-wrap gap-2">
+            {!enRecherche && (
+              <Bouton variante="secondaire" taille="petit" icone={<FolderPlus className="h-4 w-4" aria-hidden="true" />} onClick={() => setFenetre({ type: "nouveau" })}>
+                Nouveau dossier
+              </Bouton>
+            )}
+            {filtres.length > 0 && (
+              <Bouton
+                variante={modeSelection ? "principal" : "secondaire"}
+                taille="petit"
+                icone={<CheckSquare className="h-4 w-4" aria-hidden="true" />}
+                onClick={() => {
+                  setModeSelection((m) => !m);
+                  setSelection(new Set());
+                }}
+                aria-pressed={modeSelection}
+              >
+                {modeSelection ? "Terminer la sélection" : "Sélectionner"}
+              </Bouton>
+            )}
+          </div>
+        </div>
+      )}
+
+      {dossiersIci.length > 0 && (
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Dossiers">
+          {dossiersIci.map((d) => (
+            <li key={d.id}>
+              <TuileDossier
+                dossier={d}
+                nombre={nombreDans(d.id)}
+                onOuvrir={() => (setCourant(d.id), setSelection(new Set()))}
+                onRenommer={() => setFenetre({ type: "renommer", dossier: d })}
+                onSupprimer={() => supprimerDossier(d)}
+                onDeposer={(ids) => deplacer(ids, d.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
       {filtres.length === 0 ? (
-        medias.length === 0 ? (
+        avecDossiers && dossiersIci.length > 0 ? null : avecDossiers && !enRecherche && type === "tous" && !etiquette && (medias.length > 0 || courant !== null) ? (
+          <p className="rounded-lg border border-dashed border-bordure-forte bg-carte p-8 text-center text-sm text-texte-secondaire">
+            Ce dossier est vide. Importez des fichiers ici, ou glissez-y des fichiers depuis un autre dossier.
+          </p>
+        ) : medias.length === 0 ? (
           <PageVide
             icone={<Images className="h-5 w-5" aria-hidden="true" />}
             titre="Votre médiathèque est vide"
@@ -369,14 +513,31 @@ export function Mediatheque({
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {filtres.map((m) => {
             const n = utilisations[m.id]?.length ?? 0;
+            const choisi = selection.has(m.id);
             return (
               <li key={m.id}>
                 <button
                   type="button"
-                  onClick={() => setOuvert(m.id)}
-                  className="group block w-full overflow-hidden rounded-lg border border-bordure bg-carte text-left transition-colors hover:border-bordure-forte focus-visible:outline-2 focus-visible:outline-bleu"
+                  onClick={() => (modeSelection ? basculerSelection(m.id) : setOuvert(m.id))}
+                  aria-pressed={modeSelection ? choisi : undefined}
+                  draggable={avecDossiers}
+                  onDragStart={(e) => {
+                    // Glisser un fichier sélectionné déplace toute la sélection.
+                    const ids = choisi ? [...selection] : [m.id];
+                    e.dataTransfer.setData(TYPE_GLISSER, JSON.stringify(ids));
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  className={`group block w-full overflow-hidden rounded-lg border bg-carte text-left transition-colors focus-visible:outline-2 focus-visible:outline-bleu ${choisi ? "border-bleu ring-2 ring-bleu" : "border-bordure hover:border-bordure-forte"}`}
                 >
                   <div className="relative">
+                    {modeSelection && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded border-2 text-sm font-bold ${choisi ? "border-bleu bg-bleu text-white" : "border-white bg-encre/40 text-transparent"}`}
+                      >
+                        ✓
+                      </span>
+                    )}
                     <Vignette media={m} className="aspect-square w-full" />
                     <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded bg-encre/75 px-1.5 py-0.5 text-[11px] text-white">
                       {m.type === "video" ? (
@@ -398,6 +559,9 @@ export function Mediatheque({
                     <p className="truncate text-xs font-medium text-encre">
                       {m.nomFichier ?? "Sans nom"}
                     </p>
+                    {avecDossiers && enRecherche && (
+                      <p className="truncate text-[11px] text-bleu-texte">{libelleChemin(dossiers, m.dossierId)}</p>
+                    )}
                     <p className="truncate text-[11px] text-texte-secondaire">
                       {[
                         m.largeur && m.hauteur
@@ -414,6 +578,35 @@ export function Mediatheque({
             );
           })}
         </ul>
+      )}
+
+      {modeSelection && (
+        <div className="sticky -bottom-5 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bordure bg-carte p-3 shadow-[var(--shadow-flottant)] lg:-bottom-4">
+          <p className="text-sm text-encre">
+            {selection.size === 0 ? "Touchez les fichiers à sélectionner" : `${selection.size} fichier${selection.size > 1 ? "s" : ""} sélectionné${selection.size > 1 ? "s" : ""}`}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Bouton variante="discret" taille="petit" onClick={() => setSelection(new Set(filtres.map((m) => m.id)))}>
+              Tout sélectionner
+            </Bouton>
+            <Bouton taille="petit" icone={<FolderInput className="h-4 w-4" aria-hidden="true" />} disabled={selection.size === 0} onClick={() => setFenetre({ type: "deplacer" })}>
+              Déplacer vers…
+            </Bouton>
+          </div>
+        </div>
+      )}
+
+      {fenetre?.type === "deplacer" && (
+        <ModaleDeplacer dossiers={dossiersVisibles} nombre={selection.size} courant={enRecherche ? undefined : courant} enCours={enCours} onFermer={() => setFenetre(null)} onValider={(id) => deplacer([...selection], id)} />
+      )}
+      {(fenetre?.type === "nouveau" || fenetre?.type === "renommer") && (
+        <ModaleNomDossier
+          titre={fenetre.type === "nouveau" ? `Nouveau dossier dans « ${libelleChemin(dossiers, courant)} »` : "Renommer le dossier"}
+          initial={fenetre.type === "renommer" ? fenetre.dossier.nom : ""}
+          enCours={enCours}
+          onFermer={() => setFenetre(null)}
+          onValider={enregistrerDossier}
+        />
       )}
 
       {mediaOuvert && (

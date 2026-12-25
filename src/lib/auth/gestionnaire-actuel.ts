@@ -25,5 +25,10 @@ export async function getGestionnaireActuel() {
   // côté serveur seulement).
   // utilisateurId : la personne connectée (aujourd'hui toujours le
   // propriétaire du compte ; distinct de id quand les équipes arriveront).
-  return { id: user.id, utilisateurId: user.id, parcoursExamen: parcoursExamenDe(user) };
+  // compteExamen : compte de démonstration remis aux examinateurs (parcours
+  // limité, ou app_metadata.compte_examen pour meta-review, migration 070) :
+  // il garde les écrans d'avant (accueil, barre latérale, médiathèque…).
+  const parcoursExamen = parcoursExamenDe(user);
+  const compteExamen = parcoursExamen !== null || user.app_metadata?.compte_examen === true;
+  return { id: user.id, utilisateurId: user.id, parcoursExamen, compteExamen };
 }

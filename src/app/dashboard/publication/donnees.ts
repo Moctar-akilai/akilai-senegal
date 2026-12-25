@@ -35,6 +35,7 @@ export type MediaClient = {
   origine: "importe" | "ia";
   creeLe: string;
   urls: Partial<Record<FormatImage | "original", string>>;
+  dossierId: string | null;
 };
 
 export async function lireMediatheque(supabase: SupabaseClient, gestionnaireId: string, limite = 300): Promise<MediaClient[]> {
@@ -64,6 +65,7 @@ export async function lireMediatheque(supabase: SupabaseClient, gestionnaireId: 
     origine: m.origine,
     creeLe: m.created_at,
     urls: urls[m.id] ?? {},
+    dossierId: m.dossier_id ?? null,
   }));
 }
 

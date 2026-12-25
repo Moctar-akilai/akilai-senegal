@@ -11,6 +11,7 @@ import {
   recapitulatif,
   reprendreCampagne,
   supprimerBrouillon,
+  dupliquerCampagne,
 } from "@/lib/campagnes/campagnes";
 import { compterMotifs, evaluerSegment, validerFiltres, MAX_TELEPHONES_LISTE, MESSAGE_SEGMENT_AUTOMATIQUE, type FiltresSegment } from "@/lib/campagnes/segments";
 import { normaliserTelephone } from "@/lib/crm/import";
@@ -223,6 +224,8 @@ export async function traiterActionCampagnes(
       case "campagne.annuler":
         await annulerCampagne(supabase, gestionnaireId, body.id);
         return ok(undefined);
+      case "campagne.dupliquer":
+        return ok({ id: await dupliquerCampagne(supabase, gestionnaireId, body.id) });
       case "campagne.supprimer":
         await supprimerBrouillon(supabase, gestionnaireId, body.id);
         return ok(undefined);

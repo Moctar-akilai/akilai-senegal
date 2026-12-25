@@ -177,7 +177,6 @@ describe("paramètres et intégrations : chemins des examinateurs", () => {
       "Profil de l'entreprise",
       "Mon compte",
       "Canaux et réseaux",
-      "Réponses rapides",
       "Équipe",
       "Crédits et facturation",
       "Notifications",
