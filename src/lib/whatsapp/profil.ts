@@ -111,16 +111,18 @@ export type CompteProfil = LigneJeton & {
 // Messages quand Meta refuse la modification (droits absents ou retirés).
 export function messageAutorisation(source: SourceJeton | null, etat: EtatJetonClient, coexistence: boolean): string {
   const ailleurs = coexistence
-    ? "En attendant, vous pouvez modifier le profil depuis votre application WhatsApp Business (Paramètres → Outils professionnels → Profil)."
-    : "En attendant, vous pouvez modifier le profil depuis le Gestionnaire WhatsApp de Meta.";
+    ? "Vous pouvez modifier le profil depuis votre application WhatsApp Business (Paramètres → Outils professionnels → Profil)."
+    : "Vous pouvez modifier le profil depuis le Gestionnaire WhatsApp de Meta.";
   if (source === "client") {
-    return `Meta n'accorde pas à AkilAI le droit de modifier ce profil. Reconnectez le numéro (Paramètres → WhatsApp → « Renouveler l'autorisation Meta ») en acceptant toutes les autorisations demandées. ${ailleurs}`;
+    return `Meta n'accorde pas à AkilAI le droit de modifier ce profil. ${ailleurs}`;
   }
   const debut =
     etat === "expire" || etat === "refuse"
       ? "L'autorisation donnée à AkilAI chez Meta pour ce numéro a expiré ou a été retirée."
       : "AkilAI n'a pas encore l'autorisation de modifier le profil de ce numéro chez Meta.";
-  return `${debut} Pour la donner, reconnectez une fois le numéro : Paramètres → WhatsApp → « Renouveler l'autorisation Meta » (vos messages et votre assistant continuent de fonctionner). ${ailleurs}`;
+  // Pas de renvoi vers une reconnexion : relancer l'inscription d'un numéro
+  // déjà inscrit ne renouvelle pas l'autorisation (numéro « inéligible »).
+  return `${debut} Vos messages et votre assistant continuent de fonctionner. ${ailleurs}`;
 }
 
 const CODES_AUTORISATION = new Set([10, 200, 190]);

@@ -81,12 +81,13 @@ describe("jeton de gestion du compte WhatsApp d'un client", () => {
     const b = base();
     const v = await lireProfilWhatsapp(b.client(), G, C, { fetch: f });
     expect(v.modifiable).toBe(false);
-    expect(v.avisAutorisation).toMatch(/Renouveler l'autorisation Meta/);
+    expect(v.avisAutorisation).toMatch(/application WhatsApp Business/);
+    expect(v.avisAutorisation).not.toMatch(/Renouveler|reconnectez/i);
     const e = await modifierProfilWhatsapp(b.client(), G, C, profil, { fetch: f }).catch((x) => x);
     expect(e).toBeInstanceOf(ErreurProfil);
     expect(e.statutHttp).toBe(403);
     expect(e.message).toMatch(/application WhatsApp Business/);
-    expect(e.message).toMatch(/reconnectez/i);
+    expect(e.message).not.toMatch(/reconnectez/i);
   });
 
   it("jeton du client refusé par Meta (190) : noté et message de reconnexion", async () => {

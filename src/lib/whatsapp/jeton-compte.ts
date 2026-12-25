@@ -118,7 +118,7 @@ export async function surveillerJetonsWhatsapp(supabase: SupabaseClient, mainten
       gestionnaire_id: c.gestionnaire_id,
       type: "whatsapp_a_reconnecter",
       titre: "WhatsApp : connexion Meta à renouveler",
-      message: `L'autorisation donnée à AkilAI pour gérer le numéro ${c.numero_e164 ?? ""} chez Meta expire le ${new Date(c.jeton_expire_le).toLocaleDateString("fr-FR")}. Reconnectez le numéro dans les Paramètres (WhatsApp) pour continuer à modifier son profil et son menu depuis AkilAI. Les messages ne sont pas concernés.`,
+      message: `L'autorisation donnée à AkilAI pour gérer le numéro ${c.numero_e164 ?? ""} chez Meta expire le ${new Date(c.jeton_expire_le).toLocaleDateString("fr-FR")}. Après cette date, modifiez son profil depuis l'application WhatsApp Business ou le Gestionnaire WhatsApp de Meta. Les messages ne sont pas concernés.`,
       lien: "/dashboard/parametres#whatsapp",
     });
     alertes++;

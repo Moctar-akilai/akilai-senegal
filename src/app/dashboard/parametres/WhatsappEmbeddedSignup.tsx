@@ -59,6 +59,21 @@ export type ConnexionWhatsapp = {
 
 export type AssistantOption = { id: string; nom: string };
 
+// Numéro déjà inscrit sans autorisation de gestion valide chez Meta : où
+// modifier le profil en attendant (le renouvellement depuis AkilAI n'est pas
+// encore disponible pour un numéro déjà inscrit).
+export function texteAutorisationMeta(etat: EtatJetonClient, mode: ConnexionWhatsapp["mode"]): string {
+  const debut =
+    etat === "absent"
+      ? "AkilAI ne peut pas encore modifier le profil WhatsApp Business ni le menu de ce numéro."
+      : "L'autorisation donnée à AkilAI chez Meta pour ce numéro a expiré ou a été retirée : AkilAI ne peut plus modifier son profil ni son menu.";
+  const ou =
+    mode === "coexistence"
+      ? "Modifiez le profil depuis votre application WhatsApp Business (Paramètres → Outils professionnels → Profil)."
+      : "Modifiez le profil depuis le Gestionnaire WhatsApp de Meta.";
+  return `${debut} ${ou} Vos messages et votre assistant continuent de fonctionner.`;
+}
+
 const REGLES_COEXISTENCE = [
   "Gardez l'application WhatsApp Business à jour sur votre téléphone et ouvrez-la au moins une fois toutes les deux semaines.",
   "Les groupes ne passent pas par l'assistant.",
@@ -573,22 +588,10 @@ function CarteConnexion({
       )}
 
       {connexion.autorisationMeta && connexion.autorisationMeta !== "valide" && connexion.statut !== "deconnecte" && !connexion.aReconnecter && (
-        <div className="space-y-2 rounded-lg bg-bleu-pale px-3 py-2">
-          <p className="text-sm text-encre">
-            {connexion.autorisationMeta === "absent"
-              ? "Pour modifier le profil WhatsApp Business et le menu depuis AkilAI, renouvelez une fois l'autorisation Meta de ce numéro. Vos messages et votre assistant continuent de fonctionner pendant ce temps."
-              : "L'autorisation Meta de ce numéro a expiré ou a été retirée : renouvelez-la pour continuer à modifier son profil et son menu depuis AkilAI. Vos messages ne sont pas concernés."}
-          </p>
-          {onReconnecter && (
-            <button
-              type="button"
-              onClick={onReconnecter}
-              disabled={occupe}
-              className="w-full rounded-lg border border-bordure bg-white px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto"
-            >
-              {occupe ? "Connexion en cours…" : "Renouveler l'autorisation Meta"}
-            </button>
-          )}
+        // Numéro déjà inscrit : relancer l'inscription complète ne renouvelle
+        // rien (Meta le déclare « inéligible »). Explication seulement.
+        <div className="rounded-lg bg-bleu-pale px-3 py-2">
+          <p className="text-sm text-encre">{texteAutorisationMeta(connexion.autorisationMeta, connexion.mode)}</p>
         </div>
       )}
 
