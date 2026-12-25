@@ -7,7 +7,7 @@ import { etatSynchro, type LigneSynchro } from "@/lib/whatsapp/meta-coexistence"
 import { ConnexionMetaSocial, type CompteSocialVue } from "./ConnexionMetaSocial";
 import { pagesProposeesSansJeton } from "@/lib/meta-social/connexion";
 import { ConnexionPublication, type CarteFournisseurVue, type ComptePublicationVue, type SelectionVue } from "./ConnexionPublication";
-import { comptesProposesSansJeton, fournisseurDuCompte } from "@/lib/publication/comptes/comptes";
+import { comptesProposesSansJeton, fournisseurDuCompte, marquerComptesTiktokAutreApp } from "@/lib/publication/comptes/comptes";
 import { FOURNISSEURS_COMPTES, fournisseurComptes } from "@/lib/publication/comptes/fournisseurs";
 import { limitesActuelles } from "@/lib/publication/comptes/limites";
 import { lireReglagesPublication } from "@/lib/publication/modules";
@@ -61,6 +61,8 @@ export default async function ParametresPage({
   const reglagesPublication = await lireReglagesPublication(supabase, user.id);
   let publication: { cartes: CarteFournisseurVue[]; comptes: ComptePublicationVue[]; selection: SelectionVue | null } | null = null;
   if (reglagesPublication.moduleActif) {
+    // Compte TikTok connecté avec une autre application (sandbox) : à reconnecter.
+    await marquerComptesTiktokAutreApp(supabase, user.id);
     const [{ data: lignes }, proposes] = await Promise.all([
       supabase
         .from("channel_accounts")

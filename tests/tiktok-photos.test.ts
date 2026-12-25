@@ -1,3 +1,4 @@
+import { empreinteAppTiktok } from "@/lib/publication/comptes/comptes";
 import { beforeAll, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
@@ -67,7 +68,7 @@ async function preparer() {
     nom: "Mon TikTok",
     compte_externe_id: "open-id",
     type_compte: "compte",
-    infos_compte: { app: "tiktok", username: "entreprise" },
+    infos_compte: { app: "tiktok", username: "entreprise", cle_app: empreinteAppTiktok("cle-tiktok") },
     jeton_chiffre: chiffrerCleApi("acces-tiktok"),
     jeton_expire_le: new Date(T0 + 24 * 3600_000).toISOString(),
     refresh_jeton_chiffre: chiffrerCleApi("refresh-tiktok"),

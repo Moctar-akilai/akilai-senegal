@@ -1,3 +1,4 @@
+import { empreinteAppTiktok } from "@/lib/publication/comptes/comptes";
 import { beforeAll, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -199,7 +200,7 @@ describe("renouvellement des jetons", () => {
       fournisseur: "tiktok",
       compte_externe_id: "open-id",
       type_compte: "compte",
-      infos_compte: { app: "tiktok" },
+      infos_compte: { app: "tiktok", cle_app: empreinteAppTiktok("cle-tiktok") },
       jeton_expire_le: new Date(T0 + 2 * 24 * 3600_000).toISOString(),
       refresh_expire_le: new Date(T0 + 3 * 24 * 3600_000).toISOString(),
     });
@@ -584,5 +585,20 @@ describe("YouTube : envoi par morceaux sur plusieurs passages du planificateur",
     expect(ligne.code_erreur).toBe("a_reconnecter");
     expect(String(ligne.erreur)).toContain("reconnecté dans les Paramètres");
     expect(apis.appels).toHaveLength(0);
+  });
+});
+
+describe("TikTok : passage de la sandbox à la production", () => {
+  it("empreinte de la client key, jamais la clé ; compte sans empreinte ou d'une autre app à reconnecter", async () => {
+    const { empreinteAppTiktok, appTiktokChangee } = await import("@/lib/publication/comptes/comptes");
+    const prod = empreinteAppTiktok("cle-production")!;
+    expect(prod).toHaveLength(16);
+    expect(prod).not.toContain("cle");
+    expect(empreinteAppTiktok("cle-sandbox")).not.toBe(prod);
+    expect(appTiktokChangee({ canal: "tiktok", infos_compte: { app: "tiktok" } }, prod)).toBe(true);
+    expect(appTiktokChangee({ canal: "tiktok", infos_compte: { app: "tiktok", cle_app: empreinteAppTiktok("cle-sandbox") } }, prod)).toBe(true);
+    expect(appTiktokChangee({ canal: "tiktok", infos_compte: { app: "tiktok", cle_app: prod } }, prod)).toBe(false);
+    expect(appTiktokChangee({ canal: "youtube", infos_compte: {} }, prod)).toBe(false);
+    expect(appTiktokChangee({ canal: "tiktok", infos_compte: {} }, null)).toBe(false);
   });
 });

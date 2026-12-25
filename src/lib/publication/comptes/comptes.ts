@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, cleMaitresse, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import {
@@ -43,6 +43,42 @@ export class ErreurCompte extends Error {
 }
 
 export const CANAUX_PUBLICATION: ReseauCompte[] = ["linkedin", "tiktok", "youtube"];
+
+// --- Application TikTok utilisée ----------------------------------------------------
+// Un jeton TikTok n'est valable qu'avec l'application (client key) qui l'a
+// délivré : passage des identifiants de la sandbox à ceux de production le
+// 25/12/2026. L'empreinte de la client key (SHA-256, 16 caractères, jamais la
+// clé) est gardée dans infos_compte.cle_app à la connexion ; un compte sans
+// empreinte ou avec une autre empreinte doit être reconnecté.
+export const MESSAGE_APP_TIKTOK_CHANGEE =
+  "AkilAI utilise désormais son application TikTok officielle : reconnectez votre compte TikTok pour continuer à publier.";
+
+export function empreinteAppTiktok(cle = process.env.TIKTOK_CLIENT_KEY): string | null {
+  const c = cle?.trim();
+  return c ? createHash("sha256").update(c).digest("hex").slice(0, 16) : null;
+}
+
+export function appTiktokChangee(compte: Pick<ComptePublication, "canal" | "infos_compte">, empreinte = empreinteAppTiktok()): boolean {
+  if (compte.canal !== "tiktok" || !empreinte) return false;
+  return compte.infos_compte?.cle_app !== empreinte;
+}
+
+// Comptes TikTok en ligne connectés avec une autre application : « à
+// reconnecter » + notification (Paramètres, jetonValide, job de reprise).
+export async function marquerComptesTiktokAutreApp(supabase: SupabaseClient, gestionnaireId?: string): Promise<number> {
+  const empreinte = empreinteAppTiktok();
+  if (!empreinte) return 0;
+  let q = supabase.from("channel_accounts").select(COLONNES_COMPTE_PUBLICATION).eq("canal", "tiktok").eq("statut", "en_ligne");
+  if (gestionnaireId) q = q.eq("gestionnaire_id", gestionnaireId);
+  const { data } = await q.limit(100);
+  let n = 0;
+  for (const compte of (data ?? []) as ComptePublication[]) {
+    if (!appTiktokChangee(compte, empreinte)) continue;
+    await marquerCompteAReconnecter(supabase, compte, MESSAGE_APP_TIKTOK_CHANGEE);
+    n++;
+  }
+  return n;
+}
 
 export const LIBELLE_RESEAU_COMPTE: Record<ReseauCompte, string> = { linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube" };
 
@@ -191,7 +227,7 @@ export async function enregistrerComptes(
       avatar_maj_le: null,
       compte_externe_id: compte.compteExterneId,
       type_compte: compte.type,
-      infos_compte: { ...compte.infos, app: fournisseur },
+      infos_compte: { ...compte.infos, app: fournisseur, ...(f.reseau === "tiktok" ? { cle_app: empreinteAppTiktok() } : {}) },
       jeton_chiffre: chiffrerCleApi(jetons.accessToken),
       jeton_expire_le: dateDans(jetons.expireDansS, maintenant),
       refresh_jeton_chiffre: jetons.refreshToken ? chiffrerCleApi(jetons.refreshToken) : null,
@@ -318,6 +354,10 @@ export async function jetonValide(supabase: SupabaseClient, compte: ComptePublic
   if (compte.statut !== "en_ligne" || !compte.jeton_chiffre) {
     throw new ErreurCompte(`Le compte ${libelle} « ${compte.nom ?? ""} » doit être reconnecté dans les Paramètres.`, 409, "a_reconnecter");
   }
+  if (appTiktokChangee(compte)) {
+    await marquerCompteAReconnecter(supabase, compte, MESSAGE_APP_TIKTOK_CHANGEE);
+    throw new ErreurCompte(MESSAGE_APP_TIKTOK_CHANGEE, 409, "a_reconnecter");
+  }
   const expire = compte.jeton_expire_le ? new Date(compte.jeton_expire_le).getTime() : null;
   if (expire === null || expire - maintenant > MARGE_RENOUVELLEMENT_MS) return dechiffrerCleApi(compte.jeton_chiffre);
   return (await renouveler(supabase, compte, deps)).accessToken;
@@ -428,6 +468,7 @@ export const AVANCE_ALERTE_MS = 7 * 24 * 60 * 60 * 1000;
 export async function surveillerComptesPublication(supabase: SupabaseClient, deps: DependancesComptes = {}) {
   const maintenant = (deps.maintenant ?? Date.now)();
   const bilan = { renouveles: 0, a_reconnecter: 0, alertes: 0 };
+  bilan.a_reconnecter += await marquerComptesTiktokAutreApp(supabase);
   const { data } = await supabase
     .from("channel_accounts")
     .select(COLONNES_COMPTE_PUBLICATION)
