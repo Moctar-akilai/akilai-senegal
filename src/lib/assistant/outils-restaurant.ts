@@ -286,8 +286,12 @@ export async function chargerContexteRestaurant(
   // Fin du menu WhatsApp (Flow) : lignes retirées et session terminée avant
   // la lecture du panier (le Flow l'a rempli par le point de terminaison).
   const dernierEntrant = [...entree.historique].reverse().find((m) => m.direction === "entrant");
+  // Fin reconnue par le jeton, ou par le type de message quand la réponse
+  // est vide ou incomplète : la suite reprend depuis le panier enregistré.
   const reponseFlow = lireReponseFlow(dernierEntrant?.metadonnees?.flow_reponse);
-  const flowTermine = reponseFlow ? await terminerFlow(supabase, entree.gestionnaireId, entree.conversation.id, reponseFlow, maintenant) : false;
+  const finFlow = Boolean(reponseFlow) || dernierEntrant?.metadonnees?.flow_fin === true;
+  if (finFlow) await terminerFlow(supabase, entree.gestionnaireId, entree.conversation.id, reponseFlow, maintenant);
+  const flowTermine = finFlow;
 
   // Panier en cours (expiré après 2 h d'inactivité), commande en attente de
   // paiement, commandes passées et menu WhatsApp : lus ensemble.

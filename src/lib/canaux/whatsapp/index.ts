@@ -1,4 +1,4 @@
-import { lireReponseFlow } from "@/lib/restaurant/flows/flow-commun";
+import { clesReponseFlow, lireReponseFlow } from "@/lib/restaurant/flows/flow-commun";
 import type { CapacitesCanal, CibleMessage, Connecteur, DemandeEnvoi, MessageCommun, TypeMessage } from "../types";
 import { FENETRE_SERVICE_CLIENT_MS, envoyerTexteLibreWhatsApp } from "@/lib/whatsapp/envoi";
 import { numeroSansPrefixeWhatsApp } from "@/lib/whatsapp/twilio";
@@ -94,9 +94,23 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
   // Restaurant) : identifiant du choix gardé pour l'assistant.
   const idChoix = (params.ListId || params.ButtonPayload || "").slice(0, 200);
   const titreChoix = (params.ListTitle || params.ButtonText || corps).slice(0, 100);
-  // Réponse du menu WhatsApp (Flow, InteractiveData de Twilio) : jeton du
-  // Flow et lignes retirées seulement (rien d'autre n'est gardé).
-  const flow = params.InteractiveData ? lireReponseFlow(params.InteractiveData) : null;
+  // Réponse du menu WhatsApp (« Enregistrer ma commande ») : jeton du Flow et
+  // lignes retirées seulement (rien d'autre n'est gardé). Twilio la transmet
+  // dans InteractiveData ({"flowResponse":{…}}) et FlowData (JSON encodé deux
+  // fois). Fin de Flow reconnue même sans jeton lisible : message
+  // « interactive » sans choix de liste ni de bouton, avec une de ces données.
+  const flow = lireReponseFlow(params.InteractiveData) ?? lireReponseFlow(params.FlowData);
+  const finFlow = Boolean(flow) || (params.MessageType === "interactive" && !idChoix && Boolean(params.InteractiveData || params.FlowData));
+  if (finFlow) {
+    console.info("[restaurant] Flow : fin reçue", {
+      message_sid: params.MessageSid ?? params.SmsSid ?? null,
+      message_type: params.MessageType ?? null,
+      champs: ["InteractiveData", "FlowData", "Body", "ButtonPayload", "ListId", "NumMedia"].filter((k) => Boolean(params[k]) && params[k] !== "0"),
+      cles_reponse: clesReponseFlow(params.InteractiveData ?? params.FlowData),
+      jeton_lu: Boolean(flow),
+      lignes_retirees: flow?.retirer.length ?? 0,
+    });
+  }
   // Position partagée par le client (zones de livraison par rayon).
   const lat = Number(params.Latitude);
   const lng = Number(params.Longitude);
@@ -114,7 +128,7 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
       corps ||
       (localisation ? `(position partagée${localisation.adresse ? ` : ${localisation.adresse}` : ""})` : null) ||
       (idChoix ? titreChoix : null) ||
-      (flow ? "(commande enregistrée depuis le menu WhatsApp)" : null) ||
+      (finFlow ? "(commande enregistrée depuis le menu WhatsApp)" : null) ||
       (type === "texte" || type === "audio" ? null : `(${LIBELLES_TYPE[type]})`),
     mediaUrl: nbMedias > 0 ? params.MediaUrl0 ?? null : null,
     mediaType: nbMedias > 0 ? params.MediaContentType0 ?? null : null,
@@ -127,6 +141,7 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
       ...(idChoix ? { interactif_choix: `${titreChoix} (${idChoix})` } : {}),
       ...(localisation ? { localisation_client: localisation } : {}),
       ...(flow ? { flow_reponse: flow } : {}),
+      ...(finFlow ? { flow_fin: true } : {}),
     },
     cible: { identifiantContact, identifiantCompte },
   };

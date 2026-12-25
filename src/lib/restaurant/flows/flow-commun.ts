@@ -456,9 +456,16 @@ export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: 
   };
 }
 
-// Réponse « Enregistrer ma commande » reçue dans la conversation
-// (InteractiveData de Twilio) : jeton du Flow et lignes à retirer.
-export function lireReponseFlow(brut: unknown): { jeton: string; retirer: string[] } | null {
+// Réponse « Enregistrer ma commande » reçue dans la conversation : jeton du
+// Flow et lignes à retirer. Formes reconnues (test réel du 25/12 à 02:55 :
+// Twilio envoie InteractiveData = {"flowResponse":{"panier","flow_token"}} et
+// FlowData = la même réponse encodée deux fois en JSON) :
+// - { flow_token, … } directement ;
+// - { flowResponse: {…} } (Twilio) ;
+// - { nfm_reply: { response_json: "…" } } (format Meta) ou { response_json } ;
+// - chaînes JSON, éventuellement encodées plusieurs fois.
+export function lireReponseFlow(brut: unknown, profondeur = 0): { jeton: string; retirer: string[] } | null {
+  if (profondeur > 4) return null;
   let o: unknown = brut;
   if (typeof brut === "string") {
     try {
@@ -466,13 +473,35 @@ export function lireReponseFlow(brut: unknown): { jeton: string; retirer: string
     } catch {
       return null;
     }
+    if (typeof o === "string") return lireReponseFlow(o, profondeur + 1);
   }
   if (!o || typeof o !== "object") return null;
   const r = o as Record<string, unknown>;
-  const interne = typeof r.response_json === "string" ? lireReponseFlow(r.response_json) : null;
-  if (interne) return interne;
+  for (const cle of ["flowResponse", "flow_response", "nfm_reply", "response_json"]) {
+    const interne = r[cle] !== undefined ? lireReponseFlow(r[cle], profondeur + 1) : null;
+    if (interne) return interne;
+  }
   const jeton = typeof r.flow_token === "string" ? r.flow_token : null;
   if (!jeton || !/^[A-Za-z0-9_-]{16,80}$/.test(jeton)) return null;
   const retirer = (Array.isArray(r.retirer) ? r.retirer : []).filter((x): x is string => typeof x === "string" && /^[a-z0-9]{4,16}$/.test(x)).slice(0, 30);
   return { jeton, retirer };
+}
+
+// Clés présentes dans une réponse de Flow (journal, sans valeurs).
+export function clesReponseFlow(brut: unknown, profondeur = 0): string[] {
+  if (profondeur > 4 || brut == null) return [];
+  let o: unknown = brut;
+  if (typeof brut === "string") {
+    try {
+      o = JSON.parse(brut);
+    } catch {
+      return ["(texte)"];
+    }
+    if (typeof o === "string") return clesReponseFlow(o, profondeur + 1);
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return [];
+  return Object.entries(o as Record<string, unknown>).flatMap(([k, v]) => {
+    const sous = v && (typeof v === "object" || (typeof v === "string" && /^[{"]/.test(v))) ? clesReponseFlow(v, profondeur + 1) : [];
+    return sous.length ? sous.map((x) => `${k}.${x}`) : [k];
+  }).slice(0, 20);
 }

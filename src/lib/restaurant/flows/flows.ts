@@ -633,18 +633,30 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
 }
 
 // Fin du Flow (« Enregistrer ma commande », reçue dans la conversation) :
-// lignes retirées, session terminée. Renvoie vrai si le jeton est valable
-// pour cette conversation.
-export async function terminerFlow(supabase: SupabaseClient, g: string, conversationId: string, reponse: { jeton: string; retirer: string[] }, maintenant = new Date()): Promise<boolean> {
-  const { data } = await supabase.from("restaurant_flow_sessions").select("*").eq("jeton", reponse.jeton).eq("gestionnaire_id", g).maybeSingle();
+// lignes retirées, session terminée. Sans jeton lisible (réponse vide ou
+// incomplète), session la plus récente de la conversation. Renvoie vrai si
+// une session du menu existe pour cette conversation.
+export async function terminerFlow(supabase: SupabaseClient, g: string, conversationId: string, reponse: { jeton: string; retirer: string[] } | null, maintenant = new Date()): Promise<boolean> {
+  const { data } = reponse
+    ? await supabase.from("restaurant_flow_sessions").select("*").eq("jeton", reponse.jeton).eq("gestionnaire_id", g).maybeSingle()
+    : await supabase
+        .from("restaurant_flow_sessions")
+        .select("*")
+        .eq("gestionnaire_id", g)
+        .eq("conversation_id", conversationId)
+        .gte("expire_le", new Date(maintenant.getTime() - 3600_000).toISOString())
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
   const s = data as Session | null;
   if (!s || s.conversation_id !== conversationId) return false;
   if (!s.termine_le) {
     await supabase.from("restaurant_flow_sessions").update({ termine_le: maintenant.toISOString() }).eq("jeton", s.jeton).is("termine_le", null);
-    if (reponse.retirer.length) {
+    const retirer = reponse?.retirer ?? [];
+    if (retirer.length) {
       const p = await lirePanierSession(supabase, s);
       if (p.id) {
-        p.articles = p.articles.filter((a) => !reponse.retirer.includes(a.id));
+        p.articles = p.articles.filter((a) => !retirer.includes(a.id));
         await sauverPanierSession(supabase, s, p, maintenant);
       }
     }

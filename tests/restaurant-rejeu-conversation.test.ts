@@ -21,7 +21,7 @@ import {
   type ContexteExecutionRestaurant,
   type ContexteRestaurant,
 } from "@/lib/assistant/outils-restaurant";
-import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
+import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
 import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
 import type { EtablissementCommande } from "@/lib/restaurant/commandes";
 
@@ -968,5 +968,138 @@ describe("consigne du module Restaurant", () => {
     expect(commande.prompt).not.toMatch(/prendre_rendez_vous/);
     const reservation = await premierPrompt(["Je voudrais aussi réserver une table pour samedi"], avecPanier);
     expect(reservation.outils).toContain("prendre_rendez_vous");
+  });
+});
+
+// Rejeu du test réel du 25 décembre 2026 à 02:55:14 UTC : « Enregistrer ma
+// commande » dans le menu WhatsApp (Flow v3). Twilio a envoyé un message
+// MessageType « interactive », Body vide, InteractiveData =
+// {"flowResponse":{"panier","flow_token"}} et FlowData = la même réponse
+// encodée deux fois. Rien n'était reconnu : gpt-4o répondait par le menu.
+describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
+  const T = new Date("2026-12-25T02:55:14Z");
+  const JETON = "abcdefABCDEF0123456789abcdef0123";
+  const article = (id: string, nom: string, ref: string, quantite: number, prix: number) => ({ id, nom, type: "produit", choix: [], ref_id: ref, options: [], quantite, remarque: null, prix_unitaire: prix });
+  const preparer = (b: BaseMemoire, avecSession = true) => {
+    b.inserer("restaurant_paniers", {
+      id: "pan-flow",
+      gestionnaire_id: G,
+      etablissement_id: E,
+      conversation_id: CONV,
+      contact_id: CONTACT,
+      statut: "actif",
+      articles: [
+        article("l1aaaaaa", "Burger Royal", "00000000-0000-4000-8000-0000000000a2", 2, 12.5),
+        article("l2bbbbbb", "Tiramisu", "00000000-0000-4000-8000-0000000000a1", 1, 5),
+        article("l3cccccc", "Coca-cola", "00000000-0000-4000-8000-0000000000a3", 2, 2.5),
+      ],
+      mode: null,
+      table_nom: null,
+      creneau: null,
+      adresse: null,
+      paiement: null,
+      nom_client: null,
+      remarque: null,
+      vente_additionnelle: null,
+      recap_empreinte: null,
+      recap_le: null,
+      derniere_activite_le: "2026-12-25T02:54:48Z",
+    });
+    if (avecSession)
+      b.inserer("restaurant_flow_sessions", {
+        jeton: JETON,
+        gestionnaire_id: G,
+        channel_account_id: NUMERO,
+        conversation_id: CONV,
+        contact_id: CONTACT,
+        etablissement_id: E,
+        expire_le: "2026-12-25T04:50:00Z",
+        termine_le: null,
+        created_at: "2026-12-25T02:50:00Z",
+      });
+  };
+  const reponse = { panier: "Sous-total : 35,00 €", flow_token: JETON };
+  const PARAMS_02_55 = {
+    AccountSid: "ACxxxxxxxx",
+    MessageSid: "MMflowfin0001",
+    SmsSid: "MMflowfin0001",
+    From: "whatsapp:+33600000001",
+    To: "whatsapp:+33600000002",
+    Body: "",
+    NumMedia: "0",
+    MessageType: "interactive",
+    InteractiveData: JSON.stringify({ flowResponse: reponse }),
+    FlowData: JSON.stringify(JSON.stringify(reponse)),
+    ProfileName: "Mohamed",
+  };
+
+  async function tour(params: Record<string, string>, avecSession = true) {
+    const b = base();
+    preparer(b, avecSession);
+    const message = messageCommunDepuisTwilio(params)!;
+    const historique: MessageHistorique[] = [{ direction: "entrant", contenu: message.contenu, metadonnees: message.metadonnees }];
+    const ctx = await chargerContexteRestaurant(b.client(), {
+      gestionnaireId: G,
+      conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO, dernier_entrant_le: T.toISOString() },
+      contact: { nom: "Mohamed", telephone: "+33600000001" },
+      historique,
+      maintenant: T,
+    });
+    let appelsOpenAI = 0;
+    const r = await genererReponseAssistant(
+      PARAMETRES,
+      "Mohamed",
+      historique,
+      { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: T, supabase: b.client(), restaurant: ctx ?? undefined },
+      {
+        creerCompletion: async () => {
+          appelsOpenAI++;
+          return texteIA("Voici notre menu…");
+        },
+      }
+    );
+    return { b, message, ctx, r, appelsOpenAI };
+  }
+
+  it("message de 02:55:14 : fin reconnue (InteractiveData flowResponse), question suivante du serveur sans OpenAI", async () => {
+    const { b, message, ctx, r, appelsOpenAI } = await tour(PARAMS_02_55);
+    expect(message.metadonnees).toMatchObject({ flow_fin: true, flow_reponse: { jeton: JETON, retirer: [] } });
+    expect(message.contenu).toBe("(commande enregistrée depuis le menu WhatsApp)");
+    expect(ctx?.flowTermine).toBe(true);
+    expect(appelsOpenAI).toBe(0);
+    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+    expect(r.texte).not.toMatch(/menu/i);
+    expect(b.table("restaurant_flow_sessions")[0].termine_le).toBeTruthy();
+  });
+
+  it("FlowData seul (encodé deux fois) : jeton lu", () => {
+    expect(messageCommunDepuisTwilio({ ...PARAMS_02_55, InteractiveData: "" })!.metadonnees).toMatchObject({ flow_fin: true, flow_reponse: { jeton: JETON } });
+  });
+
+  it("format Meta nfm_reply.response_json : jeton lu", () => {
+    const m = messageCommunDepuisTwilio({ ...PARAMS_02_55, FlowData: "", InteractiveData: JSON.stringify({ nfm_reply: { name: "flow", response_json: JSON.stringify(reponse) } }) });
+    expect(m!.metadonnees).toMatchObject({ flow_reponse: { jeton: JETON } });
+  });
+
+  it("réponse vide ou incomplète : fin reconnue par le type de message, reprise depuis le panier enregistré", async () => {
+    const { message, ctx, r, appelsOpenAI, b } = await tour({ ...PARAMS_02_55, InteractiveData: "{}", FlowData: "" });
+    expect(message.metadonnees).toMatchObject({ flow_fin: true });
+    expect(message.metadonnees).not.toHaveProperty("flow_reponse");
+    expect(ctx?.flowTermine).toBe(true);
+    expect(appelsOpenAI).toBe(0);
+    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+    // Session la plus récente de la conversation terminée.
+    expect(b.table("restaurant_flow_sessions")[0].termine_le).toBeTruthy();
+  });
+
+  it("sans session retrouvée : la fin reste reconnue, jamais d'appel à OpenAI", async () => {
+    const { r, appelsOpenAI } = await tour({ ...PARAMS_02_55, InteractiveData: JSON.stringify({ flowResponse: {} }), FlowData: "" }, false);
+    expect(appelsOpenAI).toBe(0);
+    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+  });
+
+  it("un choix de liste (ListId) n'est pas pris pour une fin de Flow", () => {
+    const m = messageCommunDepuisTwilio({ ...PARAMS_02_55, InteractiveData: "", FlowData: "", ListId: "P2", ListTitle: "Burger Royal" });
+    expect(m!.metadonnees).not.toHaveProperty("flow_fin");
   });
 });
