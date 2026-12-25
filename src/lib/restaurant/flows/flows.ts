@@ -277,6 +277,10 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
       .from("restaurant_flows")
       .update({ ...base, statut: "actif", flow_id: flowId, flow_brouillon_id: null, flow_version: FLOW_VERSION, erreur: null, erreur_code: null, publie_le: new Date().toISOString() })
       .eq("channel_account_id", c.id);
+    // Diagnostic aussi après une publication réussie (statut réel du Flow,
+    // santé, clé) : avant, il n'était relu qu'en cas d'échec et restait figé
+    // sur l'état « DRAFT » d'un essai précédent.
+    await diagnostiquerFlow(supabase, c.id, deps).catch(() => null);
     return { flowId };
   } catch (e) {
     const message = e instanceof ErreurFlow ? e.message : "Configuration du menu WhatsApp impossible pour le moment.";
