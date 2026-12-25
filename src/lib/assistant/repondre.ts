@@ -487,6 +487,20 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
         reponse.texte = `${resto.localisation.adresse}\n\n${reponse.texte}`;
       }
     }
+    // Messages qui précèdent le message principal (adresse habituelle,
+    // dernières commandes, récapitulatif avant la vente additionnelle…).
+    for (const m of resto?.avant ?? []) {
+      if (!m.texte.trim()) continue;
+      if (m.interactif && demande.envoyerInteractif) {
+        try {
+          await demande.envoyerInteractif(m.texte, m.interactif, { interactif: { type: m.interactif.type } });
+          continue;
+        } catch (erreur) {
+          console.error("[assistant] Message interactif non envoyé : repli en texte", { conversation: conversation.id, erreur: (erreur as Error)?.name });
+        }
+      }
+      await demande.envoyer(m.interactif ? texteAvecChoix(m.texte, m.interactif) : m.texte, "ia");
+    }
     if (interactif && demande.envoyerInteractif) {
       try {
         await demande.envoyerInteractif(reponse.texte, interactif, { ...(metadonnees ?? {}), interactif: { type: interactif.type } });

@@ -97,7 +97,7 @@ describe("4. Relance d'un lien de paiement non payé", () => {
     expect(e.appels).toHaveLength(1);
     expect(e.appels[0].contentSid).toBe("HXpayer");
     expect(e.appels[0].contentVariables?.["2"]).toBe(PAI);
-    expect(e.appels[0].contentVariables?.["1"]).toMatch(/^Ta commande #004 attend ton paiement \(6.000 F CFA\) pour partir en cuisine\. Touche « Payer » ci-dessous/);
+    expect(e.appels[0].contentVariables?.["1"]).toMatch(/^Ta commande #004 \(6.000 F CFA\) n'est pas encore payée, donc rien n'est parti en cuisine\. Elle t'attend quand tu veux ! Touche « Payer » ci-dessous/);
     expect(b.table("restaurant_paiements")[0].rappel_envoye_le).toBe(min(10).toISOString());
     // Une seule fois.
     expect((await traiterPaiementsEnAttente(b.client(), { ...deps, maintenant: () => min(20) })).rappels).toBe(0);
@@ -111,7 +111,7 @@ describe("4. Relance d'un lien de paiement non payé", () => {
     const deps = { envoyer: e.envoyer as never, creerContenu: (async () => "HXpayer") as never };
     expect((await traiterPaiementsEnAttente(b.client(), { ...deps, maintenant: () => min(15) })).rappels).toBe(0);
     expect((await traiterPaiementsEnAttente(b.client(), { ...deps, maintenant: () => min(20) })).rappels).toBe(1);
-    expect(e.appels[0].contentVariables?.["1"]).toMatch(/^Le paiement en ligne de votre commande #004 .* n'est pas encore fait\. Touchez « Payer »/);
+    expect(e.appels[0].contentVariables?.["1"]).toMatch(/^Petit rappel : le paiement en ligne de votre commande #004 .* n'est pas encore fait\. Touchez « Payer »/);
   });
 
   it("bouton refusé par Twilio : repli en texte avec le lien ; commande annulée : pas de relance", async () => {

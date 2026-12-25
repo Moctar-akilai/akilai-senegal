@@ -54,6 +54,9 @@ import {
   reponseDirecteApresOutils,
   NOMS_OUTILS_RESTAURANT,
   piecesRestaurantVides,
+  debutCommande,
+  demandeMenuExplicite,
+  suiteApresMenu,
   type ContexteRestaurant,
   type PiecesRestaurant,
 } from "./outils-restaurant";
@@ -543,7 +546,7 @@ async function genererReponseInterne(
   const avecPieces = (r: ReponseAssistant): ReponseAssistant =>
     pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
   const avecResto = (r: ReponseAssistant): ReponseAssistant =>
-    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee) ? { ...r, restaurant: piecesResto } : r;
+    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee || piecesResto.avant?.length) ? { ...r, restaurant: piecesResto } : r;
   const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecResto(avecPieces(traces.length > 0 ? { ...r, outils: traces } : r));
   const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
   // Rendez-vous non enregistré : l'équipe confirme (transfert).
@@ -580,8 +583,12 @@ async function genererReponseInterne(
   if (restaurant && restaurant.candidats && restaurant.candidats.length > 1 && contexte.supabase) {
     const tu = restaurant.tutoiement;
     if (restaurant.choixApplique?.type === "etablissement" && restaurant.interactifs) {
-      const menuServeur = await envoyerMenuServeur();
-      if (menuServeur) return { ...menuServeur, texte: `${restaurant.etablissement.nom} : c'est noté. ${menuServeur.texte}` };
+      // Restaurant choisi : mode et adresse, puis conditions et menu.
+      const r = await debutCommande({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, `${restaurant.etablissement.nom} : c'est noté.`);
+      if (r) {
+        for (const o of r.outils) traces.push({ outil: o, succes: true });
+        return avecTraces({ texte: r.texte });
+      }
     }
     if (!restaurant.panier.etablissement_choisi) {
       const position = !!dernierClient?.metadonnees?.localisation_client;
@@ -602,12 +609,13 @@ async function genererReponseInterne(
   // Retour du menu WhatsApp (« Enregistrer ma commande ») : le panier est
   // déjà enregistré par le serveur ; la conversation reprend par la question
   // suivante (mode, adresse, créneau…) écrite par le serveur.
-  if (restaurant?.flowTermine) {
+  if (restaurant?.flowTermine && contexte.supabase) {
     traces.push({ outil: "menu_whatsapp", succes: true });
-    const n = restaurant.panier.articles.reduce((s, x) => s + x.quantite, 0);
-    if (n === 0) return avecTraces({ texte: restaurant.tutoiement ? "Ton panier est vide. Tu peux rouvrir le menu quand tu veux." : "Votre panier est vide. Vous pouvez rouvrir le menu quand vous voulez." });
-    const debut = `${n} article${n > 1 ? "s" : ""} dans ${restaurant.tutoiement ? "ton" : "votre"} panier.`;
-    return avecTraces({ texte: `${debut} ${poserEtape(piecesResto, prochaineEtape(restaurant, maintenant, piecesResto.langue))}` });
+    const r = await suiteApresMenu({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant });
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      return avecTraces({ texte: r.texte });
+    }
   }
   // Clic sur un bouton ou choix dans une liste : suite écrite par le
   // serveur, sans appel à OpenAI.
@@ -630,6 +638,26 @@ async function genererReponseInterne(
       for (const o of r.outils) traces.push({ outil: o, succes: true });
       const chrono = chronoActuel();
       if (chrono) chrono.chemin = `serveur:etape:${etapeEnCours ?? "aucune"}`;
+      return avecTraces({ texte: r.texte });
+    }
+  }
+  // Début de commande (« je veux commander », QR de table) panier vide : le
+  // mode et l'adresse d'abord, puis les conditions avec le menu. Une
+  // demande explicite du menu (« le menu », « la carte ») l'envoie tout de suite.
+  if (
+    restaurant &&
+    contexte.supabase &&
+    restaurant.interactifs &&
+    !restaurant.choixApplique &&
+    !restaurant.choix &&
+    restaurant.panier.articles.length === 0 &&
+    (restaurant.tableDetectee || (demandeMenuSeule(dernierClient?.contenu, restaurant.menu) && !demandeMenuExplicite(dernierClient?.contenu)))
+  ) {
+    const r = await mesurer("serveur:debut", () => debutCommande({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:debut";
       return avecTraces({ texte: r.texte });
     }
   }

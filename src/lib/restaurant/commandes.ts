@@ -192,6 +192,10 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
       const { data: plat } = await supabase.from("restaurant_produits").select("id").eq("id", r.offres.produit_offert.produit_id).eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
       if (!plat) throw new ErreurCommande("Produit offert : ce plat n'existe pas dans cet établissement.");
     }
+    if (r.ventes.suggestion_generale) {
+      const { data: plat } = await supabase.from("restaurant_produits").select("id").eq("id", r.ventes.suggestion_generale).eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+      if (!plat) throw new ErreurCommande("Ventes additionnelles : ce plat n'existe pas dans cet établissement.");
+    }
     maj = { experience: r };
   } else throw new ErreurCommande("Section de réglages inconnue.");
   const { error } = await supabase

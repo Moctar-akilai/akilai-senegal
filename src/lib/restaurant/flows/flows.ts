@@ -20,6 +20,7 @@ import {
   ecranProduits,
   actionDepuisEcran,
   ajoutDirect,
+  extrasPour,
   changerQuantite,
   donneesCompletes,
   ECRAN_ACCUEIL_FLOW,
@@ -435,6 +436,7 @@ async function sauverPanierSession(supabase: SupabaseClient, s: Session, p: Pani
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
+    ...(p.vente_detail?.menu_vu ? { vente_detail: p.vente_detail } : {}),
   };
   if (p.id) await supabase.from("restaurant_paniers").update(ligne).eq("id", p.id).eq("gestionnaire_id", s.gestionnaire_id);
   else {
@@ -542,7 +544,9 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     supabase.from("restaurant_etablissements").select("experience").eq("id", session.etablissement_id).eq("gestionnaire_id", session.gestionnaire_id).maybeSingle(),
   ]);
   let panier = panierLu;
-  const tutoiement = lireExperience((etab as { experience: unknown } | null)?.experience).ton === "tutoiement";
+  const experience = lireExperience((etab as { experience: unknown } | null)?.experience);
+  const tutoiement = experience.ton === "tutoiement";
+  const ventes = experience.ventes;
   const photos = deps.images === false ? {} : await photosEtablissement(supabase, session.gestionnaire_id, session.etablissement_id);
   const vignettesCategories = async () =>
     miniatures(supabase, photos, [...menu.categories.map((c) => c.produits.find((p) => photos[p.id])?.id).filter((x): x is string => !!x), ...menu.formules.filter((x) => photos[x.id]).slice(0, 1).map((x) => x.id)]);
@@ -563,7 +567,14 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const ficheProduit = async (ref: string, categorie: string, opts: { erreur?: string | null; message?: string | null } = {}) => {
     const id = toutesLesRefs.find((x) => x.ref === ref)?.id;
     const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
-    return ecranProduit(menu, ref, categorie, image, { ...opts, panier });
+    const extras = extrasPour(menu, ref, ventes);
+    // Groupe « Un petit extra ? » montré : compté dans les statistiques
+    // (vente additionnelle proposée dans le menu).
+    if (extras.length && !panier.vente_detail?.menu_vu) {
+      panier.vente_detail = { ...(panier.vente_detail ?? { type: "menu", ref_id: null, sous_total_avant: 0, articles_avant: [] }), menu_vu: true };
+      await sauverPanierSession(supabase, session, panier, maintenant);
+    }
+    return ecranProduit(menu, ref, categorie, image, { ...opts, panier, extras });
   };
   const ecranPanierActuel = (message?: string | null) => repondre(ecranPanier(panier, menu.devise, { tutoiement, message }));
   const ajoute = (q: number, nom: string) => `✓ ${q} × ${nom} ajouté${q > 1 ? "s" : ""} au panier`;
@@ -585,7 +596,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
       // réaffiche avec la confirmation), sinon fiche du plat ou de la formule.
       const ref = String(charge.produit ?? "");
       const categorie = String(charge.categorie ?? categorieDe(ref));
-      if (ajoutDirect(menu, ref)) {
+      if (ajoutDirect(menu, ref, ventes)) {
         const demande = demandeDepuisFormulaire({ ref, quantite: charge.quantite });
         const r = construireArticle(menu, demande);
         if (!("erreur" in r)) {
@@ -615,8 +626,17 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
         return e ? repondre(e) : ecranPanierActuel();
       }
       ajouterArticle(panier.articles, r.article);
+      // « Un petit extra ? » : chaque plat choisi devient une ligne séparée.
+      const permis = new Set(extrasPour(menu, demande.ref, ventes).map((x) => x.ref.toUpperCase()));
+      const extrasAjoutes: string[] = [];
+      for (const ref of demande.extras.filter((x) => permis.has(x.toUpperCase()))) {
+        const x = construireArticle(menu, { ref, quantite: 1, options: [], choix: [], remarque: null });
+        if ("erreur" in x) continue;
+        ajouterArticle(panier.articles, { ...x.article, vente: "menu" });
+        extrasAjoutes.push(x.article.nom);
+      }
       await sauverPanierSession(supabase, session, panier, maintenant);
-      const e = await ficheProduit(demande.ref, categorie, { message: `${ajoute(r.article.quantite, r.article.nom)}. ${tutoiement ? "Reviens" : "Revenez"} en arrière pour ajouter d'autres plats.` });
+      const e = await ficheProduit(demande.ref, categorie, { message: `${ajoute(r.article.quantite, r.article.nom)}${extrasAjoutes.length ? ` + ${extrasAjoutes.join(", ")}` : ""}. ${tutoiement ? "Reviens" : "Revenez"} en arrière pour ajouter d'autres plats.` });
       return e ? repondre(e) : ecranPanierActuel();
     }
     case "quantite": {

@@ -46,10 +46,18 @@ export function IndicateursRestaurant({ a, b, complet = true }: { a: Statistique
           <Indicateur libelle="Payées en ligne" aide="Commandes acceptées payées par le lien de paiement de votre compte." valeur={a.enLigne.nombre ? `${nombre(a.enLigne.nombre)} · ${montants(a.enLigne.montant)}` : "0"} v={v((s) => s.enLigne.nombre)} />
           <Indicateur
             libelle="Ventes additionnelles"
-            aide="Propositions faites par l'assistant juste avant le récapitulatif, et part acceptée par vos clients."
+            aide="Propositions faites après le récapitulatif, et part acceptée par vos clients."
             valeur={a.ventes.proposees ? `${nombre(a.ventes.acceptees)} / ${nombre(a.ventes.proposees)}${taux !== null ? ` · ${taux} %` : ""}` : "—"}
             v={v((s) => s.ventes.acceptees)}
           />
+          {(a.ventesMenu?.proposees ?? 0) > 0 && (
+            <Indicateur
+              libelle="Extras dans le menu"
+              aide="Commandes où le groupe « Un petit extra ? » a été montré dans le menu WhatsApp, et part où un extra a été ajouté."
+              valeur={`${nombre(a.ventesMenu.acceptees)} / ${nombre(a.ventesMenu.proposees)} · ${Math.round((a.ventesMenu.acceptees / a.ventesMenu.proposees) * 100)} %`}
+              v={v((s) => s.ventesMenu?.acceptees ?? 0)}
+            />
+          )}
           <Indicateur libelle="Refusées ou annulées" valeur={nombre(a.refusees + a.annulees)} v={v((s) => s.refusees + s.annulees)} inverse />
           <Indicateur libelle="Délai d'acceptation" aide="Temps moyen entre l'arrivée de la commande sur l'écran et son acceptation." valeur={libelleDelai(a.delaiAcceptationSecondes) ?? "—"} v={v((s) => s.delaiAcceptationSecondes)} inverse />
         </>
@@ -122,7 +130,8 @@ export function SectionRestaurant({ a, b, jours, nomPeriode, fidelisation, recla
               <IndicateursReclamations r={reclamations} />
             </div>
           )}
-          {a.ventes.acceptees > 0 && <p className="text-xs text-texte-secondaire">Ventes additionnelles acceptées : {montants(a.ventes.montant)} ajoutés aux commandes.</p>}
+          {a.ventes.acceptees > 0 && <p className="text-xs text-texte-secondaire">Ventes additionnelles acceptées après le récapitulatif : {montants(a.ventes.montant)} ajoutés aux commandes.</p>}
+          {(a.ventesMenu?.acceptees ?? 0) > 0 && <p className="text-xs text-texte-secondaire">Extras ajoutés depuis le menu : {montants(a.ventesMenu.montant)}.</p>}
           <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <div className="min-w-0">
               <h3 className="mb-2 text-sm font-medium text-encre">Commandes par jour</h3>

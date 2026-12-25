@@ -47,7 +47,10 @@ export type StatistiquesRestaurant = {
   enLigne: { nombre: number; montant: Partial<Record<Devise, number>> };
   produits: { nom: string; quantite: number; montant: number; devise: Devise }[];
   heures: number[];
+  // Ventes additionnelles proposées après le récapitulatif (ventes) et
+  // groupe « Un petit extra ? » vu dans le menu WhatsApp (ventesMenu).
   ventes: { proposees: number; acceptees: number; montant: Partial<Record<Devise, number>> };
+  ventesMenu: { proposees: number; acceptees: number; montant: Partial<Record<Devise, number>> };
   sansIntervention: { connues: number; sans: number };
   refusees: number;
   annulees: number;
@@ -73,6 +76,7 @@ export function calculerStatistiquesRestaurant(lignes: LigneStat[], debut: Date,
     produits: [],
     heures: Array(24).fill(0),
     ventes: { proposees: 0, acceptees: 0, montant: {} },
+    ventesMenu: { proposees: 0, acceptees: 0, montant: {} },
     sansIntervention: { connues: 0, sans: 0 },
     refusees: 0,
     annulees: 0,
@@ -117,6 +121,14 @@ export function calculerStatistiquesRestaurant(lignes: LigneStat[], debut: Date,
       if (c.vente_additionnelle.acceptee) {
         s.ventes.acceptees++;
         ajouter(s.ventes.montant, c.devise, Number(c.vente_additionnelle.montant) || 0);
+      }
+    }
+    const menu = c.vente_additionnelle?.menu;
+    if (menu?.proposee) {
+      s.ventesMenu.proposees++;
+      if (menu.acceptee) {
+        s.ventesMenu.acceptees++;
+        ajouter(s.ventesMenu.montant, c.devise, Number(menu.montant) || 0);
       }
     }
 
@@ -178,9 +190,12 @@ export function lignesCsvRestaurant(a: StatistiquesRestaurant, b: StatistiquesRe
     ["Panier moyen", montants(a.panierMoyen), b ? montants(b.panierMoyen) : null],
     ["Payées en ligne (nombre)", a.enLigne.nombre, b?.enLigne.nombre],
     ["Payées en ligne (montant)", montants(a.enLigne.montant), b ? montants(b.enLigne.montant) : null],
-    ["Ventes additionnelles proposées", a.ventes.proposees, b?.ventes.proposees],
-    ["Ventes additionnelles acceptées", a.ventes.acceptees, b?.ventes.acceptees],
+    ["Ventes additionnelles proposées (après le récapitulatif)", a.ventes.proposees, b?.ventes.proposees],
+    ["Ventes additionnelles acceptées (après le récapitulatif)", a.ventes.acceptees, b?.ventes.acceptees],
     ["Montant des ventes additionnelles", montants(a.ventes.montant), b ? montants(b.ventes.montant) : null],
+    ["Extras du menu proposés", a.ventesMenu.proposees, b?.ventesMenu.proposees],
+    ["Extras du menu acceptés", a.ventesMenu.acceptees, b?.ventesMenu.acceptees],
+    ["Montant des extras du menu", montants(a.ventesMenu.montant), b ? montants(b.ventesMenu.montant) : null],
     ["Part sans intervention humaine (%)", partSansIntervention(a), b ? partSansIntervention(b) : null],
     ["Commandes refusées", a.refusees, b?.refusees],
     ["Commandes annulées", a.annulees, b?.annulees],

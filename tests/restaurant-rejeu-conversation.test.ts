@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { adresseMemoireDepuis, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { ajoutDirect, extrasPour } from "@/lib/restaurant/flows/flow-commun";
 import { BaseMemoire } from "./base-memoire";
 import { genererReponseAssistant, type DependancesAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
 import {
@@ -136,22 +138,23 @@ function dernierResultat(req: Requete): Record<string, unknown> {
 }
 const impose = (req: Requete) => (req as { tool_choice?: { function?: { name?: string } } }).tool_choice?.function?.name ?? null;
 
-type Tour = { client: string; choix?: string; script: Script };
+type Tour = { client: string; choix?: string; script: Script; metadonnees?: Record<string, unknown>; avant?: (b: BaseMemoire) => void };
 
-async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void; deps?: ContexteExecutionRestaurant["deps"] } = {}) {
+async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void; deps?: ContexteExecutionRestaurant["deps"]; memoire?: MemoireContact } = {}) {
   const b = base();
   options.preparer?.(b);
   const historique: (MessageHistorique & { created_at: string })[] = [];
-  const resultats: { texte: string; interactif: unknown; localisation: unknown; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
+  const resultats: { texte: string; interactif: unknown; localisation: unknown; avant: { texte: string; interactif: unknown }[]; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
   let instant = (options.debut ?? DEBUT).getTime();
   for (const tour of tours) {
     instant += 20_000;
     const maintenant = new Date(instant);
-    historique.push({ direction: "entrant", contenu: tour.client, metadonnees: tour.choix ? { interactif_choix: tour.choix } : {}, created_at: maintenant.toISOString() });
+    tour.avant?.(b);
+    historique.push({ direction: "entrant", contenu: tour.client, metadonnees: { ...(tour.choix ? { interactif_choix: tour.choix } : {}), ...(tour.metadonnees ?? {}) }, created_at: maintenant.toISOString() });
     const ctx = await chargerContexteRestaurant(b.client(), {
       gestionnaireId: G,
       conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO, dernier_entrant_le: maintenant.toISOString() },
-      contact: { nom: "Mohamed", telephone: "+33600000001" },
+      contact: { nom: "Mohamed", telephone: "+33600000001", memoire: options.memoire },
       historique,
       maintenant,
     });
@@ -171,7 +174,7 @@ async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: Ba
     );
     instant += 5_000;
     historique.push({ direction: "sortant", contenu: reponse.texte, metadonnees: {}, created_at: new Date(instant).toISOString() });
-    resultats.push({ texte: reponse.texte, interactif: reponse.restaurant?.interactif ?? null, localisation: reponse.restaurant?.localisation ?? null, requetes, ctx });
+    resultats.push({ texte: reponse.texte, interactif: reponse.restaurant?.interactif ?? null, localisation: reponse.restaurant?.localisation ?? null, avant: reponse.restaurant?.avant ?? [], requetes, ctx });
   }
   return { b, resultats };
 }
@@ -180,7 +183,10 @@ async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: Ba
 const TOURS: Tour[] = [
   { client: "Bonjour", script: () => texteIA("Bonjour Mohamed ! Comment puis-je vous aider aujourd'hui ? 😊") },
   {
-    client: "Je voudrais passer commande",
+    // Depuis le parcours du 25/12, « je veux commander » demande d'abord le
+    // mode et l'adresse (voir « parcours de commande du 25 décembre ») : ce
+    // rejeu demande le menu, comme le client pouvait le faire.
+    client: "Je voudrais voir le menu",
     script: (_r, n) =>
       n === 0
         ? appelIA("consulter_menu", {})
@@ -309,7 +315,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
 
     // L'IA insiste sans outil : réponse neutre, rien d'annoncé.
     const ko = await rejouer([{ client: "Un burger royal svp", script: () => texteIA("Le Burger Royal a été ajouté à votre panier !") }]);
-    expect(ko.resultats[0].texte).toMatch(/^Je n'ai pas pu mettre à jour ton panier\. Qu'est-ce que tu veux commander \?/);
+    expect(ko.resultats[0].texte).toMatch(/^Je n'ai pas pu mettre à jour ton panier\. Tu veux ta commande sur place, à emporter ou livraison \?/);
     expect(ko.resultats[0].requetes).toHaveLength(2);
   });
 
@@ -454,7 +460,7 @@ describe("rejeu de la conversation du 23 décembre (doublon, récapitulatif, mes
     // L'IA écrivait le menu en texte sans consulter_menu : le serveur envoie
     // lui-même le menu interactif (aucun appel au modèle).
     {
-      client: "Bonjour je voudrais commander",
+      client: "Bonjour je voudrais voir le menu",
       script: () => texteIA("Bonjour Mohamed ! Voici quelques options de notre menu :\n\n- Burger Royal : 12,50 €\n- Tiramisu : 5,00 €\n- Coca-cola : 2,50 €\n\nVous pouvez me dire le plat que vous désirez !"),
     },
     { client: "Burger royal", script: (r, n) => (n === 0 ? appelIA("gerer_panier", { action: "ajouter", ref: "P2", quantite: 2 }) : texteIA("Votre panier contient désormais 1 × Burger Royal. Livraison, à emporter ou sur place ?")) },
@@ -591,32 +597,44 @@ describe("clics et choix sans IA", () => {
   const sansIA: Script = (_r) => {
     throw new Error(`OpenAI ne doit pas être appelé pour un clic (${String([..._r.messages].reverse().find((m) => m.role === "user")?.content)})`);
   };
-  it("menu, plat, panier, valider, non merci, mode, je confirme : aucune requête OpenAI, commande créée", async () => {
+  it("mode, menu, plat, panier, valider, non merci, je confirme : aucune requête OpenAI, commande créée", async () => {
     const { b, resultats } = await rejouer([
       { client: "Je veux commander", script: sansIA },
+      { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
       { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
       { client: "Ajouter autre chose", choix: "Ajouter autre chose (MENU)", script: sansIA },
       { client: "Coca-cola", choix: "Coca-cola (P3)", script: sansIA },
       { client: "Voir le panier", choix: "Voir le panier (PANIER)", script: sansIA },
       { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
       { client: "Non merci", choix: "Non merci (VALIDER)", script: sansIA },
-      { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
       { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
-    ]);
+    ], {
+      // Suggestion générale du restaurant, proposée après le récapitulatif.
+      preparer: (b) => {
+        b.table("restaurant_etablissements")[0].experience = { ventes: { mode: "apres", suggestion_generale: "00000000-0000-4000-8000-0000000000a1" } };
+      },
+    });
     for (const r of resultats) expect(r.requetes).toHaveLength(0);
-    const [menu, plat, autre, , panier, valider, nonMerci, mode, confirme] = resultats;
-    expect(menu.interactif).toMatchObject({ type: "liste" });
+    const [debut, mode, plat, autre, , panier, valider, nonMerci, confirme] = resultats;
+    // Le mode d'abord, puis le message de conditions avec le menu.
+    expect(debut.texte).toBe("Avec plaisir ! Tu veux ta commande sur place, à emporter ou livraison ?");
+    expect(debut.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "MODE:sur_place" }, { id: "MODE:a_emporter" }, { id: "MODE:livraison" }] });
+    expect(mode.texte).toMatch(/^Sur place, c'est noté\. \*Restaurant test Akilai\*/);
+    expect(mode.texte).toContain("Compose ta commande dans le menu, ou écris-la moi directement !");
+    expect(mode.interactif).toMatchObject({ type: "liste" });
     expect(plat.texte).toBe("Burger Royal : c'est ajouté à ton panier. Tu veux autre chose ?");
     expect(autre.interactif).toMatchObject({ type: "liste" });
     expect(panier.texte).toContain("1 × Burger Royal");
     expect(panier.texte).toContain("1 × Coca-cola");
     expect(panier.texte).toContain("Sous-total : 15,00");
-    // Valider : vente additionnelle (une seule) ou question suivante.
-    expect(valider.texte.length).toBeGreaterThan(5);
-    expect(nonMerci.interactif).toMatchObject({ type: "boutons", boutons: expect.arrayContaining([{ id: "MODE:sur_place", titre: "Sur place" }]) });
-    expect(nonMerci.texte).toMatch(/^Tu veux ta commande/);
-    expect(mode.texte).toContain("Burger Royal");
-    expect(mode.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    // Valider : le récapitulatif (mode déjà connu), puis la proposition.
+    expect(valider.avant[0].texte).toMatch(/^\*Récapitulatif de ta commande\*/);
+    expect(valider.avant[0].texte).toContain("Pour modifier, écris-moi ou envoie un vocal.");
+    expect(valider.avant[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(valider.texte).toBe("Si tu veux compléter ta commande : Tiramisu (5,00 €).".replace(" €", "\u00a0€"));
+    expect(valider.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "AJOUTER:P1" }, { id: "VALIDER", titre: "Non merci" }] });
+    expect(nonMerci.texte).toBe("Pas de souci ! Tout est prêt. Je confirme ta commande ?");
+    expect(nonMerci.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
     expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "sur_place", total: 15 });
@@ -671,7 +689,9 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     const { b, resultats } = await rejouer(
       [
         { client: "Bonjour", script: () => texteIA("Bonjour Mohamed ! Qu'est-ce qui te ferait plaisir aujourd'hui ?") },
-        { client: "Je voudrais commander", script: sansIA },
+        // Rejeu historique : le menu est demandé directement (« je voudrais
+        // commander » pose maintenant d'abord le mode, voir plus bas).
+        { client: "Je voudrais voir le menu", script: sansIA },
         { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
         { client: "Ajouter autre chose", choix: "Ajouter autre chose (MENU)", script: sansIA },
         { client: "P1", choix: "Tiramisu (P1)", script: sansIA },
@@ -728,10 +748,9 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     expect(adresseOk.texte).toContain("Récapitulatif");
     expect(adresseOk.texte).toContain("2 × Burger Royal");
     expect(adresseOk.texte).toContain("6 rue de la pomme, 31000 Toulouse");
-    // Aucun créneau choisi : « dès que possible » avec une estimation
-    // (préparation + trajet), plus le premier créneau de 15 min ; la commande
-    // n'enregistre pas d'heure choisie.
-    expect(adresseOk.texte).toMatch(/Livraison : dès que possible \(vers \d\d:\d\d\)/);
+    // Aucun créneau choisi : fourchette d'après les délais (préparation +
+    // trajet) ; la commande n'enregistre pas d'heure choisie.
+    expect(adresseOk.texte).toMatch(/Livraison prévue entre \d\d:\d\d et \d\d:\d\d/);
     expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30, creneau: null });
@@ -1067,7 +1086,7 @@ describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
     expect(message.contenu).toBe("(commande enregistrée depuis le menu WhatsApp)");
     expect(ctx?.flowTermine).toBe(true);
     expect(appelsOpenAI).toBe(0);
-    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+    expect(r.texte).toBe("2 Burger Royal, 1 Tiramisu et 2 Coca-cola, c'est noté ! Tu veux ta commande sur place, à emporter ou livraison ?");
     expect(r.texte).not.toMatch(/menu/i);
     expect(b.table("restaurant_flow_sessions")[0].termine_le).toBeTruthy();
   });
@@ -1087,7 +1106,7 @@ describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
     expect(message.metadonnees).not.toHaveProperty("flow_reponse");
     expect(ctx?.flowTermine).toBe(true);
     expect(appelsOpenAI).toBe(0);
-    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+    expect(r.texte).toBe("2 Burger Royal, 1 Tiramisu et 2 Coca-cola, c'est noté ! Tu veux ta commande sur place, à emporter ou livraison ?");
     // Session la plus récente de la conversation terminée.
     expect(b.table("restaurant_flow_sessions")[0].termine_le).toBeTruthy();
   });
@@ -1095,11 +1114,195 @@ describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
   it("sans session retrouvée : la fin reste reconnue, jamais d'appel à OpenAI", async () => {
     const { r, appelsOpenAI } = await tour({ ...PARAMS_02_55, InteractiveData: JSON.stringify({ flowResponse: {} }), FlowData: "" }, false);
     expect(appelsOpenAI).toBe(0);
-    expect(r.texte).toMatch(/^5 articles dans ton panier\./);
+    expect(r.texte).toBe("2 Burger Royal, 1 Tiramisu et 2 Coca-cola, c'est noté ! Tu veux ta commande sur place, à emporter ou livraison ?");
   });
 
   it("un choix de liste (ListId) n'est pas pris pour une fin de Flow", () => {
     const m = messageCommunDepuisTwilio({ ...PARAMS_02_55, InteractiveData: "", FlowData: "", ListId: "P2", ListTitle: "Burger Royal" });
     expect(m!.metadonnees).not.toHaveProperty("flow_fin");
+  });
+});
+
+// Parcours de commande du 25 décembre (inspiré de deux commandes réelles) :
+// mode et adresse avant le menu, message de conditions avec « Voir le
+// menu », phrase de résumé à la fin du menu, récapitulatif en fourchette,
+// vente additionnelle après le récapitulatif.
+describe("parcours de commande du 25 décembre", () => {
+  const DEBUT_25 = new Date("2026-12-25T11:00:00Z");
+  const ADRESSE = { texte: "6 rue de la Pomme", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.6, longitude: 1.44 };
+  const geocoder = async (texte: string) =>
+    /lilas/i.test(texte) ? { latitude: 43.61, longitude: 1.45, adresse: "8 Rue des Lilas 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte" as const } : null;
+  const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
+  const sansIA: Script = (r) => {
+    throw new Error(`OpenAI ne doit pas être appelé (${String([...r.messages].reverse().find((m) => m.role === "user")?.content)})`);
+  };
+  // Fin du menu WhatsApp : le panier rempli par les écrans du Flow.
+  const finFlow = (articles: { ref: string; nom: string; prix: number; quantite: number }[]): Tour => ({
+    client: "(commande enregistrée depuis le menu WhatsApp)",
+    metadonnees: { flow_fin: true },
+    script: sansIA,
+    avant: (b) => {
+      const p = b.table("restaurant_paniers").find((x) => x.statut === "actif")!;
+      p.articles = articles.map((a, i) => ({ id: `l-${i}`, type: "produit", ref_id: `00000000-0000-4000-8000-0000000000a${a.ref.slice(1)}`, nom: a.nom, prix_unitaire: a.prix, quantite: a.quantite, options: [], choix: [], remarque: null }));
+    },
+  });
+  const ancienneLivraison = (b: BaseMemoire) =>
+    b.inserer("restaurant_commandes", {
+      id: crypto.randomUUID(),
+      gestionnaire_id: G,
+      etablissement_id: E,
+      contact_id: CONTACT,
+      conversation_id: CONV,
+      numero: 3,
+      statut: "terminee",
+      mode: "livraison",
+      adresse: { ...ADRESSE, zone: "6rwepzyp" },
+      table_nom: null,
+      articles: [{ id: "l-1", type: "produit", ref_id: "00000000-0000-4000-8000-0000000000a2", nom: "Burger Royal", prix_unitaire: 12.5, quantite: 1, options: [], choix: [], remarque: null }],
+      remises: [],
+      created_at: "2026-12-20T12:00:00Z",
+    });
+
+  const TIRAMISU = "00000000-0000-4000-8000-0000000000a1";
+  const COCA = "00000000-0000-4000-8000-0000000000a3";
+
+  it("livraison à l'adresse habituelle : remise d'office, conditions avec le menu, résumé, récapitulatif en fourchette, produit offert, vente après le récapitulatif", async () => {
+    const { b, resultats } = await rejouer(
+      [
+        { client: "Je veux commander", script: sansIA },
+        { client: "Livraison ici", choix: "Livraison ici (ADRESSE_HABITUELLE)", script: sansIA },
+        finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 2 }]),
+        { client: "Ajouter", choix: "Ajouter (AJOUTER:P3)", script: sansIA },
+        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+      ],
+      {
+        debut: DEBUT_25,
+        deps,
+        memoire: { adresse: adresseMemoireDepuis(ADRESSE, DEBUT_25)! },
+        preparer: (bb) => {
+          ancienneLivraison(bb);
+          bb.table("restaurant_etablissements")[0].experience = {
+            offres: { bienvenue: { actif: false, type: "montant", valeur: 0, minimum: 0 }, produit_offert: { actif: true, seuil: 20, produit_id: TIRAMISU }, codes: [] },
+            ventes: { mode: "apres", suggestion_generale: COCA },
+          };
+        },
+      }
+    );
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [debut, ici, fin, ajout, confirme] = resultats;
+
+    // 1. Adresse habituelle remise d'office, avec les quatre choix (liste :
+    // trois boutons au plus chez WhatsApp), puis « Comme la dernière fois ? ».
+    expect(debut.avant[0].texte).toBe("Je l'ai remis en livraison au 6 rue de la Pomme, 31000 Toulouse, comme la dernière fois. Dis-moi si quelque chose a changé !");
+    expect(debut.avant[0].interactif).toMatchObject({
+      type: "liste",
+      items: [{ id: "ADRESSE_HABITUELLE", titre: "Livraison ici" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }, { id: "MODE:a_emporter", titre: "À emporter" }, { id: "MODE:sur_place", titre: "Sur place" }],
+    });
+    expect(debut.avant[1].texte).toMatch(/^Comme la dernière fois \? 1 × Burger Royal/);
+    // 2. Conditions en un seul message, menu attaché.
+    expect(debut.texte).toBe(
+      "Ta commande sera préparée par *Restaurant test Akilai*.\n• Livraison en 50–70 min\n• Livraison offerte\n• Tiramisu offert dès 20,00\u00a0€\n\nCompose ta commande dans le menu, ou écris-la moi directement !"
+    );
+    expect(debut.interactif).toMatchObject({ type: "liste", items: [{ id: "P1" }, { id: "P2" }, { id: "P3" }] });
+    expect(b.table("restaurant_paniers")[0]).toMatchObject({ mode: "livraison" });
+    // « Livraison ici » : aucune question, les conditions et le menu.
+    expect(ici.texte).toContain("Compose ta commande dans le menu");
+
+    // 3. Fin du menu : phrase de résumé (produit offert ajouté), puis le
+    // récapitulatif, et la vente additionnelle en dernier.
+    expect(fin.avant[0].texte).toBe("2 Burger Royal, avec ton Tiramisu offert, je t'envoie le récap !");
+    const recap = fin.avant[1].texte;
+    expect(recap).toContain("1 × Tiramisu (offert) : 0,00");
+    expect(recap).toMatch(/Livraison prévue entre \d\d:\d\d et \d\d:\d\d/);
+    expect(recap).toContain("Tu économises 5,00");
+    expect(recap).toMatch(/Tu confirmes ta commande \?\nPour modifier, écris-moi ou envoie un vocal\.$/);
+    expect(fin.texte).toBe("Si tu veux compléter ta commande : Coca-cola (2,50\u00a0€).");
+    expect(fin.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "AJOUTER:P3" }, { id: "VALIDER", titre: "Non merci" }] });
+
+    // 5. « Ajouter » : nouveau récapitulatif à jour, plus de proposition.
+    expect(ajout.texte).toContain("1 × Coca-cola : 2,50");
+    expect(ajout.texte).toContain("Récapitulatif");
+    expect(ajout.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    const commande = b.table("restaurant_commandes").find((c) => c.numero === 1)!;
+    expect(commande).toMatchObject({ mode: "livraison", total: 27.5 });
+    expect(commande.vente_additionnelle).toMatchObject({ proposee: true, acceptee: true });
+  });
+
+  it("nouvelle adresse : mode, adresse, carte de confirmation, conditions avec le menu, puis le récapitulatif sans autre question", async () => {
+    const { b, resultats } = await rejouer(
+      [
+        { client: "Bonjour je veux commander", script: sansIA },
+        { client: "Livraison", choix: "Livraison (MODE:livraison)", script: sansIA },
+        { client: "8 rue des Lilas 31000 Toulouse", script: sansIA },
+        { client: "C'est bien ça", choix: "C'est bien ça (ADRESSE_OK)", script: sansIA },
+        finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 1 }]),
+      ],
+      { debut: DEBUT_25, deps }
+    );
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    const [debut, mode, adresse, ok, fin] = resultats;
+    expect(debut.texte).toBe("Avec plaisir ! Tu veux ta commande sur place, à emporter ou livraison ?");
+    expect(mode.texte).toBe("Livraison, c'est noté. Quelle est ton adresse de livraison complète, avec le code postal ?");
+    expect(adresse.texte).toBe("Voici ton adresse sur la carte : 8 Rue des Lilas 31000 Toulouse. C'est bien ça ?");
+    expect(adresse.localisation).not.toBeNull();
+    expect(ok.texte).toBe("Adresse confirmée. Ta commande sera préparée par *Restaurant test Akilai*.\n• Livraison en 50–70 min\n• Livraison offerte\n\nCompose ta commande dans le menu, ou écris-la moi directement !");
+    expect(ok.interactif).toMatchObject({ type: "liste" });
+    // Aucune suggestion possible (un seul plat restant hors panier : pas
+    // de vente) ou vente après le récapitulatif : le récapitulatif est là.
+    expect(fin.avant[0].texte).toBe("1 Burger Royal, je t'envoie le récap !");
+    const recap = [fin.texte, ...fin.avant.map((a) => a.texte)].find((t) => t.startsWith("*Récapitulatif"))!;
+    expect(recap).toContain("Adresse : 8 rue des Lilas, 31000 Toulouse");
+    expect(recap).toMatch(/Livraison prévue entre 12:55 et 13:15/);
+    expect(b.table("restaurant_paniers")[0]).toMatchObject({ mode: "livraison" });
+  });
+
+  it("à emporter : conditions de retrait en fourchette, récapitulatif « Retrait prévu entre… »", async () => {
+    const { resultats } = await rejouer(
+      [{ client: "Je veux commander", script: sansIA }, { client: "À emporter", choix: "À emporter (MODE:a_emporter)", script: sansIA }, finFlow([{ ref: "P3", nom: "Coca-cola", prix: 2.5, quantite: 2 }])],
+      { debut: DEBUT_25, deps, preparer: (bb) => (bb.table("restaurant_etablissements")[0].experience = { ventes: { mode: "aucune", suggestion_generale: null } }) }
+    );
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    expect(resultats[1].texte).toBe("À emporter, c'est noté. Retrait chez *Restaurant test Akilai*.\n• Prête en 20–35 min\n\nCompose ta commande dans le menu, ou écris-la moi directement !");
+    expect(resultats[2].avant[0].texte).toBe("2 Coca-cola, je t'envoie le récap !");
+    expect(resultats[2].texte).toContain("Retrait prévu entre 12:25 et 12:40");
+    // Ventes additionnelles « Aucune » : pas de proposition.
+    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+  });
+
+  it("sur place avec le QR d'une table : table et conditions tout de suite, sans question de mode", async () => {
+    const { b, resultats } = await rejouer([{ client: "Bonjour, je suis à la table 4 (Restaurant test Akilai)", script: sansIA }, finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 1 }])], {
+      debut: DEBUT_25,
+      deps,
+      preparer: (bb) => {
+        bb.inserer("restaurant_tables", { id: crypto.randomUUID(), gestionnaire_id: G, etablissement_id: E, nom: "4", position: 0, active: true });
+        bb.table("restaurant_etablissements")[0].experience = { ventes: { mode: "aucune", suggestion_generale: null } };
+      },
+    });
+    for (const r of resultats) expect(r.requetes).toHaveLength(0);
+    expect(resultats[0].texte).toBe("Avec plaisir ! *Restaurant test Akilai* · Table 4\n• Servie en 20–35 min\n\nCompose ta commande dans le menu, ou écris-la moi directement !");
+    expect(resultats[0].interactif).toMatchObject({ type: "liste" });
+    expect(b.table("restaurant_paniers")[0]).toMatchObject({ mode: "sur_place", table_nom: "4" });
+    expect(resultats[1].avant[0].texte).toBe("1 Burger Royal, je t'envoie le récap !");
+    expect(resultats[1].texte).toContain("Table : 4");
+  });
+
+  it("vente « Dans le menu » : groupe « Un petit extra ? » avec les suggestions du plat, aucune relance après le récapitulatif", async () => {
+    const { resultats } = await rejouer([{ client: "Je veux commander", script: sansIA }, { client: "À emporter", choix: "À emporter (MODE:a_emporter)", script: sansIA }, finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 1 }])], {
+      debut: DEBUT_25,
+      deps,
+      preparer: (bb) => {
+        bb.table("restaurant_produits").find((p) => p.nom === "Burger Royal")!.suggestions = [COCA, TIRAMISU];
+        bb.table("restaurant_etablissements")[0].experience = { ventes: { mode: "menu", suggestion_generale: null } };
+      },
+    });
+    const menu = resultats[0].ctx!.menu;
+    const ventes = { mode: "menu" as const, suggestion_generale: null };
+    expect(extrasPour(menu, "P2", ventes).map((p) => p.nom)).toEqual(["Coca-cola", "Tiramisu"]);
+    expect(ajoutDirect(menu, "P2", ventes)).toBe(false);
+    expect(extrasPour(menu, "P2", { mode: "apres", suggestion_generale: null })).toEqual([]);
+    // Pas de proposition après le récapitulatif en mode « Dans le menu ».
+    expect(resultats[2].texte).toMatch(/^\*Récapitulatif/);
+    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
   });
 });

@@ -53,20 +53,20 @@ function panier(b: BaseMemoire, inactifMinutes: number) {
 describe("Textes par défaut et personnalisés", () => {
   it("relance de paiement : tutoiement et vouvoiement, variables {numero} {montant} {lien_paiement}", () => {
     const d = { numero: "#004", mode: "livraison" as const, heure: null, montant: "6 000 F CFA", lienPaiement: "https://app.akilai.sn/api/restaurant/payer/x", obligatoire: true, jusqua: "12:30" };
-    expect(texteMessageSuivi("relance_paiement", d, { tutoiement: true })).toBe("Ta commande #004 attend ton paiement (6 000 F CFA) pour partir en cuisine. Touche « Payer » ci-dessous : le lien est valable jusqu'à 12:30.");
-    expect(texteMessageSuivi("relance_paiement", d, { tutoiement: false })).toMatch(/^Votre commande #004 attend votre paiement .* Touchez « Payer »/);
+    expect(texteMessageSuivi("relance_paiement", d, { tutoiement: true })).toBe("Ta commande #004 (6 000 F CFA) n'est pas encore payée, donc rien n'est parti en cuisine. Elle t'attend quand tu veux ! Touche « Payer » ci-dessous (lien valable jusqu'à 12:30).");
+    expect(texteMessageSuivi("relance_paiement", d, { tutoiement: false })).toMatch(/^Votre commande #004 .* n'est pas encore payée, donc rien n'est parti en cuisine\. Elle vous attend quand vous voulez ! Touchez « Payer »/);
     const perso = { relance_paiement: "Petit rappel : {numero} = {montant}. Lien : {lien_paiement}" };
     expect(texteMessageSuivi("relance_paiement", d, { tutoiement: true, perso })).toBe("Petit rappel : #004 = 6 000 F CFA. Lien : https://app.akilai.sn/api/restaurant/payer/x");
     // Variable sans valeur (lien non https) : texte par défaut.
-    expect(texteMessageSuivi("relance_paiement", { ...d, lienPaiement: "http://x" }, { tutoiement: true, perso })).toMatch(/^Ta commande #004 attend ton paiement/);
+    expect(texteMessageSuivi("relance_paiement", { ...d, lienPaiement: "http://x" }, { tutoiement: true, perso })).toMatch(/^Ta commande #004 .* n'est pas encore payée/);
   });
 
   it("rappel de panier : {articles} et {montant}, au ton de l'établissement", () => {
     const d = { numero: "", mode: "a_emporter" as const, heure: null, articles: "2 × Burger Royal, 1 × Bissap", montant: "8 000 F CFA" };
-    expect(texteMessageSuivi("rappel_panier", d, { tutoiement: true })).toBe("Ton panier t'attend : 2 × Burger Royal, 1 × Bissap (8 000 F CFA). Je le garde encore 1 heure : réponds à ce message pour terminer ta commande.");
-    expect(texteMessageSuivi("rappel_panier", d, { tutoiement: false })).toMatch(/^Votre panier vous attend : .* répondez à ce message/);
+    expect(texteMessageSuivi("rappel_panier", d, { tutoiement: true })).toBe("Tu as oublié quelque chose ? 😊 Ton panier t'attend : 2 × Burger Royal, 1 × Bissap (8 000 F CFA). Je te le garde encore 1 heure, réponds-moi quand tu veux pour terminer ta commande.");
+    expect(texteMessageSuivi("rappel_panier", d, { tutoiement: false })).toMatch(/^Vous avez oublié quelque chose \? 😊 Votre panier vous attend : .* répondez-moi quand vous voulez/);
     expect(texteMessageSuivi("rappel_panier", d, { tutoiement: true, perso: { rappel_panier: "Tu oublies {articles} ?" } })).toBe("Tu oublies 2 × Burger Royal, 1 × Bissap ?");
-    expect(texteMessageSuivi("rappel_panier", { ...d, articles: null }, { tutoiement: true, perso: { rappel_panier: "Tu oublies {articles} ?" } })).toMatch(/^Ton panier t'attend/);
+    expect(texteMessageSuivi("rappel_panier", { ...d, articles: null }, { tutoiement: true, perso: { rappel_panier: "Tu oublies {articles} ?" } })).toMatch(/^Tu as oublié quelque chose \? 😊 Ton panier t'attend/);
     expect(messageSuiviParDefaut("rappel_panier", "a_emporter", true)).toContain("{articles}");
   });
 
@@ -112,7 +112,7 @@ describe("Envoi réel", () => {
     const e = envois();
     const bilan = await traiterTachesRestaurant(b.client(), { envoyer: e.envoyer as never, maintenant: () => T } as never);
     expect(bilan.rappels).toBe(1);
-    expect(e.appels[0].corps).toMatch(/^Ton panier t'attend : 2 × Burger Royal, 1 × Bissap \(8.000 F CFA\)\. Je le garde encore 1 heure/);
+    expect(e.appels[0].corps).toMatch(/^Tu as oublié quelque chose \? 😊 Ton panier t'attend : 2 × Burger Royal, 1 × Bissap \(8.000 F CFA\)\. Je te le garde encore 1 heure/);
     await traiterTachesRestaurant(b.client(), { envoyer: e.envoyer as never, maintenant: () => min(5) } as never);
     expect(e.appels).toHaveLength(1);
   });

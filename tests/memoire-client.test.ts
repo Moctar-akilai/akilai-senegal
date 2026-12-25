@@ -271,8 +271,19 @@ describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    expect(r.texte.replace(/\s/g, " ")).toContain("Comme la dernière fois ? 2 × Burger Royal, 1 × Coca-cola, soit 28,50 € au prix actuel.");
-    expect(r.restaurant?.interactif).toEqual({ type: "boutons", boutons: [{ id: "recommander_pareil", titre: "Oui" }, { id: "MENU", titre: "Voir le menu" }] });
+    // Parcours du 25/12 : la livraison est remise à la dernière adresse
+    // (message séparé avec de quoi la changer), puis « Comme la dernière
+    // fois ? », puis le message de conditions avec le menu.
+    const avant = r.restaurant?.avant ?? [];
+    expect(avant[0].texte).toBe("Je l'ai remis en livraison au 6 rue de la Pomme, 31000 Toulouse, comme la dernière fois. Dis-moi si quelque chose a changé !");
+    expect(avant[0].interactif).toEqual({ type: "boutons", boutons: [{ id: "ADRESSE_HABITUELLE", titre: "Livraison ici" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }, { id: "MODE:a_emporter", titre: "À emporter" }] });
+    expect(avant[1].texte.replace(/\s/g, " ")).toContain("Comme la dernière fois ? 2 × Burger Royal, 1 × Coca-cola, soit 28,50 € au prix actuel.");
+    expect(avant[1].interactif).toEqual({ type: "boutons", boutons: [{ id: "recommander_pareil", titre: "Oui" }, { id: "MENU", titre: "Voir le menu" }] });
+    expect(r.texte).toMatch(/^Ta commande sera préparée par \*Restaurant test\*\./);
+    expect(r.texte).toContain("Compose ta commande dans le menu, ou écris-la moi directement !");
+    expect(r.restaurant?.interactif?.type).toBe("liste");
+    expect(ctx.panier.mode).toBe("livraison");
+    expect(ctx.panier.adresse?.confirmee).toBe(true);
 
     historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
     const t2 = new Date(T.getTime() + 30_000);
@@ -285,32 +296,11 @@ describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
     });
     expect(ctx2.panier.articles.map((a) => [a.nom, a.quantite, a.prix_unitaire])).toEqual([["Burger Royal", 2, 13], ["Coca-cola", 1, 2.5]]);
     expect(ctx2.panier.mode).toBe("livraison");
-    // Test du 23/12 à 19:36 : la commande reprise était en livraison →
-    // l'adresse est redemandée avant le récapitulatif (trois boutons).
-    expect(ctx2.panier.adresse).toBeNull();
-    expect(r2.texte).toBe("C'est noté, je reprends ta dernière commande. Livrer au 6 rue de la Pomme, 31000 Toulouse ?");
-    expect(r2.restaurant?.interactif).toEqual({
-      type: "boutons",
-      boutons: [
-        { id: "ADRESSE_HABITUELLE", titre: "Oui, livrer ici" },
-        { id: "ADRESSE_AUTRE", titre: "Autre adresse" },
-        { id: "MODE:a_emporter", titre: "À emporter" },
-      ],
-    });
-
-    // « Oui, livrer ici » : récapitulatif (adresse et prénom connus).
-    historique.push({ direction: "sortant", contenu: r2.texte, metadonnees: {}, created_at: new Date(t2.getTime() + 5000).toISOString() });
-    const t3 = new Date(t2.getTime() + 30_000);
-    historique.push({ direction: "entrant", contenu: "Oui, livrer ici", metadonnees: { interactif_choix: "Oui, livrer ici (ADRESSE_HABITUELLE)" }, created_at: t3.toISOString() });
-    const ctx3 = await contexte(b, historique, t3);
-    const r3 = await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t3, supabase: b.client(), restaurant: ctx3 }, {
-      creerCompletion: async () => {
-        throw new Error("OpenAI ne doit pas être appelé");
-      },
-    });
-    expect(r3.texte).toContain("Récapitulatif");
-    expect(r3.texte).toContain("6 rue de la Pomme");
-    expect(r3.texte).toContain("Nom : Awa");
+    // Mode et adresse déjà connus : récapitulatif tout de suite, sans question.
+    expect(r2.restaurant?.avant?.[0].texte).toBe("C'est noté, je reprends ta dernière commande.");
+    expect(r2.texte).toContain("Récapitulatif");
+    expect(r2.texte).toContain("6 rue de la Pomme");
+    expect(r2.texte).toContain("Nom : Awa");
   });
 
   it("« À emporter » à la question de l'adresse : la commande reprise passe en retrait", async () => {
@@ -651,9 +641,12 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    // Le texte ne répète pas la liste.
-    expect(r.texte).toBe("Une de tes dernières commandes ? (prix actuels)");
-    const liste = r.restaurant?.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
+    // Le texte ne répète pas la liste ; elle part juste avant le message de
+    // conditions (après la livraison remise à la dernière adresse).
+    const avantListe = r.restaurant!.avant![1];
+    expect(avantListe.texte).toBe("Une de tes dernières commandes ? (prix actuels)");
+    expect(r.texte).toContain("Compose ta commande dans le menu");
+    const liste = avantListe.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
     expect(liste.type).toBe("liste");
     // Titres courts sans numérotation, prix compris ; détail dans la description.
     expect(liste.items.map((i) => i.titre.replace(/[\u00a0\u202f]/g, " "))).toEqual(["2 Burger · 26,00 €", "Coca · 2,50 €", "Burger + Coca · 15,50 €", "Voir le menu"]);
@@ -662,7 +655,8 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
     expect(liste.items[3].id).toBe("MENU");
     expect(liste.items.every((i) => i.titre.length <= 24 && (i.description ?? "").length <= 72)).toBe(true);
 
-    // Choix de la 2e (à emporter) : panier repris, pas de question d'adresse.
+    // Choix de la 2e (une commande à emporter) : panier repris ; le mode et
+    // l'adresse déjà choisis au début de la commande sont gardés.
     const choisie = liste.items[1].id;
     const t2 = new Date(T.getTime() + 30_000);
     historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
@@ -674,7 +668,7 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
       },
     });
     expect(ctx2.panier.articles.map((a) => [a.nom, a.quantite, a.prix_unitaire])).toEqual([["Coca-cola", 1, 2.5]]);
-    expect(ctx2.panier.mode).toBe("a_emporter");
+    expect(ctx2.panier.mode).toBe("livraison");
   });
 
   it("plat indisponible signalé ; une seule commande différente : question simple", async () => {

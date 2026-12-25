@@ -32,6 +32,7 @@
 
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
+import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 
 // v2 (25/12) : premier écran ACCUEIL statique (aucune donnée dynamique), ouvert
 // en « navigate » sans appel au point de terminaison ; le bouton « Voir le
@@ -278,9 +279,25 @@ export function confirmationAjout(texte: string | null | undefined) {
 
 // Plat à ajouter directement depuis la liste (aucune option obligatoire) ;
 // sinon (options obligatoires, formule) la fiche PRODUIT s'ouvre.
-export function ajoutDirect(menu: MenuCompact, ref: string): boolean {
+// Un plat qui a des suggestions « Un petit extra ? » (ventes dans le menu)
+// ouvre aussi sa fiche.
+export function ajoutDirect(menu: MenuCompact, ref: string, ventes: ReglagesVentes = { mode: "aucune", suggestion_generale: null }): boolean {
   const produit = menu.categories.flatMap((c) => c.produits).find((p) => p.ref.toUpperCase() === ref.toUpperCase());
-  return !!produit && !(produit.options ?? []).some((g) => g.obligatoire);
+  return !!produit && !(produit.options ?? []).some((g) => g.obligatoire) && extrasPour(menu, ref, ventes).length === 0;
+}
+
+// Ventes dans le menu : groupe facultatif « Un petit extra ? » de la fiche
+// d'un plat (ses suggestions) ou d'une formule (suggestion générale du
+// restaurant). Plats disponibles sans option obligatoire, 5 au plus.
+export const TITRE_EXTRA = "Un petit extra ?";
+export function extrasPour(menu: MenuCompact, ref: string, ventes: ReglagesVentes): ProduitMenu[] {
+  if (!ventesDansMenu(ventes)) return [];
+  const produits = menu.categories.flatMap((c) => c.produits);
+  const produit = produits.find((p) => p.ref.toUpperCase() === ref.toUpperCase());
+  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !(p.options ?? []).some((g) => g.obligatoire) && p.ref.toUpperCase() !== ref.toUpperCase();
+  const refs = produit ? (produit.suggestions ?? []) : [];
+  const liste = produit ? refs.map((r) => produits.find((p) => p.ref === r)) : [produits.find((p) => p.id === ventes.suggestion_generale)];
+  return liste.filter(simple).filter((p, i, t) => t.indexOf(p) === i).slice(0, 5);
 }
 
 // Nouvelle quantité d'une ligne du panier (0 = retirer) ; null si invalide.
@@ -357,11 +374,23 @@ function optionPlat(ref: string, nom: string, description: string, image?: strin
 
 type Slot = { titre: string; options: Option[]; unique: boolean; requis: boolean; min: number; max: number };
 
-export function slotsProduit(p: ProduitMenu, devise: Devise): Slot[] | null {
+function slotExtra(extras: ProduitMenu[], devise: Devise): Slot {
+  return {
+    titre: TITRE_EXTRA,
+    options: extras.map((x) => ({ id: `+${x.ref}`, title: couperFlow(x.nom, LIMITES_FLOW.titre), description: `+${prix(x.prix, devise)}` })),
+    unique: false,
+    requis: false,
+    min: 0,
+    max: extras.length,
+  };
+}
+
+export function slotsProduit(p: ProduitMenu, devise: Devise, extras: ProduitMenu[] = []): Slot[] | null {
   const groupes = p.options ?? [];
   if (groupes.filter((g) => g.obligatoire).length > SLOTS_FLOW) return null;
-  const tries = [...groupes.filter((g) => g.obligatoire), ...groupes.filter((g) => !g.obligatoire)].slice(0, SLOTS_FLOW);
-  return tries.map((g) => {
+  const place = SLOTS_FLOW - (extras.length ? 1 : 0);
+  const tries = [...groupes.filter((g) => g.obligatoire), ...groupes.filter((g) => !g.obligatoire)].slice(0, Math.max(place, groupes.filter((g) => g.obligatoire).length));
+  const slots: Slot[] = tries.map((g) => {
     const unique = g.choix === "unique";
     const max = unique ? 1 : Math.max(1, Math.min(g.max || g.options.length, g.options.length));
     return {
@@ -373,12 +402,14 @@ export function slotsProduit(p: ProduitMenu, devise: Devise): Slot[] | null {
       max,
     };
   });
+  if (extras.length && slots.length < SLOTS_FLOW) slots.push(slotExtra(extras, devise));
+  return slots;
 }
 
-export function slotsFormule(f: FormuleMenu, menu: MenuCompact): Slot[] | null {
+export function slotsFormule(f: FormuleMenu, menu: MenuCompact, extras: ProduitMenu[] = []): Slot[] | null {
   if (f.etapes.length > SLOTS_FLOW) return null;
   const parRef = new Map(menu.categories.flatMap((c) => c.produits).map((p) => [p.ref, p]));
-  return f.etapes.map((e) => ({
+  const slots: Slot[] = f.etapes.map((e) => ({
     titre: couperFlow(`${e.nom} (${e.quantite > 1 ? `${e.quantite} au choix` : "obligatoire"})`, 80),
     options: e.choix
       .filter((c) => parRef.has(c.ref))
@@ -389,13 +420,15 @@ export function slotsFormule(f: FormuleMenu, menu: MenuCompact): Slot[] | null {
     min: e.quantite,
     max: e.quantite,
   }));
+  if (extras.length && slots.length < SLOTS_FLOW) slots.push(slotExtra(extras, menu.devise));
+  return slots;
 }
 
-export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, image: string | null, opts: { erreur?: string | null; panier?: Panier; message?: string | null } = {}) {
+export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, image: string | null, opts: { erreur?: string | null; panier?: Panier; message?: string | null; extras?: ProduitMenu[] } = {}) {
   const produit = menu.categories.flatMap((c) => c.produits).find((p) => p.ref.toUpperCase() === ref.toUpperCase());
   const formule = produit ? null : menu.formules.find((f) => f.ref.toUpperCase() === ref.toUpperCase());
   if (!produit && !formule) return null;
-  const slots = produit ? slotsProduit(produit, menu.devise) : slotsFormule(formule!, menu);
+  const slots = produit ? slotsProduit(produit, menu.devise, opts.extras ?? []) : slotsFormule(formule!, menu, opts.extras ?? []);
   if (!slots) return null;
   const data: Record<string, unknown> = {
     ref: (produit ?? formule)!.ref,
@@ -427,15 +460,19 @@ export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, 
 
 // Formulaire « Ajouter au panier » → demande d'article (options par nom pour
 // un plat, références des plats choisis pour une formule).
-export function demandeDepuisFormulaire(charge: Record<string, unknown>): { ref: string; quantite: number; options: string[]; choix: string[]; remarque: string | null } {
+// Les plats choisis dans « Un petit extra ? » (identifiants « +P3 ») sont
+// rendus à part (extras), ajoutés comme lignes séparées.
+export function demandeDepuisFormulaire(charge: Record<string, unknown>): { ref: string; quantite: number; options: string[]; choix: string[]; remarque: string | null; extras: string[] } {
   const liste = (v: unknown) => (Array.isArray(v) ? v : typeof v === "string" && v ? [v] : []).filter((x): x is string => typeof x === "string" && x !== "-");
-  const valeurs: string[] = [];
-  for (let i = 1; i <= SLOTS_FLOW; i++) valeurs.push(...liste(charge[`r${i}`]), ...liste(charge[`c${i}`]));
+  const tout: string[] = [];
+  for (let i = 1; i <= SLOTS_FLOW; i++) tout.push(...liste(charge[`r${i}`]), ...liste(charge[`c${i}`]));
+  const extras = tout.filter((v) => v.startsWith("+")).map((v) => v.slice(1)).filter((v) => /^P\d+$/i.test(v));
+  const valeurs = tout.filter((v) => !v.startsWith("+"));
   const ref = typeof charge.ref === "string" ? charge.ref : "";
   const formule = /^F\d+$/i.test(ref);
   const q = Number(charge.quantite);
   const remarque = typeof charge.remarque === "string" && charge.remarque.trim() ? charge.remarque.trim().slice(0, 200) : null;
-  return { ref, quantite: Number.isInteger(q) && q >= 1 && q <= 10 ? q : 1, options: formule ? [] : valeurs, choix: formule ? valeurs : [], remarque };
+  return { ref, quantite: Number.isInteger(q) && q >= 1 && q <= 10 ? q : 1, options: formule ? [] : valeurs, choix: formule ? valeurs : [], remarque, extras };
 }
 
 export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: boolean; message?: string | null }) {

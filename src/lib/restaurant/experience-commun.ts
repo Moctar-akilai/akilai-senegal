@@ -29,7 +29,31 @@ export type ReglagesExperience = {
   messages: MessagesSuiviPerso;
   // Réclamations après une commande (migration 060).
   reclamations: ReglagesReclamations;
+  // Ventes additionnelles : dans le menu (groupe « Un petit extra ? » sur la
+  // fiche d'un plat), après le récapitulatif (une proposition avant la
+  // confirmation), les deux, ou aucune ; suggestion générale proposée après
+  // le récapitulatif.
+  ventes: ReglagesVentes;
 };
+export type ModeVentes = "menu" | "apres" | "les_deux" | "aucune";
+export type ReglagesVentes = { mode: ModeVentes; suggestion_generale: string | null };
+export const MODES_VENTES: ModeVentes[] = ["apres", "menu", "les_deux", "aucune"];
+export const LIBELLES_MODES_VENTES: Record<ModeVentes, { titre: string; detail: string }> = {
+  apres: { titre: "Après le récapitulatif", detail: "Une seule proposition avant la confirmation, avec photo : « Si tu veux compléter ta commande »." },
+  menu: { titre: "Dans le menu", detail: "Groupe facultatif « Un petit extra ? » sur la fiche d'un plat (suggestions du plat) ; aucune relance après." },
+  les_deux: { titre: "Les deux", detail: "Le groupe « Un petit extra ? » dans le menu, puis une proposition après le récapitulatif." },
+  aucune: { titre: "Aucune", detail: "Aucune vente additionnelle." },
+};
+export const VENTES_DEFAUT: ReglagesVentes = { mode: "apres", suggestion_generale: null };
+export const ventesDansMenu = (v: ReglagesVentes) => v.mode === "menu" || v.mode === "les_deux";
+export const ventesApresRecap = (v: ReglagesVentes) => v.mode === "apres" || v.mode === "les_deux";
+export function lireVentes(v: unknown): ReglagesVentes {
+  const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return {
+    mode: MODES_VENTES.includes(o.mode as ModeVentes) ? (o.mode as ModeVentes) : "apres",
+    suggestion_generale: typeof o.suggestion_generale === "string" && /^[0-9a-f-]{36}$/i.test(o.suggestion_generale) ? o.suggestion_generale : null,
+  };
+}
 export type Remise = { type: "bienvenue" | "code" | "produit_offert" | "geste"; libelle: string; montant: number; code?: string };
 // Geste accordé après une réclamation, encore valable pour ce client.
 export type GesteValable = Pick<GesteAccorde, "type" | "code" | "montant_type" | "valeur" | "plafond" | "produit_id" | "produit_nom" | "expire_le">;
@@ -47,6 +71,7 @@ export const EXPERIENCE_DEFAUT: ReglagesExperience = {
   },
   messages: {},
   reclamations: RECLAMATIONS_DEFAUT,
+  ventes: VENTES_DEFAUT,
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -77,6 +102,7 @@ export function lireExperience(v: unknown): ReglagesExperience {
     },
     messages: lireMessagesSuivi(o.messages),
     reclamations: lireReclamations(o.reclamations),
+    ventes: lireVentes(o.ventes),
   };
 }
 
@@ -156,7 +182,11 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
   if (typeof messages === "string") return messages;
   const reclamations = validerReclamations(o.reclamations ?? RECLAMATIONS_DEFAUT, devise);
   if (typeof reclamations === "string") return reclamations;
-  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages, reclamations };
+  const vb = objet(o.ventes);
+  if (vb.mode !== undefined && !MODES_VENTES.includes(vb.mode as ModeVentes)) return "Ventes additionnelles : choix invalide.";
+  if (vb.suggestion_generale && (typeof vb.suggestion_generale !== "string" || !/^[0-9a-f-]{36}$/i.test(vb.suggestion_generale))) return "Ventes additionnelles : suggestion générale invalide.";
+  const ventes = lireVentes(vb);
+  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages, reclamations, ventes };
 }
 
 export function arrondir(v: number, devise: Devise) {

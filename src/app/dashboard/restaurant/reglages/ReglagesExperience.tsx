@@ -6,7 +6,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, notifier, Pastille, useAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { MODES } from "@/lib/restaurant/commandes-commun";
-import { LIMITES_EXPERIENCE, MODES_EXPERIENCE, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
+import { LIBELLES_MODES_VENTES, LIMITES_EXPERIENCE, MODES_EXPERIENCE, MODES_VENTES, type ModeVentes, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
 import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, VARIABLES_PROPOSEES, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
@@ -59,7 +59,8 @@ export function ReglagesExperienceVue({
   const [codes, setCodes] = useState(experience.offres.codes.map((c) => ({ code: c.code, montant: { type: c.type, valeur: String(c.valeur) } as Saisie, minimum: c.minimum ? String(c.minimum) : "", actif: c.actif, usage_unique: !!c.usage_unique, expire_le: c.expire_le ?? null, relance: !!c.relance })));
   const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
   const [reclamations, setReclamations] = useState<SaisieReclamations>(versSaisieReclamations(experience.reclamations));
-  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ ton, frais, bienvenue, offert, codes, messages, reclamations });
+  const [ventes, setVentes] = useState({ mode: experience.ventes?.mode ?? "apres", suggestion_generale: experience.ventes?.suggestion_generale ?? "" });
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ ton, frais, bienvenue, offert, codes, messages, reclamations, ventes });
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
 
@@ -74,6 +75,7 @@ export function ReglagesExperienceVue({
       },
       messages,
       reclamations: depuisSaisieReclamations(reclamations, nombre),
+      ventes: { mode: ventes.mode, suggestion_generale: ventes.suggestion_generale || null },
     };
   }
 
@@ -191,6 +193,44 @@ export function ReglagesExperienceVue({
             )}
           </fieldset>
         </div>
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte titre="Ventes additionnelles" description="Où l'assistant propose un petit extra à vos clients. Une seule proposition par commande après le récapitulatif ; jamais de relance après la validation." />
+        <div className="grid gap-2 sm:grid-cols-2">
+          {MODES_VENTES.map((m) => (
+            <label key={m} className="flex cursor-pointer items-start gap-3 rounded-lg border border-bordure p-3 hover:border-bordure-forte">
+              <input type="radio" name="ventes" className="mt-0.5 h-4 w-4 accent-encre" checked={ventes.mode === m} onChange={() => setVentes({ ...ventes, mode: m as ModeVentes })} />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-encre">
+                  {LIBELLES_MODES_VENTES[m].titre}
+                  {m === "apres" && <span className="ml-1 text-xs font-normal text-texte-secondaire">(par défaut)</span>}
+                </span>
+                <span className="block text-xs text-texte-secondaire">{LIBELLES_MODES_VENTES[m].detail}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {(ventes.mode === "menu" || ventes.mode === "les_deux") && (
+          <p className="mt-3 text-xs text-texte-secondaire">Les plats proposés dans « Un petit extra ? » sont les suggestions de chaque plat (Restaurant → Menu → fiche du plat → Suggestions), avec leur prix. Le menu WhatsApp (Flow) doit être actif.</p>
+        )}
+        {(ventes.mode === "apres" || ventes.mode === "les_deux") && (
+          <div className="mt-3 max-w-md">
+            <ListeDeroulante
+              label="Suggestion générale (après le récapitulatif)"
+              aide="Proposée si les plats du panier n'ont pas de suggestion. Sinon : formule moins chère, livraison offerte, boisson ou dessert."
+              value={ventes.suggestion_generale}
+              onChange={(e) => setVentes({ ...ventes, suggestion_generale: e.target.value })}
+            >
+              <option value="">Aucune (choix automatique)</option>
+              {produits.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nom}
+                </option>
+              ))}
+            </ListeDeroulante>
+          </div>
+        )}
       </Carte>
 
       <MessagesSuivi ton={ton} modes={modes} messages={messages} onChange={setMessages} />

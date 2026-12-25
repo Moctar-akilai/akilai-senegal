@@ -107,7 +107,7 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(f.data.s1_options).toEqual([{ id: "P1", title: "Burger Royal" }]);
   });
   it("formulaire → article : options d'un plat, choix d'une formule, quantité bornée", () => {
-    expect(demandeDepuisFormulaire({ ref: "P1", r1: "À point", c2: ["Bacon"], quantite: "2", r2: "-" })).toEqual({ ref: "P1", quantite: 2, options: ["À point", "Bacon"], choix: [], remarque: null });
+    expect(demandeDepuisFormulaire({ ref: "P1", r1: "À point", c2: ["Bacon"], quantite: "2", r2: "-" })).toEqual({ ref: "P1", quantite: 2, options: ["À point", "Bacon"], choix: [], remarque: null, extras: [] });
     expect(demandeDepuisFormulaire({ ref: "F1", r1: "P1", r2: "P3", quantite: "99" })).toMatchObject({ quantite: 1, choix: ["P1", "P3"], options: [] });
   });
   it("panier modifiable et réponse « Enregistrer ma commande »", () => {

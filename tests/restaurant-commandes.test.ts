@@ -189,11 +189,15 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(ajout.succes).toBe(true);
     expect(b.table("restaurant_paniers")).toHaveLength(1);
 
-    // Récapitulatif refusé tant que la vente additionnelle n'a pas été faite.
+    // Vente additionnelle « après le récapitulatif » (réglage par défaut) :
+    // le récapitulatif part d'abord, puis une seule proposition.
     await appeler(b, ctx, pieces, "gerer_panier", { action: "preciser", mode: "a_emporter", creneau: "asap", paiement: "sur_place", nom_client: "Awa" });
-    expect((await appeler(b, ctx, pieces, "gerer_panier", { action: "recapitulatif" })).erreur).toMatch(/proposer_vente_additionnelle/);
-    const vente = await appeler(b, ctx, pieces, "proposer_vente_additionnelle", {});
-    expect(vente.proposition).toMatchObject({ type: "suggestion", nom: "Bissap" });
+    pieces = piecesRestaurantVides();
+    expect((await appeler(b, ctx, pieces, "gerer_panier", { action: "recapitulatif" })).succes).toBe(true);
+    expect(pieces.avant?.[0].texte).toContain("2 × Yassa");
+    expect(pieces.avant?.[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(pieces.recap).toMatch(/^Si vous souhaitez compléter votre commande : Bissap/);
+    expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: expect.stringMatching(/^AJOUTER:P\d+$/) }, { id: "VALIDER" }] });
     expect((await appeler(b, ctx, pieces, "proposer_vente_additionnelle", {})).deja_faite).toBe(true);
 
     // Tour suivant : le client répond, récapitulatif complet.

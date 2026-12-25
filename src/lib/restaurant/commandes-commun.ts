@@ -434,11 +434,29 @@ export const paiementEnLigneObligatoire = (mode: ModeCommande | null, p: Reglage
 
 // Vente additionnelle proposée (gardée au panier) et résultat enregistré sur
 // la commande pour les statistiques.
-export type VenteDetail = { type: string; ref_id: string | null; sous_total_avant: number; articles_avant: string[] };
-export type VenteCommande = { type: string; proposee: true; acceptee: boolean; montant: number };
+export type VenteDetail = { type: string; ref_id: string | null; sous_total_avant: number; articles_avant: string[]; menu_vu?: boolean };
+// proposee : proposition faite après le récapitulatif ; menu : groupe « Un
+// petit extra ? » vu dans le menu WhatsApp (articles ajoutés depuis ce
+// groupe marqués vente: "menu").
+export type VenteMenu = { proposee: boolean; acceptee: boolean; montant: number };
+export type VenteCommande = { type: string; proposee: boolean; acceptee: boolean; montant: number; menu?: VenteMenu };
 
-export function resultatVente(detail: VenteDetail | null | undefined, articles: ArticlePanier[], mode: ModeCommande | null, seuil: number | null): VenteCommande | null {
-  if (!detail || detail.type === "aucune") return null;
+export function venteMenu(articles: ArticlePanier[], vue: boolean): VenteMenu | null {
+  const extras = articles.filter((a) => a.vente === "menu");
+  if (!extras.length && !vue) return null;
+  const montant = Math.round(extras.reduce((s, a) => s + a.prix_unitaire * a.quantite, 0) * 100) / 100;
+  return { proposee: true, acceptee: extras.length > 0, montant };
+}
+
+export function resultatVente(detail: VenteDetail | null | undefined, articles: ArticlePanier[], mode: ModeCommande | null, seuil: number | null, menuVu = false): VenteCommande | null {
+  const menu = venteMenu(articles, menuVu);
+  const recap = resultatVenteRecap(detail, articles.filter((a) => a.vente !== "menu"), mode, seuil);
+  if (!menu) return recap;
+  return recap ? { ...recap, menu } : { type: "aucune", proposee: false, acceptee: false, montant: 0, menu };
+}
+
+function resultatVenteRecap(detail: VenteDetail | null | undefined, articles: ArticlePanier[], mode: ModeCommande | null, seuil: number | null): VenteCommande | null {
+  if (!detail || detail.type === "aucune" || detail.type === "menu") return null;
   const st = sousTotal(articles);
   const nouveaux = articles.filter((a) => !detail.articles_avant.includes(a.id));
   let acceptee = false;
@@ -463,6 +481,8 @@ export type ArticlePanier = {
   options: OptionChoisie[];
   choix: ChoixFormule[];
   remarque: string | null;
+  // Ajouté depuis le groupe « Un petit extra ? » du menu WhatsApp.
+  vente?: "menu";
 };
 export type AdresseLivraison = {
   texte: string | null;
@@ -669,6 +689,12 @@ export function prochainCreneau(debut: Date, ouvertA: (d: Date) => boolean, plei
 }
 
 // Délai minimal avant de pouvoir servir : préparation (+ trajet en livraison).
+// Fourchette d'attente annoncée au client (« 25–40 min », « entre 15:47 et
+// 16:02 ») : le délai minimal puis une marge selon sa longueur.
+export function ecartFourchette(minutes: number) {
+  return minutes <= 30 ? 15 : minutes <= 60 ? 20 : 30;
+}
+
 export function delaiMinimalMinutes(mode: ModeCommande | null, reglages: Pick<ReglagesCommande, "preparation_minutes" | "livraison">) {
   if (mode === "livraison") return reglages.preparation_minutes + reglages.livraison.delai_minutes;
   if (mode === "a_emporter") return reglages.preparation_minutes;
@@ -747,7 +773,9 @@ type ProduitMenu = MenuCompact["categories"][number]["produits"][number];
 export function propositionVente(
   menu: MenuCompact,
   panier: Panier,
-  livraison: ReglagesLivraison
+  livraison: ReglagesLivraison,
+  // Suggestion générale du restaurant (après le récapitulatif), id du plat.
+  suggestionGenerale: string | null = null
 ): PropositionVente {
   const prix = (v: number) => formaterPrix(v, menu.devise);
   const produits = new Map<string, ProduitMenu>();
@@ -769,6 +797,11 @@ export function propositionVente(
       const s = produits.get(ref);
       if (s && !dansPanier.has(s.id)) return { type: "suggestion", ref: s.ref, nom: s.nom, prix: s.prix, texte: `Proposer ${s.nom} (${s.ref}, ${prix(s.prix)}) qui accompagne bien ${a.nom}.` };
     }
+  }
+  // 1 bis. Suggestion générale choisie par le restaurant.
+  const generale = suggestionGenerale ? parId.get(suggestionGenerale) : null;
+  if (generale && !dansPanier.has(generale.id) && !(generale.options ?? []).some((o) => o.obligatoire)) {
+    return { type: "suggestion", ref: generale.ref, nom: generale.nom, prix: generale.prix, texte: `Proposer ${generale.nom} (${generale.ref}, ${prix(generale.prix)}).` };
   }
 
   // 2. Formule moins chère que les plats choisis séparément.
@@ -851,6 +884,10 @@ export function texteRecapitulatif(
     // Dès que possible : première heure possible d'après les délais de
     // l'établissement (préparation + trajet), affichée comme estimation.
     estimation?: Date | null;
+    // Fin de la fourchette annoncée (« entre 15:47 et 16:02 »).
+    estimationFin?: Date | null;
+    // Économies réalisées (remises + valeur du produit offert).
+    economie?: number;
     paiementTexte: string | null;
     maintenant: Date;
     fuseau: string;
@@ -883,9 +920,18 @@ export function texteRecapitulatif(
   if (p.mode === "sur_place" && p.table_nom) lignes.push(`${m.table} : ${p.table_nom}`);
   if (p.mode === "livraison" && p.adresse?.texte) lignes.push(`${m.adresse} : ${adresseComplete(p.adresse)}`);
   if (p.mode === "a_emporter" || p.mode === "livraison") {
-    const estimation = entree.estimation ? ` (${l === "en" ? "around" : "vers"} ${libelleCreneau(entree.estimation, entree.maintenant, entree.fuseau)})` : "";
-    const quand = entree.creneau ? libelleCreneau(entree.creneau, entree.maintenant, entree.fuseau) : `${m.asap}${estimation}`;
-    lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
+    const h = (d: Date) => libelleCreneau(d, entree.maintenant, entree.fuseau);
+    if (!entree.creneau && entree.estimation && entree.estimationFin) {
+      lignes.push(
+        l === "en"
+          ? `${p.mode === "a_emporter" ? "Pick-up" : "Delivery"} expected between ${h(entree.estimation)} and ${h(entree.estimationFin)}`
+          : `${p.mode === "a_emporter" ? "Retrait prévu" : "Livraison prévue"} entre ${h(entree.estimation)} et ${h(entree.estimationFin)}`
+      );
+    } else {
+      const estimation = entree.estimation ? ` (${l === "en" ? "around" : "vers"} ${h(entree.estimation)})` : "";
+      const quand = entree.creneau ? h(entree.creneau) : `${m.asap}${estimation}`;
+      lignes.push(`${p.mode === "a_emporter" ? m.retrait : m.livraison} : ${quand}`);
+    }
   }
   if (p.nom_client) lignes.push(`${m.nom} : ${p.nom_client}`);
   if (p.mode === "livraison" && entree.telephone) lignes.push(`${l === "en" ? "Phone" : "Téléphone"} : ${entree.telephone} (${l === "en" ? "used by the courier" : "utilisé par le coursier"})`);
@@ -895,7 +941,9 @@ export function texteRecapitulatif(
   if (p.mode === "livraison") lignes.push(`${m.frais} : ${frais > 0 ? prix(frais) : m.offerte}`);
   if (service > 0) lignes.push(`${l === "en" ? "Service fee" : "Frais de service"} : ${prix(service)}`);
   for (const r of remises) lignes.push(`${l === "en" ? "Discount" : "Remise"} (${r.libelle}) : -${prix(r.montant)}`);
-  lignes.push(`*${m.total} : ${prix(Math.max(0, st + frais + service - remise))}*`, "", tu ? "Tu confirmes ta commande ?" : m.question);
+  lignes.push(`*${m.total} : ${prix(Math.max(0, st + frais + service - remise))}*`);
+  if ((entree.economie ?? 0) > 0) lignes.push(l === "en" ? `You save ${prix(entree.economie!)}` : tu ? `Tu économises ${prix(entree.economie!)}` : `Vous économisez ${prix(entree.economie!)}`);
+  lignes.push("", tu ? "Tu confirmes ta commande ?" : m.question, l === "en" ? "To change anything, write to me or send a voice message." : tu ? "Pour modifier, écris-moi ou envoie un vocal." : "Pour modifier, écrivez-moi ou envoyez un vocal.");
   return lignes.join("\n");
 }
 

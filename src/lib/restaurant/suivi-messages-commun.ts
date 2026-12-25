@@ -135,17 +135,22 @@ export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: bo
       )}`;
     }
     case "relance_paiement": {
+      // Ton chaleureux et contextuel : rien n'est parti en cuisine tant que
+      // le paiement obligatoire n'est pas fait.
       const attente =
         ctx.obligatoire === false
-          ? t("Le paiement en ligne de ta commande {numero} ({montant}) n'est pas encore fait.", "Le paiement en ligne de votre commande {numero} ({montant}) n'est pas encore fait.")
-          : t("Ta commande {numero} attend ton paiement ({montant}) pour partir en cuisine.", "Votre commande {numero} attend votre paiement ({montant}) pour partir en cuisine.");
-      const jusqua = ctx.jusqua ? ` : le lien est valable jusqu'à ${ctx.jusqua}` : "";
+          ? t("Petit rappel : le paiement en ligne de ta commande {numero} ({montant}) n'est pas encore fait.", "Petit rappel : le paiement en ligne de votre commande {numero} ({montant}) n'est pas encore fait.")
+          : t(
+              "Ta commande {numero} ({montant}) n'est pas encore payée, donc rien n'est parti en cuisine. Elle t'attend quand tu veux !",
+              "Votre commande {numero} ({montant}) n'est pas encore payée, donc rien n'est parti en cuisine. Elle vous attend quand vous voulez !"
+            );
+      const jusqua = ctx.jusqua ? ` (lien valable jusqu'à ${ctx.jusqua})` : "";
       return `${attente} ${t("Touche", "Touchez")} « Payer » ci-dessous${jusqua}.`;
     }
     case "rappel_panier":
       return t(
-        "Ton panier t'attend : {articles} ({montant}). Je le garde encore 1 heure : réponds à ce message pour terminer ta commande.",
-        "Votre panier vous attend : {articles} ({montant}). Je le garde encore 1 heure : répondez à ce message pour terminer votre commande."
+        "Tu as oublié quelque chose ? 😊 Ton panier t'attend : {articles} ({montant}). Je te le garde encore 1 heure, réponds-moi quand tu veux pour terminer ta commande.",
+        "Vous avez oublié quelque chose ? 😊 Votre panier vous attend : {articles} ({montant}). Je vous le garde encore 1 heure, répondez-moi quand vous voulez pour terminer votre commande."
       );
   }
 }
