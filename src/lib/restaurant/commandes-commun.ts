@@ -770,6 +770,33 @@ type ProduitMenu = MenuCompact["categories"][number]["produits"][number];
 // Une seule proposition par commande, dans cet ordre : suggestion d'un plat
 // du panier, passage en formule moins chère, seuil de livraison offerte,
 // boisson ou dessert.
+// Boisson ou dessert d'après le nom du plat, sinon de sa catégorie.
+const MOTS_BOISSON = /\b(boissons?|drinks?|jus|sodas?|coca|cola|pepsi|fanta|sprite|orangina|oasis|ice tea|cafe|expresso|espresso|cappuccino|latte|eau|evian|vittel|perrier|badoit|cristaline|limonade|sirop|smoothie|milkshake|biere|bieres|vin|vins|cidre|bissap|gingembre|bouye|tamarin|redbull|red bull|schweppes|lait|chocolat chaud)\b/;
+const MOTS_DESSERT = /\b(desserts?|sucres?|patisseries?|glaces?|sorbets?|tiramisu|cookies?|brownies?|muffins?|crepes?|gaufres?|gateaux?|gateau|tartes?|tartelettes?|fondant|moelleux|mousse|cheesecake|donuts?|beignets?|flan|panna cotta|creme brulee|macarons?|fruits?|salade de fruits|thiakry|thiacry|riz au lait|yaourt|compote|dessert)\b/;
+export function natureVente(nom: string, categorie: string): "boisson" | "dessert" | null {
+  // Nom du plat : seulement son premier mot (« Coca-cola 33 cl », « Tiramisu
+  // maison », « Eau minérale »), pour ne pas prendre « Coq au vin » pour une
+  // boisson ni « Burger aux fruits de mer » pour un dessert.
+  const n = normaliser(nom).split(/[\s-]+/).slice(0, 2).join(" ");
+  const premier = n.split(" ")[0] ?? "";
+  if (MOTS_DESSERT.test(premier) || /^(salade de fruits|panna cotta|creme brulee|riz au)/.test(n)) return "dessert";
+  if (MOTS_BOISSON.test(premier) || /^(ice tea|red bull|chocolat chaud)/.test(n)) return "boisson";
+  const c = normaliser(categorie);
+  if (MOTS_DESSERT.test(c)) return "dessert";
+  if (MOTS_BOISSON.test(c)) return "boisson";
+  return null;
+}
+
+// D'où viendra la proposition après le récapitulatif (affiché dans les
+// réglages) : suggestions des plats, suggestion générale, boisson ou dessert
+// reconnu automatiquement, ou rien (vente additionnelle inactive).
+export function sourceVenteApres(produits: { nom: string; categorie: string; suggestions: number }[], suggestionGenerale: string | null, formules: number): "suggestions" | "generale" | "auto" | "aucune" {
+  if (suggestionGenerale) return "generale";
+  if (produits.some((p) => p.suggestions > 0)) return "suggestions";
+  if (formules > 0 || produits.some((p) => natureVente(p.nom, p.categorie))) return "auto";
+  return "aucune";
+}
+
 export function propositionVente(
   menu: MenuCompact,
   panier: Panier,
@@ -843,15 +870,16 @@ export function propositionVente(
     return { type: "livraison_offerte", manque, texte: `Dire au client qu'il ne manque que ${prix(manque)} pour que la livraison soit offerte.` };
   }
 
-  // 4. Boisson ou dessert si le panier n'en a pas.
-  const estBoissonDessert = (nom: string) => /boisson|drink|jus|soda|dessert|sucre|patisserie|glace/.test(normaliser(nom));
-  const aDeja = [...dansPanier].some((id) => estBoissonDessert(categorieDe.get(id) ?? ""));
-  if (!aDeja) {
-    for (const c of menu.categories) {
-      if (!estBoissonDessert(c.nom)) continue;
-      const p = c.produits.find((x) => !dansPanier.has(x.id));
-      if (p) return { type: "boisson_dessert", ref: p.ref, nom: p.nom, prix: p.prix, texte: `Proposer une boisson ou un dessert, par exemple ${p.nom} (${p.ref}, ${prix(p.prix)}).` };
-    }
+  // 4. Boisson ou dessert si le panier n'en a pas : reconnus d'après le nom
+  // de la catégorie OU du plat (menu d'une seule catégorie « Burger » avec
+  // un Coca et un Tiramisu : test réel du 25/12, commande #010).
+  const nature = (p: ProduitMenu) => natureVente(p.nom, categorieDe.get(p.id) ?? "");
+  const tous = menu.categories.flatMap((c) => c.produits);
+  const presents = new Set(tous.filter((p) => dansPanier.has(p.id)).map(nature));
+  for (const voulu of ["boisson", "dessert"] as const) {
+    if (presents.has(voulu)) continue;
+    const p = tous.find((x) => !dansPanier.has(x.id) && nature(x) === voulu && !(x.options ?? []).some((o) => o.obligatoire));
+    if (p) return { type: "boisson_dessert", ref: p.ref, nom: p.nom, prix: p.prix, texte: `Proposer ${voulu === "boisson" ? "une boisson" : "un dessert"}, par exemple ${p.nom} (${p.ref}, ${prix(p.prix)}).` };
   }
   return { type: "aucune", texte: "Aucune proposition : passer au récapitulatif." };
 }

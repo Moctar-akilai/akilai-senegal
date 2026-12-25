@@ -37,7 +37,6 @@ import {
   ressembleRecapitulatif,
   texteIntroListe,
   demandeMenuSeule,
-  propositionHabituelle,
   intentionCommande,
   intentionAnnulation,
   messageAbandon,
@@ -55,6 +54,8 @@ import {
   NOMS_OUTILS_RESTAURANT,
   piecesRestaurantVides,
   debutCommande,
+  demandePareil,
+  pareilQueLaDerniereFois,
   demandeMenuExplicite,
   suiteApresMenu,
   type ContexteRestaurant,
@@ -641,6 +642,17 @@ async function genererReponseInterne(
       return avecTraces({ texte: r.texte });
     }
   }
+  // « Pareil que la dernière fois » (panier vide, commande précédente) :
+  // dernière commande refaite, récapitulatif direct (sans OpenAI).
+  if (restaurant && contexte.supabase && !restaurant.choixApplique && !restaurant.choix && !restaurant.flowTermine && restaurant.panier.articles.length === 0 && restaurant.derniereCommande && demandePareil(dernierClient?.contenu)) {
+    const r = await mesurer("serveur:pareil", () => pareilQueLaDerniereFois({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:pareil";
+      return avecTraces({ texte: r.texte });
+    }
+  }
   // Début de commande (« je veux commander », QR de table) panier vide : le
   // mode et l'adresse d'abord, puis les conditions avec le menu. Une
   // demande explicite du menu (« le menu », « la carte ») l'envoie tout de suite.
@@ -659,18 +671,6 @@ async function genererReponseInterne(
       const chrono = chronoActuel();
       if (chrono) chrono.chemin = "serveur:debut";
       return avecTraces({ texte: r.texte });
-    }
-  }
-  // Client qui a déjà commandé et veut commander sans nommer de plat :
-  // « Comme la dernière fois ? » (mémoire client), boutons Oui / Voir le menu.
-  if (restaurant && restaurant.interactifs && !restaurant.choixApplique && !restaurant.choix && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
-    const habituelle = propositionHabituelle(restaurant, piecesResto.langue);
-    if (habituelle) {
-      piecesResto.interactif = habituelle.interactif;
-      traces.push({ outil: "commande_habituelle", succes: true });
-      const chrono = chronoActuel();
-      if (chrono) chrono.chemin = "serveur:habituelle";
-      return avecTraces({ texte: habituelle.texte });
     }
   }
   if (restaurant && restaurant.interactifs && !restaurant.choixApplique && demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {

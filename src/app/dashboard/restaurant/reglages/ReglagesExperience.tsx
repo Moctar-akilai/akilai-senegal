@@ -37,6 +37,7 @@ export function ReglagesExperienceVue({
   experience,
   modes,
   produits,
+  sourceVente,
   numero,
   flow,
   metaDisponible,
@@ -45,6 +46,7 @@ export function ReglagesExperienceVue({
   experience: ReglagesExperience;
   modes: string[];
   produits: { id: string; nom: string }[];
+  sourceVente: "suggestions" | "generale" | "auto" | "aucune";
   numero: string | null;
   flow: FlowAffiche;
   metaDisponible: boolean;
@@ -229,6 +231,16 @@ export function ReglagesExperienceVue({
                 </option>
               ))}
             </ListeDeroulante>
+            {!ventes.suggestion_generale && sourceVente === "auto" && (
+              <p className="mt-2 rounded-lg bg-attention-pastel px-3 py-2 text-xs text-attention-pastel-texte">
+                Aucune suggestion n&apos;est réglée sur vos plats : l&apos;assistant proposera automatiquement une boisson (s&apos;il n&apos;y en a pas dans le panier), sinon un dessert de votre menu, reconnus d&apos;après leur nom ou leur catégorie.
+              </p>
+            )}
+            {!ventes.suggestion_generale && sourceVente === "aucune" && (
+              <p className="mt-2 rounded-lg bg-erreur-pastel px-3 py-2 text-xs text-erreur-pastel-texte">
+                Vente additionnelle inactive : aucune suggestion n&apos;est réglée et aucune boisson ni aucun dessert n&apos;a été reconnu dans votre menu. Choisissez une suggestion générale ci-dessus ou ajoutez des suggestions sur vos plats.
+              </p>
+            )}
           </div>
         )}
       </Carte>

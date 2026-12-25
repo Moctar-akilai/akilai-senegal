@@ -12,6 +12,7 @@ import { ReglagesRestaurant } from "./ReglagesRestaurant";
 import { ChoixEtablissement, ReglagesCommandes, ReglagesLivraisonVue, ReglagesPaiementVue } from "./ReglagesCommandes";
 import { TablesQr } from "./TablesQr";
 import { ReglagesExperienceVue } from "./ReglagesExperience";
+import { sourceVenteApres } from "@/lib/restaurant/commandes-commun";
 import { flowAJour, jetonMetaDisponible, lireFlow, messageFlowPourClient } from "@/lib/restaurant/flows/flows";
 import { COLONNES_JETON, jetonGestionDisponible, type LigneJeton } from "@/lib/whatsapp/jeton-compte";
 import { comptesPaiement, urlNotificationPaiement } from "@/lib/restaurant/paiements/paiements";
@@ -101,15 +102,27 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
         </>
       );
     } else if (vue === "experience") {
-      const [numeros, flow, { data: produits }, { data: ligneJeton }] = await Promise.all([
+      const [numeros, flow, { data: produits }, { data: ligneJeton }, { data: categories }, { count: nbFormules }] = await Promise.all([
         numerosWhatsApp(supabase, user.id),
         etab.reglages.channel_account_id ? lireFlow(supabase, user.id, etab.reglages.channel_account_id) : Promise.resolve(null),
-        supabase.from("restaurant_produits").select("id, nom").eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id).order("nom").limit(500),
+        supabase.from("restaurant_produits").select("id, nom, categorie_id, suggestions, statut").eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id).order("nom").limit(500),
         etab.reglages.channel_account_id
           ? supabase.from("channel_accounts").select(COLONNES_JETON).eq("id", etab.reglages.channel_account_id).eq("gestionnaire_id", user.id).maybeSingle()
           : Promise.resolve({ data: null }),
+        supabase.from("restaurant_categories").select("id, nom").eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id),
+        supabase.from("restaurant_formules").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("etablissement_id", etab.id),
       ]);
       const numero = numeros.find((n) => n.id === etab.reglages.channel_account_id)?.numero_e164 ?? null;
+      // D'où viendra la vente additionnelle après le récapitulatif (encart
+      // d'explication quand aucune suggestion n'est réglée).
+      const nomsCategories = new Map(((categories ?? []) as { id: string; nom: string }[]).map((c) => [c.id, c.nom]));
+      const sourceVente = sourceVenteApres(
+        ((produits ?? []) as { nom: string; categorie_id: string | null; suggestions: string[] | null; statut: string }[])
+          .filter((p) => p.statut !== "masque")
+          .map((p) => ({ nom: p.nom, categorie: (p.categorie_id && nomsCategories.get(p.categorie_id)) || "", suggestions: p.suggestions?.length ?? 0 })),
+        etab.reglages.experience.ventes.suggestion_generale,
+        nbFormules ?? 0,
+      );
       contenu = (
         <>
           {choix}
@@ -117,7 +130,8 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             etablissement={{ id: etab.id, devise: etab.devise }}
             experience={etab.reglages.experience}
             modes={etab.reglages.modes}
-            produits={(produits ?? []) as { id: string; nom: string }[]}
+            produits={((produits ?? []) as { id: string; nom: string }[]).map((p) => ({ id: p.id, nom: p.nom }))}
+            sourceVente={sourceVente}
             numero={numero}
             metaDisponible={jetonMetaDisponible() || (!!ligneJeton && jetonGestionDisponible(ligneJeton as LigneJeton))}
             flow={

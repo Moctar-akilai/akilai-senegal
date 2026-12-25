@@ -5,14 +5,19 @@ import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement
 import { urlApplication } from "@/lib/url-application";
 import { VERSION_GRAPH } from "@/lib/whatsapp/meta-inscription";
 import { jetonGestionCompte } from "@/lib/whatsapp/jeton-compte";
-import { construireArticle } from "@/lib/assistant/outils-restaurant";
-import { ajouterArticle, panierVide, type Panier } from "../commandes-commun";
+import { construireArticle, panierDepuisCommande, titreCommandeCourt } from "@/lib/assistant/outils-restaurant";
+import { dernieresCommandesValides } from "../fidelisation";
+import { commandesDistinctes } from "../fidelisation-commun";
+import { ajouterArticle, panierVide, regrouperArticles, sousTotal, type ArticlePanier, type Panier } from "../commandes-commun";
 import { BUCKET_RESTAURANT, menuDisponible } from "../menu";
-import type { MenuCompact } from "../menu-commun";
+import { formaterPrix, type MenuCompact } from "../menu-commun";
 import { lireExperience } from "../experience-commun";
 import { chiffrerReponseFlow, dechiffrerRequeteFlow, ErreurDechiffrementFlow, genererClesFlow, type RequeteFlowChiffree } from "./chiffrement-flow";
 import {
   construireFlowJson,
+  CATEGORIE_DERNIERES,
+  estRefDerniere,
+  type CommandeFlow,
   demandeDepuisFormulaire,
   ecranCategories,
   ecranPanier,
@@ -445,6 +450,28 @@ async function sauverPanierSession(supabase: SupabaseClient, s: Session, p: Pani
   }
 }
 
+async function dernieresDuClient(supabase: SupabaseClient, s: Session, menu: MenuCompact): Promise<{ option: CommandeFlow; articles: ArticlePanier[] }[]> {
+  const { data: c } = await supabase.from("contacts").select("memoire").eq("id", s.contact_id).eq("gestionnaire_id", s.gestionnaire_id).maybeSingle();
+  const oubli = ((c as { memoire?: { oubli_le?: string | null } } | null)?.memoire?.oubli_le) ?? null;
+  const commandes = commandesDistinctes(await dernieresCommandesValides(supabase, s.gestionnaire_id, s.contact_id, s.etablissement_id, oubli), 3);
+  const resultat: { option: CommandeFlow; articles: ArticlePanier[] }[] = [];
+  for (const cmd of commandes) {
+    const refait = panierDepuisCommande(menu, Array.isArray(cmd.articles) ? (cmd.articles as ArticlePanier[]) : []);
+    if (!refait.articles.length) continue;
+    const lignes = regrouperArticles(refait.articles);
+    const total = formaterPrix(sousTotal(refait.articles), menu.devise).replace(/\u202f|\u00a0/g, " ");
+    resultat.push({
+      option: {
+        ref: `D${resultat.length + 1}`,
+        titre: titreCommandeCourt(lignes, total, 30),
+        description: `${lignes.map((a) => `${a.quantite} × ${a.nom}`).join(", ")}${refait.absents.length ? ` · ${refait.absents.join(", ")} : plus disponible` : ""}`,
+      },
+      articles: refait.articles,
+    });
+  }
+  return resultat;
+}
+
 // --- Miniatures (images en base64 exigées par Meta) ------------------------------------
 
 const cacheImages = new Map<string, { b64: string; le: number }>();
@@ -545,12 +572,16 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   ]);
   let panier = panierLu;
   const experience = lireExperience((etab as { experience: unknown } | null)?.experience);
+  // Dernières commandes du client (3 différentes au plus), refaites avec le
+  // menu actuel : catégorie « Tes dernières commandes » en tête du menu.
+  const dernieres = session.apercu || !session.contact_id ? [] : await dernieresDuClient(supabase, session, menu);
+  const commandesFlow = dernieres.map((d) => d.option);
   const tutoiement = experience.ton === "tutoiement";
   const ventes = experience.ventes;
   const photos = deps.images === false ? {} : await photosEtablissement(supabase, session.gestionnaire_id, session.etablissement_id);
   const vignettesCategories = async () =>
     miniatures(supabase, photos, [...menu.categories.map((c) => c.produits.find((p) => photos[p.id])?.id).filter((x): x is string => !!x), ...menu.formules.filter((x) => photos[x.id]).slice(0, 1).map((x) => x.id)]);
-  const menuEcran = async (message?: string) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message }));
+  const menuEcran = async (message?: string) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message, dernieres: commandesFlow }));
 
   // Les réponses respectent le routing_model (routes en avant seulement) :
   // un écran ne renvoie que vers lui-même ou vers un écran suivant.
@@ -559,8 +590,9 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   if (d.action === "INIT") return repondre({ screen: ECRAN_ACCUEIL_FLOW, data: {} });
   const charge = d.data ?? {};
   const toutesLesRefs = [...menu.categories.flatMap((c) => c.produits), ...menu.formules];
-  const categorieDe = (ref: string) => (menu.formules.some((x) => x.ref === ref) ? "formules" : `c${menu.categories.findIndex((c) => c.produits.some((p) => p.ref === ref)) + 1}`);
+  const categorieDe = (ref: string) => (estRefDerniere(ref) ? CATEGORIE_DERNIERES : menu.formules.some((x) => x.ref === ref) ? "formules" : `c${menu.categories.findIndex((c) => c.produits.some((p) => p.ref === ref)) + 1}`);
   const listePlats = async (categorie: string, message?: string | null) => {
+    if (categorie === CATEGORIE_DERNIERES) return ecranProduits(menu, categorie, {}, { panier, message, dernieres: commandesFlow, tutoiement });
     const ids = categorie === "formules" ? menu.formules.map((x) => x.id) : (menu.categories[Number(/^c(\d+)$/.exec(categorie)?.[1] ?? 0) - 1]?.produits.map((p) => p.id) ?? []);
     return ecranProduits(menu, categorie, await miniatures(supabase, photos, ids), { panier, message });
   };
@@ -596,6 +628,17 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
       // réaffiche avec la confirmation), sinon fiche du plat ou de la formule.
       const ref = String(charge.produit ?? "");
       const categorie = String(charge.categorie ?? categorieDe(ref));
+      // Une des dernières commandes : tous ses plats ajoutés en un clic.
+      if (estRefDerniere(ref)) {
+        const d = dernieres.find((x) => x.option.ref.toUpperCase() === ref.toUpperCase());
+        if (d) {
+          const fois = demandeDepuisFormulaire({ ref, quantite: charge.quantite }).quantite;
+          for (const a of d.articles) ajouterArticle(panier.articles, { ...a, quantite: a.quantite * fois });
+          await sauverPanierSession(supabase, session, panier, maintenant);
+        }
+        const e = await listePlats(CATEGORIE_DERNIERES, d ? `✓ ${tutoiement ? "Ta" : "Votre"} commande (${d.option.titre}) est dans le panier` : null);
+        return e ? repondre(e) : menuEcran();
+      }
       if (ajoutDirect(menu, ref, ventes)) {
         const demande = demandeDepuisFormulaire({ ref, quantite: charge.quantite });
         const r = construireArticle(menu, demande);

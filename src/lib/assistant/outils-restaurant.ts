@@ -2403,10 +2403,14 @@ export async function poserEtapeMenu(x: ContexteExecutionRestaurant, run: Execut
   const { ctx, pieces } = x;
   const texte = poserEtape(pieces, e, forme);
   if (e.etape !== "articles" || !ctx.interactifs) return texte;
-  const habituelle = forme === "texte" ? propositionHabituelle(ctx, pieces.langue) : null;
   await run.exec("consulter_menu");
   if (!pieces.interactif) pieces.interactif = e.interactif;
-  if (habituelle) pieces.avant = [...(pieces.avant ?? []), { texte: habituelle.texte, interactif: habituelle.interactif }];
+  // Liste en repli du menu WhatsApp : « Comme la dernière fois » en tête
+  // (les dernières commandes sont dans le menu WhatsApp lui-même).
+  const ligne = ligneCommeDerniereFois(ctx, pieces.langue);
+  if (ligne && pieces.interactif?.type === "liste" && !pieces.interactif.items.some((i) => i.id === ID_BOUTON_RECOMMANDER)) {
+    pieces.interactif = { ...pieces.interactif, items: [ligne, ...pieces.interactif.items].slice(0, 10) };
+  }
   pieces.etapePosee = "articles";
   return texte;
 }
@@ -2444,19 +2448,21 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
 }
 
 // Début d'une commande (« je veux commander », QR de table, restaurant
-// choisi) : le mode et l'adresse d'abord, puis le message de conditions
-// avec le menu. Client déjà livré : livraison remise à sa dernière adresse,
-// avec de quoi la changer.
+// choisi) : UN SEUL message à lire (test réel du 25/12 à 15:34 : trois
+// messages dans la même seconde, c'était trop). Client déjà livré :
+// livraison remise à sa dernière adresse (carte de localisation, puis la
+// phrase, les conditions et « Voir le menu » dans le même message) ; il
+// change le mode ou l'adresse en l'écrivant. Sinon : la question du mode,
+// puis l'adresse si livraison, puis les conditions avec le menu.
 export async function debutCommande(x: ContexteExecutionRestaurant, prefixeDonne?: string): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant, supabase } = x;
   const p = ctx.panier;
   if (p.articles.length > 0) return null;
   const run = execution(x);
   const T = ton(ctx, pieces.langue);
-  const en = pieces.langue === "en";
   const r = ctx.etablissement.reglages;
   let prefixe = prefixeDonne ?? T("Avec plaisir !", "Avec plaisir !", "With pleasure!");
-  const avant: { texte: string; interactif: Interactif | null }[] = [];
+  let remise = false;
   const h = ctx.contact.memoire?.adresse;
   if (!p.mode && h?.texte && r.modes.includes("livraison") && !p.adresse_habituelle_refusee && (!ctx.derniereCommande || ctx.derniereCommande.mode === "livraison")) {
     appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
@@ -2465,19 +2471,16 @@ export async function debutCommande(x: ContexteExecutionRestaurant, prefixeDonne
     if (adresseOk) {
       const adr = adresseComplete(p.adresse!);
       const au = /^\d/.test(adr) ? `au ${adr}` : `à l'adresse ${adr}`;
-      const options = [
-        { id: "ADRESSE_HABITUELLE", titre: en ? "Deliver here" : "Livraison ici" },
-        { id: "ADRESSE_AUTRE", titre: en ? "Other address" : "Autre adresse" },
-        ...(r.modes.includes("a_emporter") ? [{ id: "MODE:a_emporter", titre: en ? "Takeaway" : "À emporter" }] : []),
-        ...(r.modes.includes("sur_place") ? [{ id: "MODE:sur_place", titre: en ? "Dine in" : "Sur place" }] : []),
-      ];
-      const changer: Interactif | null = !ctx.interactifs ? null : options.length <= 3 ? { type: "boutons", boutons: options } : { type: "liste", bouton: en ? "Change" : "Changer", items: options.map((o) => ({ id: o.id, titre: o.titre, description: "" })) };
-      avant.push({
-        texte: T(`Je l'ai remis en livraison ${au}, comme la dernière fois. Dis-moi si quelque chose a changé !`, `Je l'ai remis en livraison ${au}, comme la dernière fois. Dites-moi si quelque chose a changé !`, `I've set it to delivery to ${adr}, like last time. Let me know if anything has changed!`),
-        interactif: changer,
-      });
-      prefixe = "";
+      prefixe = T(
+        `Je l'ai remis en livraison ${au}, comme la dernière fois. Si l'adresse ou le mode a changé, écris-le moi !`,
+        `Je l'ai remis en livraison ${au}, comme la dernière fois. Si l'adresse ou le mode a changé, écrivez-le moi !`,
+        `I've set it to delivery to ${adr}, like last time. If the address or the mode has changed, just tell me!`
+      );
+      if (p.adresse?.latitude != null && p.adresse?.longitude != null && ctx.interactifs) {
+        pieces.localisation = { latitude: p.adresse.latitude, longitude: p.adresse.longitude, label: pieces.langue === "en" ? "Delivery address" : "Adresse de livraison", adresse: adr };
+      }
       noterAction(pieces, ctx, maintenant, "adresse");
+      remise = true;
     } else {
       p.mode = null;
       p.adresse = null;
@@ -2485,9 +2488,17 @@ export async function debutCommande(x: ContexteExecutionRestaurant, prefixeDonne
   }
   await sauverPanier(supabase, ctx, maintenant);
   const e = prochaineEtape(ctx, maintenant, pieces.langue);
-  pieces.avant = [...(pieces.avant ?? []), ...avant];
   const texte = await poserEtapeMenu(x, run, e);
-  return run.fin(joindre(prefixe, texte));
+  // Phrase de l'adresse remise séparée des conditions par une ligne vide.
+  return run.fin(remise && e.etape === "articles" ? `${prefixe}\n\n${texte}` : joindre(prefixe, texte));
+}
+
+// « Pareil que la dernière fois », « comme d'hab » écrit librement : la
+// dernière commande refaite, puis le récapitulatif s'il ne manque rien.
+export function demandePareil(t: string | null | undefined): boolean {
+  if (!t || t.length > 80) return false;
+  const x = normaliser(t);
+  return /\b(pareil|comme (la )?(derniere|dernier) fois|comme d ?hab(itude)?|la meme (chose|commande)|meme commande|same as last time|same again|the usual)\b/.test(x);
 }
 
 // Retour du menu WhatsApp (« Enregistrer ma commande ») : une phrase qui
@@ -2567,6 +2578,23 @@ export function propositionHabituelle(ctx: ContexteRestaurant, langue: Langue): 
   };
 }
 
+// Ligne « Comme la dernière fois » de la liste du menu (dernière commande
+// refaite au prix actuel), ou rien sans commande précédente.
+export function ligneCommeDerniereFois(ctx: ContexteRestaurant, langue: Langue): { id: string; titre: string; description: string } | null {
+  if (ctx.panier.articles.length > 0) return null;
+  const d = ctx.derniereCommande ?? ctx.dernieresCommandes?.[0];
+  if (!d) return null;
+  const refait = panierDepuisCommande(ctx.menu, Array.isArray(d.articles) ? (d.articles as ArticlePanier[]) : []);
+  if (!refait.articles.length) return null;
+  const lignes = regrouperArticles(refait.articles);
+  const contenu = lignes.map((a) => `${a.quantite} × ${a.nom}`).join(", ");
+  return {
+    id: ID_BOUTON_RECOMMANDER,
+    titre: langue === "en" ? "Same as last time" : "Comme la dernière fois",
+    description: couperTexte(`${contenu} · ${formaterPrix(sousTotal(refait.articles), ctx.etablissement.devise)}`, 72),
+  };
+}
+
 // Titre d'une ligne de liste WhatsApp (24 caractères au plus) : premiers mots
 // des plats reliés par « + », puis le prix (« Burger + Coca · 15,50 € ») ;
 // trop long → premier plat et « +N » (« 2 Burger +2 · 31,00 € »).
@@ -2609,6 +2637,26 @@ export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[
     else retenus.push(r.article);
   }
   return { articles: retenus, absents };
+}
+
+// « Pareil que la dernière fois » écrit librement (panier vide) : dernière
+// commande refaite et, si elle était livrée à l'adresse habituelle encore
+// desservie, même adresse : récapitulatif direct (le client corrige en
+// l'écrivant).
+export async function pareilQueLaDerniereFois(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, maintenant } = x;
+  const p = ctx.panier;
+  if (p.articles.length > 0 || !ctx.derniereCommande) return null;
+  const r = ctx.etablissement.reglages;
+  if (!p.mode && ctx.derniereCommande.mode === "livraison" && r.modes.includes("livraison") && ctx.contact.memoire?.adresse?.texte) {
+    appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+    const a = analyserPanier(ctx, maintenant);
+    if (a.manquant.some((m) => /^(l'adresse|le code postal|le quartier|une adresse|la position)/.test(m))) {
+      p.mode = null;
+      p.adresse = null;
+    }
+  }
+  return recommanderPareil(x, execution(x));
 }
 
 async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution, commandeId: string | null = null): Promise<ReponseServeur | null> {
@@ -2869,7 +2917,7 @@ function creneauDepuisTexte(t: string): string | null {
 // l'étape quand le client ne comprend pas. null : l'IA reprend (message sans
 // rapport avec l'étape), le serveur reprendra l'étape après sa réponse.
 // Étapes posées avant le menu, traitées par le serveur même panier vide.
-const ETAPES_AVANT_MENU = ["mode", "sur_place_ferme", "adresse_habituelle", "adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse"];
+const ETAPES_AVANT_MENU = ["articles", "mode", "sur_place_ferme", "adresse_habituelle", "adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse"];
 
 export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant } = x;
@@ -2939,6 +2987,38 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
         pieces.interactif = null;
         const nom = p.articles.find((a) => a.ref_id === p.vente_detail?.ref_id)?.nom ?? "";
         return suiteCommande(x, en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${ctx.tutoiement ? "ton" : "votre"} panier.`, run);
+      }
+      return null;
+    }
+    // Conditions envoyées avec le menu (mode et adresse remis d'office) : le
+    // client change le mode ou l'adresse en l'écrivant, le serveur met à
+    // jour et renvoie les conditions. Une commande écrite ou une question
+    // vont à l'IA.
+    case "articles": {
+      if (msg.includes("?") || msg.length > 120 || nommeUnPlat(msg, ctx.menu)) return null;
+      const mode = modeDepuisTexte(msg);
+      const adresse = ressembleAdresse(msg);
+      const modes = ctx.etablissement.reglages.modes;
+      if (mode && modes.includes(mode) && !(mode === "livraison" && adresse)) {
+        if (mode === p.mode && !(mode === "livraison" && !p.adresse?.texte)) return null;
+        if (mode === "livraison") {
+          p.adresse_habituelle_refusee = false;
+          p.adresse = null;
+        }
+        await preciser({ mode });
+        if (p.mode !== mode) return null;
+        pieces.interactif = null;
+        pieces.localisation = null;
+        return suiteCommande(x, en ? `${libelleMode(mode)}, noted.` : `${libelleMode(mode)}, c'est noté.`, run);
+      }
+      if (adresse && (p.mode === "livraison" || mode === "livraison") && modes.includes("livraison")) {
+        const texteAdresse = msg.slice(Math.max(0, msg.search(/\d/))).trim();
+        p.adresse_habituelle_refusee = true;
+        p.adresse = null;
+        await preciser({ mode: "livraison", adresse: texteAdresse });
+        pieces.interactif = null;
+        pieces.localisation = null;
+        return apresAdresse();
       }
       return null;
     }

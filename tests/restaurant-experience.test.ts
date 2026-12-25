@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { constants, createCipheriv, publicEncrypt, randomBytes, createDecipheriv } from "node:crypto";
 import { chiffrerReponseFlow, dechiffrerRequeteFlow, ErreurDechiffrementFlow, genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
-import { construireFlowJson, demandeDepuisFormulaire, ecranCategories, ecranPanier, ecranProduit, ecranProduits, lireReponseFlow, SLOTS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { natureVente, sourceVenteApres } from "@/lib/restaurant/commandes-commun";
+import { actionDepuisEcran, CATEGORIE_DERNIERES, construireFlowJson, demandeDepuisFormulaire, donneesCompletes, ecranCategories, routePermise, ecranPanier, ecranProduit, ecranProduits, lireReponseFlow, SLOTS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { calculerFraisService, calculerOffres, EXPERIENCE_DEFAUT, totalCommande, validerExperience } from "@/lib/restaurant/experience-commun";
 import { validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { intentionAnnulation, messageAbandon } from "@/lib/assistant/outils-restaurant";
@@ -91,6 +92,21 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     const p = ecranProduits(menu, "c1", {})!;
     expect(p.data.produits[0]).toMatchObject({ id: "P1", title: "Burger Royal" });
     expect(p.data.produits[0].description).toContain("12,50 €");
+  });
+  it("« Tes dernières commandes » en tête des catégories, chaque commande ajoutée en un clic depuis l'écran des plats", () => {
+    const dernieres = [{ ref: "D1", titre: "2 Burger · 25,00 €", description: "2 × Burger Royal" }];
+    const e = ecranCategories(menu, panierVide("e"), {}, { tutoiement: true, dernieres });
+    expect(e.data.categories[0]).toMatchObject({ id: CATEGORIE_DERNIERES, title: "Tes dernières commandes" });
+    expect(e.data.categories.map((c) => c.title)).toEqual(["Tes dernières commandes", "Burgers", "Boissons", "Formules"]);
+    expect(ecranCategories(menu, panierVide("e"), {}, { tutoiement: true }).data.categories[0].id).not.toBe(CATEGORIE_DERNIERES);
+    const p = ecranProduits(menu, CATEGORIE_DERNIERES, {}, { dernieres, tutoiement: true })!;
+    expect(p.screen).toBe("PRODUITS");
+    expect(p.data.produits).toEqual([{ id: "D1", title: "2 Burger · 25,00 €", description: "2 × Burger Royal" }]);
+    // Écran existant du Flow : routes et champs inchangés (pas de republication).
+    expect(routePermise("CATEGORIES", "PRODUITS")).toBe(true);
+    expect(Object.keys(donneesCompletes("PRODUITS", p.data))).toEqual(expect.arrayContaining(Object.keys(p.data)));
+    expect(actionDepuisEcran("PRODUITS", { produit: "D1", categorie: CATEGORIE_DERNIERES, quantite: "1" })).toBe("produit");
+    expect(ecranProduits(menu, CATEGORIE_DERNIERES, {}, {})).toBeNull();
   });
   it("fiche produit : choix unique obligatoire, choix multiple min/max, bouton avec le prix", () => {
     const e = ecranProduit(menu, "P1", "c1", null)!;
@@ -186,5 +202,23 @@ describe("menu WhatsApp non publié", () => {
     expect(m).not.toContain("139002");
     expect(messageFlowPourClient(null, null)).toBeNull();
     expect(messageFlowPourClient(139000, "Integrity requirements not met.")).toContain("vérification de l'entreprise");
+  });
+});
+
+describe("vente additionnelle : boisson ou dessert reconnu sans suggestion réglée", () => {
+  it("d'après le premier mot du plat, sinon la catégorie ; jamais « Coq au vin » ni « Burger aux fruits de mer »", () => {
+    expect(natureVente("Coca-cola 33 cl", "Burger")).toBe("boisson");
+    expect(natureVente("Tiramisu maison", "Burger")).toBe("dessert");
+    expect(natureVente("Eau minérale", "Plats")).toBe("boisson");
+    expect(natureVente("Jus de bissap", "Plats")).toBe("boisson");
+    expect(natureVente("Coq au vin", "Plats")).toBeNull();
+    expect(natureVente("Burger aux fruits de mer", "Burger")).toBeNull();
+    expect(natureVente("Maison", "Desserts")).toBe("dessert");
+  });
+  it("source affichée dans les réglages", () => {
+    expect(sourceVenteApres([{ nom: "Burger", categorie: "Burger", suggestions: 0 }], null, 0)).toBe("aucune");
+    expect(sourceVenteApres([{ nom: "Burger", categorie: "Burger", suggestions: 0 }, { nom: "Coca", categorie: "Burger", suggestions: 0 }], null, 0)).toBe("auto");
+    expect(sourceVenteApres([{ nom: "Burger", categorie: "Burger", suggestions: 1 }], null, 0)).toBe("suggestions");
+    expect(sourceVenteApres([], "x", 0)).toBe("generale");
   });
 });

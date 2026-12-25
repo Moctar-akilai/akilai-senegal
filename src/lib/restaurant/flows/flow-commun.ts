@@ -320,10 +320,18 @@ export function idCategorie(i: number) {
   return `c${i + 1}`;
 }
 
-export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: Miniatures, opts: { tutoiement: boolean; message?: string | null }) {
+// Dernières commandes du client dans le menu WhatsApp (catégorie en tête,
+// chacune ajoutée au panier en un clic) : références D1, D2…, refaites avec
+// le menu actuel par le serveur.
+export type CommandeFlow = { ref: string; titre: string; description: string };
+export const CATEGORIE_DERNIERES = "dernieres";
+export const estRefDerniere = (ref: string) => /^D\d{1,2}$/i.test(ref);
+
+export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: Miniatures, opts: { tutoiement: boolean; message?: string | null; dernieres?: CommandeFlow[] }) {
+  const dernieres = opts.dernieres ?? [];
   const categories: Option[] = menu.categories
     .filter((c) => c.produits.length)
-    .slice(0, LIMITES_FLOW.options - (menu.formules.length ? 1 : 0))
+    .slice(0, LIMITES_FLOW.options - (menu.formules.length ? 1 : 0) - (dernieres.length ? 1 : 0))
     .map((c) => {
       const i = menu.categories.indexOf(c);
       const image = c.produits.map((p) => miniatures[p.id]).find(Boolean);
@@ -332,6 +340,13 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
   if (menu.formules.length) {
     const image = menu.formules.map((f) => miniatures[f.id]).find(Boolean);
     categories.push({ id: "formules", title: "Formules", description: `${menu.formules.length} ${menu.formules.length > 1 ? "formules" : "formule"}`, ...(image ? { image } : {}) });
+  }
+  if (dernieres.length) {
+    categories.unshift({
+      id: CATEGORIE_DERNIERES,
+      title: opts.tutoiement ? "Tes dernières commandes" : "Vos dernières commandes",
+      description: `${dernieres.length} ${dernieres.length > 1 ? "commandes" : "commande"} · en un clic`,
+    });
   }
   return {
     screen: "CATEGORIES",
@@ -343,9 +358,16 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
   };
 }
 
-export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: Miniatures, opts: { panier?: Panier; message?: string | null } = {}) {
+export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: Miniatures, opts: { panier?: Panier; message?: string | null; dernieres?: CommandeFlow[]; tutoiement?: boolean } = {}) {
   const devise = menu.devise;
   const commun = { ...bandeau(opts.panier ?? { articles: [] } as unknown as Panier, devise), ...confirmationAjout(opts.message) };
+  if (categorie === CATEGORIE_DERNIERES) {
+    if (!opts.dernieres?.length) return null;
+    return {
+      screen: "PRODUITS",
+      data: { titre: opts.tutoiement === false ? "Vos dernières commandes" : "Tes dernières commandes", categorie, produits: opts.dernieres.slice(0, LIMITES_FLOW.options).map((d) => optionPlat(d.ref, d.titre, d.description)), ...commun },
+    };
+  }
   if (categorie === "formules") {
     return {
       screen: "PRODUITS",

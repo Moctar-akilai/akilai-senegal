@@ -70,6 +70,8 @@ function base(contact: { nom?: string | null; memoire?: Record<string, unknown> 
   b.inserer("parametres_compte", { gestionnaire_id: G, modules_actifs: ["restaurant"], fuseau_horaire: "Europe/Paris" });
   b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: contact.nom ?? null, telephone: "+33600000001", memoire: contact.memoire ?? {} });
   b.inserer("restaurant_etablissements", {
+    // Rejeux d'autres étapes : sans vente additionnelle (réglée par test).
+    experience: { ventes: { mode: "aucune", suggestion_generale: null } },
     id: E,
     gestionnaire_id: G,
     nom: "Restaurant test",
@@ -271,16 +273,15 @@ describe("3. Commande habituelle : « Comme la dernière fois ? »", () => {
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    // Parcours du 25/12 : la livraison est remise à la dernière adresse
-    // (message séparé avec de quoi la changer), puis « Comme la dernière
-    // fois ? », puis le message de conditions avec le menu.
-    const avant = r.restaurant?.avant ?? [];
-    expect(avant[0].texte).toBe("Je l'ai remis en livraison au 6 rue de la Pomme, 31000 Toulouse, comme la dernière fois. Dis-moi si quelque chose a changé !");
-    expect(avant[0].interactif).toEqual({ type: "boutons", boutons: [{ id: "ADRESSE_HABITUELLE", titre: "Livraison ici" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }, { id: "MODE:a_emporter", titre: "À emporter" }] });
-    expect(avant[1].texte.replace(/\s/g, " ")).toContain("Comme la dernière fois ? 2 × Burger Royal, 1 × Coca-cola, soit 28,50 € au prix actuel.");
-    expect(avant[1].interactif).toEqual({ type: "boutons", boutons: [{ id: "recommander_pareil", titre: "Oui" }, { id: "MENU", titre: "Voir le menu" }] });
-    expect(r.texte).toMatch(/^Ta commande sera préparée par \*Restaurant test\*\./);
+    // Test réel du 25/12 à 15:34 : un seul message. Livraison remise à la
+    // dernière adresse, conditions et menu ; « Comme la dernière fois » est
+    // la première ligne de la liste du menu (plus de message séparé).
+    expect(r.restaurant?.avant ?? []).toHaveLength(0);
+    expect(r.texte).toMatch(/^Je l'ai remis en livraison au 6 rue de la Pomme, 31000 Toulouse, comme la dernière fois\. Si l'adresse ou le mode a changé, écris-le moi !\n\nTa commande sera préparée par \*Restaurant test\*\./);
     expect(r.texte).toContain("Compose ta commande dans le menu, ou écris-la moi directement !");
+    const premiere = (r.restaurant?.interactif as { items: { id: string; titre: string; description?: string }[] }).items[0];
+    expect(premiere).toMatchObject({ id: "recommander_pareil", titre: "Comme la dernière fois" });
+    expect(premiere.description?.replace(/\s/g, " ")).toBe("2 × Burger Royal, 1 × Coca-cola · 28,50 €");
     expect(r.restaurant?.interactif?.type).toBe("liste");
     expect(ctx.panier.mode).toBe("livraison");
     expect(ctx.panier.adresse?.confirmee).toBe(true);
@@ -618,6 +619,7 @@ describe("titre court d'une commande (liste WhatsApp, 24 caractères)", () => {
 });
 
 describe("8. « Une de tes dernières commandes ? » : les 3 dernières commandes différentes", () => {
+  const ctx2Vide = <C extends { panier: { articles: unknown[] } }>(c: C) => ({ ...c, panier: { ...c.panier, articles: [] } });
   const BOISSON = [article(COCA, "Coca-cola", 2.5)];
   function baseRecentes() {
     const b = base({ nom: "Awa", memoire: { adresse: adresseMemoireDepuis(ADRESSE, T) } });
@@ -641,18 +643,16 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    // Le texte ne répète pas la liste ; elle part juste avant le message de
-    // conditions (après la livraison remise à la dernière adresse).
-    const avantListe = r.restaurant!.avant![1];
-    expect(avantListe.texte).toBe("Une de tes dernières commandes ? (prix actuels)");
+    // Plus de liste séparée : « Comme la dernière fois » (la plus récente)
+    // en tête de la liste du menu ; les 3 dernières sont dans le menu WhatsApp.
+    expect(r.restaurant?.avant ?? []).toHaveLength(0);
     expect(r.texte).toContain("Compose ta commande dans le menu");
-    const liste = avantListe.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
-    expect(liste.type).toBe("liste");
-    // Titres courts sans numérotation, prix compris ; détail dans la description.
+    const menuListe = r.restaurant!.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
+    expect(menuListe.items[0]).toMatchObject({ id: "recommander_pareil", titre: "Comme la dernière fois" });
+    // Liste des dernières commandes (encore comprise si le client la renvoie).
+    const proposition = propositionHabituelle(ctx2Vide(ctx), "fr")!;
+    const liste = proposition.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
     expect(liste.items.map((i) => i.titre.replace(/[\u00a0\u202f]/g, " "))).toEqual(["2 Burger · 26,00 €", "Coca · 2,50 €", "Burger + Coca · 15,50 €", "Voir le menu"]);
-    expect(liste.items[2].description).toBe("1 × Burger Royal, 1 × Coca-cola");
-    expect(liste.items.some((i) => /^\d+\./.test(i.titre))).toBe(false);
-    expect(liste.items[3].id).toBe("MENU");
     expect(liste.items.every((i) => i.titre.length <= 24 && (i.description ?? "").length <= 72)).toBe(true);
 
     // Choix de la 2e (une commande à emporter) : panier repris ; le mode et
