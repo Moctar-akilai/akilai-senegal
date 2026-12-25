@@ -2330,25 +2330,41 @@ export function propositionHabituelle(ctx: ContexteRestaurant, langue: Langue): 
     };
   }
   // Plusieurs commandes différentes : liste des 3 dernières + « Voir le menu ».
-  const lignesTexte = refaites.map((r, i) => {
-    const abs = r.refait.absents.length ? T(` (${r.refait.absents.join(", ")} : plus disponible)`, ` (${r.refait.absents.join(", ")} : plus disponible)`, ` (${r.refait.absents.join(", ")}: not available)`) : "";
-    return `${i + 1}. ${r.contenu} : ${r.total}${abs}`;
-  });
+  // Le contenu n'est écrit qu'une fois, dans la liste (titre court avec le
+  // prix, détail complet dans la description) : le texte ne la répète pas.
   return {
-    texte: `${T("Une de tes dernières commandes ?", "Une de vos dernières commandes ?", "One of your recent orders?")}\n${lignesTexte.join("\n")}\n${T("Prix actuels.", "Prix actuels.", "Today's prices.")}`,
+    texte: T("Une de tes dernières commandes ? (prix actuels)", "Une de vos dernières commandes ? (prix actuels)", "One of your recent orders? (today's prices)"),
     interactif: {
       type: "liste",
       bouton: en ? "Choose" : "Choisir",
       items: [
-        ...refaites.map((r, i) => ({
+        ...refaites.map((r) => ({
           id: `${PREFIXE_RECOMMANDER}${r.d.id}`,
-          titre: couperTexte(`${i + 1}. ${r.court}`, 24),
-          description: couperTexte(`${r.total}${r.refait.absents.length ? (en ? " · some items unavailable" : " · plat indisponible") : ""} · ${r.contenu}`, 72),
+          titre: titreCommandeCourt(regrouperArticles(r.refait.articles), r.total),
+          description: couperTexte(
+            `${r.contenu}${r.refait.absents.length ? T(` · ${r.refait.absents.join(", ")} : plus disponible`, ` · ${r.refait.absents.join(", ")} : plus disponible`, ` · ${r.refait.absents.join(", ")}: not available`) : ""}`,
+            72,
+          ),
         })),
         { id: "MENU", titre: en ? "See the menu" : "Voir le menu", description: en ? "Order something else" : "Commander autre chose" },
       ],
     },
   };
+}
+
+// Titre d'une ligne de liste WhatsApp (24 caractères au plus) : premiers mots
+// des plats reliés par « + », puis le prix (« Burger + Coca · 15,50 € ») ;
+// trop long → premier plat et « +N » (« 2 Burger +2 · 31,00 € »).
+export function titreCommandeCourt(lignes: { nom: string; quantite: number }[], total: string, max = 24): string {
+  const court = (a: { nom: string; quantite: number }) => `${a.quantite > 1 ? `${a.quantite} ` : ""}${a.nom.trim().split(/[\s\-–,()]+/)[0] || a.nom.trim()}`;
+  const fin = ` · ${total}`;
+  const tous = `${lignes.map(court).join(" + ")}${fin}`;
+  if (tous.length <= max) return tous;
+  const reste = lignes.length > 1 ? ` +${lignes.length - 1}` : "";
+  const place = max - fin.length - reste.length;
+  const premier = court(lignes[0] ?? { nom: "", quantite: 1 });
+  if (place >= 3) return `${premier.length <= place ? premier : `${premier.slice(0, place - 1).trimEnd()}…`}${reste}${fin}`;
+  return couperTexte(tous, max);
 }
 
 const couperTexte = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1).trimEnd()}…`);

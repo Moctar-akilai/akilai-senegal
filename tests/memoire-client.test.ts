@@ -26,6 +26,7 @@ import {
   piecesRestaurantVides,
   prochaineEtape,
   propositionHabituelle,
+  titreCommandeCourt,
   type ContexteRestaurant,
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
@@ -617,6 +618,15 @@ describe("7. Rejeu du 23 décembre à 19 h 36 : allergie signalée après la com
   });
 });
 
+describe("titre court d'une commande (liste WhatsApp, 24 caractères)", () => {
+  it("premiers mots + prix, sinon premier plat et +N", () => {
+    expect(titreCommandeCourt([{ nom: "Burger Royal", quantite: 1 }, { nom: "Coca-cola", quantite: 1 }], "15,00 €")).toBe("Burger + Coca · 15,00 €");
+    const long = titreCommandeCourt([{ nom: "Thieboudienne", quantite: 2 }, { nom: "Bissap", quantite: 1 }, { nom: "Dégué", quantite: 3 }], "31 500 F CFA");
+    expect(long).toBe("2 Thi… +2 · 31 500 F CFA");
+    expect(long.length).toBeLessThanOrEqual(24);
+  });
+});
+
 describe("8. « Une de tes dernières commandes ? » : les 3 dernières commandes différentes", () => {
   const BOISSON = [article(COCA, "Coca-cola", 2.5)];
   function baseRecentes() {
@@ -641,10 +651,14 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
         throw new Error("OpenAI ne doit pas être appelé");
       },
     });
-    expect(r.texte.replace(/[\u00a0\u202f]/g, " ").split("\n")).toEqual(["Une de tes dernières commandes ?", "1. 2 × Burger Royal : 26,00 €", "2. 1 × Coca-cola : 2,50 €", "3. 1 × Burger Royal, 1 × Coca-cola : 15,50 €", "Prix actuels."]);
+    // Le texte ne répète pas la liste.
+    expect(r.texte).toBe("Une de tes dernières commandes ? (prix actuels)");
     const liste = r.restaurant?.interactif as { type: string; items: { id: string; titre: string; description?: string }[] };
     expect(liste.type).toBe("liste");
-    expect(liste.items.map((i) => i.titre)).toEqual(["1. 2 Burger Royal", "2. Coca-cola", "3. Burger Royal, Coca-c…", "Voir le menu"]);
+    // Titres courts sans numérotation, prix compris ; détail dans la description.
+    expect(liste.items.map((i) => i.titre.replace(/[\u00a0\u202f]/g, " "))).toEqual(["2 Burger · 26,00 €", "Coca · 2,50 €", "Burger + Coca · 15,50 €", "Voir le menu"]);
+    expect(liste.items[2].description).toBe("1 × Burger Royal, 1 × Coca-cola");
+    expect(liste.items.some((i) => /^\d+\./.test(i.titre))).toBe(false);
     expect(liste.items[3].id).toBe("MENU");
     expect(liste.items.every((i) => i.titre.length <= 24 && (i.description ?? "").length <= 72)).toBe(true);
 
@@ -652,7 +666,7 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
     const choisie = liste.items[1].id;
     const t2 = new Date(T.getTime() + 30_000);
     historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(T.getTime() + 5000).toISOString() });
-    historique.push({ direction: "entrant", contenu: "2. Coca-cola", metadonnees: { interactif_choix: `2. Coca-cola (${choisie})` }, created_at: t2.toISOString() });
+    historique.push({ direction: "entrant", contenu: "Coca · 2,50 €", metadonnees: { interactif_choix: `Coca · 2,50 € (${choisie})` }, created_at: t2.toISOString() });
     const ctx2 = await contexte(b, historique, t2);
     await genererReponseAssistant(PARAMETRES, "Awa", historique, { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant: t2, supabase: b.client(), restaurant: ctx2 }, {
       creerCompletion: async () => {
@@ -675,7 +689,7 @@ describe("8. « Une de tes dernières commandes ? » : les 3 dernières commande
       { id: "11111111-2222-4333-8444-555555555555", numero: 2, articles: [article(COCA, "Coca-cola", 2), article("00000000-0000-4000-8000-0000000000ff", "Plat retiré", 9)], mode: "a_emporter", adresse: null, table_nom: null },
     ];
     const p = propositionHabituelle(ctx, "fr")!;
-    expect(p.texte.replace(/[\u00a0\u202f]/g, " ")).toContain("2. 1 × Coca-cola : 2,50 € (Plat retiré : plus disponible)");
-    expect((p.interactif as { items: { description?: string }[] }).items[1].description).toContain("plat indisponible");
+    expect(p.texte).not.toContain("Coca");
+    expect((p.interactif as { items: { description?: string }[] }).items[1].description).toBe("1 × Coca-cola · Plat retiré : plus disponible");
   });
 });
