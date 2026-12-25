@@ -75,12 +75,14 @@ describe("menu WhatsApp : aperçu du Gestionnaire WhatsApp", () => {
     expect(appels.some((a) => a.table === "restaurant_paniers")).toBe(false);
   });
 
-  it("ajout au panier pendant l'aperçu : écran du panier, rien n'est enregistré", async () => {
+  it("ajout depuis la fiche pendant l'aperçu : fiche réaffichée avec la confirmation, rien n'est enregistré", async () => {
     const { client, appels } = base();
-    const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "PRODUIT", data: { action: "ajouter", ref: "P1", categorie: "c1", quantite: "1" } });
+    const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "PRODUIT", data: { ref: "P1", categorie: "c1", quantite: "1" } });
     const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU, images: false });
     expect(rep.statut).toBe(200);
-    expect(r.lire(rep.corps).screen).toBe("PANIER");
+    const e = r.lire(rep.corps);
+    expect(e.screen).toBe("PRODUIT");
+    expect(e.data.message).toContain("Burger Royal ajouté");
     expect(appels.some((a) => a.table === "restaurant_paniers")).toBe(false);
   });
 
@@ -110,8 +112,8 @@ function verifierContreFlow(de: string, reponse: { screen: string; data: Record<
   }
 }
 
-describe("menu WhatsApp : parcours ACCUEIL → CATEGORIES → PRODUITS → PRODUIT → PANIER", () => {
-  const MENU_OPTIONS = {
+describe("menu WhatsApp v3 : panier de plusieurs plats, rejoué contre le Flow JSON", () => {
+  const MENU_V3 = {
     ...MENU,
     categories: [
       {
@@ -125,51 +127,113 @@ describe("menu WhatsApp : parcours ACCUEIL → CATEGORIES → PRODUITS → PRODU
             description: "Steak, cheddar",
             options: [{ nom: "Cuisson", obligatoire: true, choix: "unique", min: 1, max: 1, options: [{ nom: "À point", prix: 0 }, { nom: "Bien cuit", prix: 0 }] }],
           },
+          { id: "p2", ref: "P2", nom: "Frites", prix: 3.5, options: [] },
         ],
       },
+      { nom: "Boissons", produits: [{ id: "p3", ref: "P3", nom: "Coca", prix: 2.5, options: [] }] },
     ],
   } as unknown as MenuCompact;
 
-  async function etape(donnees: Record<string, unknown>) {
-    const { client } = base();
-    const r = requete({ version: "3.0", flow_token: "flows-builder-9339ac44", ...donnees });
-    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU_OPTIONS, images: false });
-    expect(rep.statut).toBe(200);
-    return r.lire(rep.corps) as { screen: string; data: Record<string, unknown> };
+  // Session réelle + panier gardé en mémoire (comme restaurant_paniers).
+  function avecSession() {
+    let ligne: Record<string, unknown> | null = null;
+    const ecritures: string[] = [];
+    const { client } = creerFauxSupabase((a) => {
+      if (a.table === "restaurant_flows") return { data: { gestionnaire_id: "g-1", cle_privee_chiffree: PRIVEE_CHIFFREE } };
+      if (a.table === "restaurant_flow_sessions")
+        return { data: { jeton: "jeton-de-session-0123456789", gestionnaire_id: "g-1", channel_account_id: "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", conversation_id: "conv-1", contact_id: "ct-1", etablissement_id: "etab-1", expire_le: "2999-01-01T00:00:00Z", termine_le: null } };
+      if (a.table === "restaurant_etablissements") return { data: { experience: { ton: "tutoiement" } } };
+      if (a.table === "restaurant_paniers") {
+        if (a.operation === "select" && !a.valeurs) return { data: ligne };
+        if (a.operation === "insert" || a.operation === "update") {
+          ecritures.push(a.operation);
+          ligne = { ...(ligne ?? { id: "panier-1" }), ...(a.valeurs as Record<string, unknown>) };
+          return { data: { id: "panier-1" } };
+        }
+      }
+      return {};
+    });
+    const etape = async (de: string, action: string, data?: Record<string, unknown>) => {
+      const r = requete({ version: "3.0", flow_token: "jeton-de-session-0123456789", action, screen: de, ...(data ? { data } : {}) });
+      const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU_V3, images: false });
+      expect(rep.statut).toBe(200);
+      const e = r.lire(rep.corps) as { screen: string; data: Record<string, unknown> };
+      verifierContreFlow(de, e);
+      return e;
+    };
+    return { etape, ecritures, panier: () => ligne };
   }
 
-  it("chaque réponse respecte le routing_model et les données déclarées", async () => {
-    // « Voir le menu » depuis l'accueil, sans « action » dans la charge (comme le 25/12 à 02:32).
-    const categories = await etape({ action: "data_exchange", screen: "ACCUEIL", data: {} });
+  it("ACCUEIL → CATEGORIES → plusieurs plats → fiche à options → panier modifié → enregistrer", async () => {
+    const { etape, ecritures, panier } = avecSession();
+    // « Voir le menu » (WhatsApp n'envoie pas la clé « action »).
+    const categories = await etape("ACCUEIL", "data_exchange", { ouvrir: "menu" });
     expect(categories.screen).toBe("CATEGORIES");
-    verifierContreFlow("ACCUEIL", categories);
-    const idCategorie = (categories.data.categories as { id: string }[])[0].id;
+    expect(categories.data.panier_visible).toBe(false);
 
-    const produits = await etape({ action: "data_exchange", screen: "CATEGORIES", data: { action: "categorie", categorie: idCategorie } });
-    expect(produits.screen).toBe("PRODUITS");
-    verifierContreFlow("CATEGORIES", produits);
+    const plats = await etape("CATEGORIES", "data_exchange", { categorie: "c1" });
+    expect(plats.screen).toBe("PRODUITS");
+    expect((plats.data.produits as { description: string }[])[0].description).toContain("à composer");
 
-    const produit = await etape({ action: "data_exchange", screen: "PRODUITS", data: { action: "produit", produit: "P1", categorie: idCategorie } });
-    expect(produit.screen).toBe("PRODUIT");
-    verifierContreFlow("PRODUITS", produit);
+    // Frites × 2 : ajout direct, même écran, bandeau à jour.
+    const apresFrites = await etape("PRODUITS", "data_exchange", { produit: "P2", quantite: "2", categorie: "c1" });
+    expect(apresFrites.screen).toBe("PRODUITS");
+    expect(apresFrites.data.message).toBe("✓ 2 × Frites ajoutés au panier");
+    expect(apresFrites.data.lien_panier).toBe("Voir mon panier · 2 articles · 7,00 €");
+    expect(ecritures).toEqual(["insert"]);
 
-    const panier = await etape({ action: "data_exchange", screen: "PRODUIT", data: { action: "ajouter", ref: "P1", categorie: idCategorie, quantite: "1", remarque: "", r1: "À point" } });
-    expect(panier.screen).toBe("PANIER");
-    verifierContreFlow("PRODUIT", panier);
-    expect(String(panier.data.lignes)).toContain("Burger Royal");
+    // Burger : options obligatoires → fiche, puis ajout → fiche avec confirmation.
+    const fiche = await etape("PRODUITS", "data_exchange", { produit: "P1", quantite: "1", categorie: "c1" });
+    expect(fiche.screen).toBe("PRODUIT");
+    const apresBurger = await etape("PRODUIT", "data_exchange", { ref: "P1", categorie: "c1", quantite: "1", r1: "À point" });
+    expect(apresBurger.screen).toBe("PRODUIT");
+    expect(String(apresBurger.data.message)).toContain("1 × Burger Royal ajouté");
+    expect(apresBurger.data.lien_panier).toBe("Voir mon panier · 3 articles · 19,50 €");
 
-    // Lien « Voir ma commande » depuis les catégories.
-    const panierDirect = await etape({ action: "data_exchange", screen: "CATEGORIES", data: { action: "panier" } });
-    verifierContreFlow("CATEGORIES", panierDirect);
-    // Retour par la flèche (refresh_on_back) sur les catégories.
-    const retour = await etape({ action: "BACK", screen: "CATEGORIES" });
-    verifierContreFlow("CATEGORIES", retour);
+    // Flèche de retour jusqu'aux catégories (refresh_on_back), puis autre catégorie.
+    const retourCategories = await etape("CATEGORIES", "BACK");
+    expect(retourCategories.screen).toBe("CATEGORIES");
+    expect(retourCategories.data.lien_panier).toBe("Voir mon panier · 3 articles · 19,50 €");
+    await etape("CATEGORIES", "data_exchange", { categorie: "c2" });
+    await etape("PRODUITS", "data_exchange", { produit: "P3", quantite: "1", categorie: "c2" });
+
+    // « Voir mon panier » depuis la liste.
+    const vue = await etape("PRODUITS", "data_exchange", { vers_panier: "Voir mon panier · 4 articles · 22,00 €" });
+    expect(vue.screen).toBe("PANIER");
+    expect(String(vue.data.lignes).split("\n")).toHaveLength(3);
+    expect(vue.data.a_articles).toBe(true);
+
+    // Quantités : frites à 1, coca retiré (0) — même écran.
+    const lignes = vue.data.lignes_options as { id: string; title: string }[];
+    const frites = lignes.find((l) => l.title.includes("Frites"))!.id;
+    const coca = lignes.find((l) => l.title.includes("Coca"))!.id;
+    const q1 = await etape("PANIER", "data_exchange", { ligne: frites, nouvelle_quantite: "1" });
+    expect(q1.data.message).toBe("✓ Frites : quantité 1");
+    const q0 = await etape("PANIER", "data_exchange", { ligne: coca, nouvelle_quantite: "0" });
+    expect(q0.data.message).toBe("✓ Coca retiré du panier");
+    expect(q0.data.totaux).toBe("Sous-total : 16,00 €");
+    // Lien « Mettre à jour » sans choix (valeurs vides non transmises) : panier réaffiché.
+    const vide = await etape("PANIER", "data_exchange", {});
+    expect(vide.screen).toBe("PANIER");
+
+    // Panier gardé côté serveur à chaque changement.
+    const articles = (panier()?.articles ?? []) as { nom: string; quantite: number }[];
+    expect(articles.map((a) => `${a.quantite} × ${a.nom}`).sort()).toEqual(["1 × Burger Royal", "1 × Frites"]);
+  });
+
+  it("Flow JSON v3 : routes en avant, aucune clé « action » dans les charges, panier terminal", () => {
+    const f = construireFlowJson();
+    const texte = JSON.stringify(f);
+    expect(texte).not.toContain('"action":');
+    const ordre = ["ACCUEIL", "CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"];
+    for (const [de, vers] of Object.entries(f.routing_model as Record<string, string[]>)) for (const v of vers) expect(ordre.indexOf(v)).toBeGreaterThan(ordre.indexOf(de));
+    expect(f.screens.find((x) => x.id === "PANIER")?.terminal).toBe(true);
   });
 
   it("charges sans « action » : action déduite de l'écran d'origine", async () => {
     const { client } = base();
     const r1 = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "CATEGORIES", data: { categorie: "c1" } });
-    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r1.corps, { menu: async () => MENU_OPTIONS, images: false });
+    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r1.corps, { menu: async () => MENU_V3, images: false });
     expect(r1.lire(rep.corps).screen).toBe("PRODUITS");
   });
 

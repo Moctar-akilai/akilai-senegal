@@ -8,14 +8,26 @@
 // menuDisponible (menu HubRise compris). Une modification du menu est donc
 // visible tout de suite, sans republier le Flow.
 //
-// Écrans : CATEGORIES (catégories avec photo) → PRODUITS (plats avec photo et
-// prix) → PRODUIT (photo, description, jusqu'à 6 groupes d'options ou étapes
-// de formule en choix unique ou multiple avec minimum et maximum, quantité,
-// remarque, bouton « Ajouter au panier · prix ») → PANIER (« Voir ma
-// commande », articles à retirer, « Enregistrer ma commande »). Le panier est
-// la ligne restaurant_paniers de la conversation ; « Enregistrer » termine le
-// Flow (action complete) et la conversation reprend (mode, adresse,
-// récapitulatif).
+// Écrans (v3, panier de plusieurs plats ; routes en avant seulement, chaque
+// écran peut se mettre à jour lui-même par data_exchange) :
+//   ACCUEIL → CATEGORIES → PRODUITS → PRODUIT → PANIER
+//   (+ CATEGORIES → PANIER, PRODUITS → PANIER)
+// - PRODUITS : plat + quantité + « Ajouter au panier » ; un plat sans option
+//   obligatoire est ajouté tout de suite et l'écran se réaffiche avec la
+//   confirmation et le bandeau « Voir mon panier · N articles · total » ; un
+//   plat à options obligatoires ou une formule ouvre la fiche PRODUIT.
+// - PRODUIT : options, quantité, remarque ; « Ajouter » réaffiche la fiche
+//   avec la confirmation (flèche de retour → plats) et le lien « Voir mon
+//   panier » ; les catégories se rafraîchissent au retour (refresh_on_back).
+// - PANIER : article + nouvelle quantité (0 = retirer) puis « Mettre à jour le
+//   panier » (même écran), « Enregistrer ma commande » (complete).
+// Le panier est la ligne restaurant_paniers de la conversation, enregistrée à
+// chaque ajout ou modification ; « Enregistrer » termine le Flow et la
+// conversation reprend (mode, adresse, récapitulatif).
+// WhatsApp ne transmet pas la clé « action » d'une charge ni les valeurs
+// vides (test du 25/12 à 02:32-02:42) : chaque bouton envoie un jeu de clés
+// qui lui est propre (vers_panier, produit, ref, ligne…), lu par
+// actionDepuisEcran.
 // ============================================================================
 
 import type { ArticlePanier, Panier } from "../commandes-commun";
@@ -27,7 +39,9 @@ import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 // dont le premier écran dépend du point de terminaison s'ouvrait en erreur sans
 // qu'aucune requête n'arrive (test du 25/12 à 02:21), alors que l'aperçu du
 // Gestionnaire WhatsApp appelait bien le point de terminaison.
-export const FLOW_VERSION = 2;
+// v3 (25/12) : panier de plusieurs plats (ajout depuis la liste des plats,
+// quantités modifiables dans le panier), clés de charge sans « action ».
+export const FLOW_VERSION = 3;
 export const ECRAN_ACCUEIL_FLOW = "ACCUEIL";
 export const FLOW_JSON_VERSION = "7.1";
 export const SLOTS_FLOW = 6;
@@ -52,7 +66,7 @@ const tableau = (exemple: Option[]) => ({
 export function construireFlowJson() {
   const slotsData: Record<string, unknown> = {};
   const slotsComposants: unknown[] = [];
-  const charge: Record<string, string> = { action: "ajouter", ref: "${data.ref}", categorie: "${data.categorie}", quantite: "${form.quantite}", remarque: "${form.remarque}" };
+  const charge: Record<string, string> = { ref: "${data.ref}", categorie: "${data.categorie}", quantite: "${form.quantite}", remarque: "${form.remarque}" };
   for (let i = 1; i <= SLOTS_FLOW; i++) {
     Object.assign(slotsData, {
       [`s${i}_titre`]: champ("string", "Cuisson"),
@@ -81,6 +95,11 @@ export function construireFlowJson() {
     charge[`c${i}`] = `\${form.c${i}}`;
   }
   const quantites = Array.from({ length: 10 }, (_, n) => ({ id: String(n + 1), title: String(n + 1) }));
+  const quantitesPanier = [{ id: "0", title: "0 (retirer l'article)" }, ...quantites];
+  // Bandeau du panier (catégories, plats, fiche) et confirmation d'ajout.
+  const bandeauPanier = { lien_panier: champ("string", "Voir mon panier · 2 articles · 25,00 €"), panier_visible: champ("boolean", true) };
+  const confirmation = { message: champ("string", "✓ 1 × Burger Royal ajouté"), message_visible: champ("boolean", false) };
+  const lienPanier = { type: "EmbeddedLink", text: "${data.lien_panier}", visible: "${data.panier_visible}", "on-click-action": { name: "data_exchange", payload: { vers_panier: "${data.lien_panier}" } } };
   return {
     version: FLOW_JSON_VERSION,
     data_api_version: "3.0",
@@ -96,7 +115,7 @@ export function construireFlowJson() {
           children: [
             { type: "TextHeading", text: "Notre menu" },
             { type: "TextBody", text: "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
-            { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { action: "menu" } } },
+            { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
           ],
         },
       },
@@ -104,27 +123,32 @@ export function construireFlowJson() {
         id: "CATEGORIES",
         title: "Menu",
         refresh_on_back: true,
-        data: { intro: champ("string", "Choisis une catégorie."), categories: tableau(OPTION_EXEMPLE), lien_panier: champ("string", "Voir ma commande (2)"), panier_visible: champ("boolean", true), error_message: champ("string", "") },
+        data: { intro: champ("string", "Choisis une catégorie."), categories: tableau(OPTION_EXEMPLE), ...bandeauPanier, error_message: champ("string", "") },
         layout: {
           type: "SingleColumnLayout",
           children: [
             { type: "TextBody", text: "${data.intro}" },
             { type: "RadioButtonsGroup", name: "categorie", label: "Catégories", "data-source": "${data.categories}", required: true },
-            { type: "EmbeddedLink", text: "${data.lien_panier}", visible: "${data.panier_visible}", "on-click-action": { name: "data_exchange", payload: { action: "panier" } } },
-            { type: "Footer", label: "Voir les plats", "on-click-action": { name: "data_exchange", payload: { action: "categorie", categorie: "${form.categorie}" } } },
+            lienPanier,
+            { type: "Footer", label: "Voir les plats", "on-click-action": { name: "data_exchange", payload: { categorie: "${form.categorie}" } } },
           ],
         },
       },
       {
         id: "PRODUITS",
         title: "Menu",
-        data: { titre: champ("string", "Burgers"), categorie: champ("string", "c1"), produits: tableau(OPTION_EXEMPLE), error_message: champ("string", "") },
+        // Pas de refresh_on_back : la requête BACK ne porte pas la catégorie
+        // affichée ; le bandeau se met à jour au prochain ajout depuis la liste.
+        data: { titre: champ("string", "Burgers"), categorie: champ("string", "c1"), produits: tableau(OPTION_EXEMPLE), ...confirmation, ...bandeauPanier, error_message: champ("string", "") },
         layout: {
           type: "SingleColumnLayout",
           children: [
             { type: "TextSubheading", text: "${data.titre}" },
+            { type: "TextBody", text: "${data.message}", visible: "${data.message_visible}" },
             { type: "RadioButtonsGroup", name: "produit", label: "Plats", "data-source": "${data.produits}", required: true },
-            { type: "Footer", label: "Choisir", "on-click-action": { name: "data_exchange", payload: { action: "produit", produit: "${form.produit}", categorie: "${data.categorie}" } } },
+            { type: "Dropdown", name: "quantite", label: "Quantité", "data-source": quantites, required: true, "init-value": "1" },
+            lienPanier,
+            { type: "Footer", label: "Ajouter au panier", "on-click-action": { name: "data_exchange", payload: { produit: "${form.produit}", quantite: "${form.quantite}", categorie: "${data.categorie}" } } },
           ],
         },
       },
@@ -139,6 +163,8 @@ export function construireFlowJson() {
           image: champ("string", IMAGE_VIDE),
           image_visible: champ("boolean", false),
           bouton: champ("string", "Ajouter au panier · 12,50 €"),
+          ...confirmation,
+          ...bandeauPanier,
           error_message: champ("string", ""),
           ...slotsData,
         },
@@ -147,27 +173,44 @@ export function construireFlowJson() {
           children: [
             { type: "Image", src: "${data.image}", height: 180, "scale-type": "cover", visible: "${data.image_visible}" },
             { type: "TextHeading", text: "${data.nom}" },
+            { type: "TextBody", text: "${data.message}", visible: "${data.message_visible}" },
             { type: "TextBody", text: "${data.description}" },
             ...slotsComposants,
             { type: "Dropdown", name: "quantite", label: "Quantité", "data-source": quantites, required: true, "init-value": "1" },
             { type: "TextInput", name: "remarque", label: "Remarque (facultatif)", required: false },
+            lienPanier,
             { type: "Footer", label: "${data.bouton}", "on-click-action": { name: "data_exchange", payload: charge } },
           ],
         },
       },
       {
         id: "PANIER",
-        title: "Ma commande",
+        title: "Mon panier",
         terminal: true,
-        data: { lignes: champ("string", "1 × Burger Royal : 12,50 €"), totaux: champ("string", "Sous-total : 12,50 €"), lignes_options: tableau([{ id: "a1", title: "1 × Burger Royal" }]), a_articles: champ("boolean", true), error_message: champ("string", "") },
+        data: {
+          lignes: champ("string", "1 × Burger Royal : 12,50 €"),
+          totaux: champ("string", "Sous-total : 12,50 €"),
+          lignes_options: tableau([{ id: "a1", title: "1 × Burger Royal" }]),
+          a_articles: champ("boolean", true),
+          ...confirmation,
+          error_message: champ("string", ""),
+        },
         layout: {
           type: "SingleColumnLayout",
           children: [
+            { type: "TextBody", text: "${data.message}", visible: "${data.message_visible}" },
             { type: "TextBody", text: "${data.lignes}" },
             { type: "TextSubheading", text: "${data.totaux}" },
-            { type: "CheckboxGroup", name: "retirer", label: "Retirer des articles", "data-source": "${data.lignes_options}", required: false, visible: "${data.a_articles}" },
+            { type: "Dropdown", name: "ligne", label: "Article à modifier", "data-source": "${data.lignes_options}", required: false, visible: "${data.a_articles}" },
+            { type: "Dropdown", name: "nouvelle_quantite", label: "Nouvelle quantité", "data-source": quantitesPanier, required: false, visible: "${data.a_articles}" },
+            {
+              type: "EmbeddedLink",
+              text: "Mettre à jour le panier",
+              visible: "${data.a_articles}",
+              "on-click-action": { name: "data_exchange", payload: { ligne: "${form.ligne}", nouvelle_quantite: "${form.nouvelle_quantite}" } },
+            },
             { type: "TextCaption", text: "Pour ajouter d'autres plats, revenez en arrière avec la flèche en haut de l'écran." },
-            { type: "Footer", label: "Enregistrer ma commande", "on-click-action": { name: "complete", payload: { retirer: "${form.retirer}" } } },
+            { type: "Footer", label: "Enregistrer ma commande", enabled: "${data.a_articles}", "on-click-action": { name: "complete", payload: { panier: "${data.totaux}" } } },
           ],
         },
       },
@@ -206,17 +249,48 @@ export function donneesCompletes(ecran: string, data: Record<string, unknown>): 
   return sortie;
 }
 
-// Action du bouton, même si WhatsApp ne renvoie pas le champ « action » de la
-// charge (test du 25/12 à 02:32 : data_exchange depuis ACCUEIL sans « action »,
-// la réponse PANIER était hors du routing_model) : déduite de l'écran d'origine.
-export function actionDepuisEcran(ecran: string | undefined, charge: Record<string, unknown>): string {
-  const brute = typeof charge.action === "string" ? charge.action : "";
+// Action du bouton d'après l'écran d'origine et les clés reçues : WhatsApp ne
+// transmet ni la clé « action » d'une charge ni les valeurs vides (test du
+// 25/12 à 02:32-02:42 : depuis ACCUEIL [], depuis PRODUIT [ref,categorie,quantite]).
+export type ActionFlow = "menu" | "categorie" | "produit" | "ajouter" | "panier" | "quantite";
+export function actionDepuisEcran(ecran: string | undefined, charge: Record<string, unknown>): ActionFlow {
+  const a = (cle: string) => typeof charge[cle] === "string" && (charge[cle] as string) !== "";
   if (ecran === "ACCUEIL") return "menu";
-  if (brute) return brute;
-  if (ecran === "CATEGORIES") return typeof charge.categorie === "string" && charge.categorie ? "categorie" : "panier";
-  if (ecran === "PRODUITS") return "produit";
-  if (ecran === "PRODUIT") return "ajouter";
-  return "";
+  if (a("vers_panier")) return "panier";
+  if (ecran === "CATEGORIES") return a("categorie") ? "categorie" : "panier";
+  if (ecran === "PRODUITS") return a("produit") ? "produit" : "panier";
+  if (ecran === "PRODUIT") return a("ref") ? "ajouter" : "panier";
+  if (ecran === "PANIER") return "quantite";
+  return "menu";
+}
+
+// Lien « Voir mon panier · N articles · total » (caché tant que le panier est vide).
+export function bandeau(panier: Panier, devise: Devise) {
+  const n = panier.articles.reduce((s, a) => s + a.quantite, 0);
+  const total = panier.articles.reduce((s, a) => s + a.prix_unitaire * a.quantite, 0);
+  return { lien_panier: n ? `Voir mon panier · ${n} article${n > 1 ? "s" : ""} · ${prix(total, devise)}` : "Voir mon panier", panier_visible: n > 0 };
+}
+
+// Message de confirmation affiché en tête d'écran.
+export function confirmationAjout(texte: string | null | undefined) {
+  return { message: texte ?? " ", message_visible: !!texte };
+}
+
+// Plat à ajouter directement depuis la liste (aucune option obligatoire) ;
+// sinon (options obligatoires, formule) la fiche PRODUIT s'ouvre.
+export function ajoutDirect(menu: MenuCompact, ref: string): boolean {
+  const produit = menu.categories.flatMap((c) => c.produits).find((p) => p.ref.toUpperCase() === ref.toUpperCase());
+  return !!produit && !(produit.options ?? []).some((g) => g.obligatoire);
+}
+
+// Nouvelle quantité d'une ligne du panier (0 = retirer) ; null si invalide.
+export function changerQuantite(panier: Panier, ligne: unknown, quantite: unknown): { panier: Panier; nom: string; quantite: number } | null {
+  const id = typeof ligne === "string" ? ligne : "";
+  const q = Number(quantite);
+  const article = panier.articles.find((x) => x.id === id);
+  if (!article || !Number.isInteger(q) || q < 0 || q > 10) return null;
+  const articles = q === 0 ? panier.articles.filter((x) => x.id !== id) : panier.articles.map((x) => (x.id === id ? { ...x, quantite: q } : x));
+  return { panier: { ...panier, articles }, nom: article.nom, quantite: q };
 }
 
 export type Miniatures = Record<string, string>; // id du plat ou de la formule → JPEG base64
@@ -242,24 +316,23 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
     const image = menu.formules.map((f) => miniatures[f.id]).find(Boolean);
     categories.push({ id: "formules", title: "Formules", description: `${menu.formules.length} ${menu.formules.length > 1 ? "formules" : "formule"}`, ...(image ? { image } : {}) });
   }
-  const n = panier.articles.reduce((s, a) => s + a.quantite, 0);
   return {
     screen: "CATEGORIES",
     data: {
       intro: opts.message ?? (menu.ouvert ? (opts.tutoiement ? "Choisis une catégorie." : "Choisissez une catégorie.") : `Commandes fermées pour l'instant (${menu.raison ?? "fermé"}) : menu du prochain créneau.`),
       categories,
-      lien_panier: `Voir ma commande (${n})`,
-      panier_visible: n > 0,
+      ...bandeau(panier, menu.devise),
     },
   };
 }
 
-export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: Miniatures) {
+export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: Miniatures, opts: { panier?: Panier; message?: string | null } = {}) {
   const devise = menu.devise;
+  const commun = { ...bandeau(opts.panier ?? { articles: [] } as unknown as Panier, devise), ...confirmationAjout(opts.message) };
   if (categorie === "formules") {
     return {
       screen: "PRODUITS",
-      data: { titre: "Formules", categorie, produits: menu.formules.slice(0, LIMITES_FLOW.options).map((f) => optionPlat(f.ref, f.nom, `${prix(f.prix, devise)}`, miniatures[f.id])) },
+      data: { titre: "Formules", categorie, produits: menu.formules.slice(0, LIMITES_FLOW.options).map((f) => optionPlat(f.ref, f.nom, `${prix(f.prix, devise)} · à composer`, miniatures[f.id])), ...commun },
     };
   }
   const i = Number(/^c(\d+)$/.exec(categorie)?.[1] ?? 0) - 1;
@@ -267,7 +340,14 @@ export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: 
   if (!c) return null;
   return {
     screen: "PRODUITS",
-    data: { titre: couperFlow(c.nom, 80), categorie, produits: c.produits.slice(0, LIMITES_FLOW.options).map((p) => optionPlat(p.ref, p.nom, `${prix(p.prix, devise)}${p.description ? ` · ${p.description}` : ""}`, miniatures[p.id])) },
+    data: {
+      titre: couperFlow(c.nom, 80),
+      categorie,
+      produits: c.produits
+        .slice(0, LIMITES_FLOW.options)
+        .map((p) => optionPlat(p.ref, p.nom, `${prix(p.prix, devise)}${(p.options ?? []).some((g) => g.obligatoire) ? " · à composer" : ""}${p.description ? ` · ${p.description}` : ""}`, miniatures[p.id])),
+      ...commun,
+    },
   };
 }
 
@@ -311,7 +391,7 @@ export function slotsFormule(f: FormuleMenu, menu: MenuCompact): Slot[] | null {
   }));
 }
 
-export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, image: string | null, opts: { erreur?: string | null } = {}) {
+export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, image: string | null, opts: { erreur?: string | null; panier?: Panier; message?: string | null } = {}) {
   const produit = menu.categories.flatMap((c) => c.produits).find((p) => p.ref.toUpperCase() === ref.toUpperCase());
   const formule = produit ? null : menu.formules.find((f) => f.ref.toUpperCase() === ref.toUpperCase());
   if (!produit && !formule) return null;
@@ -324,7 +404,9 @@ export function ecranProduit(menu: MenuCompact, ref: string, categorie: string, 
     description: couperFlow(produit?.description ?? (formule ? formule.etapes.map((e) => e.nom).join(" + ") : "") ?? "", 300) || " ",
     image: image ?? IMAGE_VIDE,
     image_visible: !!image,
-    bouton: couperFlow(`Ajouter au panier · ${prix((produit ?? formule)!.prix, menu.devise)}`, 35),
+    bouton: couperFlow(`${opts.message ? "Ajouter encore" : "Ajouter au panier"} · ${prix((produit ?? formule)!.prix, menu.devise)}`, 35),
+    ...bandeau(opts.panier ?? ({ articles: [] } as unknown as Panier), menu.devise),
+    ...confirmationAjout(opts.message),
   };
   for (let i = 1; i <= SLOTS_FLOW; i++) {
     const s = slots[i - 1];
@@ -356,7 +438,7 @@ export function demandeDepuisFormulaire(charge: Record<string, unknown>): { ref:
   return { ref, quantite: Number.isInteger(q) && q >= 1 && q <= 10 ? q : 1, options: formule ? [] : valeurs, choix: formule ? valeurs : [], remarque };
 }
 
-export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: boolean }) {
+export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: boolean; message?: string | null }) {
   const lignes = panier.articles.map((a: ArticlePanier) => {
     const details = [...a.options.map((o) => o.nom), ...a.choix.map((c) => c.nom)];
     return `${a.quantite} × ${a.nom}${details.length ? ` (${details.join(", ")})` : ""} : ${prix(a.prix_unitaire * a.quantite, devise)}`;
@@ -369,6 +451,7 @@ export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: 
       totaux: `Sous-total : ${prix(st, devise)}`,
       lignes_options: panier.articles.length ? panier.articles.slice(0, LIMITES_FLOW.options).map((a) => ({ id: a.id, title: couperFlow(`${a.quantite} × ${a.nom}`, LIMITES_FLOW.titre) })) : [{ id: "-", title: "-" }],
       a_articles: panier.articles.length > 0,
+      ...confirmationAjout(opts.message),
     },
   };
 }
