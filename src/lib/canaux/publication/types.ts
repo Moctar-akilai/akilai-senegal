@@ -65,7 +65,7 @@ export type CapacitesPublication = {
   // Le réseau sait programmer lui-même (on peut lui confier la date).
   planificationNative: boolean;
   // L'utilisateur doit confirmer chaque publication dans l'app du réseau
-  // (TikTok en mode brouillon).
+  // (TikTok, tant que l'audit n'est pas passé).
   confirmationManuelle: boolean;
   typesMimeImage: string[];
   typesMimeVideo: string[];

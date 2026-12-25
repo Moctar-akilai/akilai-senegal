@@ -3,6 +3,7 @@ import { longueur, texteFinal } from "@/lib/publication/regles";
 import { BUCKET_MEDIAS_PUBLICATION } from "@/lib/publication/medias";
 import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
 import { appelJson, ErreurApi, requeteParDefaut } from "@/lib/publication/comptes/http";
+import { MESSAGE_TIKTOK_NON_AUDITE, tiktokAudite } from "@/lib/publication/comptes/limites";
 import { capacitesPublication } from "../capacites";
 import type { ConnecteurPublication, ContexteConnecteur, MediaPublication, ResultatPublication, VersionAPublier } from "../types";
 import {
@@ -33,15 +34,14 @@ import { traduireErreurTiktok, traduireRaisonTiktok } from "./erreurs";
 // Connecteur TikTok réel (Content Posting API).
 //
 // Deux modes (options.mode_tiktok) :
-// - « brouillon » (par défaut) : la vidéo ou
+// - « brouillon » (par défaut, seule voie complète sans audit) : la vidéo ou
 //   les photos arrivent dans la boîte de réception de l'app TikTok ; la
 //   personne les finalise et publie depuis l'app ; la version attend la
 //   confirmation (suivi par le planificateur).
 // - « direct » : publication directe avec les choix faits dans l'éditeur
 //   (règles d'interface TikTok : confidentialité choisie sans valeur par
-//   défaut, parmi celles de creator_info, interactions, contenu commercial).
-//   Audit TikTok validé le 24/12/2026 : toutes les visibilités proposées par
-//   creator_info sont permises.
+//   défaut, interactions, contenu commercial). Sans audit : « Moi
+//   uniquement » seulement, et compte privé.
 //
 // Vidéo : FILE_UPLOAD par morceaux (10 Mo, le dernier absorbe le reste ; un
 // seul morceau sous 5 Mo), répartis sur plusieurs passages ; l'adresse
@@ -86,6 +86,9 @@ function infosPublication(version: VersionAPublier) {
 async function verifierDirect(ctx: ContexteConnecteur, jeton: string, version: VersionAPublier, fichiers: FichierMedia[], medias: MediaPublication[]): Promise<ResultatPublication | null> {
   const infos = await lireInfosCreateurTiktok(jeton, ctx.requete);
   const confidentialite = String(version.options.confidentialite ?? "");
+  if (!tiktokAudite() && confidentialite !== "SELF_ONLY") {
+    return refus("tiktok_non_audite", MESSAGE_TIKTOK_NON_AUDITE);
+  }
   if (infos.confidentialites.length > 0 && !infos.confidentialites.includes(confidentialite)) {
     return refus("tiktok_confidentialite", "La confidentialité choisie n'est plus proposée par TikTok pour ce compte : modifiez la publication.");
   }

@@ -49,12 +49,13 @@ import {
 } from "@/lib/publication/regles";
 import {
   actionPourErreur,
+  renvoiTiktokBrouillonPossible,
   controlesVersion,
   droitsBarre,
   LIBELLE_STATUT_PUBLICATION,
   TON_STATUT_PUBLICATION,
 } from "@/lib/publication/interface-commun";
-import { afficherMessage, Bouton, CLASSES_CHAMP, Modale, Pastille } from "@/components/ui";
+import { afficherMessage, Bouton, CLASSES_CHAMP, Modale, notifier, Pastille } from "@/components/ui";
 import type { MediaClient } from "./donnees";
 import { Apercu, type MediaApercu } from "./Apercu";
 import { BandeauSimulation } from "./BandeauSimulation";
@@ -2166,6 +2167,15 @@ function Resultats({
 }) {
   const router = useRouter();
   const [erreur, setErreur] = useState<string | null>(null);
+  const [renvoi, setRenvoi] = useState(false);
+  async function renvoyerEnBrouillon() {
+    setRenvoi(true);
+    const r = await ecrireDashboard("publication.renvoyerTiktokBrouillon", { id: publicationId });
+    setRenvoi(false);
+    if (!r.ok) return notifier.erreur(r.error);
+    notifier.succes("Renvoyée en brouillon dans l'application TikTok");
+    router.refresh();
+  }
   async function confirmer(versionId: string) {
     setErreur(null);
     const r = await ecrireDashboard("publication.confirmer", {
@@ -2247,6 +2257,22 @@ function Resultats({
                   </span>
                 ) : null}
               </p>
+            )}
+            {renvoiTiktokBrouillonPossible(v) && (
+              <div className="space-y-2 rounded-md bg-brume p-2 text-xs text-texte-secondaire">
+                <p>
+                  Vous pouvez la renvoyer en mode brouillon : elle arrivera dans la boîte de réception de l&apos;application TikTok, où vous choisirez sa visibilité et la publierez.
+                </p>
+                <Bouton
+                  variante="principal"
+                  taille="petit"
+                  etat={renvoi ? "encours" : "repos"}
+                  libelleEncours="Envoi…"
+                  onClick={renvoyerEnBrouillon}
+                >
+                  Renvoyer en brouillon TikTok
+                </Bouton>
+              </div>
             )}
             {v.statut === "attente_confirmation" && v.id && (
               <div className="rounded-md bg-attention-pastel p-2 text-xs text-attention-pastel-texte">

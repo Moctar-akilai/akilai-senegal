@@ -12,6 +12,7 @@ import { debutTraitement } from "./avance";
 import { abandonnerEnvoisAnticipes } from "@/lib/canaux/publication/reel/anticipes";
 import { lienYoutubeStudio, MESSAGE_ENVOI_YOUTUBE_EN_COURS, MESSAGE_YOUTUBE_ENVOYEE } from "./verrou-youtube";
 import { refusDeplacement } from "./interface-commun";
+import { tiktokAudite, MESSAGE_TIKTOK_NON_AUDITE } from "./comptes/limites";
 
 // ============================================================================
 // Publications (module 2) : enregistrement, vérifications avant planification
@@ -512,6 +513,10 @@ export async function verifierPublication(
     for (const r of resultats) {
       const v = versions.find((x) => x.reseau === r.reseau)!;
       if (v.reseau !== "tiktok" || v.options.mode_tiktok !== "direct" || r.erreurs.length > 0 || !v.channel_account_id) continue;
+      if (!tiktokAudite() && v.options.confidentialite !== "SELF_ONLY") {
+        r.erreurs.push(MESSAGE_TIKTOK_NON_AUDITE);
+        continue;
+      }
       try {
         const createur = await (deps.lireCreateurTiktok ?? lireCreateurTiktok)(supabase, publication.gestionnaire_id, v.channel_account_id);
         const video = v.medias.map((m) => medias.get(m.media_id)).find((m) => m?.type === "video");
@@ -781,6 +786,29 @@ export async function reessayerPublication(supabase: SupabaseClient, acteur: Act
   await supabase.from("publications").update({ statut: "planifie", updated_at: maintenant }).eq("id", publication.id).eq("gestionnaire_id", acteur.id);
   await historiser(supabase, publication, "planification", acteur.id, "Nouvelle tentative après un échec.");
   return { statut: "planifie" as const };
+}
+
+// TikTok a refusé une publication directe faute d'audit « Direct Post »
+// (ou elle a été arrêtée avant l'envoi pour la même raison) : la version
+// TikTok passe en mode brouillon (envoi dans la boîte de réception de
+// l'application TikTok, sans contrainte de visibilité) puis est relancée.
+export async function renvoyerTiktokEnBrouillon(supabase: SupabaseClient, acteur: Acteur, id: unknown, deps: DependancesPublication = {}) {
+  const { publication, versions } = await lirePublication(supabase, acteur.id, id);
+  const v = versions.find((x) => x.reseau === "tiktok");
+  if (publication.statut !== "echec" || !v || v.statut !== "echec") throw new ErreurPublication("Aucun échec TikTok à renvoyer.", 409);
+  if (v.options.mode_tiktok !== "direct") throw new ErreurPublication("Cette publication TikTok est déjà en mode brouillon : utilisez « Réessayer ».", 409);
+  const maintenant = maintenantDe(deps).toISOString();
+  const { data, error } = await supabase
+    .from("publication_versions")
+    .update({ options: { ...v.options, mode_tiktok: "brouillon" }, updated_at: maintenant })
+    .eq("id", v.id)
+    .eq("gestionnaire_id", acteur.id)
+    .eq("statut", "echec")
+    .select("id");
+  if (error) throw new ErreurPublication("Mise à jour impossible.", 500);
+  if (!data || data.length === 0) throw new ErreurPublication("La publication a changé entre-temps : rechargez la page.", 409);
+  await historiser(supabase, publication, "modification", acteur.id, "TikTok : renvoyée en brouillon dans l'application TikTok après le refus de la publication directe.");
+  return reessayerPublication(supabase, acteur, publication.id, deps);
 }
 
 // « Publier maintenant » : sans validation obligatoire, un brouillon (ou un

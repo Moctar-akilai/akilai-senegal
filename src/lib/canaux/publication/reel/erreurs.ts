@@ -33,11 +33,11 @@ const TIKTOK: Record<string, { message: string; definitif: boolean }> = {
   spam_risk_text: { message: "TikTok a refusé le texte de la publication (contenu jugé indésirable).", definitif: true },
   spam_risk: { message: "TikTok a refusé la publication (risque de contenu indésirable).", definitif: true },
   reached_active_user_cap: {
-    message: "Limite quotidienne de comptes de TikTok atteinte pour les publications via AkilAI. Réessayez demain ou utilisez le mode brouillon.",
+    message: "Limite de TikTok atteinte : tant que l'audit n'est pas validé, 5 comptes au plus peuvent publier par jour via AkilAI. Réessayez demain ou utilisez le mode brouillon.",
     definitif: true,
   },
   unaudited_client_can_only_post_to_private_accounts: {
-    message: "Publication directe refusée par TikTok pour ce compte public. Réessayez plus tard ou choisissez le mode brouillon.",
+    message: "Publication directe impossible : tant que l'audit TikTok n'est pas validé, le compte TikTok doit être privé. Passez votre compte en privé ou choisissez le mode brouillon.",
     definitif: true,
   },
   privacy_level_option_mismatch: { message: "La confidentialité choisie n'est pas disponible pour ce compte TikTok : choisissez-en une autre.", definitif: true },

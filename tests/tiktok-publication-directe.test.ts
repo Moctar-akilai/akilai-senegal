@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BaseMemoire } from "./base-memoire";
 import { ErreurApi } from "@/lib/publication/comptes/http";
-import { demanderValidation } from "@/lib/publication/publications";
+import { demanderValidation, renvoyerTiktokEnBrouillon } from "@/lib/publication/publications";
+import { MESSAGE_TIKTOK_NON_AUDITE } from "@/lib/publication/comptes/limites";
+import { renvoiTiktokBrouillonPossible } from "@/lib/publication/interface-commun";
 import { ecartsCreateurTiktok, verifierVersion, type VersionAVerifier } from "@/lib/publication/regles";
 import { messageErreurCreateurTiktok } from "@/lib/publication/tiktok-direct";
 import type { InfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
@@ -68,6 +70,13 @@ function preparer(options: Record<string, unknown>, dureeVideo = 30) {
 const deps = (lire: () => Promise<InfosCreateurTiktok>) => ({ maintenant: () => T0, lireCreateurTiktok: lire, abandonnerEnvois: async () => {} });
 
 describe("publication directe TikTok : compte relu à l'envoi", () => {
+  beforeEach(() => {
+    process.env.TIKTOK_DIRECT_POST_AUDITE = "1";
+  });
+  afterEach(() => {
+    delete process.env.TIKTOK_DIRECT_POST_AUDITE;
+  });
+
   it("TikTok indique que le compte ne peut pas publier (quota) : envoi bloqué avec un message clair, rien ne change", async () => {
     const { base, supabase, id } = preparer({});
     await expect(
@@ -125,5 +134,32 @@ describe("règles de l'éditeur (publication directe)", () => {
   it("écarts avec creator_info", () => {
     expect(ecartsCreateurTiktok({ confidentialite: "SELF_ONLY" }, CREATEUR, 30)).toEqual([]);
     expect(ecartsCreateurTiktok({ confidentialite: "SELF_ONLY" }, CREATEUR, 61)[0]).toMatch(/trop longue/);
+  });
+});
+
+describe("TikTok sans audit « Direct Post » (TIKTOK_DIRECT_POST_AUDITE absente)", () => {
+  it("publication directe publique : envoi bloqué avant TikTok, « Moi uniquement » accepté", async () => {
+    delete process.env.TIKTOK_DIRECT_POST_AUDITE;
+    const { supabase, id } = preparer({});
+    await expect(demanderValidation(supabase, { id: G }, id, deps(async () => CREATEUR))).rejects.toThrow(MESSAGE_TIKTOK_NON_AUDITE);
+    const prive = preparer({ confidentialite: "SELF_ONLY" });
+    expect(await demanderValidation(prive.supabase, { id: G }, prive.id, deps(async () => CREATEUR))).toEqual({ statut: "a_valider" });
+  });
+
+  it("échec unaudited_client… : proposé puis renvoyé en brouillon, relancé une seule fois", async () => {
+    delete process.env.TIKTOK_DIRECT_POST_AUDITE;
+    const { base, supabase, id } = preparer({});
+    const p = base.table("publications")[0];
+    Object.assign(p, { statut: "echec", validee_le: T0.toISOString() });
+    const v = base.table("publication_versions")[0];
+    Object.assign(v, { statut: "echec", tentatives: 1, code_erreur: "tiktok_unaudited_client_can_only_post_to_private_accounts", erreur: "refus" });
+    expect(renvoiTiktokBrouillonPossible(v as never)).toBe(true);
+    expect(await renvoyerTiktokEnBrouillon(supabase, { id: G }, id, deps(async () => CREATEUR))).toEqual({ statut: "planifie" });
+    expect((v.options as Record<string, unknown>).mode_tiktok).toBe("brouillon");
+    expect(v.statut).toBe("planifie");
+    expect(v.tentatives).toBe(0);
+    expect(v.code_erreur).toBeNull();
+    expect(renvoiTiktokBrouillonPossible(v as never)).toBe(false);
+    await expect(renvoyerTiktokEnBrouillon(supabase, { id: G }, id, deps(async () => CREATEUR))).rejects.toThrow(/Aucun échec TikTok/);
   });
 });

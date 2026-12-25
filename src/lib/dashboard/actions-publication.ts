@@ -11,6 +11,7 @@ import {
   lirePublication,
   publierMaintenant,
   reessayerPublication,
+  renvoyerTiktokEnBrouillon,
   refuserPublication,
   supprimerPublication,
   validerPublication,
@@ -22,6 +23,7 @@ import { creerDossier, deplacerMedias, renommerDossier, supprimerDossier } from 
 import { connecterComptesChoisis, deconnecterComptePublication, ErreurCompte, jetonValide, lireComptePublication } from "@/lib/publication/comptes/comptes";
 import { lireInfosCreateurTiktok } from "@/lib/publication/comptes/fournisseurs";
 import { messageErreurCreateurTiktok } from "@/lib/publication/tiktok-direct";
+import { tiktokAudite } from "@/lib/publication/comptes/limites";
 
 // ============================================================================
 // Actions du dashboard pour le module de publication (migration 033).
@@ -73,7 +75,7 @@ export async function traiterActionPublication(action: string, body: Record<stri
         if (!compte || compte.canal !== "tiktok") return erreur("Compte TikTok introuvable.", 404);
         try {
           const infos = await lireInfosCreateurTiktok(await jetonValide(supabase, compte));
-          return ok(infos);
+          return ok({ ...infos, audite: tiktokAudite() });
         } catch (e) {
           const { message, statut } = messageErreurCreateurTiktok(e);
           return erreur(message, statut);
@@ -103,6 +105,8 @@ export async function traiterActionPublication(action: string, body: Record<stri
         return ok(undefined);
       case "publication.reessayer":
         return ok(await reessayerPublication(supabase, acteur, body.id));
+      case "publication.renvoyerTiktokBrouillon":
+        return ok(await renvoyerTiktokEnBrouillon(supabase, acteur, body.id));
       case "publication.confirmer":
         return ok(await confirmerPublication(supabase, acteur, body.versionId));
       case "media.preparerImport":

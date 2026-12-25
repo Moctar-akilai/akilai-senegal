@@ -106,6 +106,15 @@ export const STATUTS_PROTEGEANT_MEDIA: StatutPublication[] = [
 
 export type ActionErreur = { libelle: string; href: string | null };
 
+// Refus de la publication directe TikTok faute d'audit « Direct Post » :
+// l'éditeur propose de renvoyer la version en brouillon dans l'application
+// TikTok (action publication.renvoyerTiktokBrouillon).
+export const CODES_TIKTOK_NON_AUDITE = ["tiktok_unaudited_client_can_only_post_to_private_accounts", "tiktok_non_audite"];
+
+export function renvoiTiktokBrouillonPossible(v: { reseau: Reseau; statut?: string | null; code_erreur?: string | null; options: Record<string, unknown> }) {
+  return v.reseau === "tiktok" && v.statut === "echec" && v.options.mode_tiktok === "direct" && !!v.code_erreur && CODES_TIKTOK_NON_AUDITE.includes(v.code_erreur);
+}
+
 export function actionPourErreur(
   reseau: Reseau,
   erreur: string | null | undefined,
