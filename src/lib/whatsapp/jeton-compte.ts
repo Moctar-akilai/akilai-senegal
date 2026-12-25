@@ -100,10 +100,13 @@ export async function surveillerJetonsWhatsapp(supabase: SupabaseClient, mainten
     .not("jeton_chiffre", "is", null)
     .is("jeton_invalide_le", null)
     .is("alerte_expiration_le", null)
+    // Jeton sans échéance (utilisateur système sans expiration) : jamais d'alerte.
+    .not("jeton_expire_le", "is", null)
     .lt("jeton_expire_le", limite)
     .limit(20);
   let alertes = 0;
-  for (const c of (data ?? []) as { id: string; gestionnaire_id: string; numero_e164: string | null; jeton_expire_le: string }[]) {
+  for (const c of (data ?? []) as { id: string; gestionnaire_id: string; numero_e164: string | null; jeton_expire_le: string | null }[]) {
+    if (!c.jeton_expire_le) continue;
     const { data: maj } = await supabase
       .from("channel_accounts")
       .update({ alerte_expiration_le: new Date(maintenant).toISOString() })

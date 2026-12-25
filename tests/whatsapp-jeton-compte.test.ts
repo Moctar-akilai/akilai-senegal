@@ -106,4 +106,15 @@ describe("jeton de gestion du compte WhatsApp d'un client", () => {
     expect(notif.type).toBe("whatsapp_a_reconnecter");
     expect(notif.lien).toBe("/dashboard/parametres#whatsapp");
   });
+
+  it("jeton sans échéance (configuration 1624803132739995) : gardé sans date, jamais d'alerte", async () => {
+    const b = base({ jeton_chiffre: "x", jeton_expire_le: "2026-12-28T00:00:00Z", alerte_expiration_le: "2026-12-20T00:00:00Z" });
+    await enregistrerJetonClient(b.client(), C, "jeton-systeme", 0);
+    const ligne = b.table("channel_accounts")[0];
+    expect(ligne.jeton_expire_le).toBeNull();
+    expect(ligne.alerte_expiration_le).toBeNull();
+    expect(etatJetonClient(ligne, Date.parse("2036-01-01T00:00:00Z"))).toBe("valide");
+    expect((await surveillerJetonsWhatsapp(b.client(), Date.parse("2026-12-24T12:00:00Z"))).alertes).toBe(0);
+    expect(b.table("notifications")).toHaveLength(0);
+  });
 });
