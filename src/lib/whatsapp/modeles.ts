@@ -852,7 +852,9 @@ export const MODELE_ALERTE_ALLERGIE: DefinitionModele = {
   langue: "fr",
   categorie: "utilitaire",
   corps:
-    "ALLERGIE signalée après la commande {{numero}} chez {{restaurant}} : {{allergie}}. Vérifiez la préparation avant l'envoi : {{lien}} (message automatique AkilAI).",
+    // Deux variables ne se suivent jamais sans un mot entre elles (règle Meta,
+    // validerDefinition) : « {{restaurant}} : {{allergie}} » était refusé.
+    "Allergie signalée après la commande {{numero}} chez {{restaurant}}. Le client indique {{allergie}}. Vérifiez la préparation avant l'envoi : {{lien}} (message automatique AkilAI).",
   variables: [
     { nom: "numero", exemple: "#004" },
     { nom: "restaurant", exemple: "Chez Awa" },

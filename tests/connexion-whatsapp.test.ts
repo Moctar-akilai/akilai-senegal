@@ -443,3 +443,10 @@ describe("sous-compte Twilio par WABA", () => {
     expect(wabaDepuisErreur63102("Account already linked with another WABA ID, 964488046369627, with 1 sender")).toBe("964488046369627");
   });
 });
+
+describe("modèles internes d'AkilAI", () => {
+  it("respectent tous les règles Meta (akilai_alerte_allergie était refusé : deux variables collées)", async () => {
+    const { MODELES_INTERNES, validerDefinition } = await import("@/lib/whatsapp/modeles");
+    for (const d of MODELES_INTERNES) expect(() => validerDefinition(d as unknown as Record<string, unknown>)).not.toThrow();
+  });
+});

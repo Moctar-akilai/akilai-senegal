@@ -443,30 +443,38 @@ async function miniatures(supabase: SupabaseClient, photos: Record<string, strin
 
 // --- Point de terminaison -------------------------------------------------------------
 
-export type ReponseEndpoint = { statut: number; corps: string; type: "text/plain" | "application/json" };
+// motif / action : journal de la route (identifiants techniques seulement).
+export type ReponseEndpoint = { statut: number; corps: string; type: "text/plain" | "application/json"; motif?: string; action?: string };
 
 export type DepsEndpoint = { maintenant?: () => Date; menu?: (s: SupabaseClient, g: string, e: string, i: Date) => Promise<MenuCompact>; images?: boolean };
 
 export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccountId: string, corps: RequeteFlowChiffree, deps: DepsEndpoint = {}): Promise<ReponseEndpoint> {
   const { data: f } = await supabase.from("restaurant_flows").select("gestionnaire_id, cle_privee_chiffree").eq("channel_account_id", channelAccountId).maybeSingle();
   const ligne = f as { gestionnaire_id: string; cle_privee_chiffree: string | null } | null;
-  if (!ligne?.cle_privee_chiffree) return { statut: 421, corps: "", type: "text/plain" };
+  if (!ligne?.cle_privee_chiffree) return { statut: 421, corps: "", type: "text/plain", motif: "sans_cle" };
   let req: ReturnType<typeof dechiffrerRequeteFlow>;
   try {
     req = dechiffrerRequeteFlow(corps, dechiffrerCleApi(ligne.cle_privee_chiffree));
   } catch (e) {
-    if (e instanceof ErreurDechiffrementFlow) return { statut: 421, corps: "", type: "text/plain" };
+    if (e instanceof ErreurDechiffrementFlow) return { statut: 421, corps: "", type: "text/plain", motif: "dechiffrement" };
     throw e;
   }
-  const repondre = (r: unknown): ReponseEndpoint => ({ statut: 200, corps: chiffrerReponseFlow(r, req.cle, req.iv), type: "text/plain" });
   const d = req.donnees as { action?: string; flow_token?: string; screen?: string; data?: Record<string, unknown> };
+  const actionJournal = `${d.action ?? "?"}${d.data && typeof d.data.action === "string" ? `:${d.data.action}` : ""}`;
+  const repondre = (r: unknown): ReponseEndpoint => {
+    const ecran = (r as { screen?: string } | null)?.screen;
+    return { statut: 200, corps: chiffrerReponseFlow(r, req.cle, req.iv), type: "text/plain", motif: ecran ? `ecran:${ecran}` : "ok", action: actionJournal };
+  };
   if (d.action === "ping") return repondre({ data: { status: "active" } });
   if (d.data && typeof d.data === "object" && "error" in d.data) return repondre({ data: { acknowledged: true } });
 
   const maintenant = (deps.maintenant ?? (() => new Date()))();
   const session = await lireSession(supabase, String(d.flow_token ?? ""), channelAccountId, maintenant);
   // Jeton inconnu ou expiré : 427 (WhatsApp affiche un message d'erreur générique).
-  if (!session || session.gestionnaire_id !== ligne.gestionnaire_id) return { statut: 427, corps: "", type: "text/plain" };
+  if (!session || session.gestionnaire_id !== ligne.gestionnaire_id) {
+    const forme = /^[A-Za-z0-9_-]{16,80}$/.test(String(d.flow_token ?? "")) ? "inconnu_ou_expire" : "forme_invalide";
+    return { statut: 427, corps: "", type: "text/plain", motif: `jeton_${forme}`, action: actionJournal };
+  }
 
   const [menu, panier, { data: etab }] = await Promise.all([
     (deps.menu ?? menuDisponible)(supabase, session.gestionnaire_id, session.etablissement_id, maintenant),

@@ -179,6 +179,7 @@ async function enregistrerMesures(chrono: Chrono, evenementId: string, supabaseF
   if (!entrant) return;
   const r = chrono.resume();
   console.info("[mesures] Message traité", {
+    region: process.env.VERCEL_REGION ?? null,
     evenement: evenementId,
     message: entrant.id,
     total_ms: r.total_ms,
