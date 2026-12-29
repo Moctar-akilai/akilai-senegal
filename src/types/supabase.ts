@@ -3774,6 +3774,7 @@ export type Database = {
           allergie_signalee_le: string | null
           annulee_le: string | null
           articles: NonNullable<Json>
+          caisse_modifications: Json | null
           campagne_id: string | null
           canal: string
           contact_id: string | null
@@ -3788,6 +3789,7 @@ export type Database = {
           frais_livraison: number
           frais_service: number
           gestionnaire_id: string
+          heure_confirmee_caisse: string | null
           hubrise_alerte_le: string | null
           hubrise_envoyee_le: string | null
           hubrise_erreur: string | null
@@ -3873,6 +3875,7 @@ export type Database = {
           allergie_signalee_le?: string | null
           annulee_le?: string | null
           articles: NonNullable<Json>
+          caisse_modifications?: Json | null
           campagne_id?: string | null
           canal: string
           contact_id?: string | null
@@ -3887,6 +3890,7 @@ export type Database = {
           frais_livraison?: number
           frais_service?: number
           gestionnaire_id: string
+          heure_confirmee_caisse?: string | null
           hubrise_alerte_le?: string | null
           hubrise_envoyee_le?: string | null
           hubrise_erreur?: string | null
@@ -3971,6 +3975,7 @@ export type Database = {
           allergie_signalee_le?: string | null
           annulee_le?: string | null
           articles?: NonNullable<Json>
+          caisse_modifications?: Json | null
           campagne_id?: string | null
           canal?: string
           contact_id?: string | null
@@ -3985,6 +3990,7 @@ export type Database = {
           frais_livraison?: number
           frais_service?: number
           gestionnaire_id?: string
+          heure_confirmee_caisse?: string | null
           hubrise_alerte_le?: string | null
           hubrise_envoyee_le?: string | null
           hubrise_erreur?: string | null
@@ -4641,13 +4647,18 @@ export type Database = {
           etablissement_id: string
           fuseau: string | null
           gestionnaire_id: string
+          horaires_caisse: boolean
           id: string
           import_auto: boolean
           inventaire_empreinte: string | null
           jeton_chiffre: string
           limite_jusqu_au: string | null
+          location_erreur: string | null
           location_id: string
+          location_infos: Json | null
+          location_lue_le: string | null
           location_name: string | null
+          pause_par_caisse: boolean
           prochaine_synchro_le: string | null
           statut: string
           synchro_erreur: string | null
@@ -4679,13 +4690,18 @@ export type Database = {
           etablissement_id: string
           fuseau?: string | null
           gestionnaire_id: string
+          horaires_caisse?: boolean
           id?: string
           import_auto?: boolean
           inventaire_empreinte?: string | null
           jeton_chiffre: string
           limite_jusqu_au?: string | null
+          location_erreur?: string | null
           location_id: string
+          location_infos?: Json | null
+          location_lue_le?: string | null
           location_name?: string | null
+          pause_par_caisse?: boolean
           prochaine_synchro_le?: string | null
           statut?: string
           synchro_erreur?: string | null
@@ -4716,13 +4732,18 @@ export type Database = {
           etablissement_id?: string
           fuseau?: string | null
           gestionnaire_id?: string
+          horaires_caisse?: boolean
           id?: string
           import_auto?: boolean
           inventaire_empreinte?: string | null
           jeton_chiffre?: string
           limite_jusqu_au?: string | null
+          location_erreur?: string | null
           location_id?: string
+          location_infos?: Json | null
+          location_lue_le?: string | null
           location_name?: string | null
+          pause_par_caisse?: boolean
           prochaine_synchro_le?: string | null
           statut?: string
           synchro_erreur?: string | null

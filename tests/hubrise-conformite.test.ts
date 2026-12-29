@@ -64,8 +64,8 @@ describe("Portée et callback (guide : Online Ordering Solutions)", () => {
   });
 
   it("callback actif : order.update, et catalog.update seulement en import automatique", async () => {
-    expect(commun.evenementsCallbackHubrise(true)).toEqual({ order: ["update"], inventory: ["update", "patch"], catalog: ["update"] });
-    expect(commun.evenementsCallbackHubrise(false)).toEqual({ order: ["update"], inventory: ["update", "patch"] });
+    expect(commun.evenementsCallbackHubrise(true)).toEqual({ order: ["update"], inventory: ["update", "patch"], location: ["update"], catalog: ["update"] });
+    expect(commun.evenementsCallbackHubrise(false)).toEqual({ order: ["update"], inventory: ["update", "patch"], location: ["update"] });
     const f = vi.fn(async () => reponse(200, {}));
     await enregistrerCallback("jeton", false, { fetch: f as never });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];

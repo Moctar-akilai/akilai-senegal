@@ -816,7 +816,12 @@ export async function appliquerStatutCaisse(
   const acceptation = c.statut === "nouvelle";
   if (acceptation) {
     const e = await lireEtablissementCommande(supabase, g, c.etablissement_id);
-    const pret = details.confirmedTime && details.confirmedTime.getTime() > maintenant.getTime() ? details.confirmedTime : new Date(maintenant.getTime() + e.reglages.preparation_minutes * 60_000);
+    // Heure définitive de la caisse (confirmed_time) : heure de livraison en
+    // livraison (prête = livraison - trajet), sinon heure de retrait ou de
+    // service ; sans elle, temps de préparation de l'établissement.
+    const confirmee = details.confirmedTime && details.confirmedTime.getTime() > maintenant.getTime() ? details.confirmedTime : null;
+    const pret = confirmee ? pretDepuisHeureCaisse(confirmee, c.mode, e.reglages.livraison.delai_minutes, maintenant) : new Date(maintenant.getTime() + e.reglages.preparation_minutes * 60_000);
+    if (confirmee) maj.heure_confirmee_caisse = confirmee.toISOString();
     maj.acceptee_le = iso;
     maj.pret_estime_le = pret.toISOString();
     maj.temps_estime_minutes = Math.max(0, Math.min(600, Math.round((pret.getTime() - maintenant.getTime()) / 60_000)));
@@ -857,6 +862,37 @@ export async function appliquerStatutCaisse(
   return apres;
 }
 
+// Heure où la commande doit être prête d'après l'heure définitive de la
+// caisse : en livraison, l'heure donnée est celle de l'arrivée chez le client.
+export function pretDepuisHeureCaisse(heure: Date, mode: Commande["mode"], delaiLivraisonMinutes: number, maintenant: Date) {
+  const pret = mode === "livraison" ? heure.getTime() - delaiLivraisonMinutes * 60_000 : heure.getTime();
+  return new Date(Math.max(maintenant.getTime(), pret));
+}
+
+// Heure définitive changée par la caisse après l'acceptation : heure prévue
+// mise à jour, course replanifiée si besoin, et client prévenu dans la
+// fenêtre de 24 h (« Petit changement pour ta commande… »), sauf commande
+// déjà prête au retrait ou sur place, ou heure déjà passée.
+export async function signalerHeureCaisse(supabase: SupabaseClient, c: Commande & { gestionnaire_id: string }, nouvelle: Date, deps: DependancesSuivi = {}) {
+  const g = c.gestionnaire_id;
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const e = await lireEtablissementCommande(supabase, g, c.etablissement_id);
+  const pret = pretDepuisHeureCaisse(nouvelle, c.mode, e.reglages.livraison.delai_minutes, maintenant);
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .update({ heure_confirmee_caisse: nouvelle.toISOString(), pret_estime_le: pret.toISOString() })
+    .eq("id", c.id)
+    .eq("gestionnaire_id", g)
+    .select(COLONNES_COMMANDE)
+    .maybeSingle();
+  if (!data) return;
+  const apres: Commande & { gestionnaire_id: string } = { ...lireCommande(data as Record<string, unknown>), gestionnaire_id: g };
+  console.info("[restaurant] Heure confirmée par la caisse", { commande: c.id, statut: apres.statut });
+  if (apres.statut === "acceptee" || apres.statut === "en_preparation") await planifierCourseLivraison(supabase, g, apres, maintenant);
+  const prevenir = apres.statut === "acceptee" || apres.statut === "en_preparation" || (apres.mode === "livraison" && (apres.statut === "prete" || apres.statut === "en_livraison"));
+  if (prevenir && nouvelle.getTime() > maintenant.getTime()) await envoyerSuiviClient(supabase, apres, "heure_modifiee", deps);
+}
+
 export async function traiterEvenementCaisse(supabase: SupabaseClient, evenement: Record<string, unknown>, deps: DependancesSuivi = {}) {
   return traiterMiseAJourCaisse(
     supabase,
@@ -865,7 +901,8 @@ export async function traiterEvenementCaisse(supabase: SupabaseClient, evenement
       await appliquerStatutCaisse(supabase, c, cible, details, deps);
     },
     deps.caisse,
-    (c, delivery) => appliquerLivraisonCaisse(supabase, c, delivery, deps)
+    (c, delivery) => appliquerLivraisonCaisse(supabase, c, delivery, deps),
+    (c, nouvelle) => signalerHeureCaisse(supabase, c, nouvelle, deps)
   );
 }
 

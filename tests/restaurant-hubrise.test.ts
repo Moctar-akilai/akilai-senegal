@@ -236,7 +236,7 @@ describe("HubRise : commande AkilAI → commande HubRise", () => {
     const corps = corpsCommandeHubrise({ commande: c, correspondances, fuseau: "Europe/Paris", maintenant: new Date(), chargeLivraison: null });
     expect(corps).toMatchObject({ service_type: "eat_in", table_name: "4", asap: true });
     expect(corps.charges).toBeUndefined();
-    expect(corps.payments).toEqual([{ name: "En ligne", ref: "AKILAI_STRIPE", amount: "23.00 EUR", info: { reference: "cs_1", prestataire: "stripe" } }]);
+    expect(corps.payments).toEqual([{ name: "En ligne", ref: "AKILAI_STRIPE", amount: "23.00 EUR", info: { transaction_id: "cs_1", provider: "stripe" } }]);
     expect((corps.customer as Record<string, unknown>).address_1).toBeUndefined();
   });
 });

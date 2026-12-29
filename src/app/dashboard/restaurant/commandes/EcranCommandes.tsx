@@ -700,6 +700,11 @@ function CarteCommande({
       {c.pret_estime_le && !["terminee", "en_livraison"].includes(c.statut) && (
         <p className="text-xs text-texte-secondaire">
           Prête vers {heure(c.pret_estime_le, fuseau)}
+          {c.heure_confirmee_caisse && (
+            <>
+              {" "}· {c.mode === "livraison" ? "livraison" : c.mode === "sur_place" ? "service" : "retrait"} confirmé{c.mode === "livraison" ? "e" : ""} par la caisse à {heure(c.heure_confirmee_caisse, fuseau)}
+            </>
+          )}
         </p>
       )}
       {c.nom_client && (
@@ -917,6 +922,7 @@ function CarteCommande({
       )}
 
       <BlocCaisse c={c} occupe={occupe} onRenvoyer={onRenvoyerCaisse} />
+      <ModificationsCaisse c={c} />
 
       <div className="mt-3 flex flex-wrap gap-2">
         {nouvelle && (
@@ -969,6 +975,23 @@ function CarteCommande({
   );
 }
 
+// Modifications faites dans la caisse (HubRise, migration 073) : articles
+// ajoutés ou retirés, nouveau total, note du restaurant. La commande prise
+// par l'assistant reste affichée telle qu'elle a été validée par le client.
+function ModificationsCaisse({ c }: { c: Commande }) {
+  const m = c.caisse_modifications;
+  if (!m) return null;
+  return (
+    <div className="mt-2 space-y-1 rounded-lg border border-attention bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
+      <p className="font-medium">Modifiée dans la caisse</p>
+      {m.articles.length > 0 && <p>Articles : {m.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")}</p>}
+      {m.retires.length > 0 && <p>Retirés : {m.retires.join(", ")}</p>}
+      {m.total != null && Math.abs(m.total - c.total) >= 0.01 && <p>Nouveau total : {formaterPrix(m.total, c.devise)} (au lieu de {formaterPrix(c.total, c.devise)})</p>}
+      {m.note_restaurant && <p>Note du restaurant : {m.note_restaurant}</p>}
+    </div>
+  );
+}
+
 // État de la commande côté caisse (HubRise) : envoyée, en cours d'envoi, ou à
 // traiter ici quand la caisse ne l'a pas reçue ou l'a rejetée.
 function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; onRenvoyer: () => void }) {
@@ -980,6 +1003,7 @@ function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; o
           <Store className="h-3 w-3 shrink-0" aria-hidden="true" />
           {LIBELLES_STATUT_CAISSE[c.hubrise_statut_caisse ?? "new"] ?? "Envoyée à la caisse"}
         </p>
+        {c.hubrise_order_id && <p className="truncate font-mono text-texte-secondaire">HubRise : {c.hubrise_order_id}</p>}
         {c.hubrise_relais_erreur && (
           <p className="text-attention-pastel-texte">Gérée dans la caisse : le dernier changement fait ici n&apos;a pas pu y être reporté ({c.hubrise_relais_erreur}).</p>
         )}

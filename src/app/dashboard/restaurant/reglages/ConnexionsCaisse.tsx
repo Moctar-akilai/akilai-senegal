@@ -6,7 +6,8 @@ import { Plug, RefreshCw } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { afficherMessage, Bouton, Carte, EnTeteCarte, Modale, notifier, Pastille } from "@/components/ui";
 import { formaterDateHeure } from "@/lib/fuseau";
-import { SOURCES_MENU, type ElementSansRef, type SourceMenu } from "@/lib/restaurant/hubrise/hubrise-commun";
+import { SOURCES_MENU, type ElementSansRef, type InfosLocationHubrise, type SourceMenu } from "@/lib/restaurant/hubrise/hubrise-commun";
+import { HorairesCaisse } from "./HorairesCaisse";
 
 export type ConnexionAffichee = {
   account_id: string;
@@ -28,6 +29,10 @@ export type ConnexionAffichee = {
   import_auto: boolean;
   limite_jusqu_au: string | null;
   clients_erreur: string | null;
+  horaires_caisse?: boolean;
+  location_infos?: InfosLocationHubrise | null;
+  location_lue_le?: string | null;
+  location_erreur?: string | null;
   created_at: string;
 };
 
@@ -163,6 +168,17 @@ export function ConnexionsCaisse({
           </div>
         )}
       </Carte>
+
+      {connexion && (
+        <HorairesCaisse
+          etablissementId={etablissement.id}
+          actif={!!connexion.horaires_caisse}
+          infos={connexion.location_infos ?? null}
+          lueLe={connexion.location_lue_le ?? null}
+          erreur={connexion.location_erreur ?? null}
+          fuseau={fuseau}
+        />
+      )}
 
       {connexion && (
         <Carte>

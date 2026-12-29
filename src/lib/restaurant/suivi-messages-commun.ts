@@ -7,15 +7,16 @@
 // Réglages → Expérience ; les textes ci-dessous servent par défaut.
 // ============================================================================
 
-export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception" | "relance_paiement" | "rappel_panier";
+export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception" | "relance_paiement" | "rappel_panier" | "heure_modifiee";
 export type MessagesSuiviPerso = Partial<Record<TypeMessageSuivi, string>>;
 type Mode = "sur_place" | "a_emporter" | "livraison";
 
-export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee", "reception", "relance_paiement", "rappel_panier"];
+export const TYPES_MESSAGES_SUIVI: TypeMessageSuivi[] = ["envoyee", "acceptee", "heure_modifiee", "refusee", "prete", "en_livraison", "livree", "annulee", "reception", "relance_paiement", "rappel_panier"];
 
 export const LIBELLES_MESSAGES_SUIVI: Record<TypeMessageSuivi, { titre: string; aide: string }> = {
   envoyee: { titre: "Commande envoyée", aide: "Juste après la confirmation du client." },
   acceptee: { titre: "Commande acceptée", aide: "Quand vous acceptez la commande ({heure} = heure prévue : prête, servie ou livrée selon le mode)." },
+  heure_modifiee: { titre: "Heure modifiée par la caisse", aide: "Quand votre caisse (via HubRise) change l'heure de retrait, de service ou de livraison après l'acceptation ({heure} = nouvelle heure). Dans la fenêtre de 24 h seulement." },
   refusee: { titre: "Commande refusée", aide: "Quand vous refusez la commande ({motif} = raison, si vous en donnez une)." },
   prete: { titre: "Commande prête", aide: "Retrait et sur place, quand la commande passe à « Prête »." },
   en_livraison: { titre: "En route", aide: "Quand la commande part en livraison ({heure} = arrivée estimée, {livreur}, {lien_suivi})." },
@@ -45,6 +46,7 @@ const VARIABLES_COMMANDE = ["numero", "heure", "motif", "livreur", "lien_suivi",
 export const VARIABLES_PAR_TYPE: Record<TypeMessageSuivi, readonly (typeof VARIABLES_MESSAGES_SUIVI)[number][]> = {
   envoyee: VARIABLES_COMMANDE,
   acceptee: VARIABLES_COMMANDE,
+  heure_modifiee: VARIABLES_COMMANDE,
   refusee: VARIABLES_COMMANDE,
   prete: VARIABLES_COMMANDE,
   en_livraison: VARIABLES_COMMANDE,
@@ -59,6 +61,7 @@ export const VARIABLES_PAR_TYPE: Record<TypeMessageSuivi, readonly (typeof VARIA
 export const VARIABLES_PROPOSEES: Record<TypeMessageSuivi, readonly (typeof VARIABLES_MESSAGES_SUIVI)[number][]> = {
   envoyee: ["numero"],
   acceptee: ["numero", "heure"],
+  heure_modifiee: ["numero", "heure"],
   refusee: ["numero", "motif"],
   prete: ["numero", "heure"],
   en_livraison: ["numero", "heure", "livreur", "lien_suivi"],
@@ -109,6 +112,13 @@ export function messageSuiviParDefaut(type: TypeMessageSuivi, mode: Mode, tu: bo
       if (mode === "livraison") return `${debut} ${t("Elle arrivera chez toi vers {heure}.", "Elle arrivera chez vous vers {heure}.")}`;
       if (mode === "sur_place") return `${debut} ${t("On te l'apporte à ta table vers {heure}.", "Nous vous l'apportons à votre table vers {heure}.")}`;
       return `${debut} Elle sera prête vers {heure}.`;
+    }
+    case "heure_modifiee": {
+      const debut = t("Petit changement pour ta commande {numero} :", "Petit changement pour votre commande {numero} :");
+      if (!avecHeure) return `${debut} ${t("l'heure a changé, on te prévient dès qu'elle est prête.", "l'heure a changé, nous vous prévenons dès qu'elle est prête.")}`;
+      if (mode === "livraison") return `${debut} ${t("elle arrivera chez toi vers {heure}.", "elle arrivera chez vous vers {heure}.")}`;
+      if (mode === "sur_place") return `${debut} ${t("on te l'apporte à ta table vers {heure}.", "nous vous l'apportons à votre table vers {heure}.")}`;
+      return `${debut} elle sera prête vers {heure}.`;
     }
     case "refusee":
       return t("Désolé, on ne peut pas prendre ta commande {numero} pour le moment.", "Désolés, nous ne pouvons pas prendre votre commande {numero} pour le moment.");

@@ -12,7 +12,7 @@ import {
   type DependancesHubrise,
   type ReponseJeton,
 } from "./api";
-import { CHEMIN_RETOUR_HUBRISE, SCOPE_HUBRISE, URL_AUTORISATION_HUBRISE, type SourceMenu } from "./hubrise-commun";
+import { CHEMIN_RETOUR_HUBRISE, SCOPE_HUBRISE, URL_AUTORISATION_HUBRISE, type InfosLocationHubrise, type SourceMenu } from "./hubrise-commun";
 
 // ============================================================================
 // Connexion HubRise d'un établissement (migration 047). Flux OAuth « Web
@@ -105,11 +105,17 @@ export type ConnexionPublique = {
   import_auto: boolean;
   limite_jusqu_au: string | null;
   clients_erreur: string | null;
+  // Point de vente HubRise (migration 073).
+  horaires_caisse: boolean;
+  location_infos: InfosLocationHubrise | null;
+  location_lue_le: string | null;
+  location_erreur: string | null;
+  pause_par_caisse: boolean;
   created_at: string;
 };
 
 const COLONNES_PUBLIQUES =
-  "etablissement_id, account_id, account_name, location_id, location_name, catalog_id, catalog_name, customer_list_id, customer_list_name, statut, echec_le, derniere_erreur, callback_actif, envoyer_commandes, synchro_statut, synchro_erreur, synchro_resume, derniere_synchro_le, import_auto, limite_jusqu_au, clients_erreur, created_at";
+  "etablissement_id, account_id, account_name, location_id, location_name, catalog_id, catalog_name, customer_list_id, customer_list_name, statut, echec_le, derniere_erreur, callback_actif, envoyer_commandes, synchro_statut, synchro_erreur, synchro_resume, derniere_synchro_le, import_auto, limite_jusqu_au, clients_erreur, horaires_caisse, location_infos, location_lue_le, location_erreur, pause_par_caisse, created_at";
 
 export async function connexionsHubrise(supabase: SupabaseClient, gestionnaireId: string): Promise<Record<string, ConnexionPublique>> {
   const { data } = await supabase.from("restaurant_hubrise").select(COLONNES_PUBLIQUES).eq("gestionnaire_id", gestionnaireId).limit(20);
@@ -249,6 +255,9 @@ export async function enregistrerConnexionHubrise(
     inventaire_empreinte: null,
     limite_jusqu_au: null,
     clients_erreur: null,
+    location_infos: location.infos,
+    location_lue_le: maintenant,
+    location_erreur: null,
     prochaine_synchro_le: importAuto ? maintenant : null,
     updated_at: maintenant,
   };

@@ -56,6 +56,7 @@ import {
 import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
 import { changerEnvoiCommandes, changerImportCatalogue, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { synchroniserMaintenant } from "@/lib/restaurant/hubrise/synchro";
+import { changerHorairesCaisse, relireLocation } from "@/lib/restaurant/hubrise/location";
 import { renvoyerCommandeCaisse } from "@/lib/restaurant/hubrise/commandes-caisse";
 import { connecterUber, deconnecterUber, ErreurCompteUber, modifierUber } from "@/lib/restaurant/uber/compte";
 import { connecterStuart, deconnecterStuart, ErreurCompteStuart, modifierStuart } from "@/lib/restaurant/stuart/compte";
@@ -222,6 +223,15 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
     case "restaurant.hubrise.synchroniser": {
       const r = await synchroniserMaintenant(supabase, g, body.etablissementId);
       return r.ok ? ok(r) : erreur(r.erreur, 409);
+    }
+    // Horaires et temps de préparation de la caisse (migration 073).
+    case "restaurant.hubrise.horairesCaisse": {
+      const r = await changerHorairesCaisse(supabase, g, body.etablissementId, body.actif);
+      return r.ok ? ok(r) : erreur(r.erreur, 502);
+    }
+    case "restaurant.hubrise.relireLocation": {
+      const r = await relireLocation(supabase, g, body.etablissementId);
+      return r.ok ? ok(r) : erreur(r.erreur, 502);
     }
     case "restaurant.commande.renvoyerCaisse": {
       const r = await renvoyerCommandeCaisse(supabase, g, body.id);

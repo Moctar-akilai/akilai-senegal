@@ -9,7 +9,7 @@
 // Callbacks, Conventions.
 // ============================================================================
 
-import type { Allergene, Devise } from "../menu-commun";
+import type { Allergene, Devise, HorairesCommande, PlageService } from "../menu-commun";
 import type { ArticlePanier, Commande, ModeCommande, StatutCommande } from "../commandes-commun";
 import type { LivreurCourse, StatutCourseActive } from "../livraison/livraison-commun";
 
@@ -33,9 +33,11 @@ export const JUSTIFICATION_INVENTAIRE =
 // Événements du callback actif (un seul par connexion) : mises à jour des
 // commandes (« order »: ["update"], conseil du guide) et, si le restaurant a
 // choisi l'import automatique, mises à jour du catalogue. L'inventaire
-// (ruptures) est toujours suivi : il ne modifie que la disponibilité.
+// (ruptures) est toujours suivi : il ne modifie que la disponibilité. Le
+// point de vente (horaires, temps de préparation, pause) aussi
+// (« location »: ["update"], migration 073).
 export function evenementsCallbackHubrise(importAuto: boolean): Record<string, string[]> {
-  const base: Record<string, string[]> = { order: ["update"], inventory: ["update", "patch"] };
+  const base: Record<string, string[]> = { order: ["update"], inventory: ["update", "patch"], location: ["update"] };
   return importAuto ? { ...base, catalog: ["update"] } : base;
 }
 
@@ -622,7 +624,9 @@ export function paiementHubrise(c: Pick<Commande, "paiement_mode" | "paiement_st
       name: `En ligne${c.paiement_moyen ? ` (${c.paiement_moyen})` : ""}`.slice(0, 120),
       ref: `AKILAI_${(c.paiement_fournisseur ?? "EN_LIGNE").toUpperCase()}`,
       amount: montantHubrise(c.total, c.devise),
-      ...(c.paiement_reference ? { info: { reference: c.paiement_reference, ...(c.paiement_fournisseur ? { prestataire: c.paiement_fournisseur } : {}) } } : {}),
+      // Champ « type » obsolète chez HubRise (doc Orders) : jamais envoyé.
+      // info = identifiant de la transaction chez le prestataire de paiement.
+      ...(c.paiement_reference ? { info: { transaction_id: c.paiement_reference, ...(c.paiement_fournisseur ? { provider: c.paiement_fournisseur } : {}) } } : {}),
     };
   }
   const nom = NOMS_PAIEMENT[c.paiement_mode] ?? "À régler";
@@ -686,4 +690,150 @@ export function elementsSansReference(
   }
   for (const f of formules) if (f.statut !== "masque" && !f.ref_caisse) sortie.push({ type: "formule", nom: f.nom });
   return sortie;
+}
+
+// --- Point de vente : horaires, temps de préparation, pause (migration 073) -----
+// GET /location (doc HubRise « Locations ») : opening_hours par jour
+// (monday…sunday, plages { from, to } en HH:mm ; une plage qui finit avant
+// cutoff_time appartient au même jour), preparation_time en minutes,
+// order_acceptance { mode normal | busy | paused, resume_at,
+// extra_preparation_time, reason }.
+
+export type PlageHubrise = { from: string; to: string };
+export type AcceptationHubrise = { mode: "normal" | "busy" | "paused"; resume_at: string | null; extra_preparation_time: number; reason: string | null };
+export type InfosLocationHubrise = {
+  fuseau: string | null;
+  cutoff_time: string;
+  opening_hours: Record<string, PlageHubrise[]> | null;
+  preparation_time: number | null;
+  order_acceptance: AcceptationHubrise;
+};
+
+export const JOURS_HUBRISE = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
+const HEURE_HUBRISE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function infosLocationDepuisHubrise(corps: unknown): InfosLocationHubrise {
+  const b = (corps ?? {}) as Record<string, unknown>;
+  const tz = (b.timezone ?? {}) as { name?: unknown };
+  const cutoff = typeof b.cutoff_time === "string" && HEURE_HUBRISE.test(b.cutoff_time) ? b.cutoff_time : "06:00";
+  let horaires: Record<string, PlageHubrise[]> | null = null;
+  if (b.opening_hours && typeof b.opening_hours === "object" && !Array.isArray(b.opening_hours)) {
+    horaires = {};
+    for (const jour of JOURS_HUBRISE) {
+      const plages = (b.opening_hours as Record<string, unknown>)[jour];
+      if (!Array.isArray(plages)) continue;
+      const ok = plages
+        .map((p) => (p ?? {}) as Record<string, unknown>)
+        .filter((p) => typeof p.from === "string" && typeof p.to === "string" && HEURE_HUBRISE.test(p.from) && HEURE_HUBRISE.test(p.to))
+        .map((p) => ({ from: p.from as string, to: p.to as string }));
+      if (ok.length) horaires[jour] = ok;
+    }
+  }
+  const oa = (b.order_acceptance ?? {}) as Record<string, unknown>;
+  const mode = oa.mode === "busy" || oa.mode === "paused" ? oa.mode : "normal";
+  const prep = Number(b.preparation_time);
+  const extra = Number(oa.extra_preparation_time);
+  return {
+    fuseau: typeof tz.name === "string" ? tz.name : null,
+    cutoff_time: cutoff,
+    opening_hours: horaires,
+    preparation_time: b.preparation_time != null && Number.isFinite(prep) && prep >= 0 ? Math.round(prep) : null,
+    order_acceptance: {
+      mode,
+      resume_at: typeof oa.resume_at === "string" && !Number.isNaN(Date.parse(oa.resume_at)) ? oa.resume_at : null,
+      extra_preparation_time: mode === "busy" && Number.isFinite(extra) && extra > 0 ? Math.round(extra) : 0,
+      reason: typeof oa.reason === "string" ? oa.reason.slice(0, 200) : null,
+    },
+  };
+}
+
+// Temps de préparation à appliquer : base + supplément en mode « busy »
+// (0 à 240 minutes, comme le réglage d'AkilAI). null si la caisse n'en donne pas.
+export function preparationDepuisHubrise(infos: InfosLocationHubrise): number | null {
+  if (infos.preparation_time == null) return null;
+  return Math.max(0, Math.min(240, infos.preparation_time + infos.order_acceptance.extra_preparation_time));
+}
+
+const minutesHeure = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+const NOMS_JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+
+// Horaires de commande d'AkilAI (deux services par jour, midi et soir, plage
+// dans la journée) depuis les horaires de la caisse. Une plage qui passe
+// minuit est arrêtée à 23:59 ; au-delà de deux plages, la deuxième va
+// jusqu'à la fin de la dernière ; une plage unique commençant à
+// debut_service_soir ou après devient le service du soir. Jour absent = fermé.
+export function horairesCommandeDepuisHubrise(
+  horaires: Record<string, PlageHubrise[]>,
+  cutoff = "06:00",
+  debutSoir = "16:00"
+): { horaires: HorairesCommande; avertissements: string[] } {
+  const r: HorairesCommande = {};
+  const avertissements: string[] = [];
+  JOURS_HUBRISE.forEach((jour, i) => {
+    const nom = NOMS_JOURS[i];
+    const plages: PlageService[] = [];
+    for (const p of [...(horaires[jour] ?? [])].sort((a, b) => minutesHeure(a.from) - minutesHeure(b.from))) {
+      const debut = p.from;
+      let fin = p.to;
+      if (minutesHeure(fin) <= minutesHeure(debut)) {
+        // Fin le lendemain (avant cutoff_time) : AkilAI s'arrête à 23:59.
+        if (minutesHeure(fin) > 0 && minutesHeure(fin) <= minutesHeure(cutoff)) avertissements.push(`${nom} : la plage ${p.from}-${p.to} passe minuit, les commandes s'arrêtent à 23:59 dans AkilAI.`);
+        fin = "23:59";
+      }
+      if (minutesHeure(fin) > minutesHeure(debut)) plages.push({ debut, fin });
+    }
+    let midi: PlageService = null;
+    let soir: PlageService = null;
+    if (plages.length === 1) {
+      if (minutesHeure(plages[0]!.debut) >= minutesHeure(debutSoir)) soir = plages[0];
+      else midi = plages[0];
+    } else if (plages.length >= 2) {
+      midi = plages[0];
+      soir = { debut: plages[1]!.debut, fin: plages[plages.length - 1]!.fin };
+      if (plages.length > 2) avertissements.push(`${nom} : ${plages.length} plages dans la caisse, AkilAI garde deux services (le soir va de ${soir.debut} à ${soir.fin}).`);
+    }
+    r[String(i + 1)] = { midi, soir };
+  });
+  return { horaires: r, avertissements };
+}
+
+// --- Modifications d'une commande faites dans la caisse (callback order.update) ---
+// La caisse peut ajouter ou retirer des articles (deleted: true), changer le
+// total, ajouter une note (seller_notes) ou un code de retrait. AkilAI garde
+// un résumé pour l'écran Commandes ; la commande d'origine n'est pas réécrite.
+export type ModificationsCaisse = {
+  total: number | null;
+  devise: string | null;
+  articles: { nom: string; quantite: number }[];
+  retires: string[];
+  note_restaurant: string | null;
+  code_retrait: string | null;
+};
+
+export function modificationsDepuisHubrise(etat: unknown, c: Pick<Commande, "total" | "articles">): ModificationsCaisse | null {
+  const e = (etat ?? {}) as Record<string, unknown>;
+  const items = Array.isArray(e.items) ? (e.items as Record<string, unknown>[]) : null;
+  const total = lireMontant(e.total);
+  const note = typeof e.seller_notes === "string" && e.seller_notes.trim() ? e.seller_notes.trim().slice(0, 500) : null;
+  const code = typeof e.collection_code === "string" && e.collection_code.trim() ? e.collection_code.trim().slice(0, 40) : null;
+  const nomItem = (it: Record<string, unknown>) => [it.product_name, it.sku_name].filter((x) => typeof x === "string" && x).join(" ") || "Article";
+  const actifs = (items ?? []).filter((it) => it.deleted !== true);
+  const retires = (items ?? []).filter((it) => it.deleted === true).map(nomItem);
+  const quantiteActifs = actifs.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+  const quantiteAkilai = c.articles.reduce((s, a) => s + a.quantite, 0);
+  const totalChange = total != null && Math.abs(total.montant - c.total) >= 0.01;
+  const articlesChanges = items != null && (retires.length > 0 || Math.round(quantiteActifs) !== quantiteAkilai);
+  if (!totalChange && !articlesChanges && !note) return null;
+  return {
+    total: total?.montant ?? null,
+    devise: total?.devise ?? null,
+    articles: items ? actifs.slice(0, 50).map((it) => ({ nom: nomItem(it).slice(0, 120), quantite: Number(it.quantity) || 1 })) : [],
+    retires: retires.slice(0, 50),
+    note_restaurant: note,
+    code_retrait: code,
+  };
+}
+
+export function memesModifications(a: ModificationsCaisse | null | undefined, b: ModificationsCaisse | null) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b);
 }

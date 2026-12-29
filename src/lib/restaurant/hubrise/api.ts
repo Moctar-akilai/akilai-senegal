@@ -1,6 +1,8 @@
 import {
   CHEMIN_CALLBACK_HUBRISE,
   evenementsCallbackHubrise,
+  infosLocationDepuisHubrise,
+  type InfosLocationHubrise,
   PAUSE_APRES_429_MS,
   messageErreurHubrise,
   URL_API_HUBRISE,
@@ -131,12 +133,14 @@ function api(jeton: string, deps: DependancesHubrise) {
     });
 }
 
-export type LocationHubrise = { id: string; name: string | null; currency: string | null; timezone: string | null };
+export type LocationHubrise = { id: string; name: string | null; currency: string | null; timezone: string | null; infos: InfosLocationHubrise };
 
+// Point de vente (doc « Locations ») : nom, devise, fuseau, et horaires,
+// temps de préparation et acceptation des commandes (migration 073).
 export async function lireLocation(jeton: string, deps: DependancesHubrise = {}): Promise<LocationHubrise> {
   const { corps } = await api(jeton, deps)("GET", "/location");
   const b = (corps ?? {}) as { id?: string; name?: string; account?: { currency?: string }; timezone?: { name?: string } };
-  return { id: b.id ?? "", name: b.name ?? null, currency: b.account?.currency ?? null, timezone: b.timezone?.name ?? null };
+  return { id: b.id ?? "", name: b.name ?? null, currency: b.account?.currency ?? null, timezone: b.timezone?.name ?? null, infos: infosLocationDepuisHubrise(corps) };
 }
 
 export const urlCallbackHubrise = () => `${urlApplication()}${CHEMIN_CALLBACK_HUBRISE}`;

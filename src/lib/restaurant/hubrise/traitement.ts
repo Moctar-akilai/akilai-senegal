@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { traiterEvenementCaisse, type DependancesSuivi } from "../commandes";
 import { connexionAvecJeton } from "./connexion";
+import { synchroniserLocation } from "./location";
 import { appliquerInventaire, synchroniserCatalogue } from "./synchro";
 
 // Traitement d'un callback HubRise enregistré dans webhook_events (appelé par
@@ -20,6 +21,14 @@ export async function traiterEvenementHubrise(
     const r = await traiterEvenementCaisse(supabase, e, deps);
     console.info("[hubrise] Statut de la caisse", { evenement: evenement.id, resultat: r });
     return "caisse_statut";
+  }
+  // Point de vente modifié (horaires, temps de préparation, pause) : relu.
+  if (ressource === "location" && location) {
+    const cx = await connexionAvecJeton(supabase, { locationId: location });
+    if (!cx) return "caisse_ignore";
+    const r = await synchroniserLocation(supabase, cx, deps.caisse);
+    if (!r.ok) throw new Error("Point de vente HubRise non lu");
+    return "caisse_catalogue";
   }
   if ((ressource === "catalog" || ressource === "inventory") && location) {
     const cx = await connexionAvecJeton(supabase, { locationId: location });

@@ -1059,6 +1059,11 @@ export type Commande = {
   hubrise_statut_caisse: string | null;
   hubrise_envoyee_le: string | null;
   hubrise_relais_erreur: string | null;
+  // Heure définitive donnée par la caisse (confirmed_time de HubRise,
+  // migration 073) : retrait, service ou livraison selon le mode.
+  heure_confirmee_caisse?: string | null;
+  // Modifications faites dans la caisse (articles, total, note du restaurant).
+  caisse_modifications?: import("./hubrise/hubrise-commun").ModificationsCaisse | null;
   // Course chez un prestataire (Uber Direct, Stuart ; migration 049) : null
   // sans prestataire.
   // « caisse » : livraison gérée par la caisse via HubRise (migration 050).
@@ -1099,7 +1104,7 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, reclamation_resume, reclamation_geste, alertes_allergie, allergie_signalee_le, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, heure_confirmee_caisse, caisse_modifications, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, reclamation_resume, reclamation_geste, alertes_allergie, allergie_signalee_le, created_at";
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -1143,6 +1148,7 @@ type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temp
   livreur_nom?: string | null;
   livreur_telephone?: string | null;
   motif_annulation?: string | null;
+  heure_confirmee_caisse?: string | null;
 };
 
 export type OptionsSuivi = { tutoiement?: boolean; perso?: MessagesSuiviPerso | null; delaiLivraisonMinutes?: number | null };
@@ -1153,6 +1159,11 @@ export type OptionsSuivi = { tutoiement?: boolean; perso?: MessagesSuiviPerso | 
 export function instantSuivi(type: TypeSuiviCommande, c: CommandeSuivi, maintenant: Date, delaiLivraisonMinutes: number | null | undefined): Date | null {
   const eta = c.livraison_arrivee_eta ? new Date(c.livraison_arrivee_eta) : null;
   const delai = (delaiLivraisonMinutes ?? 0) * 60_000;
+  // Heure définitive de la caisse (HubRise confirmed_time) : déjà l'heure de
+  // retrait, de service ou de livraison, sans trajet à ajouter.
+  const confirmee = c.heure_confirmee_caisse ? new Date(c.heure_confirmee_caisse) : null;
+  if ((type === "acceptee" || type === "heure_modifiee") && confirmee && !Number.isNaN(confirmee.getTime())) return confirmee;
+  if (type === "heure_modifiee") return instantSuivi("acceptee", { ...c, heure_confirmee_caisse: null }, maintenant, delaiLivraisonMinutes);
   if (type === "acceptee") {
     if (c.mode !== "livraison") return c.pret_estime_le ? new Date(c.pret_estime_le) : null;
     if (eta && eta.getTime() > maintenant.getTime()) return eta;
@@ -1160,6 +1171,7 @@ export function instantSuivi(type: TypeSuiviCommande, c: CommandeSuivi, maintena
   }
   if (type === "en_livraison" && c.mode === "livraison") {
     if (eta && eta.getTime() > maintenant.getTime()) return eta;
+    if (confirmee && confirmee.getTime() > maintenant.getTime()) return confirmee;
     return delai > 0 ? new Date(maintenant.getTime() + delai) : null;
   }
   return null;
@@ -1205,6 +1217,8 @@ export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
   annulee: [],
   reception: [],
   relance_paiement: [],
+  // Heure changée par la caisse : dans la fenêtre de 24 h seulement.
+  heure_modifiee: [],
   // Rappel de panier : aucun modèle soumis automatiquement (Meta le classe
   // en marketing) ; un modèle utilitaire approuvé « rappel_panier » créé par
   // l'entreprise sert s'il existe. En pratique le rappel part 1 h après le
