@@ -20,18 +20,21 @@ import {
   type CommandeFlow,
   demandeDepuisFormulaire,
   ecranCategories,
-  ecranPanier,
+  ecranFin,
   ecranProduit,
   ecranProduits,
+  ecranRecap,
   actionDepuisEcran,
-  ajoutDirect,
   extrasPour,
-  changerQuantite,
   donneesCompletes,
   ECRAN_ACCUEIL_FLOW,
   FLOW_VERSION,
+  lireEcran,
   routePermise,
+  saisieDepuisCharge,
+  TOURS_FLOW,
   type Miniatures,
+  type SaisieFiche,
 } from "./flow-commun";
 
 // ============================================================================
@@ -570,7 +573,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     lirePanierSession(supabase, session),
     supabase.from("restaurant_etablissements").select("experience").eq("id", session.etablissement_id).eq("gestionnaire_id", session.gestionnaire_id).maybeSingle(),
   ]);
-  let panier = panierLu;
+  const panier = panierLu;
   const experience = lireExperience((etab as { experience: unknown } | null)?.experience);
   // Dernières commandes du client (3 différentes au plus), refaites avec le
   // menu actuel : catégorie « Tes dernières commandes » en tête du menu.
@@ -581,7 +584,8 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const photos = deps.images === false ? {} : await photosEtablissement(supabase, session.gestionnaire_id, session.etablissement_id);
   const vignettesCategories = async () =>
     miniatures(supabase, photos, [...menu.categories.map((c) => c.produits.find((p) => photos[p.id])?.id).filter((x): x is string => !!x), ...menu.formules.filter((x) => photos[x.id]).slice(0, 1).map((x) => x.id)]);
-  const menuEcran = async (message?: string) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message, dernieres: commandesFlow }));
+  const { tour, base } = lireEcran(d.screen);
+  const categoriesEcran = async (t: number, message?: string | null) => repondre(ecranCategories(menu, panier, await vignettesCategories(), { tutoiement, message, dernieres: commandesFlow, tour: t }));
 
   // Les réponses respectent le routing_model (routes en avant seulement) :
   // un écran ne renvoie que vers lui-même ou vers un écran suivant.
@@ -591,82 +595,96 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const charge = d.data ?? {};
   const toutesLesRefs = [...menu.categories.flatMap((c) => c.produits), ...menu.formules];
   const categorieDe = (ref: string) => (estRefDerniere(ref) ? CATEGORIE_DERNIERES : menu.formules.some((x) => x.ref === ref) ? "formules" : `c${menu.categories.findIndex((c) => c.produits.some((p) => p.ref === ref)) + 1}`);
-  const listePlats = async (categorie: string, message?: string | null) => {
-    if (categorie === CATEGORIE_DERNIERES) return ecranProduits(menu, categorie, {}, { panier, message, dernieres: commandesFlow, tutoiement });
+  const listePlats = async (categorie: string, t: number, message?: string | null) => {
+    if (categorie === CATEGORIE_DERNIERES) return ecranProduits(menu, categorie, {}, { message, dernieres: commandesFlow, tutoiement, tour: t });
     const ids = categorie === "formules" ? menu.formules.map((x) => x.id) : (menu.categories[Number(/^c(\d+)$/.exec(categorie)?.[1] ?? 0) - 1]?.produits.map((p) => p.id) ?? []);
-    return ecranProduits(menu, categorie, await miniatures(supabase, photos, ids), { panier, message });
+    return ecranProduits(menu, categorie, await miniatures(supabase, photos, ids), { message, tutoiement, tour: t });
   };
-  const ficheProduit = async (ref: string, categorie: string, opts: { erreur?: string | null; message?: string | null } = {}) => {
+  const ficheProduit = async (ref: string, categorie: string, t: number, opts: { erreur?: string | null; saisie?: SaisieFiche | null; ligne?: ArticlePanier | null } = {}) => {
     const id = toutesLesRefs.find((x) => x.ref === ref)?.id;
     const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
-    const extras = extrasPour(menu, ref, ventes);
+    const extras = opts.ligne ? [] : extrasPour(menu, ref, ventes);
     // Groupe « Un petit extra ? » montré : compté dans les statistiques
     // (vente additionnelle proposée dans le menu).
     if (extras.length && !panier.vente_detail?.menu_vu) {
       panier.vente_detail = { ...(panier.vente_detail ?? { type: "menu", ref_id: null, sous_total_avant: 0, articles_avant: [] }), menu_vu: true };
       await sauverPanierSession(supabase, session, panier, maintenant);
     }
-    return ecranProduit(menu, ref, categorie, image, { ...opts, panier, extras });
+    return ecranProduit(menu, ref, categorie, image, { ...opts, extras, tour: t, tutoiement });
   };
-  const ecranPanierActuel = (message?: string | null) => repondre(ecranPanier(panier, menu.devise, { tutoiement, message }));
-  const ajoute = (q: number, nom: string) => `✓ ${q} × ${nom} ajouté${q > 1 ? "s" : ""} au panier`;
+  const recapEcran = (t: number, message?: string | null) => repondre(ecranRecap(panier, menu.devise, { tutoiement, message, tour: t }));
+  // Après un ajout : catégories du tour suivant (« Voir ma commande » à jour),
+  // ou le résumé au dernier tour.
+  const apresAjout = (t: number, message: string) => (t < TOURS_FLOW ? categoriesEcran(t + 1, message) : recapEcran(t, message));
+  const ajoute = (q: number, nom: string) => `✓ ${q} × ${nom} ajouté${q > 1 ? "s" : ""}`;
+  const refArticle = (a: ArticlePanier) => (a.type === "formule" ? menu.formules.find((f) => f.id === a.ref_id)?.ref : menu.categories.flatMap((c) => c.produits).find((p) => p.id === a.ref_id)?.ref) ?? null;
 
-  // Retour par la flèche sur les catégories (seul écran en refresh_on_back) :
-  // bandeau du panier à jour.
-  if (d.action === "BACK") return menuEcran();
-  if (d.action !== "data_exchange") return menuEcran();
+  // Retour par la flèche (aucun écran en refresh_on_back) : catégories du tour.
+  if (d.action === "BACK") return categoriesEcran(tour);
+  if (d.action !== "data_exchange") return categoriesEcran(tour);
 
   switch (actionDepuisEcran(d.screen, charge)) {
     case "menu":
-      return menuEcran();
+      return categoriesEcran(1);
     case "categorie": {
-      const e = await listePlats(String(charge.categorie ?? ""));
-      return e ? repondre(e) : menuEcran();
+      const e = await listePlats(String(charge.categorie ?? ""), tour);
+      return e ? repondre(e) : categoriesEcran(tour, tutoiement ? "Cette catégorie est vide pour l'instant" : "Cette catégorie est vide pour l'instant");
     }
+    case "indisponible": {
+      const i = Number(/^x(\d+)$/.exec(String(charge.indispo ?? ""))?.[1] ?? 0) - 1;
+      const nom = menu.categories_indisponibles?.[i];
+      return categoriesEcran(tour, nom ? `${nom} : indisponible pour le moment` : null);
+    }
+    case "recap":
+      return recapEcran(tour);
     case "produit": {
-      // Liste des plats : ajout direct si aucune option obligatoire (l'écran se
-      // réaffiche avec la confirmation), sinon fiche du plat ou de la formule.
       const ref = String(charge.produit ?? "");
       const categorie = String(charge.categorie ?? categorieDe(ref));
-      // Une des dernières commandes : tous ses plats ajoutés en un clic.
+      // Une des dernières commandes : tous ses plats ajoutés en un appui.
       if (estRefDerniere(ref)) {
-        const d = dernieres.find((x) => x.option.ref.toUpperCase() === ref.toUpperCase());
-        if (d) {
-          const fois = demandeDepuisFormulaire({ ref, quantite: charge.quantite }).quantite;
-          for (const a of d.articles) ajouterArticle(panier.articles, { ...a, quantite: a.quantite * fois });
-          await sauverPanierSession(supabase, session, panier, maintenant);
-        }
-        const e = await listePlats(CATEGORIE_DERNIERES, d ? `✓ ${tutoiement ? "Ta" : "Votre"} commande (${d.option.titre}) est dans le panier` : null);
-        return e ? repondre(e) : menuEcran();
+        const der = dernieres.find((x) => x.option.ref.toUpperCase() === ref.toUpperCase());
+        if (!der) return categoriesEcran(tour);
+        for (const a of der.articles) ajouterArticle(panier.articles, { ...a });
+        await sauverPanierSession(supabase, session, panier, maintenant);
+        return apresAjout(tour, `✓ ${tutoiement ? "Ta" : "Votre"} commande (${der.option.titre}) est dans le panier`);
       }
-      if (ajoutDirect(menu, ref, ventes)) {
-        const demande = demandeDepuisFormulaire({ ref, quantite: charge.quantite });
-        const r = construireArticle(menu, demande);
-        if (!("erreur" in r)) {
-          ajouterArticle(panier.articles, r.article);
-          await sauverPanierSession(supabase, session, panier, maintenant);
-          const e = await listePlats(categorie, ajoute(r.article.quantite, r.article.nom));
-          if (e) return repondre(e);
-          return ecranPanierActuel();
-        }
-        const e = await listePlats(categorie);
-        return e ? repondre({ ...e, data: { ...e.data, error_message: r.erreur } }) : ecranPanierActuel();
-      }
-      const fiche = await ficheProduit(ref, categorie);
+      const fiche = await ficheProduit(ref, categorie, tour);
       if (fiche) return repondre(fiche);
-      const indisponible = tutoiement ? "Ce plat n'est plus disponible. Choisis-en un autre." : "Ce plat n'est plus disponible. Choisissez-en un autre.";
-      const liste = await listePlats(categorie);
-      return liste ? repondre({ ...liste, data: { ...liste.data, error_message: indisponible } }) : ecranPanierActuel();
+      const liste = await listePlats(categorie, tour, tutoiement ? "Ce plat n'est plus disponible, choisis-en un autre" : "Ce plat n'est plus disponible, choisissez-en un autre");
+      return liste ? repondre(liste) : recapEcran(tour);
+    }
+    case "maj": {
+      // Choix modifié sur la fiche : même fiche, total et bouton à jour.
+      const ref = String(charge.ref ?? "");
+      const ligne = typeof charge.ligne === "string" ? (panier.articles.find((a) => a.id === charge.ligne) ?? null) : null;
+      const e = await ficheProduit(ref, String(charge.categorie ?? categorieDe(ref)), tour, { saisie: saisieDepuisCharge(charge), ligne });
+      return e ? repondre(e) : recapEcran(tour);
     }
     case "ajouter": {
-      // Fiche : l'article est ajouté et la fiche se réaffiche avec la
-      // confirmation (flèche de retour → plats) et le lien « Voir mon panier ».
       const demande = demandeDepuisFormulaire(charge);
       const categorie = String(charge.categorie ?? categorieDe(demande.ref));
+      const ligne = typeof charge.ligne === "string" ? (panier.articles.find((a) => a.id === charge.ligne) ?? null) : null;
+      // Modification d'un article depuis le résumé : remplacé (ou retiré à 0).
+      if (ligne) {
+        const index = panier.articles.indexOf(ligne);
+        if (Number(charge.quantite) === 0) {
+          panier.articles.splice(index, 1);
+          await sauverPanierSession(supabase, session, panier, maintenant);
+          return recapEcran(tour, `✓ ${ligne.nom} retiré`);
+        }
+        const r = construireArticle(menu, demande);
+        if ("erreur" in r) {
+          const e = await ficheProduit(demande.ref, categorie, tour, { erreur: r.erreur, saisie: saisieDepuisCharge(charge), ligne });
+          return e ? repondre(e) : recapEcran(tour);
+        }
+        panier.articles.splice(index, 1, { ...r.article, id: ligne.id, ...(ligne.vente ? { vente: ligne.vente } : {}) });
+        await sauverPanierSession(supabase, session, panier, maintenant);
+        return recapEcran(tour, `✓ ${r.article.nom} modifié`);
+      }
       const r = construireArticle(menu, demande);
       if ("erreur" in r) {
-        const e = await ficheProduit(demande.ref, categorie, { erreur: r.erreur });
-        return e ? repondre(e) : ecranPanierActuel();
+        const e = await ficheProduit(demande.ref, categorie, tour, { erreur: r.erreur, saisie: saisieDepuisCharge(charge) });
+        return e ? repondre(e) : recapEcran(tour);
       }
       ajouterArticle(panier.articles, r.article);
       // « Un petit extra ? » : chaque plat choisi devient une ligne séparée.
@@ -679,19 +697,32 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
         extrasAjoutes.push(x.article.nom);
       }
       await sauverPanierSession(supabase, session, panier, maintenant);
-      const e = await ficheProduit(demande.ref, categorie, { message: `${ajoute(r.article.quantite, r.article.nom)}${extrasAjoutes.length ? ` + ${extrasAjoutes.join(", ")}` : ""}. ${tutoiement ? "Reviens" : "Revenez"} en arrière pour ajouter d'autres plats.` });
-      return e ? repondre(e) : ecranPanierActuel();
+      return apresAjout(tour, `${ajoute(r.article.quantite, r.article.nom)}${extrasAjoutes.length ? ` + ${extrasAjoutes.join(", ")}` : ""}`);
     }
-    case "quantite": {
-      const change = changerQuantite(panier, charge.ligne, charge.nouvelle_quantite);
-      if (!change) return ecranPanierActuel(charge.ligne || charge.nouvelle_quantite ? (tutoiement ? "Choisis un article et sa nouvelle quantité." : "Choisissez un article et sa nouvelle quantité.") : null);
-      panier = change.panier;
-      await sauverPanierSession(supabase, session, panier, maintenant);
-      return ecranPanierActuel(change.quantite === 0 ? `✓ ${change.nom} retiré du panier` : `✓ ${change.nom} : quantité ${change.quantite}`);
+    case "modifier": {
+      const a = panier.articles.find((x) => x.id === charge.modifier);
+      if (!a || tour >= TOURS_FLOW) return recapEcran(tour);
+      const ref = refArticle(a);
+      const e = ref ? await ficheProduit(ref, categorieDe(ref), tour + 1, { ligne: a }) : null;
+      return e ? repondre(e) : recapEcran(tour, `${a.nom} n'est plus disponible : ${tutoiement ? "retire-le" : "retirez-le"} en enregistrant`);
     }
-    case "panier":
-    default:
-      return ecranPanierActuel();
+    case "continuer":
+      return tour < TOURS_FLOW ? categoriesEcran(tour + 1) : recapEcran(tour);
+    case "enregistrer":
+      return panier.articles.length ? repondre(ecranFin(panier, menu.devise, { tutoiement })) : recapEcran(tour);
+    case "rien":
+    default: {
+      if (base === "PRODUITS") {
+        const e = await listePlats(String(charge.categorie ?? "c1"), tour);
+        if (e) return repondre(e);
+      }
+      if (base === "PRODUIT" && typeof charge.ref === "string") {
+        const e = await ficheProduit(charge.ref, String(charge.categorie ?? categorieDe(charge.ref)), tour, { saisie: saisieDepuisCharge(charge) });
+        if (e) return repondre(e);
+      }
+      if (base === "RECAP" || base === "PRODUITS" || base === "PRODUIT") return recapEcran(tour);
+      return categoriesEcran(tour);
+    }
   }
 }
 

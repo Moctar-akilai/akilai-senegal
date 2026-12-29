@@ -491,6 +491,9 @@ export type MenuCompact = {
   formules: { ref: string; id: string; nom: string; prix: number; etapes: { nom: string; quantite: number; choix: { ref: string; supplement: number }[] }[] }[];
   // Plats en rupture aujourd'hui (pour répondre « plus disponible »).
   ruptures: string[];
+  // Catégories qui ont des plats mais aucun proposé maintenant (service,
+  // jour, ruptures) : affichées « Indisponible pour le moment » dans le menu WhatsApp.
+  categories_indisponibles?: string[];
 };
 
 // Menu proposé à un instant donné, sous une forme compacte utilisable par
@@ -504,6 +507,7 @@ export function construireMenuDisponible(donnees: DonneesMenu, etat: EtatCommand
   const refs = new Map<string, string>();
   const sortie: MenuCompact["categories"] = [];
   const ruptures: string[] = [];
+  const indisponibles: string[] = [];
   let n = 0;
   for (const c of categories) {
     const produits: MenuCompact["categories"][number]["produits"] = [];
@@ -538,6 +542,7 @@ export function construireMenuDisponible(donnees: DonneesMenu, etat: EtatCommand
       });
     }
     if (produits.length) sortie.push({ nom: c.nom, produits });
+    else if (donnees.produits.some((x) => x.categorie_id === c.id && x.statut !== "masque")) indisponibles.push(c.nom);
   }
   // Suggestions : seulement vers des plats proposés à ce moment.
   for (const c of sortie)
@@ -570,6 +575,7 @@ export function construireMenuDisponible(donnees: DonneesMenu, etat: EtatCommand
     categories: sortie,
     formules,
     ruptures: [...new Set(ruptures)],
+    ...(indisponibles.length ? { categories_indisponibles: indisponibles } : {}),
   };
 }
 

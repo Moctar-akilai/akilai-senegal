@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants } from "node:crypto";
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { traiterRequeteFlow } from "@/lib/restaurant/flows/flows";
-import { construireFlowJson } from "@/lib/restaurant/flows/flow-commun";
+import { construireFlowJson, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { creerFauxSupabase } from "./faux-supabase";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
@@ -70,19 +70,19 @@ describe("menu WhatsApp : aperçu du Gestionnaire WhatsApp", () => {
     const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "ACCUEIL", data: { action: "menu" } });
     const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU, images: false });
     const ecran = r.lire(rep.corps);
-    expect(ecran.screen).toBe("CATEGORIES");
-    expect(ecran.data.categories[0].title).toBe("Burgers");
+    expect(ecran.screen).toBe("CATEGORIES_1");
+    expect(ecran.data.elements[0]["main-content"].title).toBe("Burgers");
     expect(appels.some((a) => a.table === "restaurant_paniers")).toBe(false);
   });
 
-  it("ajout depuis la fiche pendant l'aperçu : fiche réaffichée avec la confirmation, rien n'est enregistré", async () => {
+  it("ajout depuis la fiche pendant l'aperçu : retour aux catégories avec la confirmation, rien n'est enregistré", async () => {
     const { client, appels } = base();
-    const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "PRODUIT", data: { ref: "P1", categorie: "c1", quantite: "1" } });
+    const r = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "PRODUIT_1", data: { ref: "P1", categorie: "c1", quantite: "1", ajout: "1" } });
     const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU, images: false });
     expect(rep.statut).toBe(200);
     const e = r.lire(rep.corps);
-    expect(e.screen).toBe("PRODUIT");
-    expect(e.data.message).toContain("Burger Royal ajouté");
+    expect(e.screen).toBe("CATEGORIES_2");
+    expect(e.data.liste_titre).toContain("Burger Royal ajouté");
     expect(appels.some((a) => a.table === "restaurant_paniers")).toBe(false);
   });
 
@@ -95,14 +95,77 @@ describe("menu WhatsApp : aperçu du Gestionnaire WhatsApp", () => {
   });
 });
 
-// Rejoue le parcours du test du 25/12 à 02:32 et valide chaque réponse contre le
-// Flow JSON publié : écran permis par le routing_model depuis l'écran
-// d'origine, champs déclarés tous présents, aucun champ en trop, bons types.
+// --- Règles de Meta (doc « Flow JSON », « Components », codes d'erreur) ---------
+type Composant = { type: string; name?: string; [k: string]: unknown };
+type Ecran = { id: string; terminal?: boolean; data?: Record<string, { type: string }>; layout: { children: Composant[] } };
+
+// Vérifie le Flow JSON publié contre les règles de validation de Meta.
+function verifierFlowJson() {
+  const f = construireFlowJson();
+  const ecrans = f.screens as unknown as Ecran[];
+  const routes = f.routing_model as Record<string, string[]>;
+  const ids = ecrans.map((e) => e.id);
+  expect(ids.length).toBeLessThanOrEqual(100); // MAX_SCREENS_NUMBER
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(Object.keys(routes).sort()).toEqual([...ids].sort());
+  // Routes : écrans existants, jamais l'écran lui-même, 10 branches au plus par écran.
+  for (const [de, vers] of Object.entries(routes)) {
+    expect(vers.length, de).toBeLessThanOrEqual(10);
+    for (const v of vers) {
+      expect(ids).toContain(v);
+      expect(v).not.toBe(de);
+    }
+  }
+  // Graphe sans cycle (« Loop detected in the routing model »).
+  const etat = new Map<string, number>();
+  const visiter = (n: string): void => {
+    expect(etat.get(n), `cycle par ${n}`).not.toBe(1);
+    if (etat.get(n) === 2) return;
+    etat.set(n, 1);
+    for (const v of routes[n] ?? []) visiter(v);
+    etat.set(n, 2);
+  };
+  visiter("ACCUEIL");
+  // Un seul écran d'entrée (sans arête entrante), tous atteignables, chaque chemin finit sur un terminal.
+  const entrants = new Set(Object.values(routes).flat());
+  expect(ids.filter((i) => !entrants.has(i))).toEqual(["ACCUEIL"]);
+  expect([...etat.keys()].sort()).toEqual([...ids].sort());
+  for (const e of ecrans) if (!(routes[e.id] ?? []).length) expect(e.terminal, `${e.id} sans route doit être terminal`).toBe(true);
+  for (const e of ecrans) {
+    const enfants = e.layout.children;
+    const compte = (t: string) => enfants.filter((c) => c.type === t).length;
+    expect(enfants.length).toBeLessThanOrEqual(50);
+    expect(compte("Footer")).toBeLessThanOrEqual(1);
+    expect(compte("EmbeddedLink")).toBeLessThanOrEqual(2);
+    expect(compte("Image")).toBeLessThanOrEqual(3);
+    if (e.terminal) expect(compte("Footer"), `${e.id} : Footer obligatoire`).toBe(1);
+    // NavigationList : seule sur l'écran, 2 au plus, jamais sur un terminal.
+    if (compte("NavigationList")) {
+      expect(enfants.every((c) => c.type === "NavigationList"), e.id).toBe(true);
+      expect(compte("NavigationList")).toBeLessThanOrEqual(2);
+      expect(e.terminal).toBeFalsy();
+    }
+    const texte = JSON.stringify(enfants);
+    // « complete » seulement sur un écran terminal ; jamais de clé « action » dans une charge.
+    if (texte.includes('"complete"')) expect(e.terminal, e.id).toBe(true);
+    expect(texte).not.toContain('"action":');
+    // Chaque ${data.x} est déclaré ; chaque ${form.x} est un composant de l'écran.
+    for (const m of texte.matchAll(/\$\{data\.([a-z0-9_]+)\}/gi)) expect(Object.keys(e.data ?? {}), `${e.id} : data.${m[1]}`).toContain(m[1]);
+    const noms = enfants.map((c) => c.name).filter(Boolean);
+    for (const m of texte.matchAll(/\$\{form\.([a-z0-9_]+)\}/gi)) expect(noms, `${e.id} : form.${m[1]}`).toContain(m[1]);
+    // Données déclarées avec un exemple.
+    for (const [nom, def] of Object.entries(e.data ?? {})) expect(def, `${e.id}.${nom}`).toHaveProperty("__example__");
+  }
+  return f;
+}
+
+// Réponse du point de terminaison : écran permis depuis l'écran d'origine,
+// champs déclarés tous présents et du bon type, limites des composants.
 function verifierContreFlow(de: string, reponse: { screen: string; data: Record<string, unknown> }) {
   const f = construireFlowJson();
   const routes = f.routing_model as Record<string, string[]>;
   expect(de === reponse.screen || (routes[de] ?? []).includes(reponse.screen), `${de} → ${reponse.screen}`).toBe(true);
-  const ecran = f.screens.find((x) => x.id === reponse.screen) as { data?: Record<string, { type: string }> };
+  const ecran = (f.screens as unknown as Ecran[]).find((x) => x.id === reponse.screen)!;
   const declares = ecran.data ?? {};
   expect(Object.keys(reponse.data).sort()).toEqual(Object.keys(declares).sort());
   for (const [nom, def] of Object.entries(declares)) {
@@ -110,10 +173,47 @@ function verifierContreFlow(de: string, reponse: { screen: string; data: Record<
     const type = Array.isArray(v) ? "array" : typeof v;
     expect(type, `${reponse.screen}.${nom}`).toBe(def.type);
   }
+  if (ecran.layout.children.some((c) => c.type === "NavigationList")) {
+    expect(String(reponse.data.liste_titre).length).toBeLessThanOrEqual(80);
+    const elements = reponse.data.elements as { id: string; "main-content": Record<string, string>; end?: Record<string, string>; start?: { image: string }; "on-click-action": { name: string; payload: Record<string, string> } }[];
+    expect(elements.length).toBeGreaterThanOrEqual(1);
+    expect(elements.length).toBeLessThanOrEqual(20);
+    for (const x of elements) {
+      expect(x["main-content"].title.length).toBeLessThanOrEqual(30);
+      expect((x["main-content"].description ?? "").length).toBeLessThanOrEqual(20);
+      expect((x["main-content"].metadata ?? "").length).toBeLessThanOrEqual(80);
+      for (const v of Object.values(x.end ?? {})) expect(v.length).toBeLessThanOrEqual(10);
+      expect(x["on-click-action"].name).toBe("data_exchange");
+      expect(Object.keys(x["on-click-action"].payload)).not.toContain("action");
+      expect(Object.values(x["on-click-action"].payload).every((v) => v !== "")).toBe(true);
+    }
+  }
+  if (reponse.screen.startsWith("PRODUIT_")) {
+    expect(String(reponse.data.bouton).length).toBeLessThanOrEqual(35);
+    for (let i = 1; i <= 6; i++) {
+      const options = reponse.data[`s${i}_options`] as { id: string; title: string }[];
+      expect(options.length).toBeLessThanOrEqual(20);
+      for (const o of options) expect(o.title.length).toBeLessThanOrEqual(30);
+      const r = reponse.data[`r${i}_init`] as string;
+      if (r) expect(options.map((o) => o.id)).toContain(r);
+      for (const c of reponse.data[`c${i}_init`] as string[]) expect(options.map((o) => o.id)).toContain(c);
+    }
+    expect((reponse.data.quantites as { id: string }[]).map((q) => q.id)).toContain(reponse.data.q_init);
+  }
 }
 
-describe("menu WhatsApp v3 : panier de plusieurs plats, rejoué contre le Flow JSON", () => {
-  const MENU_V3 = {
+describe("menu WhatsApp v4 : Flow JSON conforme aux règles de Meta", () => {
+  it("routes en avant sans cycle, écrans, composants et charges valides", () => {
+    const f = verifierFlowJson();
+    // Après un ajout, retour aux catégories du tour suivant ; résumé → continuer, modifier, enregistrer.
+    expect(f.routing_model.PRODUIT_1).toEqual(["CATEGORIES_2", "RECAP_1"]);
+    expect(f.routing_model.RECAP_1).toEqual(["CATEGORIES_2", "PRODUIT_2", "FIN"]);
+    expect(f.routing_model[`PRODUIT_${TOURS_FLOW}`]).toEqual([`RECAP_${TOURS_FLOW}`]);
+  });
+});
+
+describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow JSON", () => {
+  const MENU_V4 = {
     ...MENU,
     categories: [
       {
@@ -125,13 +225,18 @@ describe("menu WhatsApp v3 : panier de plusieurs plats, rejoué contre le Flow J
             nom: "Burger Royal",
             prix: 12.5,
             description: "Steak, cheddar",
-            options: [{ nom: "Cuisson", obligatoire: true, choix: "unique", min: 1, max: 1, options: [{ nom: "À point", prix: 0 }, { nom: "Bien cuit", prix: 0 }] }],
+            options: [
+              { nom: "Cuisson", obligatoire: true, choix: "unique", min: 1, max: 1, options: [{ nom: "À point", prix: 0 }, { nom: "Bien cuit", prix: 0 }] },
+              { nom: "Suppléments", obligatoire: false, choix: "multiple", min: 0, max: 2, options: [{ nom: "Bacon", prix: 1.5 }, { nom: "Oignons", prix: 0.5 }] },
+            ],
           },
           { id: "p2", ref: "P2", nom: "Frites", prix: 3.5, options: [] },
         ],
       },
       { nom: "Boissons", produits: [{ id: "p3", ref: "P3", nom: "Coca", prix: 2.5, options: [] }] },
     ],
+    formules: [{ ref: "F1", id: "f1", nom: "Menu Royal", prix: 15, etapes: [{ nom: "Burger", quantite: 1, choix: [{ ref: "P1", supplement: 0 }] }, { nom: "Boisson", quantite: 1, choix: [{ ref: "P3", supplement: 0.5 }] }] }],
+    categories_indisponibles: ["Desserts"],
   } as unknown as MenuCompact;
 
   // Session réelle + panier gardé en mémoire (comme restaurant_paniers).
@@ -155,7 +260,7 @@ describe("menu WhatsApp v3 : panier de plusieurs plats, rejoué contre le Flow J
     });
     const etape = async (de: string, action: string, data?: Record<string, unknown>) => {
       const r = requete({ version: "3.0", flow_token: "jeton-de-session-0123456789", action, screen: de, ...(data ? { data } : {}) });
-      const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU_V3, images: false });
+      const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU_V4, images: false });
       expect(rep.statut).toBe(200);
       const e = r.lire(rep.corps) as { screen: string; data: Record<string, unknown> };
       verifierContreFlow(de, e);
@@ -163,78 +268,120 @@ describe("menu WhatsApp v3 : panier de plusieurs plats, rejoué contre le Flow J
     };
     return { etape, ecritures, panier: () => ligne };
   }
+  type Element = { id: string; "main-content": { title: string; description?: string; metadata?: string }; end?: { title?: string }; "on-click-action": { payload: Record<string, string> } };
+  const elements = (e: { data: Record<string, unknown> }) => e.data.elements as Element[];
+  // Appui sur un élément de liste : sa charge, telle que WhatsApp l'envoie.
+  const appui = (e: { data: Record<string, unknown> }, titre: string) => elements(e).find((x) => x["main-content"].title.startsWith(titre))!["on-click-action"].payload;
 
-  it("ACCUEIL → CATEGORIES → plusieurs plats → fiche à options → panier modifié → enregistrer", async () => {
-    const { etape, ecritures, panier } = avecSession();
-    // « Voir le menu » (WhatsApp n'envoie pas la clé « action »).
-    const categories = await etape("ACCUEIL", "data_exchange", { ouvrir: "menu" });
-    expect(categories.screen).toBe("CATEGORIES");
-    expect(categories.data.panier_visible).toBe(false);
+  it("catégories → plats → fiche (total en direct) → retour aux catégories → résumé → modifier → enregistrer", async () => {
+    const { etape, panier } = avecSession();
+    // ACCUEIL → CATEGORIES_1 : pas de « Voir ma commande » panier vide, Desserts indisponible.
+    const cat1 = await etape("ACCUEIL", "data_exchange", { ouvrir: "menu" });
+    expect(cat1.screen).toBe("CATEGORIES_1");
+    expect(elements(cat1).map((x) => x["main-content"].title)).toEqual(["Burgers", "Boissons", "Formules", "Desserts"]);
+    expect(elements(cat1).at(-1)!["main-content"].metadata).toBe("Indisponible pour le moment");
+    // Appui sur une catégorie indisponible : même écran, rappel en titre.
+    const indispo = await etape("CATEGORIES_1", "data_exchange", appui(cat1, "Desserts"));
+    expect(indispo.screen).toBe("CATEGORIES_1");
+    expect(indispo.data.liste_titre).toBe("Desserts : indisponible pour le moment");
 
-    const plats = await etape("CATEGORIES", "data_exchange", { categorie: "c1" });
-    expect(plats.screen).toBe("PRODUITS");
-    expect((plats.data.produits as { description: string }[])[0].description).toContain("à composer");
+    // Plats : un appui ouvre la fiche, sans bouton « Continuer ».
+    const plats = await etape("CATEGORIES_1", "data_exchange", appui(cat1, "Burgers"));
+    expect(plats.screen).toBe("PRODUITS_1");
+    expect(elements(plats)[0]).toMatchObject({ "main-content": { title: "Burger Royal", description: "À composer" }, end: { title: "12,50 €" } });
+    const fiche = await etape("PRODUITS_1", "data_exchange", appui(plats, "Burger Royal"));
+    expect(fiche.screen).toBe("PRODUIT_1");
+    expect(fiche.data.complet).toBe(false);
+    expect(fiche.data.manquant_texte).toBe("Sélectionne une option : Cuisson");
+    expect(fiche.data.bouton).toBe("Ajouter au panier · 12,50 €");
 
-    // Frites × 2 : ajout direct, même écran, bandeau à jour.
-    const apresFrites = await etape("PRODUITS", "data_exchange", { produit: "P2", quantite: "2", categorie: "c1" });
-    expect(apresFrites.screen).toBe("PRODUITS");
-    expect(apresFrites.data.message).toBe("✓ 2 × Frites ajoutés au panier");
-    expect(apresFrites.data.lien_panier).toBe("Voir mon panier · 2 articles · 7,00 €");
-    expect(ecritures).toEqual(["insert"]);
+    // Choix (on-select-action) : même fiche, total et bouton à jour, choix gardés.
+    const base = { ref: "P1", categorie: "c1", quantite: "1" };
+    const apresCuisson = await etape("PRODUIT_1", "data_exchange", { ...base, r1: "À point", maj: "1" });
+    expect(apresCuisson.screen).toBe("PRODUIT_1");
+    expect(apresCuisson.data.complet).toBe(true);
+    expect(apresCuisson.data.manquant).toBe(false);
+    const apresBacon = await etape("PRODUIT_1", "data_exchange", { ...base, quantite: "2", r1: "À point", c2: ["Bacon"], maj: "1" });
+    expect(apresBacon.data.bouton).toBe("Ajouter au panier · 28,00 €");
+    expect(apresBacon.data.c2_init).toEqual(["Bacon"]);
 
-    // Burger : options obligatoires → fiche, puis ajout → fiche avec confirmation.
-    const fiche = await etape("PRODUITS", "data_exchange", { produit: "P1", quantite: "1", categorie: "c1" });
-    expect(fiche.screen).toBe("PRODUIT");
-    const apresBurger = await etape("PRODUIT", "data_exchange", { ref: "P1", categorie: "c1", quantite: "1", r1: "À point" });
-    expect(apresBurger.screen).toBe("PRODUIT");
-    expect(String(apresBurger.data.message)).toContain("1 × Burger Royal ajouté");
-    expect(apresBurger.data.lien_panier).toBe("Voir mon panier · 3 articles · 19,50 €");
+    // « Ajouter au panier » : retour aux catégories (tour 2) avec « Voir ma commande ».
+    const cat2 = await etape("PRODUIT_1", "data_exchange", { ...base, quantite: "2", r1: "À point", c2: ["Bacon"], ajout: "1" });
+    expect(cat2.screen).toBe("CATEGORIES_2");
+    expect(cat2.data.liste_titre).toBe("✓ 2 × Burger Royal ajoutés");
+    expect(elements(cat2)[0]).toMatchObject({ "main-content": { title: "Voir ma commande", description: "2 produits" }, end: { title: "28,00 €" } });
 
-    // Flèche de retour jusqu'aux catégories (refresh_on_back), puis autre catégorie.
-    const retourCategories = await etape("CATEGORIES", "BACK");
-    expect(retourCategories.screen).toBe("CATEGORIES");
-    expect(retourCategories.data.lien_panier).toBe("Voir mon panier · 3 articles · 19,50 €");
-    await etape("CATEGORIES", "data_exchange", { categorie: "c2" });
-    await etape("PRODUITS", "data_exchange", { produit: "P3", quantite: "1", categorie: "c2" });
+    // Plat simple : fiche, ajout direct par le bouton (rien de requis).
+    const boissons = await etape("CATEGORIES_2", "data_exchange", appui(cat2, "Boissons"));
+    const coca = await etape("PRODUITS_2", "data_exchange", appui(boissons, "Coca"));
+    expect(coca.data.complet).toBe(true);
+    const cat3 = await etape("PRODUIT_2", "data_exchange", { ref: "P3", categorie: "c2", quantite: "1", ajout: "1" });
+    expect(cat3.screen).toBe("CATEGORIES_3");
+    expect(elements(cat3)[0].end?.title).toBe("30,50 €");
 
-    // « Voir mon panier » depuis la liste.
-    const vue = await etape("PRODUITS", "data_exchange", { vers_panier: "Voir mon panier · 4 articles · 22,00 €" });
-    expect(vue.screen).toBe("PANIER");
-    expect(String(vue.data.lignes).split("\n")).toHaveLength(3);
-    expect(vue.data.a_articles).toBe(true);
+    // Formule composée étape par étape.
+    const formules = await etape("CATEGORIES_3", "data_exchange", appui(cat3, "Formules"));
+    const menuRoyal = await etape("PRODUITS_3", "data_exchange", appui(formules, "Menu Royal"));
+    expect(menuRoyal.data.s1_titre).toBe("Étape 1 · Burger · Requis");
+    expect(menuRoyal.data.complet).toBe(false);
+    const fBase = { ref: "F1", categorie: "formules", quantite: "1" };
+    const etape2 = await etape("PRODUIT_3", "data_exchange", { ...fBase, r1: "P1", r2: "P3", maj: "1" });
+    expect(etape2.data.bouton).toBe("Ajouter au panier · 15,50 €");
+    const cat4 = await etape("PRODUIT_3", "data_exchange", { ...fBase, r1: "P1", r2: "P3", ajout: "1" });
+    expect(cat4.screen).toBe("CATEGORIES_4");
 
-    // Quantités : frites à 1, coca retiré (0) — même écran.
-    const lignes = vue.data.lignes_options as { id: string; title: string }[];
-    const frites = lignes.find((l) => l.title.includes("Frites"))!.id;
-    const coca = lignes.find((l) => l.title.includes("Coca"))!.id;
-    const q1 = await etape("PANIER", "data_exchange", { ligne: frites, nouvelle_quantite: "1" });
-    expect(q1.data.message).toBe("✓ Frites : quantité 1");
-    const q0 = await etape("PANIER", "data_exchange", { ligne: coca, nouvelle_quantite: "0" });
-    expect(q0.data.message).toBe("✓ Coca retiré du panier");
-    expect(q0.data.totaux).toBe("Sous-total : 16,00 €");
-    // Lien « Mettre à jour » sans choix (valeurs vides non transmises) : panier réaffiché.
-    const vide = await etape("PANIER", "data_exchange", {});
-    expect(vide.screen).toBe("PANIER");
+    // « Voir ma commande » → résumé : articles (Modifier), Continuer, Enregistrer.
+    const recap = await etape("CATEGORIES_4", "data_exchange", appui(cat4, "Voir ma commande"));
+    expect(recap.screen).toBe("RECAP_4");
+    expect(elements(recap).map((x) => x["main-content"].title)).toEqual(["2 × Burger Royal", "1 × Coca", "1 × Menu Royal", "Continuer ma commande", "Enregistrer ma commande"]);
+    expect(recap.data.liste_description).toBe("Total : 46,00 € · 4 produits");
 
-    // Panier gardé côté serveur à chaque changement.
+    // Modifier le burger : fiche du tour suivant pré-remplie, quantité à 1.
+    const modif = await etape("RECAP_4", "data_exchange", appui(recap, "2 × Burger Royal"));
+    expect(modif.screen).toBe("PRODUIT_5");
+    expect(modif.data.r1_init).toBe("À point");
+    expect(modif.data.c2_init).toEqual(["Bacon"]);
+    expect(modif.data.q_init).toBe("2");
+    expect(String(modif.data.bouton)).toMatch(/^Mettre à jour · 28,00 €/);
+    const ligne = String(modif.data.ligne);
+    const recap2 = await etape("PRODUIT_5", "data_exchange", { ref: "P1", categorie: "c1", ligne, quantite: "1", r1: "Bien cuit", ajout: "1" });
+    expect(recap2.screen).toBe("RECAP_5");
+    expect(recap2.data.liste_titre).toBe("✓ Burger Royal modifié");
+    expect(elements(recap2)[0]["main-content"]).toMatchObject({ title: "1 × Burger Royal", description: "Bien cuit" });
+
+    // Retirer le Coca (quantité 0) depuis sa fiche.
+    const ficheCoca = await etape("RECAP_5", "data_exchange", appui(recap2, "1 × Coca"));
+    expect(ficheCoca.screen).toBe("PRODUIT_6");
+    const recap3 = await etape("PRODUIT_6", "data_exchange", { ref: "P3", categorie: "c2", ligne: String(ficheCoca.data.ligne), quantite: "0", ajout: "1" });
+    expect(recap3.data.liste_titre).toBe("✓ Coca retiré");
+
+    // Continuer ma commande → catégories du tour suivant.
+    const cat7 = await etape("RECAP_6", "data_exchange", appui(recap3, "Continuer ma commande"));
+    expect(cat7.screen).toBe("CATEGORIES_7");
+    // Enregistrer → FIN (terminal, « complete »).
+    const recap7 = await etape("CATEGORIES_7", "data_exchange", appui(cat7, "Voir ma commande"));
+    const fin = await etape("RECAP_7", "data_exchange", appui(recap7, "Enregistrer ma commande"));
+    expect(fin.screen).toBe("FIN");
+    expect(fin.data.total).toBe("Total : 28,00 €");
+    expect(fin.data.avertissement).toBe("Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant.");
+
     const articles = (panier()?.articles ?? []) as { nom: string; quantite: number }[];
-    expect(articles.map((a) => `${a.quantite} × ${a.nom}`).sort()).toEqual(["1 × Burger Royal", "1 × Frites"]);
+    expect(articles.map((a) => `${a.quantite} × ${a.nom}`)).toEqual(["1 × Burger Royal", "1 × Menu Royal"]);
   });
 
-  it("Flow JSON v3 : routes en avant, aucune clé « action » dans les charges, panier terminal", () => {
-    const f = construireFlowJson();
-    const texte = JSON.stringify(f);
-    expect(texte).not.toContain('"action":');
-    const ordre = ["ACCUEIL", "CATEGORIES", "PRODUITS", "PRODUIT", "PANIER"];
-    for (const [de, vers] of Object.entries(f.routing_model as Record<string, string[]>)) for (const v of vers) expect(ordre.indexOf(v)).toBeGreaterThan(ordre.indexOf(de));
-    expect(f.screens.find((x) => x.id === "PANIER")?.terminal).toBe(true);
+  it("dernier tour : l'ajout mène au résumé, sans « Continuer » ni « Modifier »", async () => {
+    const { etape } = avecSession();
+    const r = await etape(`PRODUIT_${TOURS_FLOW}`, "data_exchange", { ref: "P2", categorie: "c1", quantite: "1", ajout: "1" });
+    expect(r.screen).toBe(`RECAP_${TOURS_FLOW}`);
+    expect(elements(r).map((x) => x["main-content"].title)).toEqual(["1 × Frites", "Enregistrer ma commande"]);
+    expect(String(r.data.liste_description)).toContain("enregistre ta commande puis écris-moi");
   });
 
   it("charges sans « action » : action déduite de l'écran d'origine", async () => {
     const { client } = base();
-    const r1 = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "CATEGORIES", data: { categorie: "c1" } });
-    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r1.corps, { menu: async () => MENU_V3, images: false });
-    expect(r1.lire(rep.corps).screen).toBe("PRODUITS");
+    const r1 = requete({ action: "data_exchange", flow_token: "flows-builder-9339ac44", screen: "CATEGORIES_1", data: { categorie: "c1" } });
+    const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r1.corps, { menu: async () => MENU_V4, images: false });
+    expect(r1.lire(rep.corps).screen).toBe("PRODUITS_1");
   });
 
   it("notification d'erreur du client WhatsApp : accusé de réception", async () => {
