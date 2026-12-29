@@ -121,6 +121,13 @@ export function libelleBoutonPayer(montant: string | null | undefined): string {
 // (l'adresse ne sert qu'au texte de repli).
 export function texteConserve(corps: string, i: Interactif): string {
   if (i.type === "cta") return `${corps}\n\n[${i.bouton}]`;
+  // Boutons réellement envoyés (carte de la vente additionnelle, réponses
+  // rapides) : gardés par leur libellé, pour que la boîte de réception montre
+  // ce que le client a vu.
+  const boutons = (b: { titre: string }[]) => b.slice(0, LIMITES_INTERACTIF.boutons).map((x) => `[${couper(x.titre, LIMITES_INTERACTIF.titreBouton)}]`).join(" ");
+  if (i.type === "boutons" && i.boutons.length) return `${corps}\n\n${boutons(i.boutons)}`;
+  if (i.type === "carte" && i.boutons.length) return `${corps}\n\n${boutons(i.boutons)}`;
+  if (i.type === "carrousel") return `${corps}\n\n${i.cartes.map((c) => `${c.titre} ${boutons(c.boutons)}`).join("\n")}`;
   return texteAvecChoix(corps, i);
 }
 

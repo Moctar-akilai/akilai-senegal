@@ -38,7 +38,7 @@
 
 import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier, Panier } from "../commandes-commun";
-import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
+import { demandeQuestionOption, formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 import { completerSelonModele } from "./modele-donnees";
 
@@ -296,7 +296,8 @@ export function extrasPour(menu: MenuCompact, ref: string, ventes: ReglagesVente
   if (!ventesDansMenu(ventes)) return [];
   const produits = menu.categories.flatMap((c) => c.produits);
   const produit = produits.find((p) => p.ref.toUpperCase() === ref.toUpperCase());
-  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !(p.options ?? []).some((g) => g.obligatoire) && p.ref.toUpperCase() !== ref.toUpperCase();
+  // Ajoutable d'un appui : aucune option obligatoire à demander.
+  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !demandeQuestionOption(p) && p.ref.toUpperCase() !== ref.toUpperCase();
   const refs = produit ? (produit.suggestions ?? []) : [];
   const liste = produit ? refs.map((r) => produits.find((p) => p.ref === r)) : [produits.find((p) => p.id === ventes.suggestion_generale)];
   return liste.filter(simple).filter((p, i, t) => t.indexOf(p) === i).slice(0, 5);

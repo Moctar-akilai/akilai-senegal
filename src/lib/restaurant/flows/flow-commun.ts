@@ -33,7 +33,7 @@
 
 import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier, Panier } from "../commandes-commun";
-import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
+import { demandeQuestionOption, formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 import { completerSelonModele } from "./modele-donnees";
 
@@ -894,7 +894,8 @@ export function extrasPanier(menu: MenuCompact, panier: Panier, ventes: Reglages
   if (!ventesDansMenu(ventes) || !panier.articles.length) return [];
   const produits = menu.categories.flatMap((c) => c.produits);
   const dans = new Set(panier.articles.map((a) => a.ref_id));
-  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !dans.has(p.id) && !(p.options ?? []).some((g) => g.obligatoire);
+  // Ajoutable d'un appui : aucune option obligatoire à demander.
+  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !dans.has(p.id) && !demandeQuestionOption(p);
   const refs = panier.articles.flatMap((a) => produits.find((p) => p.id === a.ref_id)?.suggestions ?? []);
   const candidats: (ProduitMenu | undefined)[] = refs.map((r) => produits.find((p) => p.ref === r));
   if (ventes.suggestion_generale) candidats.push(produits.find((p) => p.id === ventes.suggestion_generale));

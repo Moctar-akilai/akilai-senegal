@@ -2,7 +2,7 @@ import { lireExperience, EXPERIENCE_DEFAUT, type ReglagesExperience, type Remise
 import { nomModeleSuivi, texteMessageSuivi, type CleModeleSuivi, type MessagesSuiviPerso, type TypeMessageSuivi } from "./suivi-messages-commun";
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
-import { couper, formaterPrix, lirePrix, type Devise, type MenuCompact } from "./menu-commun";
+import { couper, formaterPrix, lirePrix, optionsParBouton, type Devise, type MenuCompact } from "./menu-commun";
 import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, DELAIS_RAPPEL_PAIEMENT, FOURNISSEURS_PAIEMENT, RAPPEL_PAIEMENT_DEFAUT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
 import { AJUSTEMENT_DEFAUT, AVANCE_DEFAUT, AVANCES_MINUTES, validerAjustement, type AjustementUber, type CreationCourse, type FraisMode } from "./uber/uber-commun";
 import { TAILLES_COLIS, type ChoixPrestataire, type DevisCompare, type LivreurCourse, type Prestataire, type StatutLivraison, type TailleColis } from "./livraison/livraison-commun";
@@ -1353,4 +1353,15 @@ export function ajoutCommandePossible(c: { statut?: string | null; paiement_mode
 
 // Bouton d'un message déjà dépassé (récapitulatif confirmé, proposition faite
 // avant la confirmation…) : ne relance jamais un parcours.
-export const CHOIX_PARCOURS = /^(?:VALIDER|VENTE_NON|CONFIRMER|MODIFIER|ADRESSE_(?:OK|KO|HABITUELLE|AUTRE)|(?:MODE|PAIEMENT):[a-z_]+|(?:AJOUTER|VENTE):[PF]\d+)$/i;
+export const CHOIX_PARCOURS = /^(?:VALIDER|VENTE_NON|CONFIRMER|MODIFIER|ADRESSE_(?:OK|KO|HABITUELLE|AUTRE)|(?:MODE|PAIEMENT):[a-z_]+|(?:AJOUTER|VENTE):[PF]\d+(?:~\d+(?:\.\d+)*)?)$/i;
+
+// Plat ajouté d'un appui (groupe obligatoire à une seule option pris d'office) ;
+// null s'il faut demander une option au client ou s'il est indisponible. Écran « Un petit extra ? »
+// du menu WhatsApp.
+export function articleParDefaut(menu: MenuCompact, ref: string): ArticlePanier | null {
+  const p = menu.categories.flatMap((c) => c.produits).find((x) => x.ref.toUpperCase() === ref.trim().toUpperCase());
+  if (!p) return null;
+  const o = optionsParBouton(p, []);
+  if ("question" in o) return null;
+  return { id: idCourt(), type: "produit", ref_id: p.id, nom: p.nom, quantite: 1, prix_unitaire: p.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque: null };
+}

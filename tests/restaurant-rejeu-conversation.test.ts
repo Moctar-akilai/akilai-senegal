@@ -657,7 +657,7 @@ describe("clics et choix sans IA", () => {
     expect(resultats[2].texte).toMatch(/^Quelle est ton adresse de livraison/);
   });
 
-  it("choix d'un plat à option obligatoire : l'IA reprend la main", async () => {
+  it("choix d'un plat à option obligatoire : question du serveur à boutons, sans l'IA", async () => {
     let appels = 0;
     const { resultats } = await rejouer(
       [{ client: "Burger Royal", choix: "Burger Royal (P2)", script: () => (appels++, texteIA("Quelle cuisson ?")) }],
@@ -670,8 +670,9 @@ describe("clics et choix sans IA", () => {
         },
       }
     );
-    expect(appels).toBe(1);
-    expect(resultats[0].texte).toBe("Quelle cuisson ?");
+    expect(appels).toBe(0);
+    expect(resultats[0].texte).toBe("Cuisson pour ton Burger Royal ?");
+    expect(resultats[0].interactif).toEqual({ type: "boutons", boutons: [{ id: "P2~0", titre: "Saignant" }, { id: "P2~1", titre: "À point" }] });
   });
 });
 
@@ -1216,7 +1217,7 @@ describe("parcours de commande du 25 décembre", () => {
     expect(fin.interactif).toEqual({ type: "boutons", boutons: [{ id: "AJOUTER:P3", titre: "Ajouter ✓" }, { id: "VENTE_NON", titre: "Non merci" }] });
 
     // 4. « Ajouter ✓ » : le récapitulatif seul, propre, à jour.
-    expect(ajout.texte).toMatch(/^C'est ajouté ! 👍\n\n\*Ta commande\*\n2 × Burger Royal : 25,00\s€\n1 × Coca-cola : 2,50\s€\n1 × Tiramisu \(offert\)\n\n📍 Livraison au 6 rue de la Pomme, 31000 Toulouse\n🕒 Livraison offerte, compte 50 à 70 min\n💳 Paiement à la livraison\n\*Total : 27,50\s€\* \(tu économises 5,00\s€\)\n\nJe lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
+    expect(ajout.texte).toMatch(/^Coca-cola ajouté ✓\n\n\*Ta commande\*\n2 × Burger Royal : 25,00\s€\n1 × Coca-cola : 2,50\s€\n1 × Tiramisu \(offert\)\n\n📍 Livraison au 6 rue de la Pomme, 31000 Toulouse\n🕒 Livraison offerte, compte 50 à 70 min\n💳 Paiement à la livraison\n\*Total : 27,50\s€\* \(tu économises 5,00\s€\)\n\nJe lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     expect(ajout.texte).not.toContain("Restaurant test Akilai");
     expect(ajout.texte).not.toContain("Mohamed");
     expect(ajout.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });

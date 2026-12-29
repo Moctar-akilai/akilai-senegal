@@ -903,7 +903,7 @@ async function genererReponseInterne(
         if (contexte.supabase) {
           const r = await faireRecapitulatif({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, true);
           if (r.succes && piecesResto.recap) {
-            piecesResto.etapePosee = "confirmation";
+            if (!r.vente_proposee) piecesResto.etapePosee = "confirmation";
             return avecTraces({ texte: piecesResto.recap });
           }
         }

@@ -848,3 +848,30 @@ export function resumeBrouillon(b: BrouillonMenu) {
 export function pagesFacturees(nbPages: number) {
   return Math.max(1, Math.min(nbPages, LIMITES_MENU.pagesImport * 2));
 }
+
+// Plat du menu compact.
+export type ProduitCompact = MenuCompact["categories"][number]["produits"][number];
+
+// Options d'un plat ajouté d'un appui : groupe obligatoire à une seule
+// option → cette option ; groupe obligatoire à plusieurs options (taille,
+// cuisson, glaçons) → question au client, un groupe par message, sauf choix
+// déjà fait ; groupes facultatifs : rien (jamais choisi à la place du client).
+export function optionsParBouton(p: ProduitCompact, choisis: number[]): { options: { groupe: string; nom: string; prix: number }[] } | { question: { groupe: string; options: { nom: string; prix: number }[] } } {
+  const options: { groupe: string; nom: string; prix: number }[] = [];
+  let i = 0;
+  for (const g of p.options ?? []) {
+    if (!g.obligatoire || !g.options.length) continue;
+    if (g.options.length === 1) {
+      options.push({ groupe: g.nom, nom: g.options[0].nom, prix: g.options[0].prix });
+      continue;
+    }
+    const c = choisis[i++];
+    if (c === undefined || !g.options[c]) return { question: { groupe: g.nom, options: g.options } };
+    options.push({ groupe: g.nom, nom: g.options[c].nom, prix: g.options[c].prix });
+  }
+  return { options };
+}
+
+// Le plat demande-t-il une question avant d'être ajouté d'un appui ?
+export const demandeQuestionOption = (p: ProduitCompact) => "question" in optionsParBouton(p, []);
+

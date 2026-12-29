@@ -8,7 +8,7 @@ import { jetonGestionCompte } from "@/lib/whatsapp/jeton-compte";
 import { construireArticle, panierDepuisCommande, titreCommandeCourt } from "@/lib/assistant/outils-restaurant";
 import { dernieresCommandesValides } from "../fidelisation";
 import { commandesDistinctes } from "../fidelisation-commun";
-import { ajouterArticle, panierVide, regrouperArticles, sousTotal, type ArticlePanier, type Panier } from "../commandes-commun";
+import { ajouterArticle, articleParDefaut, panierVide, regrouperArticles, sousTotal, type ArticlePanier, type Panier } from "../commandes-commun";
 import { BUCKET_RESTAURANT, menuDisponible } from "../menu";
 import { formaterPrix, type MenuCompact } from "../menu-commun";
 import { lireExperience } from "../experience-commun";
@@ -762,11 +762,11 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
     case "extra": {
       const ref = String(charge.extra ?? "");
       if (!extrasPanier(menu, { ...panier, vente_detail: null }, ventes).some((x) => x.ref === ref)) return recapEcran(tour);
-      const x = construireArticle(menu, { ref, quantite: 1, options: [], choix: [], remarque: null });
-      if ("erreur" in x) return recapEcran(tour);
-      ajouterArticle(panier.articles, { ...x.article, vente: "menu" });
+      const article = articleParDefaut(menu, ref);
+      if (!article) return recapEcran(tour);
+      ajouterArticle(panier.articles, { ...article, vente: "menu" });
       await sauverPanierSession(supabase, session, panier, maintenant);
-      return recapEcran(tour, ajoute(1, x.article.nom));
+      return recapEcran(tour, ajoute(1, article.nom));
     }
     case "indisponible": {
       const i = Number(/^x(\d+)$/.exec(String(charge.indispo ?? ""))?.[1] ?? 0) - 1;
@@ -1010,10 +1010,10 @@ async function reponseClassique(x: ContexteClassique): Promise<ReponseEndpoint> 
       const permis = new Set(v3.extrasPour(menu, demande.ref, ventes).map((p) => p.ref.toUpperCase()));
       const extrasAjoutes: string[] = [];
       for (const ref of demande.extras.filter((e) => permis.has(e.toUpperCase()))) {
-        const a = construireArticle(menu, { ref, quantite: 1, options: [], choix: [], remarque: null });
-        if ("erreur" in a) continue;
-        ajouterArticle(panier.articles, { ...a.article, vente: "menu" });
-        extrasAjoutes.push(a.article.nom);
+        const a = articleParDefaut(menu, ref);
+        if (!a) continue;
+        ajouterArticle(panier.articles, { ...a, vente: "menu" });
+        extrasAjoutes.push(a.nom);
       }
       await sauverPanierSession(supabase, session, panier, maintenant);
       const e = await ficheProduit(demande.ref, categorie, { message: `${ajoute(r.article.quantite, r.article.nom)}${extrasAjoutes.length ? ` + ${extrasAjoutes.join(", ")}` : ""}. ${tutoiement ? "Reviens" : "Revenez"} en arrière pour ajouter d'autres plats.` });

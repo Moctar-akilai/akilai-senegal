@@ -4,10 +4,11 @@ import { texteMessageSuivi, type MessagesSuiviPerso } from "@/lib/restaurant/sui
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
 import { modulesActifs } from "@/lib/publication/modules";
-import { lireMenu, urlsPhotos } from "@/lib/restaurant/menu";
+import { lireMenu } from "@/lib/restaurant/menu";
 import { creerSessionFlow, flowActif, terminerFlow } from "@/lib/restaurant/flows/flows";
 import { lireReponseFlow } from "@/lib/restaurant/flows/flow-commun";
-import { construireMenuDisponible, couper, etatCommande, formaterPrix, texteMenuCompact, type MenuCompact } from "@/lib/restaurant/menu-commun";
+import { construireMenuDisponible, couper, etatCommande, formaterPrix, optionsParBouton, texteMenuCompact, type MenuCompact } from "@/lib/restaurant/menu-commun";
+export { demandeQuestionOption, optionsParBouton } from "@/lib/restaurant/menu-commun";
 import {
   adresseEtablissement,
   chargerContexteCreneaux,
@@ -68,7 +69,8 @@ import {
   ajoutCommandePossible,
   natureVente,
 } from "@/lib/restaurant/commandes-commun";
-import type { Interactif } from "@/lib/restaurant/interactifs";
+import { LIMITES_INTERACTIF, type Interactif } from "@/lib/restaurant/interactifs";
+import { basePhotoProduit, urlPhotoProduit } from "@/lib/restaurant/photo-publique";
 import { nomFournisseur, texteLienPaiement } from "@/lib/restaurant/paiements/paiements-commun";
 import { normaliserTelephone } from "@/lib/crm/import";
 import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/courses";
@@ -121,7 +123,7 @@ export type ContexteRestaurant = {
   positionClient: { latitude: number; longitude: number; adresse: string | null } | null;
   interactifs: boolean;
   // Choix de liste ou de bouton déjà appliqué par le serveur pour ce message.
-  choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse" | "paiement"; succes: boolean; texte: string } | null;
+  choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse" | "paiement"; succes: boolean; texte: string; question?: QuestionOption } | null;
   // Dernier message du client (quantités explicites, intention de commande).
   dernierMessage?: string | null;
   // Dernier message envoyé au client avant ce message (question posée).
@@ -475,8 +477,8 @@ export async function chargerContexteRestaurant(
   const ajoutsMessage: string[] = [];
   if (choix && !dejaTraite && !tableDetectee && !boutonAncien) {
     choixApplique = appliquerChoix(choix, panier, etablissement, menu, memoireContact);
-    const ref = /^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)$/i.exec(choix)?.[1];
-    if (choixApplique?.succes && ref) ajoutsMessage.push(ref.toUpperCase());
+    const ref = lireChoixPlat(choix)?.ref;
+    if (choixApplique?.succes && ref) ajoutsMessage.push(ref);
   }
 
   const ctx: ContexteRestaurant = {
@@ -589,7 +591,19 @@ export function appliquerChoix(id: string, panier: Panier, etablissement: Etabli
     panier.adresse = null;
     return { type: "adresse", succes: false, texte: "Le client veut corriger son adresse : redemande-la (numéro, rue, code postal et ville) ou propose-lui de partager sa localisation." };
   }
-  const m = /^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)$/i.exec(id);
+  const plat = lireChoixPlat(id);
+  const prod = plat && /^P/.test(plat.ref) ? trouverProduit(menu, plat.ref) : null;
+  if (plat && prod) {
+    const o = optionsParBouton(prod, plat.choisis);
+    if ("question" in o) return { type: "article", succes: false, texte: `Option « ${o.question.groupe} » à choisir pour ${prod.nom}.`, question: { prefixe: plat.prefixe, ref: plat.ref, nom: prod.nom, choisis: plat.choisis, ...o.question } };
+    if (panier.articles.length >= LIMITES_COMMANDE.articles) return { type: "article", succes: false, texte: "Panier plein (30 lignes)." };
+    const article: ArticlePanier = { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite: 1, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque: null };
+    const ligne = ajouterArticle(panier.articles, article);
+    panier.recap_empreinte = null;
+    panier.recap_le = null;
+    return { type: "article", succes: true, texte: `1 × ${prod.nom} ajouté (ligne ${panier.articles.indexOf(ligne) + 1} : ${ligne.quantite} × ${ligne.nom})` };
+  }
+  const m = plat ? [id, plat.ref] : null;
   if (m) {
     const r = construireArticle(menu, { ref: m[1] });
     if ("erreur" in r) return { type: "article", succes: false, texte: r.erreur };
@@ -1011,6 +1025,23 @@ export function boutonsApresAjout(langue: Langue): Interactif {
   return { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "PANIER", titre: b.panier }, { id: "VALIDER", titre: b.valider }] };
 }
 
+// --- Plat ajouté par un bouton (vente additionnelle, « + Coca »…) ----------------
+//
+// Identifiant : [AJOUTER:|VENTE:|NOUVELLE_AVEC:]<ref>[~i.j…], où i, j… sont
+// les options déjà choisies (une par groupe obligatoire à plusieurs options,
+// dans l'ordre des groupes). Test réel du 29/12 (#002) : « Ajouter ✓ » sur le
+// Thé glacé pêche (taille et glaçons obligatoires) échouait sans option, l'IA
+// reprenait la main et renvoyait le menu.
+export const REGEX_CHOIX_PLAT = /^(AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)(?:~(\d+(?:\.\d+)*))?$/i;
+
+export function lireChoixPlat(id: string | null | undefined): { prefixe: string; ref: string; choisis: number[] } | null {
+  const m = id ? REGEX_CHOIX_PLAT.exec(id.trim()) : null;
+  if (!m) return null;
+  return { prefixe: (m[1] ?? "").toUpperCase(), ref: m[2].toUpperCase(), choisis: m[3] ? m[3].split(".").map(Number) : [] };
+}
+
+export type QuestionOption = { prefixe: string; ref: string; nom: string; choisis: number[]; groupe: string; options: { nom: string; prix: number }[] };
+
 function choisirOptions(p: ProduitMenu, demandees: string[]): { options: OptionChoisie[] } | { erreur: string } {
   const choisies: OptionChoisie[] = [];
   const restantes = demandees.map((d) => normaliser(d)).filter(Boolean);
@@ -1195,6 +1226,9 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
       const repli: Interactif = { type: "boutons", boutons };
       pieces.recap = texteProp;
       pieces.actions.push("vente");
+      // La réponse écrite (« oui », « vas-y », « non merci ») est lue par le
+      // serveur comme celle du bouton.
+      pieces.etapePosee = "vente";
       pieces.interactif = ctx.interactifs ? ((ref ? await carteVente(supabase, ctx, ref, boutons, repli) : null) ?? repli) : null;
       await sauverPanier(supabase, ctx, maintenant);
       return { succes: true, vente_proposee: true, consigne: "La proposition part telle quelle avec ses boutons : n'écris rien d'autre, attends la réponse du client avant le récapitulatif." };
@@ -2496,11 +2530,11 @@ export function messageMinimum(ctx: ContexteRestaurant): { texte: string; intera
 export async function carteVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, boutons: { id: string; titre: string }[], repli: Interactif): Promise<Interactif | null> {
   const produit = ctx.menu.categories.flatMap((c) => c.produits).find((x) => x.ref === ref);
   const chemin = produit ? ctx.photos?.[produit.id] : null;
-  if (!chemin) return null;
-  const url = (await urlsPhotos(supabase, [chemin]))[chemin];
-  const m = url ? /^(https:\/\/[^?]+?\/object\/sign\/)/.exec(url) : null;
-  if (!url || !m) return null;
-  return { type: "carte", image: url, base_image: m[1], boutons, repli };
+  if (!produit || !chemin) return null;
+  void supabase;
+  // Adresse stable servie par AkilAI (variable courte « <jeton>.jpg ») : voir
+  // photo-publique.ts (photo absente de la carte du 29/12).
+  return { type: "carte", image: urlPhotoProduit(produit.id, chemin), base_image: basePhotoProduit(), boutons, repli };
 }
 
 export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, langue: Langue, repli: Interactif, apresRecap = false): Promise<Interactif | null> {
@@ -2515,7 +2549,8 @@ export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRest
     .slice(0, 2);
   const choisis = [premier, ...autres];
   if (choisis.length < 2) return null;
-  const urls = await urlsPhotos(supabase, choisis.map((x) => photos[x.id]));
+  void supabase;
+  const urls: Record<string, string> = Object.fromEntries(choisis.map((x) => [photos[x.id], urlPhotoProduit(x.id, photos[x.id])]));
   const cartes = choisis
     .filter((x) => urls[photos[x.id]])
     .map((x) => ({
@@ -2969,6 +3004,57 @@ async function recommanderPareil(x: ContexteExecutionRestaurant, run: Execution,
   return suiteCommande(x, T(`C'est noté, je reprends ta dernière commande${absents}.`, `C'est noté, je reprends votre dernière commande${absents}.`, `Sure, I've added your last order${absents}.`), run);
 }
 
+// Plat ajouté d'un appui (ou d'un « oui » à la proposition) : question
+// d'option s'il le faut (un message à boutons), sinon « Thé glacé pêche
+// ajouté ✓ » et le récapitulatif à jour pour la vente additionnelle, ou
+// « Tu veux autre chose ? » pour un plat ajouté du menu.
+async function reponseAjoutPlat(x: ContexteExecutionRestaurant, run: ReturnType<typeof execution>, choix: string, ap: ContexteRestaurant["choixApplique"]): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant } = x;
+  const p = ctx.panier;
+  const tu = !!ctx.tutoiement;
+  const en = pieces.langue === "en";
+  const plat = lireChoixPlat(choix);
+  if (!plat) return null;
+  if (ap?.question) {
+    const q = ap.question;
+    const devise = ctx.etablissement.devise;
+    const libelle = (o: { nom: string; prix: number }) => {
+      const avec = o.prix ? `${o.nom} +${formaterPrix(o.prix, devise)}` : o.nom;
+      return avec.length <= LIMITES_INTERACTIF.titreBouton ? avec : couper(o.nom, LIMITES_INTERACTIF.titreBouton);
+    };
+    const ids = q.options.map((_, i) => `${q.prefixe}${q.ref}~${[...q.choisis, i].join(".")}`);
+    if (ctx.interactifs) {
+      pieces.interactif =
+        q.options.length <= LIMITES_INTERACTIF.boutons
+          ? { type: "boutons", boutons: q.options.map((o, i) => ({ id: ids[i], titre: libelle(o) })) }
+          : { type: "liste", bouton: en ? "Choose" : "Choisir", items: q.options.slice(0, LIMITES_INTERACTIF.lignes).map((o, i) => ({ id: ids[i], titre: couper(o.nom, LIMITES_INTERACTIF.titreLigne), ...(o.prix ? { description: `+${formaterPrix(o.prix, devise)}` } : {}) })) };
+    }
+    // La proposition reste attendue : un « non » écrit passe toujours.
+    if (p.vente_detail?.ref_id) pieces.etapePosee = "vente";
+    return run.fin(en ? `${q.groupe} for your ${q.nom}?` : `${q.groupe} pour ${tu ? "ton" : "votre"} ${q.nom} ?`);
+  }
+  if (!ap?.succes) return null;
+  run.outils.push("gerer_panier");
+  noterAction(pieces, ctx, maintenant, "ajouter");
+  const nom = /^1 × (.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
+  const refId = ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === plat.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === plat.ref)?.id;
+  // Vente additionnelle acceptée (après le récapitulatif : VENTE: ; avant :
+  // AJOUTER: du plat proposé) : nouveau récapitulatif à jour.
+  if (plat.prefixe === "VENTE:" || (plat.prefixe === "AJOUTER:" && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId)) {
+    pieces.interactif = null;
+    return suiteCommande(x, en ? `${nom} added ✓` : `${nom} ajouté ✓`, run);
+  }
+  // Nouvelle commande avec le plat proposé (commande précédente déjà en
+  // préparation) : la suite de la commande.
+  if (plat.prefixe === "NOUVELLE_AVEC:") {
+    pieces.interactif = null;
+    return suiteCommande(x, en ? `${nom} is in your new order.` : `${nom} est dans ${tu ? "ta" : "votre"} nouvelle commande.`, run);
+  }
+  pieces.interactif = boutonsApresAjout(pieces.langue);
+  const ajout = en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${tu ? "ton" : "votre"} panier.`;
+  return run.fin(joindre(ajout, en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
+}
+
 export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant } = x;
   const choix = ctx.choix;
@@ -3007,30 +3093,7 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     return fin(en ? `${c.nom}: pick from the list 👇` : `${c.nom} : ${tu ? "choisis" : "choisissez"} dans la liste 👇`);
   }
   const ap = ctx.choixApplique;
-  if (/^(?:AJOUTER:|VENTE:|NOUVELLE_AVEC:)?[PF]\d+$/i.test(choix)) {
-    if (!ap?.succes) return null;
-    run.outils.push("gerer_panier");
-    noterAction(pieces, ctx, maintenant, "ajouter");
-    const nom = /^1 × (.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
-    const ajout = en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${tu ? "ton" : "votre"} panier.`;
-    // Vente additionnelle acceptée : la commande continue.
-    const ref = /([PF]\d+)$/i.exec(choix)?.[1]?.toUpperCase();
-    const refId = ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === ref)?.id ?? ctx.menu.formules.find((f) => f.ref === ref)?.id;
-    // Ajouté depuis la proposition faite après le récapitulatif (VENTE:) :
-    // nouveau récapitulatif à jour.
-    if (/^VENTE:/i.test(choix) || (/^AJOUTER:/i.test(choix) && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId)) {
-      pieces.interactif = null;
-      return continuer(T("C'est ajouté ! 👍", "C'est ajouté ! 👍", "Added! 👍"));
-    }
-    // Nouvelle commande avec le plat proposé (commande précédente déjà en
-    // préparation) : la suite de la commande.
-    if (/^NOUVELLE_AVEC:/i.test(choix)) {
-      pieces.interactif = null;
-      return continuer(en ? `${nom} is in your new order.` : `${nom} est dans ${tu ? "ta" : "votre"} nouvelle commande.`);
-    }
-    pieces.interactif = boutonsApresAjout(pieces.langue);
-    return fin(joindre(ajout, en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
-  }
+  if (lireChoixPlat(choix)) return reponseAjoutPlat(x, run, choix, ap);
   if (choix === "PANIER") {
     const r = await exec("gerer_panier", { action: "voir" });
     const panier = r.panier as { lignes?: string[]; sous_total?: string } | undefined;
@@ -3104,7 +3167,8 @@ async function reponseBoutonAncien(x: ContexteExecutionRestaurant, run: Executio
   const { ctx, pieces, maintenant } = x;
   const T = ton(ctx, pieces.langue);
   const n = numeroCourt(c.numero);
-  const ref = /^(?:AJOUTER|VENTE):([PF]\d+)$/i.exec(choix)?.[1]?.toUpperCase();
+  const lu = lireChoixPlat(choix);
+  const ref = lu && (lu.prefixe === "AJOUTER:" || lu.prefixe === "VENTE:") ? lu.ref : undefined;
   const produit = ref ? [...ctx.menu.categories.flatMap((y) => y.produits), ...ctx.menu.formules].find((y) => y.ref === ref) : undefined;
   if (ref && produit) {
     const prix = formaterPrix(produit.prix, ctx.etablissement.devise);
@@ -3193,7 +3257,7 @@ export function incomprehension(t: string | null | undefined): boolean {
   );
 }
 
-const OUI = /^(oui|ouais|ouai|ok|okay|d accord|dac|ca marche|tout est (bon|correct|ok|parfait|juste)|c est tout bon|c est (bien )?(ca|elle|celle la|la bonne|bon|correct|parfait)|exact|exactement|parfait|correct|tout a fait|yes|yep|yeah|sure|that s right|je confirme|confirme|confirmer|valide|valider|go|top|super|nickel|impeccable|bien sur)( (merci|c est (bien )?(ca|bon|parfait)|parfait|top|super|oui|ok|merci beaucoup))*$/;
+const OUI = /^(oui|ouais|ouai|ok|okay|d accord|dac|ca marche|tout est (bon|correct|ok|parfait|juste)|c est tout bon|c est (bien )?(ca|elle|celle la|la bonne|bon|correct|parfait)|exact|exactement|parfait|correct|tout a fait|yes|yep|yeah|sure|that s right|je confirme|confirme|confirmer|valide|valider|go|top|super|nickel|impeccable|bien sur|vas y|vas y stp|allez|allez y|volontiers|je veux bien|avec plaisir|pourquoi pas|carrement|ajoute|ajoute le|ajoute la|ajoute moi ca|ajouter)( (merci|c est (bien )?(ca|bon|parfait)|parfait|top|super|oui|ok|merci beaucoup|volontiers|vas y|stp|svp|s il te plait|avec plaisir|je veux bien))*$/;
 const NON = /^(non|nan|no|nope|pas (ca|bon|la bonne|celle la)|c est pas (ca|bon|la bonne|celle la)|ce n est pas (ca|la bonne)|faux|erreur|mauvaise adresse|corriger|a corriger|modifier|changer)( .*)?$/;
 export const reponseOui = (t: string) => OUI.test(normaliser(t));
 export const reponseNon = (t: string) => NON.test(normaliser(t));
@@ -3357,11 +3421,11 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
       if (reponseNon(msg)) return suiteCommande(x, "", run);
       const ref = venteRef();
       if (reponseOui(msg) && ref) {
-        const r = await exec("gerer_panier", { action: "ajouter", articles: [{ ref, quantite: 1 }] });
-        if (!r.succes) return null;
-        pieces.interactif = null;
-        const nom = p.articles.find((a) => a.ref_id === p.vente_detail?.ref_id)?.nom ?? "";
-        return suiteCommande(x, en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${ctx.tutoiement ? "ton" : "votre"} panier.`, run);
+        // Même chemin que l'appui sur « Ajouter ✓ ».
+        const choix = `AJOUTER:${ref}`;
+        const ap = appliquerChoix(choix, p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+        if (ap?.succes) await sauverPanier(x.supabase, ctx, maintenant);
+        return reponseAjoutPlat(x, run, choix, ap);
       }
       return null;
     }
