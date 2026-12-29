@@ -70,7 +70,7 @@ export default async function FidelisationPage({ searchParams }: { searchParams:
   const statutRelance = statutModele(nomsModeles[1]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div key={courant.id} className="mx-auto max-w-5xl space-y-6">
       <EnTetePage titre="Fidélisation" description="Avis Google après la commande, segments de clients tenus à jour et relance des clients qui ne commandent plus." />
       {etablissements.length > 1 && <ChoixEtablissementFidelisation etablissements={etablissements.map((x) => ({ id: x.id, nom: x.nom }))} courant={courant.id} />}
 

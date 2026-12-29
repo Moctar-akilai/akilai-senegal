@@ -25,7 +25,7 @@ export default async function MenuPage({ searchParams }: { searchParams: Promise
   const premiereCategorie = [...menu.categories].sort((a, b) => a.position - b.position)[0]?.id;
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div key={courant.id} className="mx-auto max-w-6xl">
       <EnTetePage
         titre="Menu"
         description="Vos plats, leurs options et vos formules. L'assistant s'appuiera sur ce menu pour prendre les commandes de vos clients."

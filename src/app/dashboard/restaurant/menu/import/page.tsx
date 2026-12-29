@@ -25,7 +25,7 @@ export default async function ImportMenuPage({ searchParams }: { searchParams: P
   const importVue: ImportVue | null = l && l.etablissement_id === courant.id ? { id: l.id, statut: l.statut, erreur: l.erreur, nbPages: l.nb_pages, brouillon: l.brouillon ? normaliserBrouillon(l.brouillon, courant.devise) : null } : null;
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div key={courant.id} className="mx-auto max-w-5xl">
       <ImportMenu etablissement={courant} importVue={importVue} creditsParPage={tarifPour(tarifs, null, "*")?.credits ?? 0} mode={parametres.mode} />
     </div>
   );

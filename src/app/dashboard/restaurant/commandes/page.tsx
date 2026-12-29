@@ -41,7 +41,7 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
     const filtres = { recherche: sp.q, statut: sp.statut, mode: sp.mode, jour: sp.jour };
     const commandes = await listerCommandes(supabase, user.id, etab.id, "historique", filtres);
     return (
-      <div className="mx-auto max-w-6xl">
+      <div key={etab.id} className="mx-auto max-w-6xl">
         <EnTetePage titre="Commandes" description="Toutes les commandes prises par votre assistant." />
         {onglets}
         <DossiersReclamation dossiers={dossiers} fuseau={fuseau} />
@@ -59,7 +59,7 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
   });
   const adresse = await adresseEtablissement(supabase, user.id, etab);
   return (
-    <div className="mx-auto max-w-[1600px]" data-ecran-commandes>
+    <div key={etab.id} className="mx-auto max-w-[1600px]" data-ecran-commandes>
       {onglets}
       <DossiersReclamation dossiers={dossiers} fuseau={fuseau} />
       <EcranCommandes

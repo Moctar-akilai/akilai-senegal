@@ -60,6 +60,7 @@ import {
   demandeMenuExplicite,
   suiteApresMenu,
   phraseEtablissementAuto,
+  suiteBascule,
   questionPositionEtablissement,
   questionPositionPosee,
   type ContexteRestaurant,
@@ -598,6 +599,15 @@ async function genererReponseInterne(
     // Établissement choisi automatiquement (le plus proche qui livre
     // l'adresse habituelle, la position partagée ou l'adresse écrite) :
     // annoncé en une phrase, puis la suite (mode, menu…), sans OpenAI.
+    // Nouvelle adresse livrée par un autre établissement du numéro : panier
+    // passé à cet établissement, annoncé en une phrase, puis la suite.
+    if (restaurant.bascule) {
+      const r = await suiteBascule(x);
+      if (r) {
+        for (const o of r.outils) traces.push({ outil: o, succes: true });
+        return avecTraces({ texte: r.texte });
+      }
+    }
     const auto = restaurant.etablissementAuto;
     if (auto && restaurant.panier.articles.length === 0) {
       const phrase = phraseEtablissementAuto(auto, !!tu, piecesResto.langue);

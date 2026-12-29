@@ -78,7 +78,7 @@ import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/course
 import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
-import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
+import { geocodageDisponible, geocoderAdresse, geocoderAdresseVerifiee, paysEtablissement, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
 import { accueilDu, calculerFraisService, calculerOffres, texteAccueil, totalCommande, ventesApresRecap, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 import { gestesValables } from "@/lib/restaurant/reclamations";
 import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
@@ -152,6 +152,11 @@ export type ContexteRestaurant = {
   // Établissement choisi automatiquement pour ce message (plusieurs sur le
   // numéro) : annoncé en une phrase avant la suite.
   etablissementAuto?: ChoixEtablissementAuto | null;
+  // Nouvelle adresse donnée ou partagée qu'un autre établissement du numéro
+  // livre (test réel du 29/12 à 23:19) : le panier est passé à cet
+  // établissement, annoncé en une phrase (« Je te prépare ça depuis mon
+  // restaurant de Paris Barbès. ») ; absents = plats absents de son menu.
+  bascule?: { vers: string; livre: boolean; absents: string[] } | null;
   // Message d'accueil de l'établissement (premier contact ou longue
   // absence) : placé en tête de la réponse de ce tour.
   accueil?: string | null;
@@ -423,8 +428,48 @@ export async function chargerContexteRestaurant(
           geocodage: options.geocodage,
         })
       : null;
-  const etablissement = choisi ?? actifs.find((e) => e.id === auto?.id) ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
-  const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
+  // Établissement déjà choisi et le client donne ou partage une nouvelle
+  // adresse : l'établissement qui la livre est recalculé parmi ceux du
+  // numéro (test réel du 29/12 à 23:19 : Toulouse gardé pour une adresse du
+  // 75018 que Paris Barbès livre). Aucun ne la livre : le plus proche pour
+  // un retrait, sans annonce (le client lit « je ne livre pas encore »).
+  let nouvelle: AdresseMessage | null = null;
+  let versId: string | null = null;
+  let versLivre = false;
+  if (candidats && !choisi && !auto && dejaChoisi && existant && existant.mode !== "a_emporter" && existant.mode !== "sur_place" && !choixInteractif(dernier?.metadonnees)) {
+    nouvelle = await adresseDuMessage(dernier, existant.adresse, candidats, actifs[0]?.devise ?? "EUR", options);
+    if (nouvelle) {
+      const r = etablissementLePlusProche(actifs, candidats, { latitude: nouvelle.latitude, longitude: nouvelle.longitude, texte: nouvelle.texte, code_postal: nouvelle.code_postal });
+      const courantLivre = r?.livre && r.id === existant.etablissement_id;
+      if (r && !courantLivre && r.id !== existant.etablissement_id) {
+        versId = r.id;
+        versLivre = r.livre;
+      }
+    }
+  }
+  const etablissement = choisi ?? actifs.find((e) => e.id === auto?.id) ?? actifs.find((e) => e.id === versId) ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
+  const bascule = !!versId && etablissement.id === versId && !!existant;
+  const panier: Panier = existant && (existant.etablissement_id === etablissement.id || bascule) ? { ...panierVide(etablissement.id), ...existant, etablissement_id: etablissement.id } : panierVide(etablissement.id);
+  if (bascule && nouvelle) {
+    // Ce qui dépend de l'établissement est repris de zéro ; les plats sont
+    // retrouvés dans son menu une fois lu (plus bas).
+    Object.assign(panier, {
+      mode: "livraison",
+      table_nom: null,
+      creneau: null,
+      paiement: null,
+      recap_empreinte: null,
+      recap_le: null,
+      validation_demandee: null,
+      livraison_devis: null,
+      vente_additionnelle: null,
+      vente_detail: null,
+      etape_attendue: null,
+      etape_posee_le: null,
+      etablissement_choisi: true,
+      adresse: adresseDepuisMessage(nouvelle),
+    } satisfies Partial<Panier>);
+  }
   if (actifs.length === 1 || choisi || auto) panier.etablissement_choisi = true;
   if (auto && panier.articles.length === 0) {
     const modes = etablissement.reglages.modes;
@@ -440,7 +485,10 @@ export async function chargerContexteRestaurant(
         latitude: auto.adresse.latitude,
         longitude: auto.adresse.longitude,
         zone: null,
-        confirmee: !!auto.adresse.texte || auto.source === "position",
+        // Position partagée : exacte. Adresse écrite : toujours confirmée
+        // par le client sur la carte.
+        adresse_geocodee: auto.adresse.geocodee ?? null,
+        confirmee: auto.source === "position" ? true : auto.adresse.texte ? false : null,
       };
     } else if (!auto.livre) {
       panier.mode = modes.includes("a_emporter") ? "a_emporter" : modes.includes("sur_place") ? "sur_place" : null;
@@ -463,6 +511,14 @@ export async function chargerContexteRestaurant(
   const evaluation = evaluerCreneaux(etablissement, creneaux, maintenant, null);
   const instantMenu = evaluation.ouvert ? maintenant : evaluation.premier ?? maintenant;
   const menu = construireMenuDisponible(donnees, etatCommande(etablissement, creneaux.horaires, creneaux.fermetures, instantMenu, creneaux.fuseau));
+  // Panier passé à un autre établissement : plats retrouvés dans son menu
+  // (par nom), prix et options du nouveau menu.
+  let absentsBascule: string[] = [];
+  if (bascule && panier.articles.length > 0) {
+    const r = panierDepuisCommande(menu, panier.articles);
+    panier.articles = r.articles;
+    absentsBascule = r.absents;
+  }
 
   // QR code de table : le dernier message du client nomme une table connue.
   const tableDetectee = etablissement.reglages.modes.includes("sur_place") ? tableDepuisMessage(dernier?.contenu, tables.map((t) => t.nom)) : null;
@@ -515,6 +571,7 @@ export async function chargerContexteRestaurant(
     dernierMessage: dernier?.contenu ?? null,
     dernierSortant,
     etablissementAuto: auto,
+    bascule: bascule ? { vers: etablissement.nom, livre: versLivre, absents: absentsBascule } : null,
     accueil: (() => {
       const h = entree.historique;
       const i = dernier ? h.lastIndexOf(dernier) : -1;
@@ -548,7 +605,7 @@ export async function chargerContexteRestaurant(
     boutonAncien,
   };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
-  if (tableDetectee || choixApplique?.succes || choisi) await sauverPanier(supabase, ctx, maintenant);
+  if (tableDetectee || choixApplique?.succes || choisi || bascule) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
 }
 
@@ -727,6 +784,7 @@ export function analyserPanier(ctx: ContexteRestaurant, maintenant: Date): Analy
   if (p.mode === "sur_place" && !ctx.evaluation.ouvert) manquant.push("commande sur place impossible pour l'instant (restaurant fermé ou en pause)");
   if (p.mode === "livraison") {
     if (!p.adresse?.texte) manquant.push(`l'adresse de livraison (${questionAdresse(r.livraison, ctx.canal).consigne})`);
+    else if (p.adresse.introuvable) manquant.push("une adresse localisable (rue introuvable telle qu'écrite : demander la ville ou le code postal)");
     else if (tarifUber) {
       // Tarif du prestataire : la livraison est vérifiée par le devis du
       // récapitulatif.
@@ -1484,37 +1542,53 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         }
         // « 6 rue de la pomme 31000 Toulouse » : code postal et ville lus
         // par le serveur dans l'adresse.
-        const lue = texte(args.adresse, 200) ? separerAdresse(texte(args.adresse, 200)) : null;
+        let brutAdresse = texte(args.adresse, 200);
+        // « 75018 Paris » ou « Paris » après une adresse introuvable :
+        // complète la rue déjà écrite.
+        const complement = !!brutAdresse && !!p.adresse?.texte && estComplementAdresse(brutAdresse) ? separerAdresse(`${p.adresse.texte} ${brutAdresse}`) : null;
+        const villeSeule = complement && !complement.code_postal ? brutAdresse : "";
+        if (complement) brutAdresse = "";
+        const lue = brutAdresse ? separerAdresse(brutAdresse) : null;
         const adresse = lue?.texte ?? "";
         const quartier = texte(args.quartier, 60);
-        const code = texte(args.code_postal, 10) || lue?.code_postal || "";
-        const ville = texte(args.ville, 60) || lue?.ville || "";
-        if (adresse || quartier || code || ville) {
+        const code = texte(args.code_postal, 10) || lue?.code_postal || complement?.code_postal || "";
+        const ville = texte(args.ville, 60) || lue?.ville || complement?.ville || villeSeule || "";
+        if (adresse) {
+          // Nouvelle rue : rien n'est repris de l'adresse précédente (ni code
+          // postal, ni ville, ni position), qui fausserait la recherche (test
+          // réel du 29/12 : « 7 rue de la pomme, 31000 Paris »).
+          p.adresse = { texte: adresse, quartier: quartier || null, code_postal: code || null, ville: ville || null, latitude: null, longitude: null, zone: null };
+        } else if (quartier || code || ville) {
           p.adresse = {
-            texte: adresse || p.adresse?.texte || ctx.positionClient?.adresse || null,
+            texte: p.adresse?.texte || ctx.positionClient?.adresse || null,
             quartier: quartier || p.adresse?.quartier || null,
-            code_postal: code || p.adresse?.code_postal || null,
-            ville: ville || p.adresse?.ville || null,
-            latitude: ctx.positionClient?.latitude ?? p.adresse?.latitude ?? null,
-            longitude: ctx.positionClient?.longitude ?? p.adresse?.longitude ?? null,
+            code_postal: code || (ville ? null : p.adresse?.code_postal) || null,
+            ville: ville || (code ? null : p.adresse?.ville) || null,
+            latitude: null,
+            longitude: null,
             zone: null,
           };
-        } else if (p.mode === "livraison" && ctx.positionClient && p.adresse && p.adresse.latitude == null) {
+        } else if (p.mode === "livraison" && ctx.positionClient && p.adresse && p.adresse.latitude == null && !p.adresse.introuvable) {
           p.adresse = { ...p.adresse, latitude: ctx.positionClient.latitude, longitude: ctx.positionClient.longitude };
         }
         // R1-d : adresse saisie (sans position partagée) géocodée par le
         // serveur, puis confirmée par le client sur une carte avant le calcul
         // des frais. Position partagée : déjà exacte, rien à confirmer.
         const habituelle = ctx.contact.memoire?.adresse;
-        if (p.adresse && ctx.positionClient && p.adresse.latitude === ctx.positionClient.latitude) p.adresse.confirmee = true;
+        if (p.adresse && !adresse && !code && !ville && !quartier && ctx.positionClient && p.adresse.latitude === ctx.positionClient.latitude) p.adresse.confirmee = true;
         // Adresse identique à l'adresse habituelle (déjà confirmée sur la
         // carte lors d'une commande précédente) : pas de nouvelle carte.
         else if (p.adresse && habituelle && memeAdresse(p.adresse, habituelle)) {
           p.adresse = { ...p.adresse, code_postal: p.adresse.code_postal ?? habituelle.code_postal, ville: p.adresse.ville ?? habituelle.ville ?? null, quartier: p.adresse.quartier ?? habituelle.quartier, latitude: habituelle.latitude ?? p.adresse.latitude, longitude: habituelle.longitude ?? p.adresse.longitude, confirmee: true };
         } else if (p.adresse && (adresse || code || ville) && (p.mode === "livraison" || p.mode === null) && (x.deps?.geocodage ?? geocodageDisponible())) {
-          const g = await (x.deps?.geocoder ?? geocoderAdresse)(adresseComplete(p.adresse), { pays: paysEtablissement(ctx.origine, devise), langue: pieces.langue });
-          if (g) {
-            p.adresse = { ...p.adresse, latitude: g.latitude, longitude: g.longitude, code_postal: p.adresse.code_postal ?? g.code_postal, ville: p.adresse.ville ?? g.ville, adresse_geocodee: g.adresse, confirmee: false };
+          // Recherche contrôlée : rue différente de celle écrite ou résultat
+          // peu sûr → refusé, le client précise la ville ou le code postal.
+          const v = await geocoderAdresseVerifiee(adresseComplete(p.adresse), { pays: paysEtablissement(ctx.origine, devise), langue: pieces.langue, geocoder: x.deps?.geocoder });
+          if ("refus" in v && v.refus !== "introuvable") {
+            p.adresse = { ...p.adresse, latitude: null, longitude: null, confirmee: null, introuvable: v.refus };
+          } else if ("ok" in v) {
+            const g = v.ok;
+            p.adresse = adresseGeocodee(p.adresse, g);
             pieces.localisation = { latitude: g.latitude, longitude: g.longitude, label: pieces.langue === "en" ? "Delivery address" : "Adresse de livraison", adresse: g.adresse };
             if (ctx.interactifs) pieces.interactif = { type: "boutons", boutons: [{ id: "ADRESSE_OK", titre: pieces.langue === "en" ? "That's right" : "C'est bien ça" }, { id: "ADRESSE_KO", titre: pieces.langue === "en" ? "Change it" : "Corriger" }] };
           } else {
@@ -1527,8 +1601,9 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           if (t) p.telephone_client = t;
           else erreurs.push("Numéro de téléphone invalide : demande-le au format international (ex. +33 6 12 34 56 78).");
         }
-        if (p.adresse && p.mode === "livraison" && fraisAuTarifPrestataire(r.livraison)) {
+        if (p.adresse && p.mode === "livraison" && (fraisAuTarifPrestataire(r.livraison) || p.adresse.introuvable)) {
           p.adresse.zone = null;
+          if (p.adresse.introuvable) erreurs.push("Adresse introuvable telle qu'écrite : demande au client la ville ou le code postal (le serveur pose la question).");
         } else if (p.adresse && p.mode === "livraison") {
           const z = zonePour(p.adresse, r.livraison.zones, ctx.origine);
           p.adresse.zone = "zone" in z ? z.zone.nom : null;
@@ -1992,13 +2067,40 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
         T("Pour vérifier que je livre chez toi, écris seulement le nom de ton quartier.", "Pour vérifier que je livre chez vous, écrivez seulement le nom de votre quartier.", "To check that we deliver to you, just type the name of your area.")
       );
     }
+    if (manque("une adresse localisable")) {
+      const ecrite = (p.adresse?.texte ?? "").trim();
+      return q(
+        "adresse",
+        T(
+          `Je ne trouve pas « ${ecrite} » 🤔 Tu peux me donner la ville ou le code postal ?`,
+          `Je ne trouve pas « ${ecrite} » 🤔 Pouvez-vous me donner la ville ou le code postal ?`,
+          `I can't find "${ecrite}" 🤔 Could you give me the town or postcode?`
+        ),
+        T("Il me manque juste la ville ou le code postal de ton adresse.", "Il me manque juste la ville ou le code postal de votre adresse.", "I just need the town or postcode of your address."),
+        T(
+          `Je n'ai pas trouvé « ${ecrite} » sur la carte. Écris-moi la ville ou le code postal, ou l'adresse complète (numéro, rue, code postal et ville).`,
+          `Je n'ai pas trouvé « ${ecrite} » sur la carte. Écrivez-moi la ville ou le code postal, ou l'adresse complète (numéro, rue, code postal et ville).`,
+          `I couldn't find "${ecrite}" on the map. Type the town or postcode, or the full address (number, street, postcode and town).`
+        )
+      );
+    }
     if (manque("une adresse dans une zone")) {
-      const question = questionAdresse(r.livraison, ctx.canal, !!ctx.tutoiement).question;
+      // Plusieurs établissements : le retrait proposé est celui du plus
+      // proche (l'établissement du panier a été choisi d'après l'adresse).
+      const chez = (ctx.candidats?.length ?? 0) > 1 ? nomCourtEtablissement(ctx.etablissement.nom) : null;
+      const venir = chez ? T(` venir la chercher à mon restaurant de ${chez}`, ` venir la chercher à mon restaurant de ${chez}`, ` pick it up at my ${chez} restaurant`) : T(" venir chercher ta commande", " venir chercher votre commande", " pick up your order");
+      const texteHorsZone = retrait
+        ? T(`Je ne livre pas encore à cette adresse 😔 Tu peux me donner une autre adresse, partager ta position, ou${venir}.`, `Je ne livre pas encore à cette adresse 😔 Vous pouvez me donner une autre adresse, partager votre position, ou${venir}.`, `I don't deliver to this address yet 😔 You can give me another address, share your location, or${venir}.`)
+        : T("Je ne livre pas encore à cette adresse 😔 Tu peux me donner une autre adresse ou partager ta position.", "Je ne livre pas encore à cette adresse 😔 Vous pouvez me donner une autre adresse ou partager votre position.", "I don't deliver to this address yet 😔 You can give me another address or share your location.");
       return q(
         "hors_zone",
-        en ? `We don't deliver to this address yet. Please give another address${retrait ? ", or pick up your order" : ""}.` : `Je ne livre pas encore à cette adresse. ${question}${retrait ? T(" Tu peux aussi venir chercher ta commande.", " Vous pouvez aussi venir chercher votre commande.", "") : ""}`,
-        T(`Je ne livre pas encore à cette adresse. Il me manque juste une adresse dans ma zone de livraison${retrait ? ", ou tu peux passer en retrait" : ""}.`, `Je ne livre pas encore à cette adresse. Il me manque juste une adresse dans ma zone de livraison${retrait ? ", ou vous pouvez passer en retrait" : ""}.`, `We don't deliver to this address yet. I need an address in our delivery area${retrait ? ", or you can pick up" : ""}.`),
-        T(`Ton adresse est en dehors de ma zone de livraison. Écris une autre adresse${retrait ? ", ou touche « À emporter » pour venir chercher ta commande" : ""}.`, `Votre adresse est en dehors de ma zone de livraison. Écrivez une autre adresse${retrait ? ", ou touchez « À emporter » pour venir chercher votre commande" : ""}.`, `Your address is outside our delivery area. Type another address${retrait ? ', or tap "Pick up"' : ""}.`),
+        texteHorsZone,
+        texteHorsZone,
+        T(
+          `Ton adresse est en dehors de ma zone de livraison. Écris une autre adresse, partage ta position${retrait ? ", ou touche « À emporter » pour venir chercher ta commande" : ""}.`,
+          `Votre adresse est en dehors de ma zone de livraison. Écrivez une autre adresse, partagez votre position${retrait ? ", ou touchez « À emporter » pour venir chercher votre commande" : ""}.`,
+          `Your address is outside our delivery area. Type another address, share your location${retrait ? ', or tap "Pick up"' : ""}.`
+        ),
         boutons(boutonRetrait)
       );
     }
@@ -2357,6 +2459,97 @@ export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoi
 
 // --- R1-d : plusieurs établissements sur le même numéro ---------------------------
 
+// Adresse donnée dans le dernier message du client : position partagée, ou
+// adresse écrite géocodée et contrôlée (verifierGeocodage). Un code postal
+// ou une ville seuls complètent l'adresse précédente restée introuvable.
+export type AdresseMessage = {
+  source: "position" | "texte";
+  texte: string | null;
+  code_postal: string | null;
+  ville: string | null;
+  latitude: number;
+  longitude: number;
+  geocodee: string | null;
+};
+
+export async function adresseDuMessage(
+  dernier: MessageHisto | undefined,
+  actuelle: AdresseLivraison | null | undefined,
+  candidats: CandidatEtablissement[],
+  devise: string,
+  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean }
+): Promise<AdresseMessage | null> {
+  if (!dernier) return null;
+  const loc = dernier.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined;
+  if (loc && typeof loc.latitude === "number" && typeof loc.longitude === "number") {
+    return { source: "position", texte: loc.adresse ?? null, code_postal: null, ville: null, latitude: loc.latitude, longitude: loc.longitude, geocodee: null };
+  }
+  const t = dernier.contenu?.trim() ?? "";
+  if (!t || t.length > 200 || t.includes("?") || !(options.geocodage ?? geocodageDisponible())) return null;
+  let recherche: string | null = null;
+  if (actuelle?.introuvable && actuelle.texte && estComplementAdresse(t)) recherche = `${actuelle.texte} ${t}`;
+  else if (ressembleAdresse(t)) recherche = t.slice(Math.max(0, t.search(/\d/))).trim();
+  if (!recherche) return null;
+  const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
+  const v = await geocoderAdresseVerifiee(recherche, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise), geocoder: options.geocoder });
+  if (!("ok" in v)) return null;
+  const g = v.ok;
+  const lue = separerAdresse(recherche);
+  const n = numeroRue(g, lue.texte);
+  return { source: "texte", texte: n.rue ?? lue.texte, code_postal: g.code_postal ?? lue.code_postal, ville: g.ville ?? lue.ville, latitude: g.latitude, longitude: g.longitude, geocodee: n.libelle };
+}
+
+// Adresse du panier depuis une adresse du message : position partagée
+// exacte (rien à confirmer), adresse écrite à confirmer sur la carte.
+function adresseDepuisMessage(a: AdresseMessage): AdresseLivraison {
+  return {
+    texte: a.texte,
+    quartier: null,
+    code_postal: a.code_postal,
+    ville: a.ville,
+    latitude: a.latitude,
+    longitude: a.longitude,
+    zone: null,
+    adresse_geocodee: a.geocodee,
+    confirmee: a.source === "position",
+    introuvable: null,
+  };
+}
+
+// « 75018 », « 75018 Paris », « Paris », « Toulouse 31000 » : code postal
+// ou ville seuls, qui complètent l'adresse déjà écrite.
+export function estComplementAdresse(t: string): boolean {
+  const x = t.replace(/\s+/g, " ").trim();
+  if (!x || x.length > 60 || /\b(rue|avenue|av|bd|boulevard|chemin|allee|allée|impasse|place|route|quai|cours)\b/i.test(x)) return false;
+  return /^\d{5}(\s+[A-Za-zÀ-ÿ'’ -]{2,50})?$/.test(x) || /^[A-Za-zÀ-ÿ'’ -]{2,50}(\s+\d{5})?$/.test(x);
+}
+
+// Résultat d'un géocodage contrôlé appliqué à l'adresse du panier : rue,
+// code postal et ville viennent tous du même résultat (récapitulatif
+// identique à l'adresse confirmée sur la carte).
+export function adresseGeocodee(base: AdresseLivraison, g: ResultatGeocodage): AdresseLivraison {
+  const n = numeroRue(g, base.texte);
+  return {
+    ...base,
+    texte: n.rue ?? base.texte,
+    code_postal: g.code_postal ?? base.code_postal,
+    ville: g.ville ?? base.ville ?? null,
+    latitude: g.latitude,
+    longitude: g.longitude,
+    adresse_geocodee: n.libelle,
+    confirmee: false,
+    introuvable: null,
+  };
+}
+
+// Rue trouvée sans numéro (le service ne connaît que la rue) : le numéro
+// écrit par le client est gardé devant, sur la carte comme au récapitulatif.
+export function numeroRue(g: ResultatGeocodage, saisie: string | null | undefined): { rue: string | null; libelle: string } {
+  const num = /^\s*(\d+\s*(?:bis|ter|[a-z])?)\b/i.exec(saisie ?? "")?.[1]?.trim();
+  if (!g.rue || /^\d/.test(g.rue) || !num) return { rue: g.rue ?? null, libelle: g.adresse };
+  return { rue: `${num} ${g.rue}`, libelle: g.adresse.startsWith(g.rue) ? `${num} ${g.adresse}` : g.adresse };
+}
+
 export async function candidatsEtablissements(supabase: SupabaseClient, gestionnaireId: string, actifs: EtablissementCommande[]): Promise<CandidatEtablissement[]> {
   const adresses = await lireAdresses(supabase, gestionnaireId);
   return actifs.map((e, i) => {
@@ -2404,7 +2597,7 @@ export type ChoixEtablissementAuto = {
   livre: boolean;
   distanceKm: number | null;
   source: "habituelle" | "position" | "adresse";
-  adresse: { texte: string | null; code_postal: string | null; ville: string | null; latitude: number; longitude: number } | null;
+  adresse: { texte: string | null; code_postal: string | null; ville: string | null; latitude: number; longitude: number; geocodee?: string | null } | null;
 };
 
 // Établissement le plus proche qui livre ce point (zones de chaque
@@ -2462,13 +2655,51 @@ export async function etablissementAutomatique(args: {
   if (t.length >= 2 && t.length <= 200 && questionPositionPosee(args.dernierSortant) && (args.geocodage ?? geocodageDisponible())) {
     const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
     const devise = actifs[0]?.devise ?? "EUR";
-    const g = await (args.geocoder ?? geocoderAdresse)(t, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise) }).catch(() => null);
-    if (g) {
+    const v = await geocoderAdresseVerifiee(t, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise), geocoder: args.geocoder });
+    if ("ok" in v) {
+      const g = v.ok;
       const r = etablissementLePlusProche(actifs, candidats, { latitude: g.latitude, longitude: g.longitude, texte: g.adresse, code_postal: g.code_postal });
-      if (r) return { ...r, source: "adresse", adresse: { texte: g.precision === "exacte" ? g.adresse : null, code_postal: g.code_postal, ville: g.ville, latitude: g.latitude, longitude: g.longitude } };
+      // Rue trouvée (adresse) : gardée et confirmée sur la carte ; ville
+      // seule : l'adresse sera demandée.
+      const n = numeroRue(g, t);
+      if (r) return { ...r, source: "adresse", adresse: { texte: n.rue, code_postal: g.code_postal, ville: g.ville, latitude: g.latitude, longitude: g.longitude, geocodee: n.rue ? n.libelle : null } };
     }
   }
   return null;
+}
+
+// Panier passé à l'établissement qui livre la nouvelle adresse : une
+// phrase, puis la suite (confirmation de l'adresse sur la carte, menu ou
+// récapitulatif), sans OpenAI.
+export async function suiteBascule(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant } = x;
+  const b = ctx.bascule;
+  if (!b) return null;
+  ctx.bascule = null;
+  const T = ton(ctx, pieces.langue);
+  const nom = nomCourtEtablissement(b.vers);
+  // Aucun établissement ne livre l'adresse : pas d'annonce, le message « je
+  // ne livre pas encore » nomme le restaurant où venir la chercher.
+  const phrase = joindre(
+    b.livre ? T(`Je te prépare ça depuis mon restaurant de ${nom}.`, `Je vous prépare ça depuis mon restaurant de ${nom}.`, `I'll prepare it at my ${nom} restaurant.`) : "",
+    b.absents.length
+      ? (() => {
+          const liste = listeOu(b.absents, pieces.langue).replace(/ ou ([^,]+)$/, " et $1");
+          const un = b.absents.length === 1;
+          return T(
+            un ? `${liste} n'y est pas proposé, je l'ai retiré de ton panier.` : `${liste} n'y sont pas proposés, je les ai retirés de ton panier.`,
+            un ? `${liste} n'y est pas proposé, je l'ai retiré de votre panier.` : `${liste} n'y sont pas proposés, je les ai retirés de votre panier.`,
+            `${b.absents.join(", ")} ${un ? "isn't" : "aren't"} available there, so I removed ${un ? "it" : "them"} from your cart.`
+          );
+        })()
+      : ""
+  );
+  const run = execution(x);
+  run.outils.push("choisir_etablissement");
+  const e = prochaineEtape(ctx, maintenant, pieces.langue);
+  if (e.etape === "recapitulatif") return suiteCommande(x, phrase, run);
+  if (e.etape === "articles") return run.fin(joindre(phrase, await poserEtapeMenu(x, run, e)));
+  return run.fin(joindre(phrase, poserEtape(pieces, e)));
 }
 
 // Phrase qui annonce l'établissement choisi automatiquement.
@@ -2961,10 +3192,13 @@ const couperTexte = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0,
 export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[]): { articles: ArticlePanier[]; absents: string[] } {
   const retenus: ArticlePanier[] = [];
   const absents: string[] = [];
-  const refProduit = (id: string) => menu.categories.flatMap((c) => c.produits).find((p) => p.id === id)?.ref;
+  // Par identifiant, sinon par nom (panier passé à un autre établissement :
+  // mêmes plats, autres identifiants).
+  const produits = menu.categories.flatMap((c) => c.produits);
+  const refProduit = (id: string, nom?: string) => produits.find((p) => p.id === id)?.ref ?? (nom ? produits.find((p) => normaliser(p.nom) === normaliser(nom))?.ref : undefined);
   for (const a of articles) {
     if (a.prix_unitaire === 0 && / \(offert\)$/.test(a.nom)) continue;
-    const ref = a.type === "formule" ? menu.formules.find((f) => f.id === a.ref_id)?.ref : refProduit(a.ref_id);
+    const ref = a.type === "formule" ? (menu.formules.find((f) => f.id === a.ref_id) ?? menu.formules.find((f) => normaliser(f.nom) === normaliser(a.nom)))?.ref : refProduit(a.ref_id, a.nom);
     if (!ref) {
       absents.push(a.nom);
       continue;
@@ -2973,7 +3207,7 @@ export function panierDepuisCommande(menu: MenuCompact, articles: ArticlePanier[
       ref,
       quantite: a.quantite,
       options: a.options.map((o) => o.nom),
-      choix: a.choix.map((c) => refProduit(c.produit_id)).filter((x): x is string => !!x),
+      choix: a.choix.map((c) => refProduit(c.produit_id, c.nom)).filter((x): x is string => !!x),
       remarque: a.remarque,
     });
     if ("erreur" in r) absents.push(a.nom);

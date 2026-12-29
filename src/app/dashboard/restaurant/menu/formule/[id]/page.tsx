@@ -13,5 +13,5 @@ export default async function FormulePage({ params, searchParams }: { params: Pr
   const menu = await chargerMenu(supabase, user.id, courant);
   const formule = id === "nouvelle" ? null : menu.formules.find((f) => f.id === id);
   if (id !== "nouvelle" && !formule) notFound();
-  return <FicheFormule menu={menu} formule={formule ?? null} />;
+  return <FicheFormule key={courant.id} menu={menu} formule={formule ?? null} />;
 }

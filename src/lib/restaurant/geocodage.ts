@@ -25,6 +25,15 @@ export type ResultatGeocodage = {
   code_postal: string | null;
   ville: string | null;
   precision: "exacte" | "approximative";
+  // Numéro et rue du résultat (« 10 Rue de la Chapelle ») et nom de la rue
+  // seul (« Rue de la Chapelle ») : comparés à la rue écrite par le client
+  // (verifierGeocodage). null : le résultat n'est pas une rue (ville,
+  // lieu-dit) ; absent : service qui ne le donne pas.
+  rue?: string | null;
+  nom_rue?: string | null;
+  // Confiance du service entre 0 et 1 (score de l'API Adresse, confidence
+  // de Geoapify) ; null : non fournie (Nominatim).
+  score?: number | null;
 };
 
 export type ServiceGeocodage = "ban" | "geoapify" | "nominatim";
@@ -73,6 +82,7 @@ export function lireReponseBan(json: unknown): ResultatGeocodage | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const p = f.properties ?? {};
   const score = nombre(p.score);
+  const estRue = p.type === "housenumber" || p.type === "street";
   return {
     latitude: lat,
     longitude: lon,
@@ -80,6 +90,9 @@ export function lireReponseBan(json: unknown): ResultatGeocodage | null {
     code_postal: texteOuNull(p.postcode),
     ville: texteOuNull(p.city),
     precision: p.type === "housenumber" && Number.isFinite(score) && score >= 0.7 ? "exacte" : "approximative",
+    rue: estRue ? texteOuNull(p.name) : null,
+    nom_rue: estRue ? (texteOuNull(p.street) ?? texteOuNull(p.name)) : null,
+    score: Number.isFinite(score) ? score : null,
   };
 }
 
@@ -98,6 +111,9 @@ export function lireReponseGeoapify(json: unknown): ResultatGeocodage | null {
     code_postal: texteOuNull(r.postcode),
     ville: texteOuNull(r.city) ?? texteOuNull(r.county),
     precision: (r.result_type === "building" || r.result_type === "amenity") && Number.isFinite(confiance) && confiance >= 0.8 ? "exacte" : "approximative",
+    rue: texteOuNull(r.street) ? [texteOuNull(r.housenumber), texteOuNull(r.street)].filter(Boolean).join(" ") : null,
+    nom_rue: texteOuNull(r.street),
+    score: Number.isFinite(confiance) ? confiance : null,
   };
 }
 
@@ -117,6 +133,9 @@ export function lireReponseNominatim(json: unknown): ResultatGeocodage | null {
     code_postal: texteOuNull(a.postcode),
     ville: texteOuNull(a.city) ?? texteOuNull(a.town) ?? texteOuNull(a.village) ?? texteOuNull(a.municipality),
     precision: Number.isFinite(rang) && rang >= 30 ? "exacte" : "approximative",
+    rue: texteOuNull(a.road) ? [texteOuNull(a.house_number), texteOuNull(a.road)].filter(Boolean).join(" ") : null,
+    nom_rue: texteOuNull(a.road),
+    score: null,
   };
 }
 
@@ -209,4 +228,95 @@ export async function geocoderAdresse(
     if (CACHE.size > 500) CACHE.delete(CACHE.keys().next().value as string);
   }
   return resultat;
+}
+
+// --- Contrôle du résultat (test réel du 29/12 à 23:19) ---------------------
+// « 10 rue de la pomme » était devenu « 10 Rue de la Chapelle 75018 Paris »
+// et accepté : un résultat n'est gardé que si sa rue est celle que le client
+// a écrite (comparaison souple : accents, majuscules, type de voie, articles,
+// une ou deux fautes de frappe) et si le service est assez sûr de lui.
+
+export const SCORE_MINIMUM = 0.5;
+
+const TYPES_VOIE =
+  "rue|r|avenue|av|ave|boulevard|bd|blvd|bld|chemin|ch|che|allee|all|impasse|imp|place|pl|route|rte|quai|cours|crs|passage|pass|square|sq|villa|cite|residence|res|sentier|voie|rond point|rond-point|esplanade|parvis|promenade|faubourg|fg|hameau|lotissement|lot|montee|chaussee|corniche|traverse|ruelle|venelle|mail|street|st|road|rd|lane|ln|drive|dr";
+const REGEX_TYPE_VOIE = new RegExp(`\\b(${TYPES_VOIE})\\b\\.?`, "i");
+
+const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Nom de rue réduit à ses mots utiles : « Rue de la Pomme » → « pomme »,
+// « av. Jean-Jaurès » → « jean jaures ».
+export function nomRueNormalise(t: string): string {
+  return sansAccents(t)
+    .replace(/[’'`]/g, " ")
+    .replace(/[-.,;:/]/g, " ")
+    .split(/\s+/)
+    .filter((m) => m && !new RegExp(`^(${TYPES_VOIE})$`).test(m) && !/^(de|du|des|la|le|les|l|d|a|au|aux|et|of|the)$/.test(m) && !/^\d+[a-z]?$/.test(m) && !/^(bis|ter|quater)$/.test(m))
+    .join(" ")
+    .trim();
+}
+
+// Rue écrite par le client : partie avant le code postal, sans le numéro ;
+// null quand le texte ne nomme pas de rue (ville seule, code postal seul).
+export function rueSaisie(texte: string): string | null {
+  const t = texte.replace(/\s+/g, " ").trim();
+  const avantCp = t.split(/\b\d{5}\b/)[0].split(",")[0].trim();
+  const typeVoie = REGEX_TYPE_VOIE.test(sansAccents(avantCp));
+  const numero = /^\d+\s*(bis|ter|[a-z])?\b/i.test(avantCp);
+  if (!typeVoie && !numero) return null;
+  const nom = nomRueNormalise(avantCp);
+  return nom.length >= 2 ? nom : null;
+}
+
+function distanceEdition(a: string, b: string): number {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prec = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prec + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prec = tmp;
+    }
+  }
+  return d[b.length];
+}
+
+// Même rue, à une faute de frappe près (une par tranche de 5 lettres, deux
+// au plus) ; jamais un autre nom (« pomme » ≠ « chapelle »).
+export function memeRue(saisie: string, trouvee: string): boolean {
+  const a = nomRueNormalise(saisie);
+  const b = nomRueNormalise(trouvee);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const sa = a.replace(/\s/g, "");
+  const sb = b.replace(/\s/g, "");
+  if (sa === sb) return true;
+  // « jaures » écrit pour « jean jaures » : mots écrits tous présents.
+  const mb = b.split(" ");
+  if (a.split(" ").every((m) => m.length >= 3 && mb.includes(m))) return true;
+  return distanceEdition(sa, sb) <= Math.min(2, Math.floor(Math.max(sa.length, sb.length) / 5));
+}
+
+export type RefusGeocodage = "introuvable" | "rue_differente" | "confiance_faible";
+
+// Résultat accepté, ou raison du refus.
+export function verifierGeocodage(texte: string, g: ResultatGeocodage | null): { ok: ResultatGeocodage } | { refus: RefusGeocodage } {
+  if (!g) return { refus: "introuvable" };
+  if (typeof g.score === "number" && g.score < SCORE_MINIMUM) return { refus: "confiance_faible" };
+  const rue = rueSaisie(texte);
+  if (rue && g.nom_rue !== undefined) {
+    if (g.nom_rue === null || !memeRue(rue, g.nom_rue)) return { refus: "rue_differente" };
+  }
+  return { ok: g };
+}
+
+// Géocodage contrôlé : à utiliser pour toute adresse écrite par un client.
+export async function geocoderAdresseVerifiee(
+  texte: string,
+  opts: { pays?: Pays; langue?: "fr" | "en"; requete?: RequeteHttp; sansCache?: boolean; geocoder?: typeof geocoderAdresse } = {}
+): Promise<{ ok: ResultatGeocodage } | { refus: RefusGeocodage }> {
+  const { geocoder, ...reste } = opts;
+  const g = await (geocoder ?? geocoderAdresse)(texte, reste).catch(() => null);
+  return verifierGeocodage(texte, g);
 }

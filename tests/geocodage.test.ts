@@ -13,14 +13,14 @@ import {
 
 const BAN = {
   type: "FeatureCollection",
-  features: [{ type: "Feature", geometry: { type: "Point", coordinates: [1.44, 43.6] }, properties: { label: "6 Rue de la Pomme 31000 Toulouse", score: 0.93, type: "housenumber", postcode: "31000", city: "Toulouse" } }],
+  features: [{ type: "Feature", geometry: { type: "Point", coordinates: [1.44, 43.6] }, properties: { label: "6 Rue de la Pomme 31000 Toulouse", score: 0.93, type: "housenumber", name: "6 Rue de la Pomme", street: "Rue de la Pomme", postcode: "31000", city: "Toulouse" } }],
 };
 const GEOAPIFY = { results: [{ lat: 14.6937, lon: -17.4441, formatted: "Rue 10, Médina, Dakar, Sénégal", city: "Dakar", postcode: null, result_type: "street", rank: { confidence: 0.9 } }] };
 const NOMINATIM = [{ lat: "14.6937", lon: "-17.4441", display_name: "Médina, Dakar, Sénégal", place_rank: 22, address: { city: "Dakar" } }];
 
 describe("lecture des réponses", () => {
   it("API Adresse : coordonnées [lon, lat], numéro précis = exacte", () => {
-    expect(lireReponseBan(BAN)).toEqual({ latitude: 43.6, longitude: 1.44, adresse: "6 Rue de la Pomme 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte" });
+    expect(lireReponseBan(BAN)).toEqual({ latitude: 43.6, longitude: 1.44, adresse: "6 Rue de la Pomme 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte", rue: "6 Rue de la Pomme", nom_rue: "Rue de la Pomme", score: 0.93 });
     expect(lireReponseBan({ features: [{ ...BAN.features[0], properties: { ...BAN.features[0].properties, type: "street" } }] })?.precision).toBe("approximative");
     expect(lireReponseBan({ features: [] })).toBeNull();
   });
@@ -116,5 +116,54 @@ describe("géocodage avec repli", () => {
     await geocoderAdresse("12 rue du cache 75001", { pays: "fr", requete });
     await geocoderAdresse("12  rue du cache 75001", { pays: "fr", requete });
     expect(n).toBe(1);
+  });
+});
+
+// --- Contrôle du résultat (test réel du 29/12 à 23:19) ---------------------
+import { memeRue, rueSaisie, verifierGeocodage, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
+import { estComplementAdresse, numeroRue } from "@/lib/assistant/outils-restaurant";
+
+const resultat = (rue: string | null, score: number | null = 0.9): ResultatGeocodage => ({
+  latitude: 48.89,
+  longitude: 2.36,
+  adresse: `${rue ?? "Paris"} 75018 Paris`,
+  code_postal: "75018",
+  ville: "Paris",
+  precision: "exacte",
+  rue,
+  nom_rue: rue ? rue.replace(/^\d+\s*/, "") : null,
+  score,
+});
+
+describe("géocodage contrôlé", () => {
+  it("rue écrite : nom réduit à ses mots utiles, rien pour une ville ou un code postal seuls", () => {
+    expect(rueSaisie("10 rue de la pomme")).toBe("pomme");
+    expect(rueSaisie("5 rue Joseph Dijon 75018")).toBe("joseph dijon");
+    expect(rueSaisie("12 av. Jean-Jaurès, 31000 Toulouse")).toBe("jean jaures");
+    expect(rueSaisie("Paris")).toBeNull();
+    expect(rueSaisie("75018 Paris")).toBeNull();
+  });
+  it("même rue à une faute près, jamais un autre nom", () => {
+    expect(memeRue("pomme", "Rue de la Chapelle")).toBe(false);
+    expect(memeRue("rue de la pome", "Rue de la Pomme")).toBe(true);
+    expect(memeRue("rue joseph dijon", "Rue Joseph Dijon")).toBe(true);
+    expect(memeRue("jaures", "Avenue Jean Jaurès")).toBe(true);
+  });
+  it("« 10 rue de la pomme » → « 10 Rue de la Chapelle » refusé ; résultat peu sûr refusé ; bonne rue acceptée", () => {
+    expect(verifierGeocodage("10 rue de la pomme 75018", resultat("10 Rue de la Chapelle"))).toEqual({ refus: "rue_differente" });
+    expect(verifierGeocodage("6 rue de la pomme", resultat(null))).toEqual({ refus: "rue_differente" });
+    expect(verifierGeocodage("6 rue de la pomme", resultat("6 Rue de la Pomme", 0.3))).toEqual({ refus: "confiance_faible" });
+    expect(verifierGeocodage("6 rue de la pomme", null)).toEqual({ refus: "introuvable" });
+    expect(verifierGeocodage("6 rue de la Pome", resultat("6 Rue de la Pomme"))).toMatchObject({ ok: { rue: "6 Rue de la Pomme" } });
+    // Ville seule (choix de l'établissement) : pas de rue à comparer.
+    expect(verifierGeocodage("Toulouse", resultat(null))).toMatchObject({ ok: {} });
+  });
+  it("numéro écrit gardé quand le service ne trouve que la rue ; code postal ou ville seuls = complément", () => {
+    expect(numeroRue({ ...resultat("Rue de la Pomme"), adresse: "Rue de la Pomme 31000 Toulouse" }, "10 rue de la pomme")).toEqual({ rue: "10 Rue de la Pomme", libelle: "10 Rue de la Pomme 31000 Toulouse" });
+    expect(numeroRue(resultat("6 Rue de la Pomme"), "6 rue de la pomme").rue).toBe("6 Rue de la Pomme");
+    expect(estComplementAdresse("75018")).toBe(true);
+    expect(estComplementAdresse("31000 Toulouse")).toBe(true);
+    expect(estComplementAdresse("Paris")).toBe(true);
+    expect(estComplementAdresse("5 rue Joseph Dijon")).toBe(false);
   });
 });

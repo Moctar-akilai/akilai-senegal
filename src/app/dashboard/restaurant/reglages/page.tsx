@@ -156,7 +156,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div key={courant.id} className="mx-auto max-w-5xl">
       <EnTetePage titre="Réglages du restaurant" description="Vos établissements, la prise de commande par l'assistant, la livraison, le paiement, l'expérience de commande sur WhatsApp, les QR codes des tables et la connexion à votre caisse." />
       <div className="mb-6">
         <Onglets onglets={VUES.map((v) => ({ id: v.id, label: v.label, href: lien(v.id) }))} actif={vue} label="Réglages du restaurant" />

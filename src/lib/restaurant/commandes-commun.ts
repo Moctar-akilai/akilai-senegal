@@ -6,6 +6,7 @@ import { couper, formaterPrix, lirePrix, optionsParBouton, type Devise, type Men
 import { DELAI_LIEN_DEFAUT, DELAIS_LIEN, DELAIS_RAPPEL_PAIEMENT, FOURNISSEURS_PAIEMENT, RAPPEL_PAIEMENT_DEFAUT, type ChoixEnLigne, type Fournisseur } from "./paiements/paiements-commun";
 import { AJUSTEMENT_DEFAUT, AVANCE_DEFAUT, AVANCES_MINUTES, validerAjustement, type AjustementUber, type CreationCourse, type FraisMode } from "./uber/uber-commun";
 import { TAILLES_COLIS, type ChoixPrestataire, type DevisCompare, type LivreurCourse, type Prestataire, type StatutLivraison, type TailleColis } from "./livraison/livraison-commun";
+import type { RefusGeocodage } from "./geocodage";
 
 // ============================================================================
 // Module Restaurant, étape R1-b : commande conversationnelle et réception des
@@ -542,6 +543,10 @@ export type AdresseLivraison = {
   // (carte de localisation) avant le calcul des frais.
   adresse_geocodee?: string | null;
   confirmee?: boolean | null;
+  // Adresse écrite que le géocodage n'a pas su placer (rue différente de
+  // celle écrite, résultat peu sûr) : la ville ou le code postal sont
+  // demandés, jamais une autre rue acceptée à la place.
+  introuvable?: RefusGeocodage | null;
   latitude: number | null;
   longitude: number | null;
   zone: string | null;
