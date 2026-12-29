@@ -3,7 +3,8 @@ import { assurerModelesSuivi } from "@/lib/restaurant/modeles-suivi";
 import { enregistrerFidelisation, ErreurFidelisation, preparerRelance, signalerReclamation } from "@/lib/restaurant/fidelisation";
 import { MESSAGE_NUMERO_REQUIS } from "@/lib/restaurant/commandes-commun";
 import { annulerGesteReclamation, ErreurReclamation, refuserGesteReclamation, validerGesteReclamation } from "@/lib/restaurant/reclamations";
-import { configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
+import { apercuFlow, configurerFlow, enregistrerSuggestions, ErreurFlow, validerSuggestions } from "@/lib/restaurant/flows/flows";
+import { lireVersionFlow } from "@/lib/restaurant/flows/flow-commun";
 import { after, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { modulesActifs } from "@/lib/publication/modules";
@@ -147,7 +148,18 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       const e = await lireEtablissementCommande(supabase, g, body.etablissement_id);
       if (!e.reglages.channel_account_id) return erreur(MESSAGE_NUMERO_REQUIS);
       try {
-        return ok(await configurerFlow(supabase, g, e.reglages.channel_account_id));
+        // Menu à listes (v5, par défaut) ou menu classique (v3).
+        return ok(await configurerFlow(supabase, g, e.reglages.channel_account_id, {}, lireVersionFlow(body.version)));
+      } catch (x) {
+        if (x instanceof ErreurFlow) return erreur(x.message, 409);
+        throw x;
+      }
+    }
+    case "restaurant.flow.apercu": {
+      const e = await lireEtablissementCommande(supabase, g, body.etablissement_id);
+      if (!e.reglages.channel_account_id) return erreur(MESSAGE_NUMERO_REQUIS);
+      try {
+        return ok(await apercuFlow(supabase, g, e.reglages.channel_account_id));
       } catch (x) {
         if (x instanceof ErreurFlow) return erreur(x.message, 409);
         throw x;

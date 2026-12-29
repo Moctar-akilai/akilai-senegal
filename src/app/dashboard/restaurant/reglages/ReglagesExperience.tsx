@@ -18,7 +18,7 @@ import { DELAIS_VALIDATION, LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATI
 type Saisie = { type: TypeMontant; valeur: string };
 const versSaisie = (v: { type: TypeMontant; valeur: number } | null): Saisie => ({ type: v?.type ?? "montant", valeur: v ? String(v.valeur) : "" });
 
-export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; detail?: string[]; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
+export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; detail?: string[]; version?: number | null; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
 
 function ChoixMontant({ label, valeur, devise, onChange, aide }: { label: string; valeur: Saisie; devise: "XOF" | "EUR"; onChange: (v: Saisie) => void; aide?: string }) {
   return (
@@ -306,9 +306,19 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
   const occupe = publication.enCours || enregistrement.enCours;
   const [suggestions, setSuggestions] = useState<string[]>(flow?.suggestions?.length ? flow.suggestions : ["Je veux commander", "Voir le menu", "Vos horaires et adresse"]);
 
+  // Menu à listes (v5) ou menu classique (v3, celui du 25/12) : bascule en un
+  // clic si l'un des deux ne s'affiche pas sur les téléphones.
+  const [version, setVersion] = useState<5 | 3>(flow?.version === 3 ? 3 : 5);
+  const apercu = useAction();
+  const [lienApercu, setLienApercu] = useState<{ url: string; expire_le: string | null } | null>(null);
   async function configurer() {
-    await publication.executer(() => ecrireDashboard("restaurant.flow.configurer", { etablissement_id: etablissementId }), { succes: "Menu WhatsApp publié" });
+    await publication.executer(() => ecrireDashboard("restaurant.flow.configurer", { etablissement_id: etablissementId, version }), { succes: version === 3 ? "Menu classique publié" : "Menu WhatsApp publié" });
+    setLienApercu(null);
     router.refresh();
+  }
+  async function ouvrirApercu() {
+    const r = await apercu.executer(() => ecrireDashboard<{ url: string; expire_le: string | null }>("restaurant.flow.apercu", { etablissement_id: etablissementId }), { succes: "Lien d'aperçu prêt" });
+    if (r?.ok && r.data) setLienApercu(r.data);
   }
   async function enregistrerSuggestions() {
     const r = await enregistrement.executer(
@@ -356,9 +366,46 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
             )}
           </div>
         )}
-        <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe} etat={publication.etat} libelleEncours="Publication…" libelleSucces="Publié">
-          {statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
-        </Bouton>
+        <fieldset>
+          <legend className="text-sm font-medium text-encre">Version du menu</legend>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                { v: 5, titre: "Menu à listes", texte: "Catégories et plats en listes avec photo, total en direct, résumé de la commande." },
+                { v: 3, titre: "Menu classique", texte: "Version plus légère (5 écrans), à utiliser si le menu à listes ne s'affiche pas." },
+              ] as const
+            ).map((o) => (
+              <label key={o.v} className={`flex cursor-pointer gap-2 rounded-md border p-3 text-sm ${version === o.v ? "border-encre bg-brume" : "border-bordure"}`}>
+                <input type="radio" name="version-menu" className="mt-1" checked={version === o.v} onChange={() => setVersion(o.v)} />
+                <span>
+                  <span className="font-medium text-encre">
+                    {o.titre}
+                    {flow?.version === o.v && statut === "actif" ? " (publié)" : ""}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-texte-secondaire">{o.texte}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="flex flex-wrap gap-2">
+          <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe} etat={publication.etat} libelleEncours="Publication…" libelleSucces="Publié">
+            {version === 3 ? (flow?.version === 3 && statut === "actif" ? "Republier le menu classique" : "Publier le menu classique") : statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
+          </Bouton>
+          {statut !== "non_configure" && (
+            <Bouton variante="discret" onClick={ouvrirApercu} disabled={!metaDisponible || occupe || apercu.enCours} etat={apercu.etat} libelleEncours="Préparation…">
+              Aperçu Meta
+            </Bouton>
+          )}
+        </div>
+        {lienApercu && (
+          <p className="break-all text-sm">
+            <a href={lienApercu.url} target="_blank" rel="noopener noreferrer" className="font-medium text-bleu-texte underline">
+              Ouvrir l&apos;aperçu du menu dans le navigateur
+            </a>
+            {lienApercu.expire_le && <span className="block text-xs text-texte-secondaire">Lien valable jusqu&apos;au {new Date(lienApercu.expire_le).toLocaleDateString("fr-FR")}.</span>}
+          </p>
+        )}
       </div>
 
       <div className="mt-6 border-t border-bordure pt-5">

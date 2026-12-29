@@ -136,7 +136,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
             metaDisponible={jetonMetaDisponible() || (!!ligneJeton && jetonGestionDisponible(ligneJeton as LigneJeton))}
             flow={
               flow
-                ? { statut: flow.statut === "actif" && !flowAJour(flow.flow_version) ? "erreur" : flow.statut, erreur: flow.statut === "actif" && !flowAJour(flow.flow_version) ? "Nouvelle version du menu WhatsApp disponible : cliquez sur « Republier le menu WhatsApp ». En attendant, le menu est envoyé sous forme de liste." : messageFlowPourClient(flow.erreur_code, flow.erreur), detail: flow.statut === "erreur" ? detailRefusMeta(flow.erreur) : [], publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }
+                ? { statut: flow.statut === "actif" && !flowAJour(flow.flow_version) ? "erreur" : flow.statut, erreur: flow.statut === "actif" && !flowAJour(flow.flow_version) ? "Nouvelle version du menu WhatsApp disponible : cliquez sur « Republier le menu WhatsApp ». En attendant, le menu est envoyé sous forme de liste." : messageFlowPourClient(flow.erreur_code, flow.erreur), detail: flow.statut === "erreur" ? detailRefusMeta(flow.erreur) : [], version: flow.flow_version ?? null, publie_le: (flow as unknown as { publie_le: string | null }).publie_le ?? null, suggestions: flow.suggestions ?? [], suggestions_appliquees_le: flow.suggestions_appliquees_le, suggestions_erreur: flow.suggestions_erreur }
                 : null
             }
           />

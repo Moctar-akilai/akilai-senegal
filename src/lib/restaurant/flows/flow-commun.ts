@@ -8,7 +8,7 @@
 // menuDisponible (menu HubRise compris). Une modification du menu est donc
 // visible tout de suite, sans republier le Flow.
 //
-// Écrans (v4, 29/12 : listes de navigation, routes en avant seulement) :
+// Écrans (v4/v5, 29/12 : listes de navigation, routes en avant seulement) :
 //   ACCUEIL → CATEGORIES_k → PRODUITS_k → PRODUIT_k → CATEGORIES_k+1 …
 //   CATEGORIES_k → RECAP_k → (CATEGORIES_k+1 | PRODUIT_k+1 | FIN)
 // - CATEGORIES : liste de navigation (photo, nom, nombre de plats, flèche),
@@ -44,7 +44,19 @@ import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 // v3 (25/12) : panier de plusieurs plats, clés de charge sans « action ».
 // v4 (29/12) : listes de navigation (NavigationList), fiche du plat avec total
 // en direct, retour aux catégories après chaque ajout, résumé de commande.
-export const FLOW_VERSION = 4;
+// v5 (29/12) : v4 allégée. Publiée par Meta, la v4 à 12 tours (50 écrans,
+// 227 Ko de Flow JSON) restait en chargement infini sur le téléphone et dans
+// l'aperçu du Gestionnaire WhatsApp, sans aucune requête au point de
+// terminaison : TOURS_FLOW ramené à 3 (14 écrans). Le numéro de version
+// change pour que la v4 publiée ne soit plus envoyée (liste en repli).
+export const FLOW_VERSION = 5;
+// Menu classique (v3, 5 écrans, flow-v3.ts) : republiable en un clic depuis
+// Réglages → Expérience si le menu à listes ne s'affiche pas.
+export const FLOW_VERSION_CLASSIQUE = 3;
+export type VersionFlow = typeof FLOW_VERSION | typeof FLOW_VERSION_CLASSIQUE;
+export const lireVersionFlow = (v: unknown): VersionFlow => (Number(v) === FLOW_VERSION_CLASSIQUE ? FLOW_VERSION_CLASSIQUE : FLOW_VERSION);
+// Taille maximale du Flow JSON visée (le client WhatsApp ne chargeait pas 227 Ko).
+export const TAILLE_MAX_FLOW_JSON = 80_000;
 export const ECRAN_ACCUEIL_FLOW = "ACCUEIL";
 export const ECRAN_FIN_FLOW = "FIN";
 // NavigationList : Flow JSON 6.2 et plus ; update/on-select-action : 6.0 et plus.
@@ -53,10 +65,13 @@ export const SLOTS_FLOW = 6;
 // Tours du menu : un tour = catégories → plats → fiche (ou résumé). Meta
 // interdit les cycles dans le routing_model : les écrans sont répétés
 // (CATEGORIES_A … CATEGORIES_L) pour revenir « aux catégories » après chaque
-// ajout en allant toujours en avant. 1 + 4 × 12 + 1 = 50 écrans (100 au plus).
+// ajout en allant toujours en avant. 1 + 4 × TOURS_FLOW + 1 écrans (100 au plus
+// chez Meta, mais 50 écrans ne s'affichaient pas : 3 tours = 14 écrans, environ
+// 57 Ko). Au dernier tour, le résumé invite à enregistrer puis à écrire les
+// autres plats dans la conversation. Ajustable ici (12 au plus, LETTRES_TOURS).
 // Identifiants d'écrans : lettres et « _ » seulement (Meta refuse les chiffres,
 // publication du 29/12 : « should only consist of alphabets and underscores »).
-export const TOURS_FLOW = 12;
+export const TOURS_FLOW: number = 3;
 export const LETTRES_TOURS = "ABCDEFGHIJKL";
 export const IDENTIFIANT_ECRAN_VALIDE = /^[A-Za-z_]+$/;
 export const LIMITES_FLOW = {
@@ -99,7 +114,7 @@ export function lireEcran(nom: string | undefined): { base: BaseEcran | "ACCUEIL
   const m = /^(CATEGORIES|PRODUITS|PRODUIT|RECAP)_([A-Z])$/.exec(nom ?? "");
   const i = m ? LETTRES_TOURS.indexOf(m[2]) : -1;
   if (!m || i < 0) return { base: null, tour: 1 };
-  return { base: m[1] as BaseEcran, tour: i + 1 };
+  return { base: m[1] as BaseEcran, tour: Math.min(i + 1, TOURS_FLOW) };
 }
 // Écran affiché après un ajout au tour t : catégories du tour suivant, ou le
 // résumé au dernier tour.
@@ -693,6 +708,9 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
     );
   }
   const vide = t ? "Ton panier est vide." : "Votre panier est vide.";
+  // Une liste de navigation exige au moins un élément (Meta) : panier vidé au
+  // dernier tour (ni « Continuer » ni « Enregistrer ») → ligne d'explication.
+  if (!elements.length) elements.push(element("vide", couperFlow(vide, LIMITES_FLOW.liste.titre), { recap: "1" }, { metadata: t ? "Ferme le menu et écris-moi ta commande" : "Fermez le menu et écrivez-nous votre commande" }));
   const limite = t ? "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi." : "Pour ajouter d'autres plats, enregistrez votre commande puis écrivez-nous.";
   return {
     screen: nomEcran("RECAP", tour),
