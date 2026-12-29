@@ -12,7 +12,7 @@ import { ConnexionStuart, type CompteStuartAffiche } from "./LivraisonStuart";
 import { LIBELLES_TAILLES, NOMS_COURTS, NOMS_PRESTATAIRES, TAILLES_COLIS, type Prestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { AVANCES_MINUTES, fraisClientUber, LIBELLES_AJUSTEMENT } from "@/lib/restaurant/uber/uber-commun";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
-import { MESSAGE_CAISSE_NON_CONNECTEE, MESSAGE_NUMERO_REQUIS, messageDoubleCourse, MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
+import { AVERTISSEMENT_LIVRAISON_FRANCE, MESSAGE_LIVRAISON_SANS_PAIEMENT, livraisonSansPaiement, paiementFrance, REGLAGES_DEFAUT, MESSAGE_CAISSE_NON_CONNECTEE, MESSAGE_NUMERO_REQUIS, messageDoubleCourse, MODES, type Livreur, type ModeCommande, type ReglagesCommande, type ReglagesLivraison, type ReglagesPaiement, type TypeZone } from "@/lib/restaurant/commandes-commun";
 
 // Réglages de commande d'un établissement (R1-b) : prise de commande par
 // l'assistant, modes, retrait, cadence ; livraison ; paiement.
@@ -595,17 +595,44 @@ export function ReglagesPaiementVue({
   const { etat, enregistrer } = useEnregistrer(etablissement.id, "paiement");
   const { modifie, marquerEnregistre } = useModificationsNonEnregistrees(v);
   const modesAffiches = modes.length ? modes : MODES.map((m) => m.code);
+  const france = paiementFrance(etablissement.devise);
+  // Livraison retirée pour le client (France sans paiement en ligne ni
+  // paiement à la livraison), d'après les réglages affichés.
+  const sansLivraison = livraisonSansPaiement({
+    modes,
+    paiement: { ...v, lien_texte: v.lien_texte || null, en_ligne: compte ? v.en_ligne : { sur_place: "non", a_emporter: "non", livraison: "non" } },
+    paiement_connecte: compte ? (compte.fournisseur as Fournisseur) : null,
+    livraison: REGLAGES_DEFAUT.livraison,
+  });
   return (
     <div className="space-y-5">
       <Carte>
-        <EnTeteCarte titre="Moyens de paiement" description="L'assistant les propose au client selon le mode de commande. Ces paiements se font chez vous : vous marquez la commande « Payée » dans l'écran Commandes." />
+        <EnTeteCarte
+          titre="Moyens de paiement"
+          description={
+            france
+              ? "Établissement en France : la livraison se paie en ligne avant l'envoi de la commande. Pour le retrait et le sur place, choisissez le paiement en ligne et/ou le paiement sur place."
+              : "L'assistant les propose au client selon le mode de commande. Ces paiements se font chez vous : vous marquez la commande « Payée » dans l'écran Commandes."
+          }
+        />
+        {sansLivraison && <p className="mb-3 rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{MESSAGE_LIVRAISON_SANS_PAIEMENT}</p>}
         <div className="grid gap-2">
           <Case coche={v.sur_place} onChange={(c) => setV({ ...v, sur_place: c })} aide="Au comptoir ou à table (sur place et à emporter).">
             Sur place
           </Case>
-          <Case coche={v.a_la_livraison} onChange={(c) => setV({ ...v, a_la_livraison: c })} aide="Le montant à encaisser est indiqué au livreur.">
+          <Case
+            coche={v.a_la_livraison}
+            onChange={(c) => setV({ ...v, a_la_livraison: c, exception_livraison: c ? v.exception_livraison : false })}
+            aide={france ? "Non proposé par défaut en France." : "Espèces, Wave ou Orange Money remis au livreur : le montant à encaisser lui est indiqué."}
+          >
             À la livraison
           </Case>
+          {france && v.a_la_livraison && v.exception_livraison && (
+            <p className="rounded-lg bg-bleu-pale p-3 text-sm text-encre">
+              Exception temporaire (établissement de démonstration) : le paiement à la livraison reste proposé tant qu&apos;aucun paiement en ligne n&apos;est connecté. Elle sera retirée automatiquement à la connexion de votre compte de paiement.
+            </p>
+          )}
+          {france && v.a_la_livraison && !v.exception_livraison && <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{AVERTISSEMENT_LIVRAISON_FRANCE}</p>}
           <Case coche={v.lien_actif} onChange={(c) => setV({ ...v, lien_actif: c })} aide="Lien de paiement ou numéro Wave, Orange Money… donné au client avec le récapitulatif ; vous confirmez à la main.">
             Lien ou numéro de paiement du restaurant
           </Case>
@@ -658,7 +685,7 @@ export function ReglagesPaiementVue({
               </ListeDeroulante>
               <ListeDeroulante
                 label="Validité du lien"
-                aide="Paiement obligatoire : à l'expiration, la commande est annulée et le client prévenu."
+                aide="La commande n'arrive en cuisine qu'une fois payée : à l'expiration du lien, elle est annulée et le client prévenu."
                 value={String(v.delai_lien_minutes)}
                 onChange={(e) => setV({ ...v, delai_lien_minutes: Number(e.target.value) })}
               >
@@ -670,7 +697,7 @@ export function ReglagesPaiementVue({
               </ListeDeroulante>
             </div>
             <p className="text-xs text-texte-secondaire">
-              Commande refusée ou annulée après paiement : rien n&apos;est remboursé automatiquement. La carte affiche « À rembourser » avec un lien vers votre tableau de bord ; vous remboursez depuis votre compte puis cliquez « Remboursée ».
+              Commande payée en ligne : elle n&apos;arrive en cuisine (et à votre caisse) qu&apos;une fois le paiement confirmé. Refusée ou annulée après paiement : remboursement automatique (Stripe, Flutterwave) ; en cas d&apos;échec, la carte affiche « À rembourser » avec un lien vers votre tableau de bord.
             </p>
           </div>
         </Carte>

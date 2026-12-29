@@ -31,6 +31,7 @@ import {
   empreintePanier,
   fraisAuTarifPrestataire,
   parPrestataire,
+  modesProposes,
   fraisLivraison,
   idCourt,
   LIMITES_COMMANDE,
@@ -122,6 +123,8 @@ export type ContexteRestaurant = {
   choixApplique?: { type: "article" | "mode" | "etablissement" | "adresse" | "paiement"; succes: boolean; texte: string } | null;
   // Dernier message du client (quantités explicites, intention de commande).
   dernierMessage?: string | null;
+  // Dernier message envoyé au client avant ce message (question posée).
+  dernierSortant?: string | null;
   // Références déjà ajoutées pour CE message (choix de liste, appel
   // précédent) : jamais ajoutées une seconde fois sans quantité explicite.
   ajoutsMessage?: string[];
@@ -295,8 +298,11 @@ export async function chargerContexteRestaurant(
   // Instagram, un autre numéro, ni un établissement sans numéro).
   if (entree.conversation.canal !== "whatsapp" || !entree.conversation.channel_account_id) return null;
   // Lectures indépendantes lancées ensemble (moins d'allers-retours).
-  const [modules, etablissementsLus] = await Promise.all([modulesActifs(supabase, entree.gestionnaireId), etablissementsCommande(supabase, entree.gestionnaireId)]);
+  const [modules, lus] = await Promise.all([modulesActifs(supabase, entree.gestionnaireId), etablissementsCommande(supabase, entree.gestionnaireId)]);
   if (!modules.includes("restaurant")) return null;
+  // Modes proposés au client : livraison retirée sans moyen de paiement
+  // possible (France sans paiement en ligne connecté).
+  const etablissementsLus = lus.map((e) => ({ ...e, reglages: { ...e.reglages, modes: modesProposes(e.reglages) } }));
   const actifs = etablissementsPourConversation(etablissementsLus, entree.conversation);
   if (actifs.length === 0) return null;
   const { maintenant } = entree;
@@ -445,6 +451,12 @@ export async function chargerContexteRestaurant(
     interactifs: entree.conversation.canal === "whatsapp",
     choixApplique,
     dernierMessage: dernier?.contenu ?? null,
+    dernierSortant: (() => {
+      const h = entree.historique;
+      const i = dernier ? h.lastIndexOf(dernier) : h.length;
+      for (let k = i - 1; k >= 0; k--) if (h[k].direction === "sortant") return h[k].contenu ?? null;
+      return null;
+    })(),
     ajoutsMessage,
     panierAbandonne,
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
@@ -1012,7 +1024,7 @@ export type ContexteExecutionRestaurant = {
   ctx: ContexteRestaurant;
   pieces: PiecesRestaurant;
   maintenant: Date;
-  deps?: { creerSessionFlow?: typeof creerSessionFlow; creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier; geocoder?: typeof geocoderAdresse; geocodage?: boolean };
+  deps?: { creerSessionFlow?: typeof creerSessionFlow; creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier; geocoder?: typeof geocoderAdresse; geocodage?: boolean; classerMode?: (question: string, message: string) => Promise<ReponseMode | null> };
 };
 
 function resoudreCreneau(ctx: ContexteRestaurant, valeur: string, mode: ModeCommande, maintenant: Date): { creneau: string } | { erreur: string } {
@@ -2109,6 +2121,11 @@ export const PANIER_ABANDONNE_MS = 20 * 60_000;
 export function intentionCommande(t: string | null | undefined): boolean {
   if (!t) return false;
   const x = normaliser(t);
+  // « Commande », « une commande stp », « je veux faire une commande » (test
+  // du 29/12 à 16:41 : « Commande » seul partait à l'IA, qui imitait la
+  // question du mode sans que l'étape soit mémorisée).
+  if (/^(une |nouvelle |une nouvelle )?commande( (stp|svp|s il (te|vous) plait|please))?$/.test(x)) return true;
+  if (/\bje (veux|voudrais|souhaite|aimerais|vais) (faire |passer )?(une |ma )?(nouvelle )?commande\b/.test(x) || /\b(je commande|j aimerais commander|je voulais commander)\b/.test(x)) return true;
   return /\b(commander|passer (une |ma )?commande|faire (une )?commande|je (veux|voudrais|souhaite|souhaiterais) (commander|manger)|voir (le |la |votre )?(menu|carte)|le menu|la carte|votre menu|votre carte|qu est ce que vous (avez|proposez)|vous avez quoi|order|see the menu|the menu|your menu)\b/.test(x);
 }
 
@@ -3030,6 +3047,36 @@ export function horsEtape(t: string, menu: MenuCompact): boolean {
   return nommeUnPlat(t, menu);
 }
 
+// Réponse libre à « Je te livre au … comme d'habitude, ou tu passes la
+// récupérer ? » (test du 29/12 à 16:41 : « Oui a cette adresse » n'était pas
+// reconnu). null : les règles ne suffisent pas (l'IA classe en secours).
+export type ReponseMode = "livraison_habituelle" | "livraison" | "a_emporter" | "sur_place" | "autre_adresse";
+export function reponseModeLibre(t: string, habituelle: boolean): ReponseMode | null {
+  const n = normaliser(t);
+  if (!n || t.includes("?")) return null;
+  if (ressembleAdresse(t)) return "autre_adresse";
+  const livr = /\b(livr\w*|delivery|deliver)\b/.test(n);
+  const retrait =
+    /\b(je passe|passer? (la |le )?(prendre|chercher|recuperer)|je (viens|viendrai|vais venir|passerai)|venir (la |le )?(chercher|prendre|recuperer)|je (la |le )?(recupere|recupererai|prends|prendrai)|recuperer|emporter|retrait|a emporter|take ?away|pick ?up|collect|chercher)\b/.test(n);
+  if (retrait && !livr) return "a_emporter";
+  if (/\b(sur place|au restaurant|manger la bas|dine in|eat in)\b/.test(n) && !livr) return "sur_place";
+  if (/\b(autre adresse|ailleurs|pas (a |chez )?(cette|la meme) adresse|nouvelle adresse|une autre)\b/.test(n)) return "autre_adresse";
+  if (/^(non|nan|no|nope|pas)\b/.test(n)) return null;
+  const habituelleTexte = /\b(meme adresse|cette adresse|a l adresse|chez moi|a la maison|domicile|comme d hab\w*|comme d habitude|comme la derniere fois|comme toujours|comme avant|pareil|la bas|la meme|ici meme)\b/.test(n);
+  const accord = /^(oui|ouais|ouai|ouep|ok|okay|okey|d accord|dac|parfait|volontiers|yes|yep|yeah|sure|top|super|nickel|go|carrement|bien sur|exact|exactement|ca marche|vas y|allez|avec plaisir|stp|svp|s il te plait|merci|livre|livrez)\b/.test(n);
+  if (habituelle && (habituelleTexte || (accord && n.split(" ").length <= 8))) return "livraison_habituelle";
+  if (livr) return habituelle ? "livraison_habituelle" : "livraison";
+  return null;
+}
+
+// Le dernier message envoyé posait la question du mode (écrite par le
+// serveur ou imitée par l'IA) : la réponse libre est lue comme telle.
+export function questionModePosee(texte: string | null | undefined): boolean {
+  if (!texte) return false;
+  const n = normaliser(texte);
+  return /\b(livre|livrer)\b.*\b(recuperer|emporter|sur place)\b/.test(n) || /\bcomme d habitude\b.*\b(recuperer|emporter)\b/.test(n) || /\bte faire livrer\b|\betre livre\b/.test(n);
+}
+
 const modeDepuisTexte = (t: string): ModeCommande | null => {
   const n = normaliser(t);
   if (/\b(livr\w*|domicile|chez moi|delivery|deliver)\b/.test(n)) return "livraison";
@@ -3073,7 +3120,9 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
   if (!msg || ctx.choix || ctx.choixApplique || ctx.flowTermine || ctx.tableDetectee || ctx.panierAbandonne) return null;
   if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) return null;
   const p = ctx.panier;
-  const etape = etapeAttendueValide(p, maintenant);
+  // Étape mémorisée, sinon question du mode lue dans le dernier message
+  // envoyé (une question déjà posée n'est jamais reposée).
+  const etape = etapeAttendueValide(p, maintenant) ?? (!p.mode && questionModePosee(ctx.dernierSortant) ? "mode" : null);
   const run = execution(x);
   const { exec, fin } = run;
   const T = ton(ctx, pieces.langue);
@@ -3122,6 +3171,15 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
   const apresAdresse = async () => {
     const e = prochaineEtape(ctx, maintenant, pieces.langue);
     if (["adresse", "code_postal", "quartier", "hors_zone", "position", "confirmation_adresse"].includes(e.etape)) return fin(poserEtape(pieces, e));
+    return suiteCommande(x, "", run);
+  };
+
+  const retenirHabituelle = async () => {
+    appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+    await sauverPanier(x.supabase, ctx, maintenant);
+    run.outils.push("gerer_panier");
+    noterAction(pieces, ctx, maintenant, "adresse");
+    pieces.interactif = null;
     return suiteCommande(x, "", run);
   };
 
@@ -3185,13 +3243,37 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
           pieces.interactif = null;
           return apresAdresse();
         }
-        if (habituelle && (mode === "livraison" || (!mode && reponseOui(msg)))) {
-          appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
-          await sauverPanier(x.supabase, ctx, maintenant);
-          run.outils.push("gerer_panier");
-          noterAction(pieces, ctx, maintenant, "adresse");
+        const libre = reponseModeLibre(msg, !!habituelle);
+        if (habituelle && (mode === "livraison" || (!mode && reponseOui(msg)) || libre === "livraison_habituelle")) return retenirHabituelle();
+      }
+      const libre = reponseModeLibre(msg, etape === "mode" && !!adresseHabituelleProposee(ctx, maintenant));
+      if (!mode && (libre === "a_emporter" || libre === "sur_place") && modes.includes(libre)) {
+        await preciser({ mode: libre });
+        if (p.mode === libre) {
           pieces.interactif = null;
           return suiteCommande(x, "", run);
+        }
+      }
+      // Règles insuffisantes : l'IA classe la réponse (une seule requête
+      // courte), jamais pour une question ou un message sans rapport.
+      if (!mode && !libre && !hors && etape === "mode" && msg.length <= 160 && x.deps?.classerMode) {
+        const question = prochaineEtape(ctx, maintenant, pieces.langue).texte;
+        const choix = await x.deps.classerMode(question, msg).catch(() => null);
+        const habituelle = adresseHabituelleProposee(ctx, maintenant);
+        if (choix === "livraison_habituelle" && habituelle) return retenirHabituelle();
+        if ((choix === "a_emporter" || choix === "sur_place" || choix === "livraison") && modes.includes(choix)) {
+          await preciser({ mode: choix });
+          if (p.mode === choix) {
+            pieces.interactif = null;
+            return suiteCommande(x, "", run);
+          }
+        }
+        if (choix === "autre_adresse" && modes.includes("livraison")) {
+          p.adresse_habituelle_refusee = true;
+          p.adresse = null;
+          await preciser({ mode: "livraison" });
+          pieces.interactif = null;
+          return apresAdresse();
         }
       }
       if (mode && ctx.etablissement.reglages.modes.includes(mode) && !(etape === "sur_place_ferme" && mode === "sur_place")) {
@@ -3235,7 +3317,7 @@ export async function reponseLibreServeur(x: ContexteExecutionRestaurant): Promi
     case "adresse_habituelle": {
       if (p.mode !== "livraison") return rappel();
       const h = ctx.contact.memoire?.adresse;
-      if (reponseOui(msg) && h?.texte && !ressembleAdresse(msg)) {
+      if ((reponseOui(msg) || reponseModeLibre(msg, true) === "livraison_habituelle") && h?.texte && !ressembleAdresse(msg)) {
         appliquerChoix("ADRESSE_HABITUELLE", p, ctx.etablissement, ctx.menu, ctx.contact.memoire);
         await sauverPanier(x.supabase, ctx, maintenant);
         run.outils.push("gerer_panier");

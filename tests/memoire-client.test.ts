@@ -89,7 +89,7 @@ function base(contact: { nom?: string | null; memoire?: Record<string, unknown> 
     cadence_max_par_creneau: null,
     pause_jusqu_au: null,
     livraison: { zones: [{ id: "z1", nom: "Zone 1", type: "codes_postaux", frais: 0, valeurs: ["31000"], rayon_km: null }], minimum: 0, livreurs: [], expedition: "livreurs", frais_mode: "zones", prestataire: null, delai_minutes: 30, seuil_gratuit: null },
-    paiement: {},
+    paiement: { a_la_livraison: true, exception_livraison: true },
     paiement_connecte: null,
     channel_account_id: NUMERO,
     menu_source: "akilai",

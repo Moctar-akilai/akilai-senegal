@@ -208,7 +208,7 @@ describe("restaurant R1-b : l'assistant prend la commande", () => {
     expect(pieces.recap).toContain("2 × Yassa");
     expect(pieces.recap).toContain("Remarque : sans piment");
     expect(pieces.recap).toContain("À emporter");
-    expect(pieces.recap).toContain("💳 Paiement sur place");
+    expect(pieces.recap).toContain("💳 Paiement au retrait");
     expect(pieces.recap).toMatch(/Total : 6\s000 F CFA/);
     expect(pieces.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
 

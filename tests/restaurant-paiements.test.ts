@@ -199,12 +199,12 @@ describe("restaurant R1-c : paiement dans la commande", () => {
     expect(b.table("notifications")).toHaveLength(0);
   });
 
-  it("au choix du client : commande annoncée tout de suite ; lien impossible → rien d'enregistré", async () => {
+  it("au choix du client, paiement en ligne choisi : la commande attend le paiement (jamais en cuisine avant) ; lien impossible → rien d'enregistré", async () => {
     const b = base();
     const annonces: unknown[] = [];
     const c = await creerCommande(b.client(), entree({ sur_place: "non", a_emporter: "choix", livraison: "non" }), { preparerLien: lienFactice, notifierEquipe: async (_s, x) => (annonces.push(x), { envoyes: 0, raison: null }), maintenant: () => MAINTENANT });
-    expect(c.statut).toBe("nouvelle");
-    expect(annonces).toHaveLength(1);
+    expect(c.statut).toBe("attente_paiement");
+    expect(annonces).toHaveLength(0);
 
     const b2 = base();
     await expect(

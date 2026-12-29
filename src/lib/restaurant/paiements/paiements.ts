@@ -1,3 +1,4 @@
+import { enLigneParDefaut, paiementFrance } from "@/lib/restaurant/commandes-commun";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
@@ -153,7 +154,20 @@ export async function connecterComptePaiement(supabase: SupabaseClient, gestionn
     console.error("[restaurant] Compte de paiement non enregistré", { etablissement: e.id, code: error?.code });
     throw new ErreurPaiement("Enregistrement impossible. Réessayez.", 500);
   }
-  await supabase.from("restaurant_etablissements").update({ paiement_connecte: fournisseur }).eq("id", e.id).eq("gestionnaire_id", gestionnaireId);
+  // Règles du pays appliquées à la connexion : paiement en ligne jamais
+  // réglé → valeurs par défaut (France : livraison payée en ligne avant
+  // l'envoi) ; exception temporaire de démonstration (paiement à la
+  // livraison en France sans paiement en ligne) retirée.
+  const { data: ligne } = await supabase.from("restaurant_etablissements").select("devise, paiement").eq("id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const actuel = ((ligne as { paiement?: Record<string, unknown> } | null)?.paiement ?? {}) as Record<string, unknown>;
+  const devise = (ligne as { devise?: string } | null)?.devise ?? null;
+  const paiement: Record<string, unknown> = { ...actuel };
+  if (paiement.en_ligne === undefined) paiement.en_ligne = enLigneParDefaut(devise);
+  if (paiement.exception_livraison === true) {
+    paiement.exception_livraison = false;
+    if (paiementFrance(devise)) paiement.a_la_livraison = false;
+  }
+  await supabase.from("restaurant_etablissements").update({ paiement_connecte: fournisseur, paiement }).eq("id", e.id).eq("gestionnaire_id", gestionnaireId);
   console.info("[restaurant] Compte de paiement connecté", { etablissement: e.id, fournisseur, test, notification });
   return publier(data as Record<string, unknown>);
 }

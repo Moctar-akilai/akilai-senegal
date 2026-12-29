@@ -80,6 +80,13 @@ export type ReglagesPaiement = {
   delai_lien_minutes: number;
   // Relance du lien non payé (minutes après la validation), une seule fois.
   rappel_minutes: number;
+  // Exception temporaire (établissement de démonstration en France) :
+  // paiement à la livraison gardé tant qu'aucun paiement en ligne n'est
+  // connecté ; retirée toute seule à la connexion d'un compte de paiement.
+  exception_livraison?: boolean;
+  // Devise de l'établissement (lue avec la ligne, jamais enregistrée ici) :
+  // règles par pays (EUR = France, XOF = Sénégal).
+  devise?: string | null;
 };
 
 export type ReglagesCommande = {
@@ -238,15 +245,37 @@ function lireAjustement(v: unknown): AjustementUber {
   return { mode: o.mode, pourcentage: typeof o.pourcentage === "number" ? o.pourcentage : 0, fixe: typeof o.fixe === "number" ? o.fixe : 0 };
 }
 
-export function lireReglagesPaiement(v: unknown): ReglagesPaiement {
+// Règles de paiement par pays (devise de l'établissement) :
+// - France (EUR) : la livraison se paie en ligne avant l'envoi de la
+//   commande ; le paiement à la livraison n'est pas proposé par défaut
+//   (activable avec un avertissement) ; retrait et sur place : en ligne et/ou
+//   sur place au choix du restaurant.
+// - Sénégal (XOF) : paiement à la livraison (espèces, Wave, Orange Money au
+//   livreur) proposé, en plus du paiement en ligne si un fournisseur est
+//   connecté.
+export const paiementFrance = (devise: string | null | undefined) => devise === "EUR";
+export function enLigneParDefaut(devise: string | null | undefined): Record<ModeCommande, ChoixEnLigne> {
+  return paiementFrance(devise) ? { livraison: "obligatoire", a_emporter: "choix", sur_place: "choix" } : { livraison: "choix", a_emporter: "choix", sur_place: "choix" };
+}
+export const AVERTISSEMENT_LIVRAISON_FRANCE =
+  "En France, le paiement à la livraison est déconseillé : le livreur n'encaisse généralement rien, et une commande non payée peut ne jamais être réglée. Préférez le paiement en ligne avant l'envoi de la commande.";
+export const MESSAGE_LIVRAISON_SANS_PAIEMENT =
+  "La livraison n'est pas proposée à vos clients : en France, elle se paie en ligne avant l'envoi de la commande, et aucun compte de paiement n'est connecté. Connectez Stripe (ou un autre fournisseur) ci-dessous pour la proposer.";
+
+export function lireReglagesPaiement(v: unknown, devise: string | null = null, connecte = false): ReglagesPaiement {
   const o = objet(v);
   const d = REGLAGES_DEFAUT.paiement;
+  const france = paiementFrance(devise);
   return {
     sur_place: typeof o.sur_place === "boolean" ? o.sur_place : d.sur_place,
-    a_la_livraison: typeof o.a_la_livraison === "boolean" ? o.a_la_livraison : d.a_la_livraison,
+    a_la_livraison: typeof o.a_la_livraison === "boolean" ? o.a_la_livraison : france ? false : d.a_la_livraison,
     lien_actif: o.lien_actif === true,
     lien_texte: typeof o.lien_texte === "string" && o.lien_texte ? o.lien_texte : null,
-    en_ligne: lireEnLigne(o.en_ligne),
+    // Paiement en ligne jamais réglé : valeurs par défaut du pays dès qu'un
+    // compte est connecté.
+    en_ligne: o.en_ligne === undefined && connecte ? enLigneParDefaut(devise) : lireEnLigne(o.en_ligne),
+    exception_livraison: o.exception_livraison === true,
+    devise,
     delai_lien_minutes: DELAIS_LIEN.includes(Number(o.delai_lien_minutes)) ? Number(o.delai_lien_minutes) : DELAI_LIEN_DEFAUT,
     rappel_minutes: DELAIS_RAPPEL_PAIEMENT.includes(Number(o.rappel_minutes)) ? Number(o.rappel_minutes) : RAPPEL_PAIEMENT_DEFAUT,
   };
@@ -271,7 +300,7 @@ export function lireReglages(ligne: Record<string, unknown>): ReglagesCommande {
     cadence_max_par_creneau: typeof ligne.cadence_max_par_creneau === "number" ? ligne.cadence_max_par_creneau : null,
     pause_jusqu_au: typeof ligne.pause_jusqu_au === "string" ? ligne.pause_jusqu_au : null,
     livraison: lireReglagesLivraison(ligne.livraison),
-    paiement: lireReglagesPaiement(ligne.paiement),
+    paiement: lireReglagesPaiement(ligne.paiement, typeof ligne.devise === "string" ? ligne.devise : null, FOURNISSEURS_PAIEMENT.includes(ligne.paiement_connecte as Fournisseur)),
     paiement_connecte: FOURNISSEURS_PAIEMENT.includes(ligne.paiement_connecte as Fournisseur) ? (ligne.paiement_connecte as Fournisseur) : null,
     channel_account_id: typeof ligne.channel_account_id === "string" ? ligne.channel_account_id : null,
     experience: lireExperience(ligne.experience),
@@ -401,6 +430,7 @@ export function validerPaiement(v: unknown): ReglagesPaiement | string {
     en_ligne: lireEnLigne(o.en_ligne),
     delai_lien_minutes: delai,
     rappel_minutes: rappel,
+    exception_livraison: o.exception_livraison === true && o.a_la_livraison === true,
   };
   if (p.lien_actif && !p.lien_texte) return "Indiquez le lien ou le numéro de paiement (par exemple « Wave au 77 000 00 00 »).";
   const enLigne = Object.values(p.en_ligne).some((c) => c !== "non");
@@ -428,6 +458,14 @@ export function paiementsPossibles(mode: ModeCommande | null, p: ReglagesPaiemen
   if (enLigne === "choix") liste.push("en_ligne");
   return liste;
 }
+
+// Modes proposés au client : la livraison est retirée quand aucun moyen de
+// paiement ne lui est possible (France sans paiement en ligne connecté ni
+// paiement à la livraison).
+export function modesProposes(r: Pick<ReglagesCommande, "modes" | "paiement" | "paiement_connecte" | "livraison">): ModeCommande[] {
+  return r.modes.filter((m) => m !== "livraison" || paiementsPossibles("livraison", r.paiement, !!r.paiement_connecte, parPrestataire(r.livraison)).length > 0);
+}
+export const livraisonSansPaiement = (r: Pick<ReglagesCommande, "modes" | "paiement" | "paiement_connecte" | "livraison">) => r.modes.includes("livraison") && !modesProposes(r).includes("livraison");
 
 export const paiementEnLigneObligatoire = (mode: ModeCommande | null, p: ReglagesPaiement, connecte: boolean) => connecte && !!mode && p.en_ligne[mode] === "obligatoire";
 
@@ -981,10 +1019,10 @@ export function texteRecapitulatif(
   for (const r of remises) lignes.push(`${en ? "Discount" : "Remise"} ${r.libelle} : -${prix(r.montant)}`);
   if (p.paiement) {
     const fr: Record<ModePaiement, string> = {
-      sur_place: "Paiement sur place",
+      sur_place: p.mode === "a_emporter" ? "Paiement au retrait" : "Paiement sur place",
       livraison: "Paiement à la livraison",
       lien: `Paiement par lien ou numéro${entree.paiementTexte ? ` (${entree.paiementTexte})` : ""}`,
-      en_ligne: "Paiement en ligne (lien envoyé juste après)",
+      en_ligne: "Paiement en ligne",
     };
     lignes.push(`💳 ${en ? PAIEMENTS_EN[p.paiement] : fr[p.paiement]}`);
   }

@@ -34,6 +34,7 @@ import {
   prochaineEtape,
   repriseEtape,
   reponseLibreServeur,
+  type ReponseMode,
   ressembleRecapitulatif,
   texteIntroListe,
   demandeMenuSeule,
@@ -638,7 +639,33 @@ async function genererReponseInterne(
   // paiement, heure…) ou explication de l'étape au client qui ne comprend
   // pas, sans appel à OpenAI.
   if (restaurant && contexte.supabase && !restaurant.choix) {
-    const r = await mesurer("serveur:etape", () => reponseLibreServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
+    // Secours de l'IA pour une réponse libre au mode que les règles ne
+    // reconnaissent pas (une requête courte en JSON, gpt-4o-mini).
+    const classerMode = async (question: string, message: string): Promise<ReponseMode | null> => {
+      const c = await mesurer("openai:classer_mode", () =>
+        creerCompletion({
+          model: "gpt-4o-mini",
+          temperature: 0,
+          max_tokens: 30,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content:
+                'Un restaurant a posé une question au client sur le mode de sa commande. Classe la réponse du client. Réponds en JSON {"choix": …} avec une seule valeur : "livraison_habituelle" (oui, livraison à l\'adresse proposée), "autre_adresse" (livraison ailleurs), "a_emporter" (il passe la récupérer), "sur_place" (il mange sur place), "aucun" (autre chose ou incertain).',
+            },
+            { role: "user", content: `Question : ${question}\nRéponse du client : ${message}` },
+          ],
+        })
+      );
+      try {
+        const v = JSON.parse(c.choices[0]?.message?.content ?? "{}").choix;
+        return ["livraison_habituelle", "autre_adresse", "a_emporter", "sur_place", "livraison"].includes(v) ? (v as ReponseMode) : null;
+      } catch {
+        return null;
+      }
+    };
+    const r = await mesurer("serveur:etape", () => reponseLibreServeur({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: { classerMode, ...contexte.depsRestaurant } }));
     if (r) {
       for (const o of r.outils) traces.push({ outil: o, succes: true });
       const chrono = chronoActuel();

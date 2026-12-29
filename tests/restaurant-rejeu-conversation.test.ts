@@ -22,9 +22,11 @@ import {
   ressembleAdresse,
   type ContexteExecutionRestaurant,
   type ContexteRestaurant,
+  questionModePosee,
+  intentionCommande,
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
-import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
+import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, lireReglages, livraisonSansPaiement, modesProposes, paiementsPossibles, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
 import type { EtablissementCommande } from "@/lib/restaurant/commandes";
 
 // Rejeu du test réel du 22 décembre 2026 (vers 23 h 42 UTC) : mêmes messages
@@ -85,7 +87,7 @@ function base() {
       delai_minutes: 30,
       seuil_gratuit: null,
     },
-    paiement: {},
+    paiement: { a_la_livraison: true, exception_livraison: true },
     paiement_connecte: null,
     channel_account_id: NUMERO,
     menu_source: "akilai",
@@ -1338,6 +1340,66 @@ describe("parcours de commande du 25 décembre", () => {
     expect(oui.b.table("restaurant_paniers")[0]).toMatchObject({ mode: "livraison", adresse: { texte: "6 rue de la Pomme" } });
   });
 
+  // Test réel du 29/12 à 16:41 : « Oui a cette adresse » n'était pas
+  // reconnu (envoyé à l'IA), le menu partait puis la question du mode était
+  // reposée après la commande.
+  it("rejeu du 29/12 16:41 : réponses libres à « Je te livre au … ou tu passes la récupérer ? »", async () => {
+    const essai = async (texte: string) => {
+      const r = await rejouer([{ client: "Je veux commander", script: sansIA }, { client: texte, script: sansIA }], {
+        debut: DEBUT_25,
+        deps,
+        memoire: { adresse: adresseMemoireDepuis(ADRESSE, DEBUT_25)! },
+        preparer: ancienneLivraison,
+      });
+      return { texte: r.resultats[1].texte, panier: r.b.table("restaurant_paniers")[0], requetes: r.resultats[1].requetes.length };
+    };
+    for (const t of ["Oui a cette adresse", "oui à cette adresse", "ok", "Oui chez moi", "comme d'hab", "livre-moi", "à la même adresse", "Oui, là-bas", "oui livraison stp", "Volontiers"]) {
+      const r = await essai(t);
+      expect(r.requetes, t).toBe(0);
+      expect(r.panier, t).toMatchObject({ mode: "livraison", adresse: { texte: "6 rue de la Pomme" } });
+      expect(r.texte, t).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    }
+    for (const t of ["je passe", "Je viens la chercher", "je la récupère", "à emporter", "Non je passe la prendre", "je viendrai"]) {
+      const r = await essai(t);
+      expect(r.requetes, t).toBe(0);
+      expect(r.panier, t).toMatchObject({ mode: "a_emporter" });
+    }
+  });
+
+  it("rejeu du 29/12 16:41 : « Commande » seul ouvre la commande par le serveur (étape mémorisée)", async () => {
+    const { b, resultats } = await rejouer([{ client: "Commande", script: sansIA }, { client: "Oui a cette adresse", script: sansIA }], {
+      debut: DEBUT_25,
+      deps,
+      memoire: { adresse: adresseMemoireDepuis(ADRESSE, DEBUT_25)! },
+      preparer: ancienneLivraison,
+    });
+    expect(resultats[0].texte).toBe("Avec plaisir Mohamed ! 😊 Je te livre au 6 rue de la Pomme comme d'habitude, ou tu passes la récupérer ?");
+    expect(resultats[1].texte).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    expect(b.table("restaurant_paniers")[0]).toMatchObject({ mode: "livraison" });
+    // La question imitée par l'IA (sans étape mémorisée) est reconnue aussi.
+    expect(questionModePosee("Avec plaisir Mohamed ! 😊 Je te livre au 6 rue de la pomme comme d'habitude, ou tu préfères passer la récupérer ?")).toBe(true);
+    expect(intentionCommande("Ma commande n'est pas arrivée")).toBe(false);
+  });
+
+  it("rejeu du 29/12 16:41 : règles insuffisantes → l'IA classe la réponse, la question n'est jamais reposée après la commande", async () => {
+    const classe = (choix: string): Script => (req) => {
+      expect(JSON.stringify(req.messages)).toContain("Je te livre");
+      return { choices: [{ message: { role: "assistant", content: JSON.stringify({ choix }) } }] } as never;
+    };
+    const { b, resultats } = await rejouer(
+      [
+        { client: "Je veux commander", script: sansIA },
+        { client: "Bah évidemment mon pote, tu connais", script: classe("livraison_habituelle") },
+        finFlow([{ ref: "P3", nom: "Coca-cola", prix: 2.5, quantite: 1 }]),
+      ],
+      { debut: DEBUT_25, deps, memoire: { adresse: adresseMemoireDepuis(ADRESSE, DEBUT_25)! }, preparer: ancienneLivraison }
+    );
+    expect(resultats[1].requetes).toHaveLength(1);
+    expect(resultats[1].texte).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    expect(b.table("restaurant_paniers")[0]).toMatchObject({ mode: "livraison", adresse: { texte: "6 rue de la Pomme" } });
+    expect(resultats[2].texte).not.toMatch(/Je te livre|récupérer/);
+  });
+
   it("nouveau client : « Avec plaisir ! 😊 Tu veux te faire livrer ou passer récupérer ? », sans « Comme la dernière fois »", async () => {
     const { resultats } = await rejouer([{ client: "Je veux commander", script: sansIA }, { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA }], {
       debut: DEBUT_25,
@@ -1360,6 +1422,68 @@ describe("parcours de commande du 25 décembre", () => {
     });
     expect(resultats[0].texte).toBe("Avec plaisir ! 😊 Tu veux te faire livrer ou passer récupérer ?");
     expect(resultats[0].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "MODE:livraison", titre: "Livraison" }, { id: "MODE:a_emporter", titre: "À emporter" }] });
+  });
+
+  describe("règle de paiement selon le pays (29/12)", () => {
+    it("France sans paiement en ligne : la livraison n'est pas proposée au client", async () => {
+      const { resultats } = await rejouer([{ client: "Je veux commander", script: sansIA }], {
+        debut: DEBUT_25,
+        deps,
+        nomContact: null,
+        preparer: (bb) => {
+          bb.table("restaurant_etablissements")[0].paiement = {};
+        },
+      });
+      expect(resultats[0].texte).toBe("Avec plaisir ! 😊 Tu veux passer récupérer ou manger sur place ?");
+      expect(JSON.stringify(resultats[0].interactif)).not.toContain("MODE:livraison");
+    });
+
+    it("France avec Stripe : livraison proposée et payée en ligne seulement (jamais à la livraison) ; retrait au choix", async () => {
+      const { resultats } = await rejouer([{ client: "Je veux commander", script: sansIA }], {
+        debut: DEBUT_25,
+        deps,
+        nomContact: null,
+        preparer: (bb) => {
+          const e = bb.table("restaurant_etablissements")[0];
+          e.paiement = {};
+          e.paiement_connecte = "stripe";
+        },
+      });
+      expect(resultats[0].texte).toBe("Avec plaisir ! 😊 Tu veux te faire livrer, passer récupérer ou manger sur place ?");
+      const r = lireReglages({ devise: "EUR", modes: ["livraison", "a_emporter", "sur_place"], paiement: {}, paiement_connecte: "stripe" });
+      expect(paiementsPossibles("livraison", r.paiement, true)).toEqual(["en_ligne"]);
+      expect(paiementsPossibles("a_emporter", r.paiement, true)).toEqual(["sur_place", "en_ligne"]);
+      // Le restaurant active quand même le paiement à la livraison : proposé,
+      // avec un avertissement dans Réglages → Paiement.
+      expect(paiementsPossibles("livraison", { ...r.paiement, a_la_livraison: true, en_ligne: { ...r.paiement.en_ligne, livraison: "choix" } }, true)).toEqual(["livraison", "en_ligne"]);
+    });
+
+    it("France, exception de démonstration : paiement à la livraison gardé sans Stripe", () => {
+      const r = lireReglages({ devise: "EUR", modes: ["livraison", "a_emporter"], paiement: { a_la_livraison: true, exception_livraison: true }, paiement_connecte: null });
+      expect(modesProposes(r)).toEqual(["livraison", "a_emporter"]);
+      expect(paiementsPossibles("livraison", r.paiement, false)).toEqual(["livraison"]);
+      expect(livraisonSansPaiement(lireReglages({ devise: "EUR", modes: ["livraison"], paiement: {}, paiement_connecte: null }))).toBe(true);
+    });
+
+    it("Sénégal : paiement à la livraison proposé, plus le paiement en ligne si un fournisseur est connecté", () => {
+      const sans = lireReglages({ devise: "XOF", modes: ["livraison", "a_emporter"], paiement: {}, paiement_connecte: null });
+      expect(modesProposes(sans)).toEqual(["livraison", "a_emporter"]);
+      expect(paiementsPossibles("livraison", sans.paiement, false)).toEqual(["livraison"]);
+      const avec = lireReglages({ devise: "XOF", modes: ["livraison", "a_emporter"], paiement: {}, paiement_connecte: "paydunya" });
+      expect(paiementsPossibles("livraison", avec.paiement, true)).toEqual(["livraison", "en_ligne"]);
+    });
+
+    it("récapitulatif : « Paiement en ligne », « Paiement au retrait », « Paiement à la livraison »", () => {
+      const recap = (mode: "livraison" | "a_emporter", paiement: "en_ligne" | "sur_place" | "livraison") =>
+        texteRecapitulatif(
+          { ...panierVide(E), mode, paiement, adresse: mode === "livraison" ? { texte: "6 rue de la pomme", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: null, longitude: null, zone: "Zone 1" } : null, articles: [{ id: "a", type: "produit", ref_id: "x", nom: "Burger Royal", choix: [], prix_unitaire: 12, quantite: 1, options: [], remarque: null }] },
+          { devise: "EUR", frais: 0, zoneOfferte: true, creneau: null, paiementTexte: null, maintenant: DEBUT, fuseau: "Europe/Paris" }
+        );
+      expect(recap("livraison", "en_ligne")).toContain("💳 Paiement en ligne");
+      expect(recap("livraison", "en_ligne")).not.toContain("lien envoyé");
+      expect(recap("a_emporter", "sur_place")).toContain("💳 Paiement au retrait");
+      expect(recap("livraison", "livraison")).toContain("💳 Paiement à la livraison");
+    });
   });
 
   it("« pareil que la dernière fois » : dernière commande refaite, même adresse, récapitulatif direct sans OpenAI", async () => {

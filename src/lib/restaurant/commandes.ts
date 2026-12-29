@@ -106,7 +106,7 @@ export type EtablissementCommande = Etablissement & { reglages: ReglagesCommande
 
 export async function lireEtablissementCommande(supabase: SupabaseClient, gestionnaireId: string, id: unknown): Promise<EtablissementCommande> {
   const e = await exigerEtablissement(supabase, gestionnaireId, id);
-  const { data } = await supabase.from("restaurant_etablissements").select(COLONNES_REGLAGES).eq("id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const { data } = await supabase.from("restaurant_etablissements").select(`devise, ${COLONNES_REGLAGES}`).eq("id", e.id).eq("gestionnaire_id", gestionnaireId).maybeSingle();
   return { ...e, reglages: lireReglages((data ?? {}) as Record<string, unknown>) };
 }
 
@@ -509,7 +509,9 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   // pas l'être, rien n'est enregistré et l'assistant propose un autre moyen.
   let lien: LienCommande | null = null;
   const enLigne = e.paiement === "en_ligne";
-  const obligatoire = enLigne && e.etablissement.reglages.paiement.en_ligne[e.mode] === "obligatoire";
+  // Paiement en ligne choisi (obligatoire ou au choix du client) : la
+  // commande n'arrive en cuisine et à la caisse qu'une fois payée.
+  const obligatoire = enLigne;
   if (enLigne) {
     try {
       lien = await (deps.preparerLien ?? preparerLienCommande)(
