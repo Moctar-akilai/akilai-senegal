@@ -3,6 +3,7 @@ import { BaseMemoire } from "./base-memoire";
 import { instantSuivi, messageSuivi, modelesPourSuivi, REGLAGES_DEFAUT, texteRecapitulatif, type Panier } from "@/lib/restaurant/commandes-commun";
 import { envoyerSuiviClient, lireCommande } from "@/lib/restaurant/commandes";
 import { appliquerEtat, changementLivreur, type CommandeLivraison } from "@/lib/restaurant/livraison/courses";
+import { relancerTransfertsSansReponse } from "@/lib/canaux/conversations";
 import { texteMessageSuivi, validerMessagesSuivi, CLES_MODELES_SUIVI, nomModeleSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { validerExperience, EXPERIENCE_DEFAUT } from "@/lib/restaurant/experience-commun";
 import { definitionModeleSuivi } from "@/lib/restaurant/modeles-suivi";
@@ -70,7 +71,7 @@ describe("2. messages de suivi : première personne, ton, mode, personnalisation
   it("vouvoiement, remboursement, jamais à la troisième personne", () => {
     const tous = (["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee"] as const).map((t) => texteMessageSuivi(t, { ...d, mode: "livraison", rembourse: t === "refusee" }, { tutoiement: false }));
     expect(tous[1]).toBe("Bonne nouvelle, j'ai lancé la préparation de votre commande #002 ! Elle arrivera chez vous vers 15:20.");
-    expect(tous[2]).toContain("Je vous rembourse votre paiement");
+    expect(tous[2]).toContain("Le remboursement est en cours.");
     for (const t of tous) {
       expect(t).not.toMatch(/\b(ta|ton|tu|toi)\b/i);
       expect(t).not.toMatch(/a accepté votre commande/);
@@ -80,7 +81,7 @@ describe("2. messages de suivi : première personne, ton, mode, personnalisation
   it("textes personnalisés : variables remplacées ; variable sans valeur → texte par défaut", () => {
     const perso = { acceptee: "C'est validé chef, ta commande {numero} sera là vers {heure} !", livree: "Livrée ! Régale-toi." };
     expect(texteMessageSuivi("acceptee", { ...d, mode: "livraison" }, { tutoiement: true, perso })).toBe("C'est validé chef, ta commande #002 sera là vers 15:20 !");
-    expect(texteMessageSuivi("acceptee", { ...d, heure: null, mode: "livraison" }, { tutoiement: true, perso })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Je te préviens dès qu'elle est prête.");
+    expect(texteMessageSuivi("acceptee", { ...d, heure: null, mode: "livraison" }, { tutoiement: true, perso })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 !");
     expect(texteMessageSuivi("livree", { ...d, mode: "livraison" }, { tutoiement: true, perso })).toBe("Livrée ! Régale-toi.");
   });
 
@@ -197,5 +198,68 @@ describe("3. « Merci » après une commande en cours : l'état de la commande, 
     expect(commandeEnCoursDepuis({ id: ID, numero: 2, statut: "refusee", mode: "livraison" }, m)).toBeNull();
     expect(commandeEnCoursDepuis({ id: ID, numero: 2, statut: "terminee", mode: "livraison", terminee_le: "2026-12-23T15:50:00Z" }, m)).not.toBeNull();
     expect(commandeEnCoursDepuis({ id: ID, numero: 2, statut: "terminee", mode: "livraison", terminee_le: "2026-12-23T15:10:00Z" }, m)).toBeNull();
+  });
+});
+
+// Tests de paiement AkilAI Burger du 29/12 : « Je te rembourse ton paiement :
+// le remboursement est en cours. » → « Le remboursement est en cours. » pour
+// tous les motifs ; refus automatique (#010) avec son propre message.
+describe("refus avec remboursement : une seule phrase, tous les motifs", () => {
+  const base = { numero: 3, mode: "a_emporter" as const, pret_estime_le: null, temps_estime_minutes: null, motif_refus: "x" };
+  const T = new Date("2026-12-29T21:37:00Z");
+  const m = (c: Record<string, unknown>, tu = true) => messageSuivi("refusee", { ...base, ...c } as never, "AkilAI Burger", T, "Europe/Paris", { tutoiement: tu, prenom: "Mohamed", horaires: "Je rouvre demain à 11:30." });
+  const paye = { paiement_statut: "a_rembourser" as const };
+
+  it("motif libre : exemple exact", () => {
+    expect(m({ motif_refus_type: "libre", ...paye })).toBe("Désolé Mohamed, je ne peux pas prendre ta commande #003 cette fois-ci 😔 Le remboursement est en cours.");
+    expect(m({ motif_refus_type: "libre" })).toBe("Désolé Mohamed, je ne peux pas prendre ta commande #003 cette fois-ci 😔");
+  });
+
+  it("non acceptée dans le délai (#010) : message propre, remboursement seulement si payée", () => {
+    expect(m({ numero: 10, refus_automatique: true, ...paye })).toBe("Désolé Mohamed, je n'ai pas pu confirmer ta commande #010 à temps 😔 Le remboursement est en cours.");
+    expect(m({ numero: 10, refus_automatique: true })).toBe("Désolé Mohamed, je n'ai pas pu confirmer ta commande #010 à temps 😔");
+    expect(m({ numero: 10, refus_automatique: true, ...paye }, false)).toBe("Désolé Mohamed, je n'ai pas pu confirmer votre commande #010 à temps 😔 Le remboursement est en cours.");
+  });
+
+  it("affluence, rupture, fermeture : la phrase de remboursement à la fin, jamais l'ancienne", () => {
+    for (const c of [{ motif_refus_type: "affluence" }, { motif_refus_type: "rupture", motif_refus_produit: "Bacon BBQ" }, { motif_refus_type: "fermeture" }]) {
+      const t = m({ ...c, ...paye });
+      expect(t).toMatch(/ Le remboursement est en cours\.$/);
+      expect(t).not.toMatch(/Je te rembourse|remboursement est en cours.*remboursement/);
+      expect(m(c)).not.toMatch(/rembours/);
+    }
+  });
+
+  it("annulation (caisse, paiement reçu sur une commande annulée) : même phrase", () => {
+    const t = messageSuivi("annulee", { ...base, motif_annulation: "Annulée", paiement_statut: "a_rembourser" } as never, "AkilAI Burger", T, "Europe/Paris", { tutoiement: true });
+    expect(t).toMatch(/ Le remboursement est en cours\.$/);
+    expect(t).not.toMatch(/Je te rembourse/);
+  });
+
+  it("modèle hors fenêtre : « suivi_refusee_rembourse » d'abord pour une commande payée", () => {
+    expect(modelesPourSuivi("refusee", { paiement_statut: "a_rembourser" }, true)[0]).toBe("suivi_refusee_rembourse_tu");
+    expect(modelesPourSuivi("refusee", { paiement_statut: "a_payer" }, true)).not.toContain("suivi_refusee_rembourse_tu");
+  });
+});
+
+// « Je reviens vers toi » n'est écrit qu'avec un transfert : si personne ne
+// répond dans les 15 minutes, l'équipe est relancée une fois.
+describe("transfert sans réponse de l'équipe : rappel unique à 15 minutes", () => {
+  const T = new Date("2026-12-29T22:00:00Z");
+  const avec = (humain: boolean) => {
+    const b = new BaseMemoire();
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, ia_active: false, ia_pause_raison: "transfert_outil", ia_pause_le: T.toISOString(), statut: "ouvert", transfert_relance_le: null });
+    if (humain) b.inserer("messages", { id: crypto.randomUUID(), conversation_id: CONV, gestionnaire_id: G, auteur: "humain", created_at: new Date(T.getTime() + 5 * 60_000).toISOString() });
+    return b;
+  };
+  it("15 minutes sans réponse : une notification, une seule fois ; équipe déjà là : rien", async () => {
+    const b = avec(false);
+    expect(await relancerTransfertsSansReponse(b.client(), new Date(T.getTime() + 14 * 60_000))).toBe(0);
+    expect(await relancerTransfertsSansReponse(b.client(), new Date(T.getTime() + 16 * 60_000))).toBe(1);
+    expect(await relancerTransfertsSansReponse(b.client(), new Date(T.getTime() + 30 * 60_000))).toBe(0);
+    expect(b.table("notifications")).toMatchObject([{ type: "transfert_relance", titre: "Un client attend votre réponse", lien: `/dashboard/messages?c=${CONV}` }]);
+    const r = avec(true);
+    expect(await relancerTransfertsSansReponse(r.client(), new Date(T.getTime() + 16 * 60_000))).toBe(0);
+    expect(r.table("notifications")).toHaveLength(0);
   });
 });

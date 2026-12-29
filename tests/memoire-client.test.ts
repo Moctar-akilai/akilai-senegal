@@ -540,7 +540,9 @@ describe("7. Rejeu du 23 décembre à 19 h 36 : allergie signalée après la com
   it("« je suis allergique aux arachides » juste après la confirmation : remarque, alerte sur la carte, équipe prévenue, réponse du serveur sans OpenAI", async () => {
     const b = baseAllergie();
     const { resultat, envoyer, genererReponse, notifierEquipe } = await repondreRejeu(b, "je suis allergique aux arachides");
-    expect(resultat).toBe("reponse");
+    // Plat concerné : « je reviens vers toi pour adapter ta commande » est
+    // tenu par un transfert à l'équipe (IA en pause, équipe notifiée).
+    expect(resultat).toBe("transfert");
     expect(genererReponse).not.toHaveBeenCalled();
     const c = b.table("restaurant_commandes").find((x) => x.id === CMD_004)!;
     expect(c.remarque).toBe("Sonner au 2e · ALLERGIE : arachides");

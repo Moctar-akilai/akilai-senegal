@@ -34,13 +34,13 @@ begin
       values (aid, g, e->>'nom', e->>'adresse', 'https://www.google.com/maps/search/?api=1&query=' || replace(replace(e->>'adresse', ' ', '%20'), ',', '%2C'), (e->>'latitude')::float8, (e->>'longitude')::float8, 10 + i)
       on conflict (id) do update set nom = excluded.nom, adresse = excluded.adresse, lien_maps = excluded.lien_maps, latitude = excluded.latitude, longitude = excluded.longitude, updated_at = now();
     insert into restaurant_etablissements (id, gestionnaire_id, nom, adresse_id, devise, fuseau_horaire, horaires_mode, horaires_commande, debut_service_soir, position,
-        commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, livraison, paiement, channel_account_id, menu_source, experience)
-      values (eid, g, e->>'nom', aid, 'EUR', 'Europe/Paris', 'ouverture', '{}'::jsonb, '18:00', 1 + i, true, array['livraison','a_emporter','sur_place']::text[], 15, 15, 10,
+        commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, acceptation_auto_payees, livraison, paiement, channel_account_id, menu_source, experience)
+      values (eid, g, e->>'nom', aid, 'EUR', 'Europe/Paris', 'ouverture', '{}'::jsonb, '18:00', 1 + i, true, array['livraison','a_emporter','sur_place']::text[], 15, 15, 10, true,
         jsonb_build_object('zones', (select jsonb_agg(jsonb_build_object('id', left(e->>'cle', 4) || 'z' || k, 'nom', z->>'nom', 'type', 'rayon', 'rayon_km', (z->>'rayon_km')::numeric, 'valeurs', '[]'::jsonb, 'frais', (z->>'frais')::numeric) order by k)
             from jsonb_array_elements(e->'zones') with ordinality as t(z, k)),
           'minimum', 10, 'seuil_gratuit', 30, 'delai_minutes', 25, 'expedition', 'livreurs', 'livreurs', '[]'::jsonb, 'prestataire', null, 'frais_mode', 'zones', 'choix_prestataire', 'priorite', 'stuart_colis', 'small'),
         paiement, numero, 'akilai', experience)
-      on conflict (id) do update set nom = excluded.nom, adresse_id = excluded.adresse_id, livraison = excluded.livraison, channel_account_id = excluded.channel_account_id, menu_source = 'akilai', updated_at = now();
+      on conflict (id) do update set nom = excluded.nom, adresse_id = excluded.adresse_id, livraison = excluded.livraison, channel_account_id = excluded.channel_account_id, menu_source = 'akilai', acceptation_auto_payees = true, updated_at = now();
 
     n := 0;
     for x in select * from jsonb_array_elements(m->'groupes') loop

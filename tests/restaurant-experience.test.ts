@@ -155,7 +155,7 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(e.data.total).toBe("Total : 25,00 € · 2 produits");
     expect(e.data.articles).toEqual([{ id: "abc123", title: "2 × Burger Royal", description: "25,00 € · À point" }]);
     expect(e.data).toMatchObject({ continuer_visible: true, articles_visible: true, bouton: "Valider ma commande · 25,00 €", complet: true });
-    expect(e.data.limite).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
+    expect(e.data.limite).toBe("Je te confirme le total juste après.");
     expect(lireReponseFlow(JSON.stringify({ flow_token: "a".repeat(32), retirer: ["abc123", "<x>"] }))).toEqual({ jeton: "a".repeat(32), retirer: ["abc123"] });
     expect(lireReponseFlow({ response_json: JSON.stringify({ flow_token: "b".repeat(32) }) })).toEqual({ jeton: "b".repeat(32), retirer: [] });
     expect(lireReponseFlow("pas du json")).toBeNull();

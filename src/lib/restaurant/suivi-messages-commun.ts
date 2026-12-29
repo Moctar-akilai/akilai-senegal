@@ -10,13 +10,14 @@
 export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception" | "relance_paiement" | "rappel_panier" | "heure_modifiee";
 // Textes personnalisables : les types de suivi, plus les variantes du refus
 // selon le motif (le refus « libre » garde la clé « refusee »).
-export type CleMessagePerso = TypeMessageSuivi | "refusee_affluence" | "refusee_rupture" | "refusee_fermeture";
+export type CleMessagePerso = TypeMessageSuivi | "refusee_affluence" | "refusee_rupture" | "refusee_fermeture" | "refusee_delai";
 export type MessagesSuiviPerso = Partial<Record<CleMessagePerso, string>>;
-export type TypeMotif = "affluence" | "rupture" | "fermeture" | "libre";
-export const cleRefus = (t: TypeMotif | null | undefined): CleMessagePerso => (t === "affluence" ? "refusee_affluence" : t === "rupture" ? "refusee_rupture" : t === "fermeture" ? "refusee_fermeture" : "refusee");
+// « delai » : refus automatique, commande non acceptée dans le délai réglé.
+export type TypeMotif = "affluence" | "rupture" | "fermeture" | "libre" | "delai";
+export const cleRefus = (t: TypeMotif | null | undefined): CleMessagePerso => (t === "affluence" ? "refusee_affluence" : t === "rupture" ? "refusee_rupture" : t === "fermeture" ? "refusee_fermeture" : t === "delai" ? "refusee_delai" : "refusee");
 type Mode = "sur_place" | "a_emporter" | "livraison";
 
-export const TYPES_MESSAGES_SUIVI: CleMessagePerso[] = ["envoyee", "acceptee", "heure_modifiee", "refusee_affluence", "refusee_rupture", "refusee_fermeture", "refusee", "prete", "en_livraison", "livree", "annulee", "reception", "relance_paiement", "rappel_panier"];
+export const TYPES_MESSAGES_SUIVI: CleMessagePerso[] = ["envoyee", "acceptee", "heure_modifiee", "refusee_affluence", "refusee_rupture", "refusee_fermeture", "refusee_delai", "refusee", "prete", "en_livraison", "livree", "annulee", "reception", "relance_paiement", "rappel_panier"];
 
 export const LIBELLES_MESSAGES_SUIVI: Record<CleMessagePerso, { titre: string; aide: string }> = {
   envoyee: { titre: "Commande envoyée", aide: "Juste après la confirmation du client." },
@@ -25,7 +26,8 @@ export const LIBELLES_MESSAGES_SUIVI: Record<CleMessagePerso, { titre: string; a
   refusee_affluence: { titre: "Refus : trop de commandes", aide: "Quand vous refusez la commande avec le motif « Trop de commandes » ({prenom} = prénom du client, retiré s'il est inconnu)." },
   refusee_rupture: { titre: "Refus : produit en rupture", aide: "Motif « Produit en rupture » ({produit} = plat manquant). Le bouton « Voir le menu » est ajouté automatiquement." },
   refusee_fermeture: { titre: "Refus : fermé", aide: "Motif « Fermé » ({horaires} = phrase avec la prochaine ouverture, par exemple « Je rouvre demain à 11:30. »)." },
-  refusee: { titre: "Refus : autre motif", aide: "Autre motif, refus automatique (délai d'acceptation dépassé) ou annulation dans votre caisse. Le motif n'est pas envoyé au client. Le remboursement est mentionné automatiquement s'il a payé en ligne." },
+  refusee_delai: { titre: "Refus : non acceptée à temps", aide: "Refus automatique quand personne n'a accepté la commande dans le délai réglé dans Réglages → Commandes. Le remboursement est mentionné automatiquement s'il a payé en ligne." },
+  refusee: { titre: "Refus : autre motif", aide: "Autre motif ou annulation dans votre caisse. Le motif n'est pas envoyé au client. Le remboursement est mentionné automatiquement s'il a payé en ligne." },
   prete: { titre: "Commande prête", aide: "Retrait et sur place, quand la commande passe à « Prête »." },
   en_livraison: { titre: "En route", aide: "Quand la commande part en livraison ({heure} = arrivée estimée, {livreur}, {lien_suivi})." },
   livree: { titre: "Livrée", aide: "Quand la livraison est terminée." },
@@ -58,6 +60,7 @@ export const VARIABLES_PAR_TYPE: Record<CleMessagePerso, readonly (typeof VARIAB
   refusee_affluence: VARIABLES_COMMANDE,
   refusee_rupture: [...VARIABLES_COMMANDE, "produit"],
   refusee_fermeture: [...VARIABLES_COMMANDE, "horaires"],
+  refusee_delai: VARIABLES_COMMANDE,
   refusee: VARIABLES_COMMANDE,
   prete: VARIABLES_COMMANDE,
   en_livraison: VARIABLES_COMMANDE,
@@ -76,6 +79,7 @@ export const VARIABLES_PROPOSEES: Record<CleMessagePerso, readonly (typeof VARIA
   refusee_affluence: ["prenom", "numero"],
   refusee_rupture: ["prenom", "produit"],
   refusee_fermeture: ["prenom", "numero", "horaires"],
+  refusee_delai: ["prenom", "numero"],
   refusee: ["prenom", "numero"],
   prete: ["numero", "heure"],
   en_livraison: ["numero", "heure", "livreur", "lien_suivi"],
@@ -130,14 +134,15 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
       return t("C'est parti, ta commande {numero} est transmise en cuisine 👨‍🍳", "C'est parti, votre commande {numero} est transmise en cuisine 👨‍🍳");
     case "acceptee": {
       const debut = t("Bonne nouvelle, j'ai lancé la préparation de ta commande {numero} !", "Bonne nouvelle, j'ai lancé la préparation de votre commande {numero} !");
-      if (!avecHeure) return `${debut} ${t("Je te préviens dès qu'elle est prête.", "Je vous préviens dès qu'elle est prête.")}`;
+      // Sans heure connue : aucun message « prête » n'est garanti, rien n'est promis.
+      if (!avecHeure) return debut;
       if (mode === "livraison") return `${debut} ${t("Elle arrivera chez toi vers {heure}.", "Elle arrivera chez vous vers {heure}.")}`;
       if (mode === "sur_place") return `${debut} ${t("Je te l'apporte à ta table vers {heure}.", "Je vous l'apporte à votre table vers {heure}.")}`;
       return `${debut} Elle sera prête vers {heure}.`;
     }
     case "heure_modifiee": {
       const debut = t("Petit changement pour ta commande {numero} :", "Petit changement pour votre commande {numero} :");
-      if (!avecHeure) return `${debut} ${t("l'heure a changé, je te préviens dès qu'elle est prête.", "l'heure a changé, je vous préviens dès qu'elle est prête.")}`;
+      if (!avecHeure) return `${debut} l'heure a changé.`;
       if (mode === "livraison") return `${debut} ${t("elle arrivera chez toi vers {heure}.", "elle arrivera chez vous vers {heure}.")}`;
       if (mode === "sur_place") return `${debut} ${t("je te l'apporte à ta table vers {heure}.", "je vous l'apporte à votre table vers {heure}.")}`;
       return `${debut} elle sera prête vers {heure}.`;
@@ -153,6 +158,8 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
     }
     case "refusee_fermeture":
       return t("Désolé {prenom}, je ne peux pas prendre ta commande {numero} : je suis fermé en ce moment 😔", "Désolé {prenom}, je ne peux pas prendre votre commande {numero} : je suis fermé en ce moment 😔") + (ctx.avecHoraires ? " {horaires}" : "");
+    case "refusee_delai":
+      return t("Désolé {prenom}, je n'ai pas pu confirmer ta commande {numero} à temps 😔", "Désolé {prenom}, je n'ai pas pu confirmer votre commande {numero} à temps 😔");
     case "refusee":
       return t("Désolé {prenom}, je ne peux pas prendre ta commande {numero} cette fois-ci 😔", "Désolé {prenom}, je ne peux pas prendre votre commande {numero} cette fois-ci 😔");
     case "prete":
@@ -220,6 +227,10 @@ const remplacer = (texte: string, valeurs: Record<string, string | null | undefi
   return { texte: r, manque };
 };
 
+// Phrase ajoutée à tout refus ou annulation d'une commande payée en ligne
+// (même texte au tutoiement et au vouvoiement).
+export const PHRASE_REMBOURSEMENT = "Le remboursement est en cours.";
+
 const phrase = (s: string) => s.trim().replace(/[.\s]+$/, "");
 
 // Texte final d'un message de suivi. Un texte personnalisé dont une variable
@@ -261,7 +272,7 @@ export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts:
   // Refus et annulation : le motif n'est jamais recopié (il reste sur l'écran
   // Commandes) ; le remboursement est mentionné s'il y a lieu.
   if ((type === "refusee" || type === "annulee") && d.rembourse) {
-    texte += tu ? " Je te rembourse ton paiement : le remboursement est en cours." : " Je vous rembourse votre paiement : le remboursement est en cours.";
+    texte += ` ${PHRASE_REMBOURSEMENT}`;
   }
   if (type === "en_livraison") {
     if (valeurs.livreur && !place("livreur")) texte += tu ? ` Ton livreur : ${valeurs.livreur}.` : ` Votre livreur : ${valeurs.livreur}.`;
@@ -311,7 +322,7 @@ export function lireMessagesSuivi(v: unknown): MessagesSuiviPerso {
 // modèles plus anciens de la bibliothèque restent en repli tant qu'elles ne
 // sont pas approuvées.
 
-export type CleModeleSuivi = "acceptee" | "refusee" | "prete" | "en_livraison" | "en_route" | "livree" | "relance_paiement";
+export type CleModeleSuivi = "acceptee" | "refusee" | "refusee_rembourse" | "prete" | "en_livraison" | "en_route" | "livree" | "relance_paiement";
 
 export const CORPS_MODELES_SUIVI: Record<CleModeleSuivi, { tu: string; vous: string; exemples: Record<string, string> }> = {
   acceptee: {
@@ -322,6 +333,13 @@ export const CORPS_MODELES_SUIVI: Record<CleModeleSuivi, { tu: string; vous: str
   refusee: {
     tu: "Désolé, je ne peux pas prendre ta commande {{numero}} cette fois-ci. Écris-moi si tu veux commander autre chose.",
     vous: "Désolé, je ne peux pas prendre votre commande {{numero}} cette fois-ci. Écrivez-moi si vous souhaitez commander autre chose.",
+    exemples: { numero: "#042" },
+  },
+  // Commande payée en ligne puis refusée ou annulée (29/12) : même phrase de
+  // remboursement que dans la fenêtre de 24 h.
+  refusee_rembourse: {
+    tu: "Désolé, je ne peux pas prendre ta commande {{numero}} cette fois-ci. Le remboursement est en cours.",
+    vous: "Désolé, je ne peux pas prendre votre commande {{numero}} cette fois-ci. Le remboursement est en cours.",
     exemples: { numero: "#042" },
   },
   prete: {
@@ -356,3 +374,24 @@ export const CORPS_MODELES_SUIVI: Record<CleModeleSuivi, { tu: string; vous: str
 const VERSIONS_MODELES_SUIVI: Partial<Record<CleModeleSuivi, number>> = { acceptee: 2, refusee: 2, relance_paiement: 2 };
 export const nomModeleSuivi = (cle: CleModeleSuivi, tu: boolean) => `suivi_${cle}${VERSIONS_MODELES_SUIVI[cle] ? `_v${VERSIONS_MODELES_SUIVI[cle]}` : ""}_${tu ? "tu" : "vous"}`;
 export const CLES_MODELES_SUIVI = Object.keys(CORPS_MODELES_SUIVI) as CleModeleSuivi[];
+
+// --- Relance du lien de paiement (migration 076) ------------------------------------
+// Le client a reçu « je réessaie dans une minute et je t'envoie le lien » :
+// il reçoit forcément l'un de ces deux messages (sauf si l'équipe lui répond
+// elle-même entre-temps).
+
+export function texteLienCree(numero: string, tu: boolean): string {
+  return tu ? `C'est réglé ! Tu peux payer ta commande ${numero} ici 👇` : `C'est réglé ! Vous pouvez payer votre commande ${numero} ici 👇`;
+}
+
+// Échec définitif : honnête, à la première personne, avec une solution.
+export function texteLienAbandon(numero: string, tu: boolean, o: { retraitSurPlace: boolean; prenom?: string | null }): string {
+  const debut = `Désolé${o.prenom ? ` ${o.prenom}` : ""}, je n'arrive toujours pas à créer ${tu ? "ton" : "votre"} lien de paiement 😔 J'ai annulé ${tu ? "ta" : "votre"} commande ${numero}, rien ne ${tu ? "t'a" : "vous a"} été débité.`;
+  const retrait = o.retraitSurPlace
+    ? tu
+      ? " Si tu veux, tu peux passer la récupérer et payer sur place : touche « Je passe la chercher » et je la lance."
+      : " Si vous le souhaitez, vous pouvez passer la récupérer et payer sur place : touchez « Je passe la chercher » et je la lance."
+    : "";
+  const sinon = tu ? " Sinon, réessaie un peu plus tard, ton panier est gardé." : " Sinon, réessayez un peu plus tard, votre panier est gardé.";
+  return debut + retrait + sinon;
+}

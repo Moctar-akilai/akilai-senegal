@@ -236,6 +236,8 @@ export async function mettreIaEnPause(
     ia_pause_raison: raisonFinale,
     ia_pause_le: !conversation.ia_active && conversation.ia_pause_le ? conversation.ia_pause_le : maintenant.toISOString(),
     ia_reprise_prevue_le: raisonFinale === "manuel" ? null : dateReprise(delaiMinutes, maintenant),
+    // Nouvelle pause : la relance de l'équipe (transfert sans réponse) repart.
+    ...(conversation.ia_active ? { transfert_relance_le: null } : {}),
   };
   const { error } = await supabase.from("conversations").update(maj).eq("id", conversation.id);
   if (error) throw new ErreurConversation("Mise en pause de l'IA impossible", error.code);
@@ -292,4 +294,43 @@ export async function signalerMessageHumain(
 ) {
   const delai = await delaiRepriseAssistant(supabase, automatisationId);
   return mettreIaEnPause(supabase, conversation, "echo_humain", delai, maintenant);
+}
+
+// Transfert à l'équipe sans réponse depuis 15 minutes (migration 076) : le
+// client a reçu « je te réponds ici très vite » / « un membre de l'équipe
+// reviendra vers vous » ; l'équipe est relancée une fois (notification).
+export const DELAI_RELANCE_TRANSFERT_MS = 15 * 60_000;
+export async function relancerTransfertsSansReponse(supabase: SupabaseClient, maintenant: Date = new Date()): Promise<number> {
+  const { data } = await supabase
+    .from("conversations")
+    .select("id, gestionnaire_id, ia_pause_le")
+    .eq("ia_active", false)
+    .eq("ia_pause_raison", "transfert_outil")
+    .neq("statut", "resolu")
+    .is("transfert_relance_le", null)
+    .lt("ia_pause_le", new Date(maintenant.getTime() - DELAI_RELANCE_TRANSFERT_MS).toISOString())
+    .gt("ia_pause_le", new Date(maintenant.getTime() - 24 * 3600_000).toISOString())
+    .limit(50);
+  let relancees = 0;
+  for (const v of (data ?? []) as { id: string; gestionnaire_id: string; ia_pause_le: string }[]) {
+    const { data: marque } = await supabase.from("conversations").update({ transfert_relance_le: maintenant.toISOString() }).eq("id", v.id).is("transfert_relance_le", null).select("id");
+    if (!marque?.length) continue;
+    // L'équipe a déjà répondu depuis le transfert : rien à relancer.
+    const { count } = await supabase
+      .from("messages")
+      .select("id", { count: "exact", head: true })
+      .eq("conversation_id", v.id)
+      .eq("auteur", "humain")
+      .gt("created_at", v.ia_pause_le);
+    if ((count ?? 0) > 0) continue;
+    await supabase.from("notifications").insert({
+      gestionnaire_id: v.gestionnaire_id,
+      type: "transfert_relance",
+      titre: "Un client attend votre réponse",
+      message: "Une conversation vous a été transférée il y a plus de 15 minutes et votre client attend toujours une réponse : l'assistant lui a dit que vous reveniez vers lui.",
+      lien: `/dashboard/messages?c=${v.id}`,
+    });
+    relancees++;
+  }
+  return relancees;
 }

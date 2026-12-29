@@ -105,6 +105,7 @@ export function ReglagesCommandes({
     preparation_minutes: String(reglages.preparation_minutes),
     intervalle_retrait_minutes: String(reglages.intervalle_retrait_minutes),
     delai_acceptation_minutes: String(reglages.delai_acceptation_minutes),
+    acceptation_auto_payees: reglages.acceptation_auto_payees,
     cadence_max_par_creneau: reglages.cadence_max_par_creneau == null ? "" : String(reglages.cadence_max_par_creneau),
     channel_account_id: reglages.channel_account_id ?? "",
   });
@@ -182,7 +183,7 @@ export function ReglagesCommandes({
           />
           <Champ
             label="Délai pour accepter une commande (minutes)"
-            aide="Passé ce délai, la commande est refusée automatiquement et le client est prévenu."
+            aide="Rappel à mi-délai et 2 minutes avant (notification et son sur l'écran Commandes). Passé ce délai, la commande est refusée automatiquement, le client est prévenu et remboursé s'il a payé en ligne."
             type="number"
             inputMode="numeric"
             min={2}
@@ -190,6 +191,15 @@ export function ReglagesCommandes({
             value={v.delai_acceptation_minutes}
             onChange={(e) => setV({ ...v, delai_acceptation_minutes: e.target.value })}
           />
+        </div>
+        <div className="mt-5">
+          <Case
+            coche={v.acceptation_auto_payees}
+            onChange={(c) => setV({ ...v, acceptation_auto_payees: c })}
+            aide="Une commande payée en ligne est acceptée dès le paiement : l'heure annoncée au client est calculée avec le temps de préparation. Les autres commandes restent à accepter sur l'écran Commandes. Sans effet sur les commandes transmises à votre caisse."
+          >
+            Accepter automatiquement les commandes payées
+          </Case>
         </div>
       </Carte>
       <BarreEnregistrer

@@ -76,6 +76,8 @@ export default async function CommandesPage({ searchParams }: { searchParams: Pr
           livreurs: etab.reglages.livraison.livreurs.filter((l) => l.accord_le).length,
           preparation: etab.reglages.preparation_minutes,
           delaiLivraison: etab.reglages.livraison.delai_minutes,
+          delaiAcceptation: etab.reglages.delai_acceptation_minutes,
+          acceptationAuto: etab.reglages.acceptation_auto_payees,
           actives: etab.reglages.commandes_actives,
         }}
       />

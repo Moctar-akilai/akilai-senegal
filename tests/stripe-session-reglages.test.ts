@@ -95,8 +95,9 @@ describe("création de session Stripe selon le réglage", () => {
 
 describe("lien de paiement impossible : client prévenu, restaurant alerté", () => {
   it("message fixe à la première personne", () => {
-    expect(messagePaiementIndisponible("fr", true)).toBe("Petit souci avec le paiement en ligne, je regarde ça et je reviens vers toi très vite 🙏");
-    expect(messagePaiementIndisponible("fr", false)).toBe("Petit souci avec le paiement en ligne, je regarde ça et je reviens vers vous très vite 🙏");
+    // Aucune promesse de retour sans mécanisme : erreur inattendue = réessayer.
+    expect(messagePaiementIndisponible("fr", true)).toBe("Désolé, un problème technique m'empêche d'enregistrer ta commande 😕 Ton panier est gardé : réessaie dans quelques minutes.");
+    expect(messagePaiementIndisponible("fr", false)).not.toMatch(/reviens vers|je regarde/);
   });
   it("alerte avec la raison, une seule par conversation et par 10 minutes", async () => {
     const b = new BaseMemoire({});

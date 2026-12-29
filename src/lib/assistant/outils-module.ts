@@ -226,7 +226,7 @@ export function consignesModule(ctx: ContexteModule, transfertActif: boolean): s
   }
   if (ctx.fermeture) {
     lignes.push(
-      `- L'entreprise est FERMÉE en ce moment${ctx.fermeture.prochaine ? ` (réouverture ${ctx.fermeture.prochaine})` : ""}. Réponds normalement à ce que tu sais ; pour ce qui demande l'équipe, précise qu'elle reviendra vers le contact à la réouverture.`
+      `- L'entreprise est FERMÉE en ce moment${ctx.fermeture.prochaine ? ` (réouverture ${ctx.fermeture.prochaine})` : ""}. Réponds normalement à ce que tu sais ; pour ce qui demande l'équipe, précise qu'elle verra son message à la réouverture (ne promets pas d'heure de réponse).`
     );
   }
   return lignes;

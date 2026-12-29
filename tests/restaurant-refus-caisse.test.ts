@@ -116,7 +116,7 @@ describe("Caisse : « cancelled » = décision du restaurant", () => {
     await traiterMiseAJourCaisse(b.client(), { order_id: "ord-1", location_id: "loc-1", new_state: { status: "cancelled" } }, appliquer as never);
     expect(ligne(b)).toMatchObject({ statut: "refusee", paiement_statut: "remboursee", remboursement: { automatique: true, reference: "re_1" } });
     expect(s.appels.find((a) => a.url.includes("/refunds"))?.idempotence).toBe(`akilai-remboursement-${ID}`);
-    expect(e.textes[0]).toBe("Désolé Mohamed, je ne peux pas prendre ta commande #020 cette fois-ci 😔 Je te rembourse ton paiement : le remboursement est en cours.");
+    expect(e.textes[0]).toBe("Désolé Mohamed, je ne peux pas prendre ta commande #020 cette fois-ci 😔 Le remboursement est en cours.");
     expect(b.table("notifications").some((n) => n.type === "commande_a_rembourser")).toBe(false);
   });
 
@@ -167,7 +167,7 @@ describe("Caisse : « rejected » = refus du restaurant (bouton « Rejetée » d
     await traiterMiseAJourCaisse(b.client(), { order_id: "ord-1", location_id: "loc-1", new_state: { status: "rejected", seller_notes: "On est fermés ce soir" } }, appliquer as never);
     expect(ligne(b)).toMatchObject({ statut: "refusee", motif_refus_type: "fermeture", paiement_statut: "remboursee" });
     expect(e.textes[0]).toMatch(/^Désolé Mohamed, je ne peux pas prendre ta commande #020 : je suis fermé en ce moment 😔/);
-    expect(e.textes[0]).toContain("Je te rembourse ton paiement");
+    expect(e.textes[0]).toContain("Le remboursement est en cours.");
   });
 
   it("commande déjà terminée : rien ne change", async () => {
@@ -242,7 +242,7 @@ describe("Refus depuis AkilAI, par motif", () => {
 
   it("messageSuivi : mention du remboursement seulement quand il est réel", () => {
     const c = { numero: 20, mode: "a_emporter", pret_estime_le: null, temps_estime_minutes: null, motif_refus: "x", motif_refus_type: "libre", paiement_statut: "remboursee", remboursement: { automatique: true } } as never;
-    expect(messageSuivi("refusee", c, "Chez Awa", T, "Europe/Paris", { tutoiement: true, prenom: "Mohamed" })).toContain("Je te rembourse");
+    expect(messageSuivi("refusee", c, "Chez Awa", T, "Europe/Paris", { tutoiement: true, prenom: "Mohamed" })).toContain("Le remboursement est en cours.");
     const sans = { ...(c as object), paiement_statut: "a_payer", remboursement: null } as never;
     expect(messageSuivi("refusee", sans, "Chez Awa", T, "Europe/Paris", { tutoiement: true, prenom: "Mohamed" })).not.toContain("rembourse");
   });

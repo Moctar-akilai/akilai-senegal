@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { traiterEvenementWebhook, MAX_TENTATIVES } from "@/lib/whatsapp/traitement";
 import { dependancesConnexionParDefaut, suivreConnexionsEnCours } from "@/lib/whatsapp/connexion";
-import { reprendreConversationsEchues } from "@/lib/canaux/conversations";
+import { reprendreConversationsEchues, relancerTransfertsSansReponse } from "@/lib/canaux/conversations";
 import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
@@ -111,6 +111,13 @@ async function reprendre(request: NextRequest) {
     reprises = await reprendreConversationsEchues(supabase);
   } catch (erreur) {
     console.error("[reprise] Reprise automatique de l'IA impossible", { erreur: (erreur as Error).name });
+  }
+
+  // Transferts à l'équipe sans réponse depuis 15 min : relance unique.
+  try {
+    reprises += await relancerTransfertsSansReponse(supabase);
+  } catch (erreur) {
+    console.error("[reprise] Relance des transferts impossible", { erreur: (erreur as Error).name });
   }
 
   // Surveillance des numéros (alertes admin).

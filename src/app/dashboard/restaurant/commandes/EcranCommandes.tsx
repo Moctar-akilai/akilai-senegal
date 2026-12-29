@@ -50,6 +50,9 @@ type EtabVue = {
   preparation: number;
   // Trajet de livraison ajouté au temps de préparation (Réglages → Livraison).
   delaiLivraison: number;
+  // Délai avant le refus automatique d'une commande nouvelle (minutes).
+  delaiAcceptation: number;
+  acceptationAuto: boolean;
   actives: boolean;
 };
 
@@ -133,6 +136,17 @@ export function EcranCommandes({
   const setErreur = afficherErreur;
 
   const nouvelles = commandes.filter((c) => c.statut === "nouvelle");
+  // Refus automatique proche (migration 076) : à partir de la moitié du
+  // délai d'acceptation, son plus insistant et minutes restantes affichées.
+  const restantesAcceptation = (c: Commande) => {
+    const debut = Date.parse(c.recue_le ?? c.created_at);
+    return Math.ceil((debut + etablissement.delaiAcceptation * 60_000 - maintenant) / 60_000);
+  };
+  const urgentes = nouvelles
+    .filter((c) => !c.hubrise_statut || ["rejetee", "echec"].includes(c.hubrise_statut))
+    .filter((c) => restantesAcceptation(c) <= etablissement.delaiAcceptation / 2)
+    .sort((a, b) => restantesAcceptation(a) - restantesAcceptation(b));
+  const urgence = urgentes.length > 0;
   const aRembourser = commandes.filter(
     (c) => c.paiement_statut === "a_rembourser" && (c.statut === "refusee" || c.statut === "annulee"),
   );
@@ -226,9 +240,10 @@ export function EcranCommandes({
       }
     };
     jouer();
-    const t = setInterval(jouer, 5_000);
+    // Refus automatique proche : bip toutes les 2 s au lieu de 5 s.
+    const t = setInterval(jouer, urgence ? 2_000 : 5_000);
     return () => clearInterval(t);
-  }, [nouvelles.length, son]);
+  }, [nouvelles.length, son, urgence]);
 
   // Notification après chaque action réussie (la carte change aussi d'état).
   const SUCCES_ACTIONS: Record<string, string> = {
@@ -318,6 +333,19 @@ export function EcranCommandes({
           {nouvelles.length === 1
             ? "1 nouvelle commande à accepter"
             : `${nouvelles.length} nouvelles commandes à accepter`}
+        </div>
+      )}
+      {urgence && (
+        <div role="alert" className="mb-4 flex items-center gap-2 rounded-lg border-2 border-erreur bg-erreur-pastel px-4 py-3 text-sm font-semibold text-erreur-pastel-texte">
+          <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {urgentes
+            .slice(0, 3)
+            .map((c) => {
+              const r = restantesAcceptation(c);
+              return `Commande ${numeroCourt(c.numero)} : ${r > 0 ? `refus automatique dans ${r} min` : "refus automatique imminent"}${c.paiement_statut === "payee" ? " (client remboursé)" : ""}`;
+            })
+            .join(" · ")}
+          {" "}— acceptez-la maintenant.
         </div>
       )}
 

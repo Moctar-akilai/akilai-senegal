@@ -8,6 +8,7 @@ import {
   panierVide,
   prochainCreneau,
   propositionVente,
+  lireReglages,
   REGLAGES_DEFAUT,
   tableDepuisMessage,
   validerLivraison,
@@ -341,7 +342,45 @@ describe("restaurant R1-b : écran Commandes et tâches", () => {
     const bilan = await traiterTachesRestaurant(b.client(), { maintenant: () => plusTard });
     expect(bilan.refusees).toBe(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "refusee", refus_automatique: true });
-    expect(b.table("notifications")[0]).toMatchObject({ type: "commande_refusee_auto" });
+    // Alerte à mi-délai (5 min sur 10) au premier passage, puis refus.
+    expect(b.table("notifications").map((n) => n.type)).toEqual(["commande_a_accepter", "commande_refusee_auto"]);
+  });
+
+  // Commande #010 du 29/12 (payée à 22:26, refusée à 22:37) : le restaurant
+  // est rappelé à mi-délai puis 2 minutes avant le refus automatique.
+  it("rappels avant le refus automatique : à mi-délai puis 2 minutes avant, une seule fois chacun", async () => {
+    const b = baseCommande();
+    const a = (min: number) => new Date(MAINTENANT.getTime() + min * 60_000);
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => a(4) })).alertesAcceptation).toBe(0);
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => a(5) })).alertesAcceptation).toBe(1);
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => a(6) })).alertesAcceptation).toBe(0);
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => a(8) })).alertesAcceptation).toBe(1);
+    const titres = b.table("notifications").map((n) => n.titre);
+    expect(titres).toEqual(["Commande #007 toujours à accepter", "Dernier rappel : commande #007 à accepter"]);
+    expect(b.table("notifications").every((n) => n.type === "commande_a_accepter" && n.lien === `/dashboard/restaurant/commandes?e=${E}`)).toBe(true);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "nouvelle" });
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => a(10) })).refusees).toBe(1);
+  });
+
+  it("acceptation automatique des commandes payées (réglage de l'établissement) : heure calculée avec le temps de préparation", async () => {
+    const b = baseCommande();
+    b.table("restaurant_etablissements")[0].acceptation_auto_payees = true;
+    b.table("restaurant_etablissements")[0].preparation_minutes = 15;
+    // Non payée : reste à accepter.
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => MAINTENANT })).accepteesAuto).toBe(0);
+    b.table("restaurant_commandes")[0].paiement_statut = "payee";
+    const bilan = await traiterTachesRestaurant(b.client(), { maintenant: () => new Date(MAINTENANT.getTime() + 60_000) });
+    expect(bilan.accepteesAuto).toBe(1);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "acceptee", acceptee_auto: true, temps_estime_minutes: 15 });
+    // Plus jamais de refus automatique ensuite.
+    expect((await traiterTachesRestaurant(b.client(), { maintenant: () => new Date(MAINTENANT.getTime() + 30 * 60_000) })).refusees).toBe(0);
+  });
+
+  it("réglage « Accepter automatiquement les commandes payées » : faux par défaut, lu et validé", () => {
+    expect(REGLAGES_DEFAUT.acceptation_auto_payees).toBe(false);
+    expect(lireReglages({ acceptation_auto_payees: true }).acceptation_auto_payees).toBe(true);
+    const r = validerReglagesCommande({ commandes_actives: false, modes: [], preparation_minutes: 20, intervalle_retrait_minutes: 15, delai_acceptation_minutes: 12, acceptation_auto_payees: true });
+    expect(r).toMatchObject({ delai_acceptation_minutes: 12, acceptation_auto_payees: true });
   });
 
   it("paniers : expirés après 2 h d'inactivité", async () => {

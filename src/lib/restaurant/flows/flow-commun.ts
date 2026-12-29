@@ -379,7 +379,7 @@ function ecranRecapJson(id: string) {
       lignes: champ("string", "2 × Burger Royal : 25,00 €"),
       lignes_visible: champ("boolean", false),
       total: champ("string", "Total : 25,00 €"),
-      limite: champ("string", "Pour ajouter d'autres plats, valide ta commande puis écris-moi."),
+      limite: champ("string", "Pour ajouter d'autres plats, ferme le menu et écris-les-moi."),
       limite_visible: champ("boolean", false),
       bouton: champ("string", "Valider ma commande · 25,00 €"),
       complet: champ("boolean", true),
@@ -423,7 +423,7 @@ export function construireFlowJson(accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT) {
     id: ECRAN_FIN_FLOW,
     title: "Ma commande",
     terminal: true,
-    data: { titre: champ("string", "Tout est bon ?"), lignes: champ("string", "1 × Burger Royal : 12,50 €"), total: champ("string", "Total : 12,50 €"), avertissement: champ("string", "Tu pourras encore la modifier avant qu'elle parte en cuisine.") },
+    data: { titre: champ("string", "Tout est bon ?"), lignes: champ("string", "1 × Burger Royal : 12,50 €"), total: champ("string", "Total : 12,50 €"), avertissement: champ("string", "Je te confirme le total juste après.") },
     layout: {
       type: "SingleColumnLayout",
       children: [
@@ -877,11 +877,11 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
       total: complet ? `Total : ${total} · ${pluriel(nbArticles(panier), "produit")}` : vide,
       limite: dernierTour
         ? t
-          ? "Pour ajouter d'autres plats, valide ta commande puis écris-moi."
-          : "Pour ajouter d'autres plats, validez votre commande puis écrivez-moi."
+          ? "Pour ajouter d'autres plats, ferme le menu et écris-les-moi."
+          : "Pour ajouter d'autres plats, fermez le menu et écrivez-les-moi."
         : t
-          ? "Tu pourras encore la modifier avant qu'elle parte en cuisine."
-          : "Vous pourrez encore la modifier avant qu'elle parte en cuisine.",
+          ? "Je te confirme le total juste après."
+          : "Je vous confirme le total juste après.",
       limite_visible: complet || dernierTour,
       bouton: etiquettes.find((e) => e.length <= LIMITES_FLOW.bouton) ?? "Valider",
       complet,
@@ -939,7 +939,7 @@ export function ecranFin(panier: Panier, devise: Devise, opts: { tutoiement: boo
       titre: "Tout est bon ?",
       lignes: panier.articles.map((a) => ligneArticle(a, devise)).join("\n") || " ",
       total: `Total : ${prix(totalPanier(panier), devise)}`,
-      avertissement: opts.tutoiement ? "Tu pourras encore la modifier avant qu'elle parte en cuisine." : "Vous pourrez encore la modifier avant qu'elle parte en cuisine.",
+      avertissement: opts.tutoiement ? "Je te confirme le total juste après." : "Je vous confirme le total juste après.",
     },
   };
 }

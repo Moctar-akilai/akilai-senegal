@@ -27,7 +27,7 @@ import {
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
 import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, lireReglages, livraisonSansPaiement, modesProposes, paiementsPossibles, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
-import type { EtablissementCommande } from "@/lib/restaurant/commandes";
+import { relancerLiensPaiement, type EtablissementCommande } from "@/lib/restaurant/commandes";
 
 // Rejeu du test réel du 22 décembre 2026 (vers 23 h 42 UTC) : mêmes messages
 // du client, mêmes réponses et appels d'outils de l'IA. Ce jour-là, l'IA
@@ -144,8 +144,9 @@ const impose = (req: Requete) => (req as { tool_choice?: { function?: { name?: s
 
 type Tour = { client: string; choix?: string; script: Script; metadonnees?: Record<string, unknown>; avant?: (b: BaseMemoire) => void };
 
-async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void; deps?: ContexteExecutionRestaurant["deps"]; memoire?: MemoireContact; nomContact?: string | null } = {}) {
-  const b = base();
+async function rejouer(tours: Tour[], options: { debut?: Date; preparer?: (b: BaseMemoire) => void; deps?: ContexteExecutionRestaurant["deps"]; memoire?: MemoireContact; nomContact?: string | null; base?: BaseMemoire } = {}) {
+  // Base reprise d'un rejeu précédent : la conversation continue.
+  const b = options.base ?? base();
   options.preparer?.(b);
   const historique: (MessageHistorique & { created_at: string })[] = [];
   const resultats: { texte: string; interactif: unknown; localisation: unknown; avant: { texte: string; interactif: unknown }[]; requetes: Requete[]; ctx: ContexteRestaurant | null }[] = [];
@@ -280,15 +281,17 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     expect(panierApresAdresse).toMatchObject({ mode: "livraison", paiement: "livraison" });
     expect((panierApresAdresse.adresse as { texte: string }).texte).toBe("6 rue de la pomme");
 
-    // Code postal : enregistré par la relance, récapitulatif du serveur.
+    // Code postal : enregistré par la relance. « Valider » ayant déjà été
+    // touché, la commande part sans « Je lance ta commande ? » (29/12) :
+    // récapitulatif puis « C'est parti » dans le même message.
     expect(codePostal.texte).not.toContain("Un instant");
     expect(codePostal.texte).toContain("1 × Burger Royal");
     expect(codePostal.texte).toContain("6 rue de la pomme");
-    expect(codePostal.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
-
-    // Confirmation : commande créée.
+    expect(codePostal.texte).not.toMatch(/Je lance ta commande \?/);
     // Ton par défaut (R1-d) : tutoiement.
-    expect(confirmation.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(codePostal.texte).toMatch(/C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(codePostal.interactif).toBeNull();
+    expect(confirmation.texte).not.toMatch(/enregistrée/);
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ mode: "livraison", total: 12.5, frais_livraison: 0, paiement_mode: "livraison", statut: "nouvelle", canal: "whatsapp" });
@@ -514,7 +517,12 @@ describe("rejeu de la conversation du 23 décembre (doublon, récapitulatif, mes
     expect(texteRecap).toContain("📍 Livraison au 6 rue de la pomme, 31000 Toulouse");
 
     // A4 : message du serveur après validation, sans « bonne journée » à 1 h.
-    expect(fin.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    // « Valider la commande » touché plus tôt : la commande part dès que
+    // tout est complet (29/12), le « Je confirme » suivant ne recrée rien.
+    const envoi = [adresse.texte, recap.texte].find((t) => t.includes("C'est parti"))!;
+    expect(envoi).toMatch(/C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(envoi).not.toMatch(/Je lance ta commande \?/);
+    expect(fin.texte).not.toMatch(/C'est parti/);
     const commandes = b.table("restaurant_commandes");
     expect(commandes).toHaveLength(1);
     expect(commandes[0]).toMatchObject({ total: 12.5, sous_total: 12.5 });
@@ -596,39 +604,127 @@ describe("récapitulatif et formules (partie A)", () => {
   });
 });
 
-// Régression du 29/12 à 21:53 : lien de paiement non créé (Stripe refuse) →
-// message fixe au client, alerte au restaurant, aucune commande enregistrée.
-describe("lien de paiement en ligne impossible après « Je confirme »", () => {
+// Régression du 29/12 à 21:53, puis promesse non tenue du 29/12 à 22:12 :
+// lien de paiement non créé. La commande est gardée en attente de paiement,
+// le serveur réessaie à 1, 5 et 15 minutes et prévient le client du
+// résultat ; jamais de « je reviens vers toi » sans relance automatique.
+describe("lien de paiement en ligne impossible : relance automatique", () => {
   const sansIA: Script = () => {
     throw new Error("OpenAI ne doit pas être appelé");
   };
-  it("le client reçoit « Petit souci avec le paiement en ligne… », le restaurant une alerte", async () => {
-    const { b, resultats } = await rejouer(
+  const lienOk = async () => ({
+    referenceExterne: "cs_test_1",
+    url: "https://checkout.stripe.com/c/pay/cs_test_1",
+    lienTableau: null,
+    code: "AbCdEf123456",
+    urlClient: "https://checkout.akilai.fr/AbCdEf123456",
+    interface: "heberge" as const,
+    clientSecret: null,
+    expireLe: new Date(DEBUT.getTime() + 3600_000),
+    compte: { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", fournisseur: "stripe", mode_test: true, cles: {} } as never,
+  });
+  const lienKo = async () => {
+    throw new Error("panne");
+  };
+  // Paiement en ligne obligatoire sur place, au choix à emporter (paiement
+  // au retrait possible) ; compte Stripe annoncé connecté.
+  const preparer = (b: BaseMemoire) => {
+    const e = b.table("restaurant_etablissements")[0];
+    e.paiement = { sur_place: true, a_la_livraison: false, en_ligne: { sur_place: "obligatoire", a_emporter: "choix", livraison: "obligatoire" } };
+    e.paiement_connecte = "stripe";
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, contact_id: CONTACT, canal: "whatsapp", channel_account_id: NUMERO, dernier_entrant_le: DEBUT.toISOString(), statut: "ouvert", ia_active: true, ia_pause_raison: null, ia_pause_le: null });
+    b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Mohamed", telephone: "+33600000001" });
+    b.inserer("channel_accounts", { id: NUMERO, gestionnaire_id: G, canal: "whatsapp", numero_e164: "+33600000000", twilio_sous_compte_sid: null, statut: "en_ligne", numero_interne: false });
+  };
+  const commander = async () => {
+    const r = await rejouer(
       [
         { client: "Je veux commander", script: sansIA },
         { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
         { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
         { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
-        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
       ],
-      {
-        // Paiement en ligne obligatoire sur place, compte Stripe annoncé
-        // connecté mais aucune session possible.
-        preparer: (b) => {
-          const e = b.table("restaurant_etablissements")[0];
-          e.paiement = { sur_place: false, a_la_livraison: false, en_ligne: { sur_place: "obligatoire", a_emporter: "obligatoire", livraison: "obligatoire" } };
-          e.paiement_connecte = "stripe";
-        },
-      }
+      { preparer }
     );
-    const confirme = resultats.at(-1)!;
-    expect(confirme.texte).toBe("Petit souci avec le paiement en ligne, je regarde ça et je reviens vers toi très vite 🙏");
-    expect(confirme.requetes).toHaveLength(0);
-    expect(b.table("restaurant_commandes")).toHaveLength(0);
+    // La commande est datée à l'heure réelle : dernier message du client au
+    // même instant (fenêtre de 24 h ouverte).
+    const c = r.b.table("restaurant_commandes")[0];
+    if (c) r.b.table("conversations")[0].dernier_entrant_le = c.lien_echec_le;
+    return r;
+  };
+  const envois = () => {
+    const appels: { corps?: string; contentSid?: string; contentVariables?: Record<string, string> }[] = [];
+    const envoyer = async (_c: unknown, p: (typeof appels)[number]) => (appels.push(p), { sid: `SM${appels.length}`, status: "queued" });
+    return { appels, envoyer: envoyer as never, creerContenu: (async () => "HXpayer") as never };
+  };
+  const apres = (b: BaseMemoire, minutes: number) => new Date(Date.parse(String(b.table("restaurant_commandes")[0].lien_echec_le)) + minutes * 60_000 + 1000);
+
+  it("« Valider la commande » : commande gardée en attente, le client sait qu'un nouvel essai part, le restaurant est alerté", async () => {
+    const { b, resultats } = await commander();
+    const valide = resultats.at(-1)!;
+    expect(valide.requetes).toHaveLength(0);
+    expect(valide.texte).not.toMatch(/Je lance ta commande \?|reviens vers toi|je regarde/);
+    expect(valide.texte).toMatch(/Ta commande #001 est bien enregistrée, mais le paiement en ligne a un petit souci 😕 Je réessaie dans une minute et je t'envoie le lien de paiement ici dès qu'il est prêt\.$/);
+    const [c] = b.table("restaurant_commandes");
+    expect(c).toMatchObject({ statut: "attente_paiement", lien_essais: 1 });
+    expect(c.lien_relance_fin ?? null).toBeNull();
+    expect(Date.parse(String(c.lien_relance_le)) - Date.parse(String(c.lien_echec_le))).toBe(60_000);
     const notes = b.table("notifications").filter((n) => n.type === "paiement_lien_erreur") as { lien: string; message: string }[];
     expect(notes).toHaveLength(1);
     expect(notes[0].lien).toBe(`/dashboard/messages?c=${CONV}`);
     expect(notes[0].message).toContain("Aucun compte de paiement connecté");
+  });
+
+  it("échec à 1 min, réussite à 5 min : « C'est réglé ! » avec le bouton « Payer 12,50 € »", async () => {
+    const { b } = await commander();
+    const e = envois();
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienKo, maintenant: () => apres(b, 0.5) })).toMatchObject({ crees: 0, echecs: 0 });
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienKo, maintenant: () => apres(b, 1) })).toMatchObject({ echecs: 1 });
+    expect(e.appels).toHaveLength(0);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ lien_essais: 2 });
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienOk, maintenant: () => apres(b, 4) })).toMatchObject({ crees: 0 });
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienOk, maintenant: () => apres(b, 5) })).toMatchObject({ crees: 1 });
+    expect(e.appels).toHaveLength(1);
+    expect(e.appels[0].contentSid).toBe("HXpayer");
+    expect(e.appels[0].contentVariables?.["1"]).toBe("C'est réglé ! Tu peux payer ta commande #001 ici 👇");
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "attente_paiement", lien_relance_fin: "cree", lien_relance_le: null });
+    expect(b.table("restaurant_paiements")).toHaveLength(1);
+    // Plus aucune relance ensuite.
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienOk, maintenant: () => apres(b, 30) })).toMatchObject({ crees: 0 });
+  });
+
+  it("échec définitif après le dernier essai (15 min) : commande annulée, panier gardé, retrait payé sur place proposé, alerte finale", async () => {
+    const { b } = await commander();
+    const e = envois();
+    for (const m of [1, 5]) expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienKo, maintenant: () => apres(b, m) })).toMatchObject({ echecs: 1 });
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienKo, maintenant: () => apres(b, 15) })).toMatchObject({ abandons: 1 });
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "annulee", lien_relance_fin: "echec", lien_essais: 4, motif_annulation: "Lien de paiement impossible à créer" });
+    expect(e.appels).toHaveLength(1);
+    const texte = e.appels[0].contentVariables?.["1"] ?? e.appels[0].corps ?? "";
+    expect(texte).toBe(
+      "Désolé Mohamed, je n'arrive toujours pas à créer ton lien de paiement 😔 J'ai annulé ta commande #001, rien ne t'a été débité. Si tu veux, tu peux passer la récupérer et payer sur place : touche « Je passe la chercher » et je la lance. Sinon, réessaie un peu plus tard, ton panier est gardé."
+    );
+    const panier = b.table("restaurant_paniers").find((p) => p.statut === "actif")!;
+    expect((panier.articles as { nom: string }[]).map((a) => a.nom)).toEqual(["Burger Royal"]);
+    const notes = b.table("notifications").filter((n) => n.type === "paiement_lien_erreur");
+    expect(notes).toHaveLength(2);
+
+    // « Je passe la chercher » : à emporter, payé au retrait, commande lancée
+    // tout de suite (une seule confirmation).
+    const { resultats } = await rejouer([{ client: "Je passe la chercher", choix: "Je passe la chercher (RETRAIT_SUR_PLACE)", script: sansIA }], { base: b, debut: apres(b, 16) });
+    expect(resultats[0].texte).toMatch(/C'est parti, ta commande #\d+ est transmise en cuisine 👨‍🍳$/);
+    expect(resultats[0].texte).not.toMatch(/Je lance ta commande \?/);
+    const nouvelle = b.table("restaurant_commandes").at(-1)!;
+    expect(nouvelle).toMatchObject({ statut: "nouvelle", mode: "a_emporter", paiement_mode: "sur_place" });
+  });
+
+  it("réponse de l'équipe pendant la relance : plus de relance automatique", async () => {
+    const { b } = await commander();
+    b.inserer("messages", { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", conversation_id: CONV, gestionnaire_id: G, auteur: "humain", direction: "sortant", contenu: "Je m'en occupe", created_at: apres(b, 0.5).toISOString() });
+    const e = envois();
+    expect(await relancerLiensPaiement(b.client(), { ...e, preparerLien: lienOk, maintenant: () => apres(b, 1) })).toMatchObject({ arretes: 1, crees: 0 });
+    expect(e.appels).toHaveLength(0);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ lien_relance_fin: "equipe", lien_relance_le: null });
   });
 });
 
@@ -647,7 +743,6 @@ describe("clics et choix sans IA", () => {
       { client: "Voir le panier", choix: "Voir le panier (PANIER)", script: sansIA },
       { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
       { client: "Non merci", choix: "Non merci (VENTE_NON)", script: sansIA },
-      { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
     ], {
       // Suggestion générale du restaurant, proposée avant le récapitulatif final.
       preparer: (b) => {
@@ -655,7 +750,7 @@ describe("clics et choix sans IA", () => {
       },
     });
     for (const r of resultats) expect(r.requetes).toHaveLength(0);
-    const [debut, mode, plat, autre, , panier, valider, non, confirme] = resultats;
+    const [debut, mode, plat, autre, , panier, valider, non] = resultats;
     // Une seule question (le mode), puis une phrase courte avec le menu.
     expect(debut.texte).toBe("Avec plaisir Mohamed ! 😊 Tu veux te faire livrer, passer récupérer ou manger sur place ?");
     expect(debut.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "MODE:livraison" }, { id: "MODE:a_emporter" }, { id: "MODE:sur_place" }] });
@@ -672,12 +767,15 @@ describe("clics et choix sans IA", () => {
     expect(valider.avant ?? []).toHaveLength(0);
     expect(valider.texte).toBe("Une petite douceur pour finir ? Tiramisu (5,00\u00a0€)");
     expect(valider.interactif).toEqual({ type: "boutons", boutons: [{ id: "AJOUTER:P1", titre: "Ajouter ✓" }, { id: "VENTE_NON", titre: "Non merci" }] });
+    // « Valider la commande » vaut confirmation (29/12) : après « Non merci »,
+    // le récapitulatif et la commande partent ensemble, sans « Je lance ta
+    // commande ? ».
     expect(non.texte).toMatch(/^Pas de souci !\n\n\*Ta commande\*/);
     expect(non.texte).not.toContain("Tiramisu");
-    expect(non.texte).toContain("Je lance ta commande ? Pour modifier, écris-moi (même en vocal).");
+    expect(non.texte).not.toContain("Je lance ta commande ?");
     expect(non.texte).not.toContain("Restaurant test Akilai");
-    expect(non.interactif).toEqual({ type: "boutons", boutons: [{ id: "CONFIRMER", titre: "Je confirme" }, { id: "MODIFIER", titre: "Modifier" }] });
-    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(non.texte).toMatch(/\n\nC'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(non.interactif).toBeNull();
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "sur_place", total: 15 });
   });
@@ -794,7 +892,11 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     // Aucun créneau choisi : fourchette d'après les délais (préparation +
     // trajet) ; la commande n'enregistre pas d'heure choisie.
     expect(adresseOk.texte).toMatch(/🕒 Livraison [^\n]*, compte \d+ à \d+ min/);
-    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    // « Valider la commande » déjà touché : la commande part avec le
+    // récapitulatif ; l'ancien « Je confirme » ne recrée rien.
+    expect(adresseOk.texte).not.toContain("Je lance ta commande ?");
+    expect(adresseOk.texte).toMatch(/C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(confirme.texte).toBe("Ta commande #001 est déjà transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30, creneau: null });
     expect(merci.texte).toBe("Avec plaisir ! J'ai bien reçu ta commande #001, je la confirme dans un instant.");
@@ -836,8 +938,11 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
 
   it("étape de la confirmation de l'adresse : « oui » → récapitulatif ; « non » → l'adresse redemandée", async () => {
     const oui = await rejouer([...jusquAdresse, { client: "6 rue de la pomme 31000 Toulouse", script: sansIA }, { client: "oui", script: sansIA }], { debut: DEBUT_1435, deps });
+    // « Valider la commande » touché avant l'adresse : la commande part avec
+    // le récapitulatif, sans seconde confirmation.
     expect(oui.resultats[4].texte).toContain("*Ta commande*");
-    expect(oui.resultats[4].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(oui.resultats[4].texte).toMatch(/C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(oui.resultats[4].interactif).toBeNull();
     const non = await rejouer([...jusquAdresse, { client: "6 rue de la pomme 31000 Toulouse", script: sansIA }, { client: "non", script: sansIA }], { debut: DEBUT_1435, deps });
     expect(non.resultats[4].texte).toBe("Pas de souci. Quelle est ton adresse de livraison complète, avec le code postal ?");
     expect(non.b.table("restaurant_paniers")[0].adresse).toBeNull();
@@ -909,15 +1014,17 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
   it("étape de la confirmation : « oui » écrit librement après le récapitulatif → commande", async () => {
     const { b, resultats } = await rejouer(
       [
+        // Sans « Valider la commande » : le récapitulatif pose la question,
+        // un « oui » écrit la valide.
         { client: "P2", choix: "Burger Royal (P2)", script: sansIA },
-        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
         { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
         { client: "oui c'est parfait", script: sansIA },
       ],
       { debut: DEBUT_1435, deps }
     );
-    expect(resultats[2].texte).toContain("*Ta commande*");
-    expect(resultats[3].texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(resultats[1].texte).toContain("*Ta commande*");
+    expect(resultats[1].texte).toContain("Je lance ta commande ?");
+    expect(resultats[2].texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
   });
 
@@ -1216,7 +1323,6 @@ describe("parcours de commande du 25 décembre", () => {
         { client: "Livraison", choix: "Livraison (ADRESSE_HABITUELLE)", script: sansIA },
         finFlow([{ ref: "P2", nom: "Burger Royal", prix: 12.5, quantite: 2 }]),
         { client: "Ajouter ✓", choix: "Ajouter ✓ (AJOUTER:P3)", script: sansIA },
-        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
       ],
       {
         debut: DEBUT_25,
@@ -1232,7 +1338,7 @@ describe("parcours de commande du 25 décembre", () => {
       }
     );
     for (const r of resultats) expect(r.requetes).toHaveLength(0);
-    const [debut, livraison, fin, ajout, confirme] = resultats;
+    const [debut, livraison, fin, ajout] = resultats;
 
     // 1. Une seule question : livraison à l'adresse habituelle ou retrait.
     // Plus de « Je l'ai remis en livraison… » (aucune commande en cours).
@@ -1252,12 +1358,13 @@ describe("parcours de commande du 25 décembre", () => {
     expect(fin.texte).toBe("Très bon choix ! 😋\n\nUne boisson avec ça ? Coca-cola (2,50\u00a0€)");
     expect(fin.interactif).toEqual({ type: "boutons", boutons: [{ id: "AJOUTER:P3", titre: "Ajouter ✓" }, { id: "VENTE_NON", titre: "Non merci" }] });
 
-    // 4. « Ajouter ✓ » : le récapitulatif seul, propre, à jour.
-    expect(ajout.texte).toMatch(/^Coca-cola ajouté ✓\n\n\*Ta commande\*\n2 × Burger Royal : 25,00\s€\n1 × Coca-cola : 2,50\s€\n1 × Tiramisu \(offert\)\n\n📍 Livraison au 6 rue de la Pomme, 31000 Toulouse\n🕒 Livraison offerte, compte 50 à 70 min\n💳 Paiement à la livraison\n\*Total : 27,50\s€\* \(tu économises 5,00\s€\)\n\nJe lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
+    // 4. « Ajouter ✓ » : le récapitulatif à jour, puis la commande.
+    expect(ajout.texte).toMatch(/^Coca-cola ajouté ✓\n\n\*Ta commande\*\n2 × Burger Royal : 25,00\s€\n1 × Coca-cola : 2,50\s€\n1 × Tiramisu \(offert\)\n\n📍 Livraison au 6 rue de la Pomme, 31000 Toulouse\n🕒 Livraison offerte, compte 50 à 70 min\n💳 Paiement à la livraison\n\*Total : 27,50\s€\* \(tu économises 5,00\s€\)\n\nC'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    // « Valider ma commande » du menu WhatsApp vaut confirmation (29/12) :
+    // la commande part avec le récapitulatif, sans « Je lance ta commande ? ».
     expect(ajout.texte).not.toContain("Restaurant test Akilai");
     expect(ajout.texte).not.toContain("Mohamed");
-    expect(ajout.interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
-    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(ajout.interactif).toBeNull();
     const commande = b.table("restaurant_commandes").find((c) => c.numero === 1)!;
     expect(commande).toMatchObject({ mode: "livraison", total: 27.5 });
     expect(commande.vente_additionnelle).toMatchObject({ proposee: true, acceptee: true });
@@ -1295,7 +1402,10 @@ describe("parcours de commande du 25 décembre", () => {
     const [, , fin, recap, confirme, nonMerci] = resultats;
     expect(fin.texte).toContain("Une boisson avec ça ? Coca-cola (2,50\u00a0€)");
     expect(recap.texte).not.toContain("Coca-cola");
-    expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    // « Valider ma commande » du menu vaut confirmation : la commande part
+    // dès « Non merci » ; « Je confirme » puis « Non merci » ne relancent rien.
+    expect(recap.texte).toMatch(/C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳$/);
+    expect(confirme.texte).toBe("Ta commande #001 est déjà transmise en cuisine 👨‍🍳");
     expect(nonMerci.texte).toBe("Ta commande #001 est déjà transmise en cuisine 👨‍🍳");
     expect(nonMerci.texte).not.toMatch(/livrer|récupérer/);
     expect(nonMerci.interactif).toBeNull();
@@ -1592,8 +1702,10 @@ describe("parcours de commande du 25 décembre", () => {
     expect(resultats[1].texte).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
     expect(resultats[2].avant).toHaveLength(0);
     expect(resultats[2].texte).toMatch(/🛍️ À emporter[^\n]*\n🕒 Prête dans 20 min\n/);
-    // Ventes additionnelles « Aucune » : pas de proposition.
-    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    // Ventes additionnelles « Aucune » : pas de proposition ; « Valider ma
+    // commande » du menu vaut confirmation, la commande part tout de suite.
+    expect(resultats[2].texte).toMatch(/C'est parti, ta commande #\d+ est transmise en cuisine 👨‍🍳$/);
+    expect(resultats[2].interactif).toBeNull();
   });
 
   it("sur place avec le QR d'une table : table et conditions tout de suite, sans question de mode", async () => {
@@ -1657,6 +1769,7 @@ describe("parcours de commande du 25 décembre", () => {
     expect(extrasPour(menu, "P2", { mode: "apres", suggestion_generale: null })).toEqual([]);
     // Pas de proposition après le récapitulatif en mode « Dans le menu ».
     expect(resultats[2].texte).toMatch(/^Très bon choix ! 😋\n\n\*Ta commande\*/);
-    expect(resultats[2].interactif).toMatchObject({ type: "boutons", boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
+    expect(resultats[2].texte).not.toContain("Je lance ta commande ?");
+    expect(resultats[2].interactif).toBeNull();
   });
 });

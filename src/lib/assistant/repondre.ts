@@ -284,12 +284,22 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       const { data: etab } = await supabase.from("restaurant_etablissements").select("experience").eq("id", alertees[0].etablissementId).maybeSingle();
       const tutoiement = lireExperience((etab as { experience?: unknown } | null)?.experience).ton !== "vouvoiement";
       const en = /\b(allergic|i'm|i am|no )\b/i.test(dernierEntrant?.contenu ?? "") && !/\b(je|suis|sans)\b/i.test(dernierEntrant?.contenu ?? "");
+      const plats = [...new Set(alertees.flatMap((a) => a.plats))];
       await demande.envoyer(
-        texteAllergieClient(alertees.map((a) => a.numero), pourCommandes, [...new Set(alertees.flatMap((a) => a.plats))], tutoiement, en ? "en" : "fr"),
+        texteAllergieClient(alertees.map((a) => a.numero), pourCommandes, plats, tutoiement, en ? "en" : "fr"),
         "ia",
         { restaurant: { allergie_signalee: alertees.map((a) => a.id) } }
       );
-      return "reponse";
+      if (!plats.length) return "reponse";
+      // Plat concerné : « je reviens vers toi pour adapter ta commande » est
+      // tenu par l'équipe (transfert : pause, notification, relance).
+      await mettreIaEnPause(supabase, conversation, "transfert_outil", automatisation.delai_reprise_ia_minutes ?? 120, maintenant);
+      const transfert = { raison: "sujet_sensible" as const, resume: `Allergie sur la commande ${alertees.map((a) => a.numero).join(", ")} : ${plats.join(", ")} à adapter.`.slice(0, 300) };
+      await (async () => {
+        await notifierTransfert(supabase, conversation, demande.contactNom, transfert);
+        await (demande.notifierEquipe ?? notifierEquipeWhatsApp)(supabase, { automatisation, conversation, extrait: transfert.resume });
+      })().catch((erreur) => console.error("[assistant] Notification d'allergie impossible", { conversation: conversation.id, erreur: (erreur as Error)?.name }));
+      return "transfert";
     }
   }
 

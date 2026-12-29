@@ -339,13 +339,13 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     // « Valider ma commande · total » dans le bouton du bas.
     expect(recap.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, complet: true, total: "Total : 46,00 € · 4 produits", bouton: "Valider ma commande · 46,00 €" });
     expect(String(recap.data.lignes).split("\n")).toHaveLength(3);
-    expect(String(recap.data.limite)).toBe("Pour ajouter d'autres plats, valide ta commande puis écris-moi.");
+    expect(String(recap.data.limite)).toBe("Pour ajouter d'autres plats, ferme le menu et écris-les-moi.");
 
     // Enregistrer (bouton du bas) → FIN (terminal, « complete »).
     const fin = await etape("RECAP_D", "data_exchange", { enregistrer: "1" });
     expect(fin.screen).toBe("FIN");
     expect(fin.data.total).toBe("Total : 46,00 €");
-    expect(fin.data.avertissement).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
+    expect(fin.data.avertissement).toBe("Je te confirme le total juste après.");
     const articles = (panier()?.articles ?? []) as { nom: string; quantite: number }[];
     expect(articles.map((a) => `${a.quantite} × ${a.nom}`)).toEqual(["2 × Burger Royal", "1 × Coca", "1 × Menu Royal"]);
   });
@@ -402,7 +402,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     const r = await etape(nomEcran("PRODUIT", TOURS_FLOW), "data_exchange", { ref: "P2", categorie: "c1", quantite: "1", ajout: "1" });
     expect(r.screen).toBe(nomEcran("RECAP", TOURS_FLOW));
     expect(r.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, bouton: "Valider ma commande · 3,50 €" });
-    expect(String(r.data.limite)).toContain("valide ta commande puis écris-moi");
+    expect(String(r.data.limite)).toContain("ferme le menu et écris-les-moi");
   });
 
   it("accueil figé à la publication : un appui sur une catégorie ouvre ses plats directement", async () => {

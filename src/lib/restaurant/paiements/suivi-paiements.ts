@@ -6,7 +6,7 @@ import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe
 import { formaterPrix } from "../menu-commun";
 import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, modelesPourSuivi, numeroCourt, type Commande } from "../commandes-commun";
 import { preparerEnvoiCaisse } from "../hubrise/commandes-caisse";
-import { annoncerCommande, envoyerTexteConversation, envoyerTexteOuModele, ErreurHorsFenetre, lireCommande, optionsSuivi, rembourserOuSignaler, type DependancesSuivi } from "../commandes";
+import { accepterSiAutomatique, annoncerCommande, envoyerTexteConversation, envoyerTexteOuModele, ErreurHorsFenetre, lireCommande, optionsSuivi, rembourserOuSignaler, type DependancesSuivi } from "../commandes";
 import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
 import { instantRappelPaiement, nomFournisseur, STATUTS_RAPPEL_PAIEMENT, type Fournisseur } from "./paiements-commun";
@@ -153,8 +153,8 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
         cm,
         "paiement_a_rembourser",
         tu
-          ? `J'ai bien reçu ton paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Je te rembourse : le remboursement est en cours.`
-          : `J'ai bien reçu votre paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Je vous rembourse : le remboursement est en cours.`,
+          ? `J'ai bien reçu ton paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Le remboursement est en cours.`
+          : `J'ai bien reçu votre paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Le remboursement est en cours.`,
         deps
       );
     }
@@ -173,6 +173,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
       const cm = lireCommande(data as Record<string, unknown>);
       await annoncerCommande(supabase, p.gestionnaire_id, cm, etab, deps);
       await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, true), deps);
+      await accepterSiAutomatique(supabase, p.gestionnaire_id, cm.id, deps);
     }
     return "envoyee_en_cuisine" as const;
   }
@@ -187,6 +188,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
       console.error("[paiements] Envoi à la caisse", { commande: cm.id, erreur: (erreur as Error)?.name });
     }
     await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, false), deps);
+    await accepterSiAutomatique(supabase, p.gestionnaire_id, cm.id, deps);
   }
   return "payee" as const;
 }

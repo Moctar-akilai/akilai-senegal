@@ -480,7 +480,7 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
     await refuserCommande(b.client(), G, { id: c.id, type: "affluence" }, { envoyer, creerContenu, paiements: { fetch: s.fetch } } as never);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "refusee", paiement_statut: "remboursee", remboursement: { automatique: true, reference: "re_demo" } });
     expect(s.appels.find((a) => a.chemin === "/refunds")?.idempotence).toBe(`akilai-remboursement-${c.id}`);
-    expect(envoyes.at(-1)).toMatch(/Je te rembourse ton paiement/);
+    expect(envoyes.at(-1)).toBe("Désolé Awa, je ne peux pas prendre ta commande #001 tout de suite : j'ai trop de commandes en ce moment 😔 Tu peux réessayer d'ici une trentaine de minutes. Le remboursement est en cours.");
   });
 
   it("page de paiement AkilAI : clé publiable vérifiée, formulaire intégré, états de la page, repli vers la page Stripe, ancienne route", async () => {

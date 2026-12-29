@@ -7,7 +7,7 @@ import { apercuCle, modeTestDepuisCles, texteLienPaiement, validerClesForme } fr
 import { verifierHashPaydunya, verifierSignatureStripe } from "@/lib/restaurant/paiements/fournisseurs";
 import { compteAvecCles, connecterComptePaiement, deconnecterComptePaiement } from "@/lib/restaurant/paiements/paiements";
 import { appliquerPaiementConfirme, MOTIF_ANNULATION_PAIEMENT, referencesNotification, traiterPaiementsEnAttente, type PaiementLigne } from "@/lib/restaurant/paiements/suivi-paiements";
-import { creerCommande, ErreurLienPaiement, refuserCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
+import { creerCommande, refuserCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
 import { calculerStatistiquesRestaurant, lignesCsvRestaurant, partSansIntervention, tauxVentes, type LigneStat } from "@/lib/restaurant/statistiques-restaurant";
 
 const G = "11111111-1111-4111-8111-111111111111";
@@ -211,16 +211,19 @@ describe("restaurant R1-c : paiement dans la commande", () => {
     expect(c.statut).toBe("attente_paiement");
     expect(annonces).toHaveLength(0);
 
+    // Lien impossible (migration 076) : commande gardée en attente de
+    // paiement, nouvel essai dans 1 minute, rien en cuisine.
     const b2 = base();
-    await expect(
-      creerCommande(b2.client(), entree({ sur_place: "non", a_emporter: "choix", livraison: "non" }), {
-        preparerLien: async () => {
-          throw new Error("panne");
-        },
-        notifierEquipe: async () => ({ envoyes: 0, raison: null }),
-      })
-    ).rejects.toBeInstanceOf(ErreurLienPaiement);
-    expect(b2.table("restaurant_commandes")).toHaveLength(0);
+    const c2 = await creerCommande(b2.client(), entree({ sur_place: "non", a_emporter: "choix", livraison: "non" }), {
+      preparerLien: async () => {
+        throw new Error("panne");
+      },
+      notifierEquipe: async () => ({ envoyes: 0, raison: null }),
+      maintenant: () => MAINTENANT,
+    });
+    expect(c2.lien_en_attente).toBeTruthy();
+    expect(c2.lien_paiement).toBeUndefined();
+    expect(b2.table("restaurant_commandes")[0]).toMatchObject({ statut: "attente_paiement", lien_essais: 1, lien_relance_le: new Date(MAINTENANT.getTime() + 60_000).toISOString() });
   });
 
   it("paiement confirmé : en attente → nouvelle et payée, annoncée ; une seconde notification ne change rien", async () => {

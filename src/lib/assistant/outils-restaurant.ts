@@ -275,6 +275,12 @@ export type PiecesRestaurant = {
   // Lien de paiement en ligne non créé (fournisseur en erreur) : le serveur
   // répond lui-même au client (message fixe) et le restaurant est alerté.
   paiementIndisponible?: boolean;
+  // Commande enregistrée sans lien de paiement : le serveur réessaie de le
+  // créer (1, 5 et 15 minutes) et prévient le client (migration 076).
+  lienEnAttente?: boolean;
+  // « Valider la commande » touché : la commande est validée sans seconde
+  // confirmation (pas de « Je lance ta commande ? »).
+  validationDirecte?: boolean;
   // R1-d : carte de localisation à envoyer avant le texte (adresse à
   // confirmer), lien de paiement en bouton (identifiant du paiement).
   localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null;
@@ -674,6 +680,7 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     etape_posee_le: p.etape_posee_le ?? null,
     nom_demande_le: p.nom_demande_le ?? null,
     adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
+    validation_demandee: p.validation_demandee ?? null,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
@@ -1607,7 +1614,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         if (r.succes) return sortie({ succes: false, recap_envoye: true, consigne: "Le serveur vient d'envoyer le récapitulatif complet au client : n'écris rien d'autre, attends sa confirmation." });
         return sortie({ ...r, succes: false, erreur: "Récapitulatif impossible : il manque des informations. Demande-les au client (une question à la fois), sans écrire de récapitulatif." });
       }
-      if (!ctx.dernierEntrantLe || new Date(ctx.dernierEntrantLe).getTime() <= new Date(p.recap_le).getTime()) {
+      if (!pieces.validationDirecte && (!ctx.dernierEntrantLe || new Date(ctx.dernierEntrantLe).getTime() <= new Date(p.recap_le).getTime())) {
         return sortie({ succes: false, erreur: "Le client n'a pas encore répondu au récapitulatif : attends sa confirmation." });
       }
       const a = analyserPanier(ctx, maintenant);
@@ -1668,6 +1675,14 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         pieces.commande = { numero: numeroCourt(commande.numero), total: prix(commande.total) };
         pieces.interactif = null;
         const lp = commande.lien_paiement;
+        if (commande.lien_en_attente) {
+          pieces.lienEnAttente = true;
+          pieces.paiementObligatoire = true;
+          await alerterLienPaiementImpossible(supabase, { gestionnaireId: ctx.gestionnaireId, etablissementId: ctx.etablissement.id, etablissementNom: ctx.etablissement.nom, conversationId: ctx.conversationId, raison: commande.lien_en_attente.raison }, maintenant).catch((e) =>
+            console.error("[restaurant] Alerte lien de paiement non envoyée", { erreur: (e as Error)?.name })
+          );
+          return sortie({ succes: true, numero: numeroCourt(commande.numero), total: prix(commande.total), consigne: "La commande est enregistrée mais le lien de paiement n'a pas pu être créé : le serveur envoie lui-même le message au client et réessaie automatiquement. N'écris rien d'autre." });
+        }
         pieces.paiementObligatoire = !!lp?.obligatoire;
         pieces.paiementId = lp?.id ?? null;
         // Bouton « Payer » : page de paiement AkilAI (code court à la fin du lien).
@@ -1694,11 +1709,13 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             erreur:
               autres.length > 0
                 ? `Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Propose au client un autre moyen accepté (${autres.map(libellePaiement).join(", ")}), refais le récapitulatif, puis attends sa confirmation.`
-                : "Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Excuse-toi et passe la main à l'équipe avec l'outil de transfert s'il est disponible, sinon dis que tu reviens vers le client très vite.",
+                : "Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Excuse-toi et propose au client de réessayer dans quelques minutes (son panier est gardé). Ne promets aucun retour.",
             ...(autres.length > 0 ? { paiements_possibles: autres } : {}),
           });
         }
-        return sortie({ succes: false, erreur: "La commande n'a pas pu être enregistrée : dis au client que tu reviens vers lui très vite." });
+        console.error("[restaurant] Commande non enregistrée", { conversation: ctx.conversationId, erreur: (erreur as Error)?.name });
+        pieces.paiementIndisponible = true;
+        return sortie({ succes: false, erreur: "La commande n'a pas pu être enregistrée (problème technique). Le serveur répond lui-même au client : n'écris rien d'autre et ne promets aucun retour." });
       }
     }
     default:
@@ -2300,12 +2317,24 @@ export function retirerFormuleHoraire(texte: string, maintenant: Date, fuseau: s
 
 // Message du serveur après valider_commande (jamais « confirmée » : le
 // restaurant doit encore l'accepter).
-// Lien de paiement non créé : le client n'est jamais laissé sans réponse.
+// Commande non enregistrée (erreur inattendue) : réponse honnête, sans
+// promesse de retour que rien ne garantit.
 export function messagePaiementIndisponible(langue: Langue, tutoiement?: boolean): string {
-  if (langue === "en") return "Small problem with online payment, I'm looking into it and will get back to you shortly 🙏";
+  if (langue === "en") return "Sorry, I couldn't save your order because of a technical problem 😕 Your cart is kept: try again in a few minutes.";
   return tutoiement === false
-    ? "Petit souci avec le paiement en ligne, je regarde ça et je reviens vers vous très vite 🙏"
-    : "Petit souci avec le paiement en ligne, je regarde ça et je reviens vers toi très vite 🙏";
+    ? "Désolé, un problème technique m'empêche d'enregistrer votre commande 😕 Votre panier est gardé : réessayez dans quelques minutes."
+    : "Désolé, un problème technique m'empêche d'enregistrer ta commande 😕 Ton panier est gardé : réessaie dans quelques minutes.";
+}
+
+// Commande enregistrée sans lien de paiement (fournisseur en erreur) : le
+// serveur réessaie 1, 5 et 15 minutes plus tard (relancerLiensPaiement) et
+// envoie au client le lien OU un message d'échec avec une solution : la
+// promesse est toujours tenue.
+export function messageLienEnAttente(numero: string, langue: Langue, tutoiement?: boolean): string {
+  if (langue === "en") return `Your order ${numero} is saved, but online payment has a small hiccup 😕 I'll try again in a minute and send you the payment link here as soon as it's ready.`;
+  return tutoiement === false
+    ? `Votre commande ${numero} est bien enregistrée, mais le paiement en ligne a un petit souci 😕 Je réessaie dans une minute et je vous envoie le lien de paiement ici dès qu'il est prêt.`
+    : `Ta commande ${numero} est bien enregistrée, mais le paiement en ligne a un petit souci 😕 Je réessaie dans une minute et je t'envoie le lien de paiement ici dès qu'il est prêt.`;
 }
 
 export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoire: boolean; langue: Langue; tutoiement?: boolean; perso?: MessagesSuiviPerso | null; mode?: ModeCommande | null }): string {
@@ -2765,6 +2794,7 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
     if (e.etape === "articles" && prefixe.trim()) e = { ...e, texte: messageConditions(ctx, maintenant, pieces.langue) };
     return run.fin(joindre(prefixe, await poserEtapeMenu(x, run, e)));
   }
+  if (validationDemandee(p)) return validerDirectement(x, run, prefixe);
   run.outils.push("gerer_panier");
   const r = await faireRecapitulatif(x, true);
   if (r.succes && pieces.recap) {
@@ -2816,6 +2846,10 @@ export async function suiteApresMenu(x: ContexteExecutionRestaurant): Promise<Re
   const T = ton(ctx, pieces.langue);
   const run = execution(x);
   if (ctx.panier.articles.length === 0) return run.fin(T("Ton panier est vide. Tu peux rouvrir le menu quand tu veux.", "Votre panier est vide. Vous pouvez rouvrir le menu quand vous voulez.", "Your cart is empty. You can open the menu again whenever you like."));
+  // « Valider ma commande » du menu WhatsApp vaut confirmation, comme le
+  // bouton « Valider la commande » : pas de « Je lance ta commande ? ».
+  ctx.panier.validation_demandee = empreinteArticles(ctx.panier.articles);
+  await sauverPanier(x.supabase, ctx, maintenant);
   const resume = resumeArticles(ctx, pieces.langue);
   const e = prochaineEtape(ctx, maintenant, pieces.langue);
   // Paiement choisi d'office par suiteCommande (un seul moyen) : le
@@ -3058,6 +3092,9 @@ async function reponseAjoutPlat(x: ContexteExecutionRestaurant, run: ReturnType<
   // AJOUTER: du plat proposé) : nouveau récapitulatif à jour.
   if (plat.prefixe === "VENTE:" || (plat.prefixe === "AJOUTER:" && p.vente_detail?.ref_id && p.vente_detail.ref_id === refId)) {
     pieces.interactif = null;
+    // « Valider la commande » déjà touché : le plat proposé ne redemande pas
+    // de confirmation.
+    if (p.validation_demandee) p.validation_demandee = empreinteArticles(p.articles);
     return suiteCommande(x, en ? `${nom} added ✓` : `${nom} ajouté ✓`, run);
   }
   // Nouvelle commande avec le plat proposé (commande précédente déjà en
@@ -3120,13 +3157,38 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     const lignes = p.articles.map((a) => `• ${ligneArticle(a, ctx.etablissement.devise)}`);
     return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
   }
-  if (choix === "VALIDER" || choix === "VENTE_NON") {
+  if (choix === "VALIDER") {
+    // « Valider la commande » (panier affiché, plat ajouté) vaut
+    // confirmation : les informations qui manquent sont demandées, puis la
+    // commande part sans « Je lance ta commande ? » (test du 29/12).
+    p.validation_demandee = empreinteArticles(p.articles);
+    await sauverPanier(x.supabase, ctx, maintenant);
+    return continuer("");
+  }
+  if (choix === "RETRAIT_SUR_PLACE") {
+    // Lien de paiement impossible (migration 076) : « Je passe la chercher »
+    // = retrait payé sur place, commande lancée sans autre confirmation.
+    if (!p.articles.length || !ctx.etablissement.reglages.modes.includes("a_emporter")) return null;
+    p.mode = "a_emporter";
+    p.paiement = "sur_place";
+    p.creneau = null;
+    p.recap_empreinte = null;
+    p.recap_le = null;
+    p.validation_demandee = empreinteArticles(p.articles);
+    await sauverPanier(x.supabase, ctx, maintenant);
+    return continuer("");
+  }
+  if (choix === "VENTE_NON") {
     // « Non merci » à la proposition (faite avant le récapitulatif final).
     const proposee = choix === "VENTE_NON" && p.vente_additionnelle !== null && !!p.vente_detail && p.vente_detail.type !== "aucune";
     return continuer(proposee ? T("Pas de souci !", "Pas de souci !", "No problem!") : "");
   }
   if (choix === "CONFIRMER") return confirmerCommande(x, run);
   if (choix === "MODIFIER") {
+    if (p.validation_demandee) {
+      p.validation_demandee = null;
+      await sauverPanier(x.supabase, ctx, maintenant);
+    }
     pieces.interactif = { type: "boutons", boutons: [{ id: "MENU", titre: en ? "Add a dish" : "Ajouter un plat" }, { id: "PANIER", titre: b.panier }] };
     return fin(
       T(
@@ -3237,7 +3299,43 @@ async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Exec
   return run.fin(T(`C'est ajouté : ${r.article.nom} est dans ta commande ${n}. Nouveau total : ${total}.`, `C'est ajouté : ${r.article.nom} est dans votre commande ${n}. Nouveau total : ${total}.`, `Done: ${r.article.nom} is in your order ${n}. New total: ${total}.`));
 }
 
-async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
+// « Valider la commande » demandé pour ces articles (le client n'en a pas
+// ajouté ni retiré depuis).
+export function empreinteArticles(articles: ArticlePanier[]): string {
+  return JSON.stringify(articles.map((a) => [a.ref_id, a.quantite, (a.options ?? []).map((o) => o.nom), a.remarque ?? null]));
+}
+export function validationDemandee(p: Panier): boolean {
+  return !!p.validation_demandee && p.articles.length > 0 && p.validation_demandee === empreinteArticles(p.articles);
+}
+
+// Récapitulatif sans sa question finale (« Je lance ta commande ? … ») :
+// envoyé avec la confirmation de la commande validée directement.
+export function recapSansQuestion(recap: string): string {
+  const lignes = recap.split("\n");
+  if (/^(Je lance |Shall I )/.test(lignes.at(-1) ?? "")) lignes.pop();
+  while (lignes.length && !lignes.at(-1)!.trim()) lignes.pop();
+  return lignes.join("\n");
+}
+
+// Commande validée sans seconde confirmation : récapitulatif sans question
+// puis validation, dans le même message (la vente « après » reste une
+// question, jamais une confirmation).
+async function validerDirectement(x: ContexteExecutionRestaurant, run: Execution, prefixe: string): Promise<ReponseServeur | null> {
+  const { pieces } = x;
+  run.outils.push("gerer_panier");
+  const r = await faireRecapitulatif(x, true);
+  // Récapitulatif impossible (devis de livraison refusé…) : l'IA explique.
+  if (!r.succes || !pieces.recap) return null;
+  // Vente additionnelle « après » encore à proposer : une question (pas une
+  // confirmation) ; la réponse « Ajouter » ou « Non merci » valide ensuite
+  // directement.
+  if (r.vente_proposee) return run.fin(prefixe.trim() ? `${prefixe.trim()}\n\n${pieces.recap}` : pieces.recap);
+  pieces.validationDirecte = true;
+  const recap = recapSansQuestion(pieces.recap);
+  return confirmerCommande(x, run, prefixe.trim() ? `${prefixe.trim()}\n\n${recap}` : recap);
+}
+
+async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution, avant = ""): Promise<ReponseServeur | null> {
   const { ctx, pieces } = x;
   const r = await run.exec("valider_commande", { confirmation_client: true });
   if (pieces.paiementIndisponible) {
@@ -3247,7 +3345,10 @@ async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution)
   }
   if (pieces.validee && pieces.commande) {
     pieces.etapePosee = null;
-    return run.fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode }));
+    const message = pieces.lienEnAttente
+      ? messageLienEnAttente(pieces.commande.numero, pieces.langue, ctx.tutoiement)
+      : messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode });
+    return run.fin(avant.trim() ? `${avant.trim()}\n\n${message}` : message);
   }
   if (r.recap_envoye && pieces.recap) {
     pieces.etapePosee = "confirmation";
@@ -3712,6 +3813,10 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
   if (pieces.paiementIndisponible) {
     pieces.interactif = null;
     return messagePaiementIndisponible(pieces.langue, ctx.tutoiement);
+  }
+  if (pieces.lienEnAttente && pieces.commande) {
+    pieces.interactif = null;
+    return messageLienEnAttente(pieces.commande.numero, pieces.langue, ctx.tutoiement);
   }
   const question = /\?/.test(ctx.dernierMessage ?? "");
   if (question || appels.some((a) => !a.succes)) return null;

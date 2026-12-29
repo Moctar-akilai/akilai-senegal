@@ -43,9 +43,9 @@ describe("« Valider ma commande »", () => {
   it("bouton du résumé, aide et écran final", () => {
     const r = ecranRecap(panier, "EUR", { tutoiement: true, tour: 1 });
     expect(r.data.bouton).toBe("Valider ma commande · 12,50 €");
-    expect(r.data.limite).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
-    expect(ecranRecap(panier, "EUR", { tutoiement: false, tour: 1 }).data.limite).toBe("Vous pourrez encore la modifier avant qu'elle parte en cuisine.");
-    expect(ecranFin(panier, "EUR", { tutoiement: true }).data.avertissement).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
+    expect(r.data.limite).toBe("Je te confirme le total juste après.");
+    expect(ecranRecap(panier, "EUR", { tutoiement: false, tour: 1 }).data.limite).toBe("Je vous confirme le total juste après.");
+    expect(ecranFin(panier, "EUR", { tutoiement: true }).data.avertissement).toBe("Je te confirme le total juste après.");
   });
 });
 

@@ -769,7 +769,9 @@ async function genererReponseInterne(
     if (choix?.finish_reason === "content_filter") {
       console.error("[assistant] Réponse OpenAI bloquée par le content filter.");
       if (contexte.commentairePublic) return { texte: REPONSE_IGNORER };
-      return repondre("Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.");
+      // Le retour annoncé est garanti par un transfert (pause de l'IA,
+      // notification et relance de l'équipe).
+      return avecTraces({ texte: "Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.", transfert: { raison: "hors_competence", resume: "Réponse automatique bloquée : à traiter par l'équipe." } });
     }
 
     const appelsOutils = choix?.message?.tool_calls;
@@ -973,9 +975,11 @@ async function genererReponseInterne(
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");
-  return repondre(
-    "Désolé, je rencontre une difficulté technique pour traiter votre demande. Un membre de l'équipe reviendra vers vous rapidement."
-  );
+  // Retour annoncé : garanti par un transfert à l'équipe (pause, notification, relance).
+  return avecTraces({
+    texte: "Désolé, je rencontre une difficulté technique pour traiter votre demande. Un membre de l'équipe reviendra vers vous rapidement.",
+    transfert: { raison: "hors_competence", resume: "Difficulté technique de l'assistant : à traiter par l'équipe." },
+  });
 }
 
 function lireTransfert(argumentsJson: string): NonNullable<ReponseAssistant["transfert"]> {

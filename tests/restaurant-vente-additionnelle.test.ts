@@ -153,7 +153,6 @@ describe("vente additionnelle « après le récapitulatif » : rejeu de #002 (29
       { client: "Ajouter ✓", choix: (s) => bouton(s, "Ajouter") },
       { client: "L (50 cl) +0,50 €", choix: (s) => bouton(s, "L (50 cl)") },
       { client: "Avec glaçons", choix: (s) => bouton(s, "Avec glaçons") },
-      { client: "Je confirme", choix: () => "CONFIRMER" },
     ]);
     expect(appelsIA).toBe(0);
     expect(sorties[1].texte).toBe("Taille de la boisson pour ton Thé glacé pêche ?");
@@ -165,7 +164,10 @@ describe("vente additionnelle « après le récapitulatif » : rejeu de #002 (29
     expect(sorties[3].texte).not.toMatch(/Choisis tes plats dans le menu/);
     // 12,80 + 11,50 + 4,20 + 3,40 = 31,90 €.
     expect(sorties[3].texte).toMatch(/\*Total : 31,90\s€\*/);
-    expect(bouton(sorties[3], "Je confirme")).toBe("CONFIRMER");
+    // « Valider la commande » touché avant la proposition : la commande part
+    // avec le récapitulatif à jour, sans redemander « Je confirme » (29/12).
+    expect(sorties[3].texte).not.toContain("Je lance ta commande ?");
+    expect(sorties[3].texte).toMatch(/C'est parti, ta commande #\d+ est transmise en cuisine 👨‍🍳$/);
     const commande = b.table("restaurant_commandes")[0] as { total: number; articles: { nom: string; options: { nom: string }[] }[] };
     expect(commande.total).toBeCloseTo(31.9, 2);
     expect(commande.articles.map((a) => a.nom)).toEqual(["Menu Poulet", "Bacon BBQ", "Onion rings x8", "Thé glacé pêche"]);

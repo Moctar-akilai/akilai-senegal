@@ -99,6 +99,8 @@ export type ReglagesCommande = {
   preparation_minutes: number;
   intervalle_retrait_minutes: 15 | 30 | 60;
   delai_acceptation_minutes: number;
+  // Commandes payées en ligne acceptées tout de suite (migration 076).
+  acceptation_auto_payees: boolean;
   cadence_max_par_creneau: number | null;
   pause_jusqu_au: string | null;
   livraison: ReglagesLivraison;
@@ -110,7 +112,7 @@ export type ReglagesCommande = {
 };
 
 export const COLONNES_REGLAGES =
-  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, paiement_connecte, channel_account_id, experience";
+  "commandes_actives, modes, preparation_minutes, intervalle_retrait_minutes, delai_acceptation_minutes, acceptation_auto_payees, cadence_max_par_creneau, pause_jusqu_au, livraison, paiement, paiement_connecte, channel_account_id, experience";
 
 export const MODES: { code: ModeCommande; libelle: string }[] = [
   { code: "sur_place", libelle: "Sur place" },
@@ -200,6 +202,7 @@ export const REGLAGES_DEFAUT: ReglagesCommande = {
   preparation_minutes: 20,
   intervalle_retrait_minutes: 15,
   delai_acceptation_minutes: 10,
+  acceptation_auto_payees: false,
   cadence_max_par_creneau: null,
   pause_jusqu_au: null,
   livraison: { zones: [], minimum: 0, seuil_gratuit: null, delai_minutes: 30, expedition: "livreurs", livreurs: [], prestataire: null, frais_mode: "zones", uber_ajustement: { ...AJUSTEMENT_DEFAUT }, uber_creation: "prete", uber_avance_minutes: AVANCE_DEFAUT, choix_prestataire: "priorite", stuart_colis: "small" },
@@ -302,6 +305,7 @@ export function lireReglages(ligne: Record<string, unknown>): ReglagesCommande {
     preparation_minutes: typeof ligne.preparation_minutes === "number" ? ligne.preparation_minutes : REGLAGES_DEFAUT.preparation_minutes,
     intervalle_retrait_minutes: intervalle === 30 || intervalle === 60 ? intervalle : 15,
     delai_acceptation_minutes: typeof ligne.delai_acceptation_minutes === "number" ? ligne.delai_acceptation_minutes : REGLAGES_DEFAUT.delai_acceptation_minutes,
+    acceptation_auto_payees: ligne.acceptation_auto_payees === true,
     cadence_max_par_creneau: typeof ligne.cadence_max_par_creneau === "number" ? ligne.cadence_max_par_creneau : null,
     pause_jusqu_au: typeof ligne.pause_jusqu_au === "string" ? ligne.pause_jusqu_au : null,
     livraison: lireReglagesLivraison(ligne.livraison),
@@ -338,6 +342,7 @@ export function validerReglagesCommande(v: unknown): SaisieReglagesCommande | st
     preparation_minutes: preparation,
     intervalle_retrait_minutes: intervalle as 15 | 30 | 60,
     delai_acceptation_minutes: delai,
+    acceptation_auto_payees: o.acceptation_auto_payees === true,
     cadence_max_par_creneau: cadence,
     channel_account_id: compte,
   };
@@ -572,6 +577,10 @@ export type Panier = {
   // adresse habituelle refusée pour cette commande (« Autre adresse »).
   nom_demande_le?: string | null;
   adresse_habituelle_refusee?: boolean;
+  // « Valider la commande » touché (migration 076) : empreinte des articles
+  // à ce moment ; la commande part sans seconde confirmation tant qu'ils
+  // n'ont pas changé.
+  validation_demandee?: string | null;
 };
 
 // Devis retenu au récapitulatif. quote_id : identifiant du devis chez Uber
@@ -1224,7 +1233,7 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
 // ton de l'établissement, textes personnalisables (suivi-messages-commun.ts).
 export type TypeSuiviCommande = TypeMessageSuivi;
 
-type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & Partial<Pick<Commande, "motif_refus_type" | "motif_refus_produit" | "remboursement">> & {
+type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & Partial<Pick<Commande, "motif_refus_type" | "motif_refus_produit" | "remboursement" | "refus_automatique">> & {
   paiement_statut?: StatutPaiementCommande;
   livraison_suivi_url?: string | null;
   uber_tracking_url?: string | null;
@@ -1299,7 +1308,7 @@ export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablis
       lienSuivi: c.livraison_suivi_url ?? c.uber_tracking_url ?? null,
       rembourse: c.paiement_statut === "a_rembourser" || (c.paiement_statut === "remboursee" && !!c.remboursement?.automatique),
       prenom: opts.prenom ?? null,
-      motifType: c.motif_refus_type ?? null,
+      motifType: c.refus_automatique ? "delai" : (c.motif_refus_type ?? null),
       produit: c.motif_refus_produit ?? null,
       horaires: opts.horaires ?? null,
       moment: momentJournee(maintenant, fuseau),
@@ -1336,9 +1345,12 @@ const CLE_MODELE: Partial<Record<TypeSuiviCommande, CleModeleSuivi>> = { accepte
 // Modèles possibles pour un suivi : en livraison avec un lien de suivi du
 // prestataire (Uber Direct, Stuart), les modèles avec le lien en variable
 // d'abord.
-export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_url?: string | null }, tutoiement = true): string[] {
+export function modelesPourSuivi(type: TypeSuiviCommande, c: { livraison_suivi_url?: string | null; paiement_statut?: string | null }, tutoiement = true): string[] {
   const cle = CLE_MODELE[type];
   if (!cle) return [];
+  // Refus d'une commande payée en ligne : le modèle qui annonce le
+  // remboursement d'abord, le refus simple en repli.
+  if (type === "refusee" && (c.paiement_statut === "a_rembourser" || c.paiement_statut === "remboursee")) return [nomModeleSuivi("refusee_rembourse", tutoiement), nomModeleSuivi(cle, tutoiement), ...MODELES_SUIVI[type]];
   const lien = type === "en_livraison" && !!c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url);
   return [...(lien ? [nomModeleSuivi("en_route", tutoiement), "livraison_en_route"] : []), nomModeleSuivi(cle, tutoiement), ...MODELES_SUIVI[type]];
 }
