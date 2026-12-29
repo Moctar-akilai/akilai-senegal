@@ -458,13 +458,15 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   const resto = reponse.restaurant;
   // Lien de paiement en ligne (R1-c) : paragraphe fixe écrit par le serveur,
   // ajouté à la réponse de l'assistant (jamais un lien écrit par l'IA).
-  // R1-d : sur WhatsApp, bouton « Payer » (lien vers l'adresse AkilAI
-  // /api/restaurant/payer/<paiement>, redirigée vers le fournisseur) à la
-  // place de l'adresse dans le texte.
+  // R1-d : sur WhatsApp, bouton « Payer 21,70 € » vers la page de paiement
+  // AkilAI à la place de l'adresse dans le texte.
   let ctaPaiement: Interactif | null = null;
-  if (resto?.lienPaiement && resto.paiementId && demande.envoyerInteractif && !resto.interactif) {
+  if (resto?.lienPaiement && (resto.paiementLien || resto.paiementId) && demande.envoyerInteractif && !resto.interactif) {
     const tu = contexteRestaurant?.tutoiement;
-    ctaPaiement = { type: "cta", bouton: libelleBoutonPayer(resto.commande?.total), chemin: resto.paiementId, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
+    // Page de paiement AkilAI (checkout.akilai.fr/<code>, migration 075) ;
+    // ancienne adresse de redirection pour un paiement sans code.
+    const lien = resto.paiementLien ?? { chemin: resto.paiementId as string, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
+    ctaPaiement = { type: "cta", bouton: libelleBoutonPayer(resto.commande?.total), chemin: lien.chemin, url: lien.url };
     reponse.texte = `${reponse.texte.trim()}\n\n${tu ? "Écris-moi pour modifier ta commande." : "Écrivez-moi pour modifier votre commande."}`;
   } else if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
   const metadonnees =

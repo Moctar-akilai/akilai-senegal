@@ -1,4 +1,5 @@
 import { lireExperience, validerExperience } from "./experience-commun";
+import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { texteMessageSuivi } from "./suivi-messages-commun";
 import { envoyerInteractifWhatsApp, type Interactif } from "./interactifs";
 import { totalCommande, type Remise } from "./experience-commun";
@@ -472,7 +473,7 @@ export type EntreeCreation = {
   produitOffert?: { id: string; nom: string } | null;
 };
 
-export type LienPaiementCommande = { id?: string; url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
+export type LienPaiementCommande = { id?: string; code?: string; url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
 export type CommandeCreee = Commande & { lien_paiement?: LienPaiementCommande };
 
 export class ErreurLienPaiement extends ErreurCommande {
@@ -605,11 +606,18 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       url: lien.url,
       lien_tableau: lien.lienTableau,
       expire_le: lien.expireLe.toISOString(),
+      // Page de paiement AkilAI (migration 075).
+      code: lien.code,
+      interface: lien.interface,
+      client_secret_chiffre: lien.clientSecret ? chiffrerCleApi(lien.clientSecret) : null,
     });
     if (erreurPaiement) console.error("[restaurant] Paiement non enregistré", { commande: commande.id, code: erreurPaiement.code });
     commande.lien_paiement = {
       id: erreurPaiement ? undefined : paiementId,
-      url: lien.url,
+      code: erreurPaiement ? undefined : lien.code,
+      // Lien envoyé au client : page de paiement AkilAI (jamais l'adresse du
+      // fournisseur, sauf si le paiement n'a pas pu être enregistré).
+      url: erreurPaiement && lien.interface === "heberge" ? lien.url : lien.urlClient,
       expire_le: lien.expireLe.toISOString(),
       minutes: e.etablissement.reglages.paiement.delai_lien_minutes,
       obligatoire,

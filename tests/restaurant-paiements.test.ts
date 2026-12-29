@@ -58,6 +58,10 @@ const lienFactice = async () => ({
   referenceExterne: "tok_123",
   url: "https://paydunya.com/checkout/invoice/tok_123",
   lienTableau: null,
+  code: "AbCdEf123456",
+  urlClient: "https://app.akilai.sn/c/AbCdEf123456",
+  interface: "heberge" as const,
+  clientSecret: null,
   expireLe: new Date(MAINTENANT.getTime() + 30 * 60_000),
   compte: { id: COMPTE, fournisseur: "paydunya", mode_test: true, cles: {} } as never,
 });
@@ -193,8 +197,9 @@ describe("restaurant R1-c : paiement dans la commande", () => {
       maintenant: () => MAINTENANT,
     });
     expect(c.statut).toBe("attente_paiement");
-    expect(c.lien_paiement).toMatchObject({ obligatoire: true, test: true, url: "https://paydunya.com/checkout/invoice/tok_123" });
-    expect(b.table("restaurant_paiements")[0]).toMatchObject({ obligatoire: true, montant: 6000, reference_externe: "tok_123" });
+    // Lien envoyé au client : page de paiement AkilAI (migration 075).
+    expect(c.lien_paiement).toMatchObject({ obligatoire: true, test: true, url: "https://app.akilai.sn/c/AbCdEf123456", code: "AbCdEf123456" });
+    expect(b.table("restaurant_paiements")[0]).toMatchObject({ obligatoire: true, montant: 6000, reference_externe: "tok_123", url: "https://paydunya.com/checkout/invoice/tok_123", code: "AbCdEf123456", interface: "heberge" });
     expect(annonces).toHaveLength(0);
     expect(b.table("notifications")).toHaveLength(0);
   });

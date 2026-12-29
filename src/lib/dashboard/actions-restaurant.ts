@@ -53,7 +53,7 @@ import {
   renvoyerCourse,
   supprimerTable,
 } from "@/lib/restaurant/commandes";
-import { connecterComptePaiement, deconnecterComptePaiement, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
+import { connecterComptePaiement, deconnecterComptePaiement, enregistrerClePubliable, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
 import { changerEnvoiCommandes, changerImportCatalogue, changerSourceMenu, deconnecterHubrise, ErreurConnexionHubrise } from "@/lib/restaurant/hubrise/connexion";
 import { synchroniserMaintenant } from "@/lib/restaurant/hubrise/synchro";
 import { changerHorairesCaisse, relireLocation } from "@/lib/restaurant/hubrise/location";
@@ -202,6 +202,8 @@ async function traiter(action: string, body: Record<string, unknown>, g: string,
       return ok(undefined);
     case "restaurant.paiement.connecter":
       return ok(await connecterComptePaiement(supabase, g, body));
+    case "restaurant.paiement.clePubliable":
+      return ok(await enregistrerClePubliable(supabase, g, body));
     case "restaurant.paiement.deconnecter":
       await deconnecterComptePaiement(supabase, g, body);
       return ok(undefined);

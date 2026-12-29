@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { urlCheckout } from "./checkout-commun";
 import { lireConversation } from "@/lib/canaux/conversations";
 import { lireFuseauEtablissement } from "../fuseau-etablissement";
 import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
@@ -41,10 +42,11 @@ export type PaiementLigne = {
   rappel_envoye_le: string | null;
   derniere_verification_le: string | null;
   created_at: string;
+  code?: string | null;
 };
 
 const COLONNES_PAIEMENT =
-  "id, gestionnaire_id, etablissement_id, commande_id, compte_id, fournisseur, mode_test, obligatoire, montant, devise, statut, reference_externe, url, expire_le, rappel_envoye_le, derniere_verification_le, created_at";
+  "id, gestionnaire_id, etablissement_id, commande_id, compte_id, fournisseur, mode_test, obligatoire, montant, devise, statut, reference_externe, url, expire_le, rappel_envoye_le, derniere_verification_le, created_at, code";
 
 const lirePaiement = (l: Record<string, unknown>): PaiementLigne => ({ ...(l as unknown as PaiementLigne), montant: Number(l.montant) });
 
@@ -347,7 +349,8 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
         const fuseau = await lireFuseauEtablissement(supabase, p.gestionnaire_id, p.etablissement_id);
         // Texte personnalisable (Réglages → Expérience → Relance de
         // paiement), au ton de l'établissement ; bouton « Payer » ajouté.
-        const lien = `${urlApplication()}/api/restaurant/payer/${p.id}`;
+        // Page de paiement AkilAI (migration 075), sinon ancienne redirection.
+        const lien = p.code ? urlCheckout(p.code, p.devise, urlApplication()) : `${urlApplication()}/api/restaurant/payer/${p.id}`;
         const numero = numeroCourt(c.numero);
         const montant = formaterPrix(p.montant, p.devise);
         const texte = texteMessageSuivi(
@@ -355,7 +358,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           { numero, mode: c.mode, heure: null, montant, lienPaiement: lien, obligatoire: p.obligatoire, jusqua: libelleCreneau(p.expire_le, maintenant, fuseau) },
           { tutoiement: reglages.tutoiement, perso: reglages.perso }
         );
-        await prevenirClient(supabase, c, "rappel_paiement", texte, deps, { type: "cta", bouton: libelleBoutonPayer(montant), chemin: p.id, url: lien }, {
+        await prevenirClient(supabase, c, "rappel_paiement", texte, deps, { type: "cta", bouton: libelleBoutonPayer(montant), chemin: p.code ?? p.id, url: lien }, {
           noms: modelesPourSuivi("relance_paiement", c, reglages.tutoiement),
           valeurs: { numero, montant, lien_paiement: lien },
         });

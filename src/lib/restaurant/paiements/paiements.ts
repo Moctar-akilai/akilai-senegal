@@ -4,8 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { urlApplication } from "@/lib/url-application";
 import { exigerEtablissement } from "../menu";
+import { erreurClePubliable, genererCodePaiement, urlCheckout, domainesCheckout } from "./checkout-commun";
 import {
   creerLien,
+  creerSessionIntegreeStripe,
+  enregistrerDomaineStripe,
   creerWebhookStripe,
   ErreurFournisseur,
   supprimerWebhookStripe,
@@ -35,6 +38,8 @@ export type ComptePublic = {
   verifie_le: string | null;
   created_at: string;
   url_notification: string;
+  // Stripe : clé publiable enregistrée (page de paiement intégrée).
+  publiable_apercu: string | null;
 };
 
 export type CompteAvecCles = ComptePublic & { gestionnaire_id: string; etablissement_id: string; cles: Cles & { webhook_secret?: string }; webhook_id: string | null };
@@ -57,14 +62,26 @@ function publier(l: Record<string, unknown>): ComptePublic {
     verifie_le: (l.verifie_le as string | null) ?? null,
     created_at: l.created_at as string,
     url_notification: urlNotificationPaiement(f, l.etablissement_id as string),
+    publiable_apercu: null,
   };
+}
+
+// La clé publiable n'est pas secrète : un aperçu suffit à l'écran.
+function apercuPubliable(l: Record<string, unknown>): string | null {
+  if (l.fournisseur !== "stripe" || typeof l.cles_chiffrees !== "string") return null;
+  try {
+    const pk = (JSON.parse(dechiffrerCleApi(l.cles_chiffrees)) as Cles).publiable;
+    return pk ? `${pk.slice(0, 8)}••••${pk.slice(-4)}` : null;
+  } catch {
+    return null;
+  }
 }
 
 // Informations affichables (sans clé) des comptes du gestionnaire, par établissement.
 export async function comptesPaiement(supabase: SupabaseClient, gestionnaireId: string): Promise<Record<string, ComptePublic>> {
-  const { data } = await supabase.from("restaurant_comptes_paiement").select(COLONNES_PUBLIQUES).eq("gestionnaire_id", gestionnaireId).limit(20);
+  const { data } = await supabase.from("restaurant_comptes_paiement").select(`${COLONNES_PUBLIQUES}, cles_chiffrees`).eq("gestionnaire_id", gestionnaireId).limit(20);
   const r: Record<string, ComptePublic> = {};
-  for (const l of (data ?? []) as Record<string, unknown>[]) r[l.etablissement_id as string] = publier(l);
+  for (const l of (data ?? []) as Record<string, unknown>[]) r[l.etablissement_id as string] = { ...publier(l), publiable_apercu: apercuPubliable(l) };
   return r;
 }
 
@@ -168,8 +185,11 @@ export async function connecterComptePaiement(supabase: SupabaseClient, gestionn
     if (paiementFrance(devise)) paiement.a_la_livraison = false;
   }
   await supabase.from("restaurant_etablissements").update({ paiement_connecte: fournisseur, paiement }).eq("id", e.id).eq("gestionnaire_id", gestionnaireId);
-  console.info("[restaurant] Compte de paiement connecté", { etablissement: e.id, fournisseur, test, notification });
-  return publier(data as Record<string, unknown>);
+  // Page de paiement intégrée : domaines enregistrés pour Apple Pay et
+  // Google Pay (facultatif, sans effet sur la connexion).
+  if (fournisseur === "stripe" && cles.publiable) await enregistrerDomainesWallet(cles, deps).catch(() => undefined);
+  console.info("[restaurant] Compte de paiement connecté", { etablissement: e.id, fournisseur, test, notification, integre: !!cles.publiable });
+  return { ...publier(data as Record<string, unknown>), publiable_apercu: cles.publiable ? `${cles.publiable.slice(0, 8)}••••${cles.publiable.slice(-4)}` : null };
 }
 
 export async function deconnecterComptePaiement(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesFournisseurs = {}) {
@@ -197,31 +217,39 @@ export type EntreeLienCommande = {
   maintenant: Date;
 };
 
-export type LienCommande = LienCree & { compte: CompteAvecCles; expireLe: Date };
+// code = identifiant court de la page de paiement AkilAI ; urlClient = lien
+// envoyé au client (page AkilAI) ; url = adresse vers laquelle la page
+// redirige (page du fournisseur), ou la page AkilAI elle-même pour Stripe
+// intégré ; clientSecret = secret de la session Stripe intégrée.
+export type LienCommande = LienCree & { compte: CompteAvecCles; expireLe: Date; code: string; urlClient: string; interface: "heberge" | "integre"; clientSecret: string | null };
 
 export async function preparerLienCommande(supabase: SupabaseClient, e: EntreeLienCommande, deps: DependancesFournisseurs = {}): Promise<LienCommande> {
   const compte = await compteAvecCles(supabase, { etablissementId: e.etablissementId, gestionnaireId: e.gestionnaireId });
   if (!compte) throw new ErreurPaiement("Aucun compte de paiement connecté pour cet établissement.", 409);
   const expireLe = new Date(e.maintenant.getTime() + e.delaiMinutes * 60_000);
-  const lien = await creerLien(
-    compte.fournisseur,
-    compte.cles,
-    {
-      commandeId: e.commandeId,
-      reference: e.reference,
-      restaurant: e.etablissementNom,
-      montant: e.montant,
-      devise: e.devise,
-      expireLe,
-      maintenant: e.maintenant,
-      urlRetour: urlRetourPaiement(),
-      urlNotification: urlNotificationPaiement(compte.fournisseur, compte.etablissement_id),
-      client: e.client,
-      test: compte.mode_test,
-    },
-    deps
-  );
-  return { ...lien, compte, expireLe };
+  const code = genererCodePaiement();
+  const urlClient = urlCheckout(code, e.devise, urlApplication());
+  const entree = {
+    commandeId: e.commandeId,
+    reference: e.reference,
+    restaurant: e.etablissementNom,
+    montant: e.montant,
+    devise: e.devise,
+    expireLe,
+    maintenant: e.maintenant,
+    // Retour sur la page AkilAI (« Merci, c'est payé ✓ » une fois confirmé).
+    urlRetour: `${urlClient}?fin=1`,
+    urlNotification: urlNotificationPaiement(compte.fournisseur, compte.etablissement_id),
+    client: e.client,
+    test: compte.mode_test,
+  };
+  // Stripe avec clé publiable : formulaire intégré à la page AkilAI.
+  if (compte.fournisseur === "stripe" && compte.cles.publiable) {
+    const s = await creerSessionIntegreeStripe(compte.cles, { ...entree, urlPage: urlClient }, deps.fetch);
+    return { referenceExterne: s.referenceExterne, url: urlClient, lienTableau: null, compte, expireLe, code, urlClient, interface: "integre", clientSecret: s.clientSecret };
+  }
+  const lien = await creerLien(compte.fournisseur, compte.cles, entree, deps);
+  return { ...lien, compte, expireLe, code, urlClient, interface: "heberge", clientSecret: null };
 }
 
 // Erreur technique du compte (clé révoquée…) : visible dans les réglages,
@@ -242,4 +270,43 @@ export async function signalerErreurCompte(supabase: SupabaseClient, compte: Pic
 
 export async function marquerCompteFonctionnel(supabase: SupabaseClient, compteId: string) {
   await supabase.from("restaurant_comptes_paiement").update({ statut: "connecte", derniere_erreur: null, verifie_le: new Date().toISOString() }).eq("id", compteId).eq("statut", "erreur");
+}
+
+// --- Clé publiable Stripe (page de paiement intégrée, migration 075) -------------
+
+export type ResultatClePubliable = { wallets: "ok" | "autorisation" | "erreur" | "aucun" };
+
+// Ajoute, remplace ou retire (valeur vide) la clé publiable d'un compte Stripe
+// déjà connecté. Même compte et même mode que la clé restreinte vérifiés.
+// Les domaines de la page sont enregistrés chez Stripe pour Apple Pay et
+// Google Pay (facultatif).
+export async function enregistrerClePubliable(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesFournisseurs = {}): Promise<ResultatClePubliable> {
+  const e = await exigerEtablissement(supabase, gestionnaireId, body.etablissement_id);
+  const compte = await compteAvecCles(supabase, { etablissementId: e.id, gestionnaireId });
+  if (!compte || compte.fournisseur !== "stripe") throw new ErreurPaiement("Connectez d'abord votre compte Stripe.", 409);
+  const pk = typeof body.publiable === "string" ? body.publiable.trim() : "";
+  const cles: Cles = { ...compte.cles };
+  if (!pk) delete cles.publiable;
+  else {
+    const erreur = erreurClePubliable(pk, compte.cles.cle);
+    if (erreur) throw new ErreurPaiement(erreur);
+    cles.publiable = pk;
+  }
+  const { error } = await supabase
+    .from("restaurant_comptes_paiement")
+    .update({ cles_chiffrees: chiffrerCleApi(JSON.stringify(cles)), updated_at: new Date().toISOString() })
+    .eq("id", compte.id)
+    .eq("gestionnaire_id", gestionnaireId);
+  if (error) throw new ErreurPaiement("Enregistrement impossible. Réessayez.", 500);
+  if (!pk) return { wallets: "aucun" };
+  return { wallets: await enregistrerDomainesWallet(cles, deps) };
+}
+
+export async function enregistrerDomainesWallet(cles: Cles, deps: DependancesFournisseurs = {}): Promise<"ok" | "autorisation" | "erreur"> {
+  let resultat: "ok" | "autorisation" | "erreur" = "ok";
+  for (const domaine of domainesCheckout(urlApplication())) {
+    const r = await enregistrerDomaineStripe(cles, domaine, deps.fetch);
+    if (r !== "ok") resultat = r;
+  }
+  return resultat;
 }

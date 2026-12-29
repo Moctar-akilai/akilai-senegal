@@ -142,6 +142,54 @@ export async function creerLienStripe(cles: Cles, e: EntreeLien, f: Fetch = fetc
   return { referenceExterne: id, url, lienTableau: null };
 }
 
+// Page de paiement AkilAI (migration 075) : session Checkout intégrée à la
+// page (ui_mode = embedded), affichée par Stripe.js avec la clé publiable du
+// restaurant. Carte, Apple Pay, Google Pay et double authentification sont
+// gérés par Stripe. Retour en fin de paiement seulement si le moyen l'exige
+// (redirect_on_completion = if_required) ; la commande n'est marquée payée
+// que par le webhook ou la vérification du serveur.
+export type SessionIntegree = { referenceExterne: string; clientSecret: string };
+
+export async function creerSessionIntegreeStripe(cles: Cles, e: EntreeLien & { urlPage: string }, f: Fetch = fetch): Promise<SessionIntegree> {
+  const expiration = Math.max(e.expireLe.getTime(), e.maintenant.getTime() + 31 * 60_000);
+  const corps = formulaire({
+    mode: "payment",
+    ui_mode: "embedded",
+    redirect_on_completion: "if_required",
+    return_url: `${e.urlPage}?fin=1`,
+    "line_items[0][quantity]": 1,
+    "line_items[0][price_data][currency]": e.devise.toLowerCase(),
+    "line_items[0][price_data][unit_amount]": montantStripe(e.montant, e.devise),
+    "line_items[0][price_data][product_data][name]": `${e.reference} — ${e.restaurant}`.slice(0, 120),
+    expires_at: Math.floor(expiration / 1000),
+    client_reference_id: e.commandeId,
+    "metadata[commande_id]": e.commandeId,
+    "payment_intent_data[metadata][commande_id]": e.commandeId,
+    "payment_intent_data[description]": `${e.reference} — ${e.restaurant}`.slice(0, 200),
+  });
+  if (e.client.email) corps.append("customer_email", e.client.email);
+  const r = await stripe(f, cles.cle, "POST", "/checkout/sessions", corps);
+  const id = str(r.id);
+  const secret = str(r.client_secret);
+  if (!id || !secret) throw new ErreurFournisseur("Stripe n'a pas renvoyé de session de paiement.", "indisponible", 502);
+  return { referenceExterne: id, clientSecret: secret };
+}
+
+// Apple Pay et Google Pay dans une page intégrée : le domaine de la page doit
+// être enregistré sur le compte Stripe du restaurant (Payment Method
+// Domains). Facultatif : sans l'autorisation, la carte reste proposée.
+export async function enregistrerDomaineStripe(cles: Cles, domaine: string, f: Fetch = fetch): Promise<"ok" | "autorisation" | "erreur"> {
+  try {
+    await stripe(f, cles.cle, "POST", "/payment_method_domains", formulaire({ domain_name: domaine }));
+    return "ok";
+  } catch (e) {
+    if (e instanceof ErreurFournisseur && e.code === "autorisation") return "autorisation";
+    // Domaine déjà enregistré : Stripe répond 400 (resource_already_exists).
+    if (e instanceof ErreurFournisseur && /already|exist/i.test(e.message)) return "ok";
+    return "erreur";
+  }
+}
+
 function moyenStripe(session: Record<string, unknown>): string | null {
   const pi = obj(session.payment_intent);
   const pm = obj(pi.payment_method);

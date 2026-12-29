@@ -11,7 +11,7 @@ export const FOURNISSEURS_PAIEMENT: Fournisseur[] = ["stripe", "flutterwave", "p
 export type ModeNotification = "webhook" | "verification" | "signature";
 export type ChoixEnLigne = "obligatoire" | "choix" | "non";
 
-export type ChampCle = { cle: string; libelle: string; aide: string; placeholder: string; secret: boolean };
+export type ChampCle = { cle: string; libelle: string; aide: string; placeholder: string; secret: boolean; facultatif?: boolean };
 
 export type DefinitionFournisseur = {
   code: Fournisseur;
@@ -40,6 +40,14 @@ export const DEFINITIONS_PAIEMENT: Record<Fournisseur, DefinitionFournisseur> = 
         placeholder: "rk_live_…",
         secret: true,
       },
+      {
+        cle: "publiable",
+        libelle: "Clé publiable",
+        aide: "Commence par pk_live_ (ou pk_test_), du même compte et du même mode que la clé restreinte. Elle affiche le formulaire de paiement directement sur la page AkilAI ; sans elle, le client paie sur la page Stripe.",
+        placeholder: "pk_live_…",
+        secret: false,
+        facultatif: true,
+      },
     ],
     guide: {
       titre: "Créer une clé restreinte Stripe",
@@ -51,7 +59,9 @@ export const DEFINITIONS_PAIEMENT: Record<Fournisseur, DefinitionFournisseur> = 
         "Recommandé : Webhook Endpoints → « Écriture ». AkilAI crée alors lui-même l'adresse de notification : la commande passe « Payée » dès le paiement. Sans cette autorisation, AkilAI vérifie le paiement toutes les minutes.",
         "Facultatif : PaymentIntents → « Lecture », pour afficher le moyen utilisé (carte, Apple Pay…) sur la commande.",
         "Recommandé : Refunds → « Écriture ». Une commande payée puis refusée ou annulée est alors remboursée automatiquement ; sans cette autorisation, vous la remboursez depuis Stripe.",
+        "Recommandé : Payment Method Domains → « Écriture ». AkilAI enregistre alors la page de paiement AkilAI pour Apple Pay et Google Pay.",
         "Cliquez « Créer une clé », copiez la clé qui commence par rk_ et collez-la ci-dessous.",
+        "Recommandé : dans Développeurs → Clés API, copiez aussi la « Clé publiable » (pk_live_…, ou pk_test_… en mode test) et collez-la ci-dessous. Le client paie alors sans quitter la page AkilAI.",
         "Apple Pay et Google Pay s'affichent automatiquement s'ils sont actifs dans Paramètres → Moyens de paiement de votre compte Stripe.",
       ],
     },
@@ -133,6 +143,7 @@ export function validerClesForme(f: Fournisseur, brut: unknown): Record<string, 
   const v: Record<string, string> = {};
   for (const champ of DEFINITIONS_PAIEMENT[f].champs) {
     const s = typeof o[champ.cle] === "string" ? (o[champ.cle] as string).trim() : "";
+    if (!s && champ.facultatif) continue;
     if (!s) return `Indiquez : ${champ.libelle}.`;
     if (s.length > 300 || /\s/.test(s)) return `${champ.libelle} : valeur invalide (sans espace).`;
     v[champ.cle] = s;
@@ -141,6 +152,10 @@ export function validerClesForme(f: Fournisseur, brut: unknown): Record<string, 
     if (/^sk_/.test(v.cle)) return "Cette clé est une clé secrète complète (sk_…). Créez une clé restreinte (rk_…) avec seulement les autorisations indiquées : c'est plus sûr pour votre compte.";
     if (/^pk_/.test(v.cle)) return "Cette clé est une clé publiable (pk_…). Il faut une clé restreinte (rk_…).";
     if (!/^rk_(live|test)_[A-Za-z0-9]{10,}$/.test(v.cle)) return "La clé restreinte Stripe commence par rk_live_ ou rk_test_.";
+    if (v.publiable) {
+      const erreur = erreurClePubliable(v.publiable, v.cle);
+      if (erreur) return erreur;
+    }
   }
   if (f === "flutterwave") {
     if (!/^FLWSECK(_TEST)?-[A-Za-z0-9-]{10,}$/.test(v.cle)) return "La clé secrète Flutterwave commence par FLWSECK- ou FLWSECK_TEST-.";
@@ -239,3 +254,31 @@ export function texteRappelPaiement(v: { numero: string; montant: string; jusqua
     : `Le paiement en ligne de ${tu ? "ta" : "votre"} commande ${v.numero} (${v.montant}) n'est pas encore fait.`;
   return `${attente} ${tu ? "Touche" : "Touchez"} « Payer » ci-dessous : le lien est valable jusqu'à ${v.jusqua}.`;
 }
+
+// --- Clé publiable Stripe (page de paiement AkilAI, migration 075) ------------------------------------------------------
+
+// Partie « compte » des clés Stripe actuelles : pk_test_51<compte…>, la
+// même pour les clés publiable, secrète et restreintes d'un compte. Les
+// anciennes clés (sans « 5 » après le mode) ne permettent pas la comparaison.
+export function compteDeCleStripe(cle: string): string | null {
+  return cle.match(/^(?:pk|rk|sk)_(?:live|test)_5([A-Za-z0-9]{12})/)?.[1] ?? null;
+}
+
+export function erreurClePubliable(pk: string, rk: string | null | undefined): string | null {
+  const p = pk.trim();
+  if (/^(sk|rk)_/.test(p)) return "Cette clé n'est pas la clé publiable : copiez celle qui commence par pk_live_ (ou pk_test_).";
+  if (!/^pk_(live|test)_[A-Za-z0-9]{10,}$/.test(p)) return "La clé publiable Stripe commence par pk_live_ ou pk_test_.";
+  if (!rk) return null;
+  const testPk = p.startsWith("pk_test_");
+  const testRk = rk.startsWith("rk_test_");
+  if (testPk !== testRk) {
+    return testPk
+      ? "La clé publiable est en mode test et la clé restreinte en production : utilisez deux clés du même mode."
+      : "La clé publiable est en production et la clé restreinte en mode test : utilisez deux clés du même mode.";
+  }
+  const a = compteDeCleStripe(p);
+  const b = compteDeCleStripe(rk);
+  if (a && b && a !== b) return "Ces deux clés viennent de deux comptes Stripe différents : copiez la clé publiable du compte de la clé restreinte.";
+  return null;
+}
+

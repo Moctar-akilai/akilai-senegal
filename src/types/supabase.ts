@@ -4896,6 +4896,8 @@ export type Database = {
       }
       restaurant_paiements: {
         Row: {
+          client_secret_chiffre: string | null
+          code: string | null
           commande_id: string
           compte_id: string | null
           created_at: string
@@ -4906,6 +4908,7 @@ export type Database = {
           fournisseur: string
           gestionnaire_id: string
           id: string
+          interface: string
           lien_tableau: string | null
           mode_test: boolean
           montant: number
@@ -4921,6 +4924,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          client_secret_chiffre?: string | null
+          code?: string | null
           commande_id: string
           compte_id?: string | null
           created_at?: string
@@ -4931,6 +4936,7 @@ export type Database = {
           fournisseur: string
           gestionnaire_id: string
           id?: string
+          interface?: string
           lien_tableau?: string | null
           mode_test?: boolean
           montant: number
@@ -4945,6 +4951,8 @@ export type Database = {
           url: string
         }
         Update: {
+          client_secret_chiffre?: string | null
+          code?: string | null
           commande_id?: string
           compte_id?: string | null
           created_at?: string
@@ -4955,6 +4963,7 @@ export type Database = {
           fournisseur?: string
           gestionnaire_id?: string
           id?: string
+          interface?: string
           lien_tableau?: string | null
           mode_test?: boolean
           montant?: number

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { basculerVersPageHebergee, etatPageCheckout, lirePageCheckout } from "@/lib/restaurant/paiements/checkout";
+import { etatCheckout } from "@/lib/restaurant/paiements/checkout-commun";
 import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants } from "node:crypto";
 import sharp from "sharp";
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
@@ -367,7 +369,7 @@ describe("restaurant de démonstration AkilAI Burger : deux établissements sur 
 });
 
 // --- Paiement en ligne de test avec Stripe (règle France) --------------------------
-import { connecterComptePaiement } from "@/lib/restaurant/paiements/paiements";
+import { connecterComptePaiement, enregistrerClePubliable } from "@/lib/restaurant/paiements/paiements";
 import { traiterNotification, traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
 import { compteAvecCles } from "@/lib/restaurant/paiements/paiements";
 import { creerCommande, etablissementsCommande, refuserCommande } from "@/lib/restaurant/commandes";
@@ -376,19 +378,26 @@ import type { ArticlePanier } from "@/lib/restaurant/commandes-commun";
 // API Stripe simulée (mode test) : session Checkout, paiement par la carte de
 // test 4242 4242 4242 4242, remboursement.
 function stripeTest() {
-  const etat = { paye: false };
+  const etat = { paye: false, montant: 1650, sessions: [] as URLSearchParams[] };
   const appels: { methode: string; chemin: string; idempotence: string | null }[] = [];
   const fetch: typeof globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const chemin = String(url).replace("https://api.stripe.com/v1", "");
     appels.push({ methode: init?.method ?? "GET", chemin, idempotence: new Headers(init?.headers).get("Idempotency-Key") });
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
     if (chemin.startsWith("/webhook_endpoints") && init?.method === "POST") return json({ id: "we_demo", secret: "whsec_demo" });
-    if (chemin === "/checkout/sessions" && init?.method === "POST") return json({ id: "cs_test_demo", url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
+    if (chemin === "/checkout/sessions" && init?.method === "POST") {
+      const corps = new URLSearchParams(String(init.body ?? ""));
+      etat.sessions.push(corps);
+      if (corps.get("ui_mode") === "embedded") return json({ id: "cs_test_integre", client_secret: "cs_test_integre_secret_demo" });
+      return json({ id: "cs_test_demo", url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
+    }
+    if (chemin === "/payment_method_domains" && init?.method === "POST") return json({ id: "pmd_demo", domain_name: new URLSearchParams(String(init.body)).get("domain_name") });
+    if (chemin.startsWith("/checkout/sessions/cs_test_integre/expire")) return json({ id: "cs_test_integre", status: "expired" });
     if (chemin.startsWith("/checkout/sessions/cs_test_demo/expire")) return json({ id: "cs_test_demo", status: "expired" });
     if (chemin.startsWith("/checkout/sessions/cs_test_demo"))
       return json(
         etat.paye
-          ? { id: "cs_test_demo", status: "complete", payment_status: "paid", amount_total: 1650, currency: "eur", payment_intent: { id: "pi_demo", payment_method: { type: "card", card: {} } } }
+          ? { id: "cs_test_demo", status: "complete", payment_status: "paid", amount_total: etat.montant, currency: "eur", payment_intent: { id: "pi_demo", payment_method: { type: "card", card: {} } } }
           : { id: "cs_test_demo", status: "open", payment_status: "unpaid", amount_total: 1650, currency: "eur", payment_intent: null }
       );
     if (chemin === "/refunds" && init?.method === "POST") return json({ id: "re_demo" });
@@ -442,8 +451,11 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
       { fournisseurs: { fetch: s.fetch }, notifierEquipe, maintenant: () => MIDI }
     );
     expect(c.statut).toBe("attente_paiement");
-    expect(c.lien_paiement).toMatchObject({ obligatoire: true, test: true, url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
-    expect(b.table("restaurant_paiements")[0]).toMatchObject({ fournisseur: "stripe", mode_test: true, montant: 16.5, reference_externe: "cs_test_demo" });
+    // Lien envoyé : page de paiement AkilAI ; sans clé publiable, elle renvoie vers la page Stripe.
+    expect(c.lien_paiement?.url).toMatch(/^https:\/\/app\.akilai\.sn\/c\/[A-Za-z0-9]{12}$/);
+    expect(b.table("restaurant_paiements")[0]).toMatchObject({ fournisseur: "stripe", mode_test: true, montant: 16.5, reference_externe: "cs_test_demo", url: "https://checkout.stripe.com/c/pay/cs_test_demo", interface: "heberge" });
+    b.table("restaurant_paiements")[0].statut ??= "en_attente";
+    expect((await lirePageCheckout(b.client(), c.lien_paiement!.code!, MIDI)).redirection).toBe("https://checkout.stripe.com/c/pay/cs_test_demo");
     expect(annonces).toHaveLength(0);
 
     // Valeur par défaut de la colonne en base (la base mémoire n'en a pas).
@@ -469,5 +481,91 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "refusee", paiement_statut: "remboursee", remboursement: { automatique: true, reference: "re_demo" } });
     expect(s.appels.find((a) => a.chemin === "/refunds")?.idempotence).toBe(`akilai-remboursement-${c.id}`);
     expect(envoyes.at(-1)).toMatch(/Je te rembourse ton paiement/);
+  });
+
+  it("page de paiement AkilAI : clé publiable vérifiée, formulaire intégré, états de la page, repli vers la page Stripe, ancienne route", async () => {
+    const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
+    remplirDemo(b, { etablissements: ["toulouse"] });
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, contact_id: CONTACT, canal: "whatsapp", channel_account_id: NUMERO_DEMO, dernier_entrant_le: MIDI.toISOString(), statut: "ouvert", ia_active: true });
+    b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Awa Diallo", telephone: "+33600000002" });
+    if (!b.table("channel_accounts").length) b.inserer("channel_accounts", { id: NUMERO_DEMO, gestionnaire_id: G, canal: "whatsapp", numero_e164: "+33659888191", twilio_sous_compte_sid: null, statut: "en_ligne", numero_interne: false });
+    const s = stripeTest();
+    await connecterComptePaiement(b.client(), G, { etablissement_id: TOULOUSE, fournisseur: "stripe", cles: { cle: "rk_test_51AbCdEfGhIjKlMnOp0123" } }, { fetch: s.fetch });
+
+    // Clé publiable : forme, mode et compte comparés à la clé restreinte.
+    await expect(enregistrerClePubliable(b.client(), G, { etablissement_id: TOULOUSE, publiable: "pk_live_51AbCdEfGhIjKlMnOpXYZ" }, { fetch: s.fetch })).rejects.toThrow(/même mode/);
+    await expect(enregistrerClePubliable(b.client(), G, { etablissement_id: TOULOUSE, publiable: "pk_test_51ZzZzZzZzZzZzZzZzXYZ" }, { fetch: s.fetch })).rejects.toThrow(/deux comptes Stripe différents/);
+    await expect(enregistrerClePubliable(b.client(), G, { etablissement_id: TOULOUSE, publiable: "sk_test_51AbCdEfGhIjKlMnOpXYZ" }, { fetch: s.fetch })).rejects.toThrow(/pas la clé publiable/);
+    expect(await enregistrerClePubliable(b.client(), G, { etablissement_id: TOULOUSE, publiable: "pk_test_51AbCdEfGhIjKlMnOpXYZ" }, { fetch: s.fetch })).toEqual({ wallets: "ok" });
+    expect(s.appels.filter((a) => a.chemin === "/payment_method_domains").length).toBeGreaterThan(0);
+
+    const [e] = await etablissementsCommande(b.client(), G);
+    const articles = [
+      { id: "l1", type: "produit", ref_id: "x", nom: "Classic Burger", prix_unitaire: 8.9, quantite: 2, options: [{ groupe: "Sauce", nom: "Barbecue", prix: 0.5 }], choix: [], remarque: "Sans oignons" },
+      { id: "l2", type: "produit", ref_id: "z", nom: "Cola", prix_unitaire: 2.5, quantite: 1, options: [], choix: [], remarque: null },
+    ] as unknown as ArticlePanier[];
+    const c = await creerCommande(
+      b.client(),
+      {
+        gestionnaireId: G,
+        etablissement: e,
+        conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT },
+        contact: { nom: "Awa Diallo", telephone: "+33600000002" },
+        articles,
+        mode: "livraison",
+        table_nom: null,
+        creneau: null,
+        adresse: { texte: "5 rue du Taur", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.6053, longitude: 1.4417, zone: "Centre (2 km)" },
+        paiement: "en_ligne",
+        nom_client: "Awa",
+        remarque: null,
+        frais: 0,
+      },
+      { fournisseurs: { fetch: s.fetch }, notifierEquipe: (async () => ({ envoyes: 0, raison: null })) as never, maintenant: () => MIDI }
+    );
+    const code = c.lien_paiement!.code!;
+    expect(code).toMatch(/^[A-Za-z0-9]{12}$/);
+    expect(c.lien_paiement!.url).toBe(`https://app.akilai.sn/c/${code}`);
+    // Session Stripe intégrée : retour sur la page AkilAI seulement si le moyen l'exige.
+    const session = s.etat.sessions.at(-1)!;
+    expect(session.get("ui_mode")).toBe("embedded");
+    expect(session.get("redirect_on_completion")).toBe("if_required");
+    expect(session.get("return_url")).toBe(`https://app.akilai.sn/c/${code}?fin=1`);
+    const ligne = b.table("restaurant_paiements")[0] as Record<string, unknown>;
+    expect(ligne).toMatchObject({ interface: "integre", reference_externe: "cs_test_integre", code });
+    expect(String(ligne.client_secret_chiffre)).not.toContain("cs_test_integre_secret_demo");
+    ligne.statut ??= "en_attente";
+
+    // Page : restaurant, récapitulatif, mode, adresse, formulaire intégré, retour WhatsApp.
+    const page = await lirePageCheckout(b.client(), code, MIDI);
+    expect(page).toMatchObject({ etat: "a_payer", modeTest: true, tu: true, whatsapp: "https://wa.me/33659888191", redirection: null, integre: { publiable: "pk_test_51AbCdEfGhIjKlMnOpXYZ", clientSecret: "cs_test_integre_secret_demo" } });
+    expect(page.restaurant.nom).toBe("AkilAI Burger – Toulouse Capitole");
+    expect(page.recap).toMatchObject({ numero: "#001", mode: "Livraison", total: expect.stringMatching(/^20,30.€$/) });
+    expect(page.recap!.lignes[0]).toMatchObject({ libelle: "2 × Classic Burger", detail: "Barbecue (+0,50 €) · Remarque : Sans oignons".replace(/ €/g, "\u00a0€") });
+    expect(page.recap!.adresse).toMatch(/5 rue du Taur/);
+    // Code inconnu ou malformé : rien n'est lu.
+    expect((await lirePageCheckout(b.client(), "ZZZZZZZZZZZZ", MIDI)).etat).toBe("introuvable");
+    expect((await lirePageCheckout(b.client(), "../../etc", MIDI)).etat).toBe("introuvable");
+
+    // La page ne confirme rien : tant que le webhook n'est pas passé, « à payer ».
+    expect(await etatPageCheckout(b.client(), code, MIDI)).toBe("a_payer");
+    // Repli : formulaire qui ne s'ouvre pas → page Stripe hébergée, une seule fois.
+    const url = await basculerVersPageHebergee(b.client(), code, { fetch: s.fetch }, MIDI);
+    expect(url).toBe("https://checkout.stripe.com/c/pay/cs_test_demo");
+    expect(b.table("restaurant_paiements")[0]).toMatchObject({ interface: "heberge", reference_externe: "cs_test_demo", client_secret_chiffre: null });
+    expect(s.appels.some((a) => a.chemin === "/checkout/sessions/cs_test_integre/expire")).toBe(true);
+    expect(await basculerVersPageHebergee(b.client(), code, { fetch: s.fetch }, MIDI)).toBe("https://checkout.stripe.com/c/pay/cs_test_demo");
+    expect(s.etat.sessions.filter((x) => x.get("ui_mode") !== "embedded")).toHaveLength(1);
+
+    // Paiement confirmé par Stripe → page « payée ».
+    s.etat.paye = true;
+    s.etat.montant = 2030;
+    const lu = await compteAvecCles(b.client(), { etablissementId: TOULOUSE });
+    await traiterNotification(b.client(), lu!, ["cs_test_demo"], { fournisseurs: { fetch: s.fetch }, notifierEquipe: (async () => ({ envoyes: 0, raison: null })) as never, maintenant: () => new Date(MIDI.getTime() + 60_000), envoyer: (async () => ({ sid: "SM1" })) as never } as never);
+    expect(await etatPageCheckout(b.client(), code, MIDI)).toBe("payee");
+    // Expiré, annulé.
+    expect(etatCheckout({ statut: "en_attente", expire_le: new Date(MIDI.getTime() - 1).toISOString() }, { statut: "attente_paiement", paiement_statut: "a_payer" }, MIDI)).toBe("expiree");
+    expect(etatCheckout({ statut: "annulee", expire_le: null }, { statut: "annulee", paiement_statut: "a_payer" }, MIDI)).toBe("annulee");
+    expect(etatCheckout({ statut: "payee", expire_le: null }, { statut: "refusee", paiement_statut: "remboursee" }, MIDI)).toBe("annulee");
   });
 });

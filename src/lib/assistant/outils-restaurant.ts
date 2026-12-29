@@ -273,6 +273,7 @@ export type PiecesRestaurant = {
   // confirmer), lien de paiement en bouton (identifiant du paiement).
   localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null;
   paiementId?: string | null;
+  paiementLien?: { url: string; chemin: string } | null;
   // Étape posée par le serveur dans ce tour (gardée au panier : le message
   // libre suivant est traité pour cette étape).
   etapePosee?: EtapeAttendue | null;
@@ -1631,6 +1632,8 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         const lp = commande.lien_paiement;
         pieces.paiementObligatoire = !!lp?.obligatoire;
         pieces.paiementId = lp?.id ?? null;
+        // Bouton « Payer » : page de paiement AkilAI (code court à la fin du lien).
+        pieces.paiementLien = lp?.code && lp.url.endsWith(`/${lp.code}`) ? { url: lp.url, chemin: lp.code } : null;
         if (lp) pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: prix(commande.total), minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, langue: pieces.langue });
         return sortie({
           succes: true,

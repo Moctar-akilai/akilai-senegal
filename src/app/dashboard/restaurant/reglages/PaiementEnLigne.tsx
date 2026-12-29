@@ -22,6 +22,7 @@ export type CompteAffiche = {
   derniere_erreur: string | null;
   verifie_le: string | null;
   url_notification: string;
+  publiable_apercu?: string | null;
 };
 
 export function BoutonCopier({ texte }: { texte: string }) {
@@ -129,6 +130,7 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
               </div>
             </div>
           )}
+          {compte.fournisseur === "stripe" && <ClePubliable etablissementId={etablissementId} apercu={compte.publiable_apercu ?? null} test={compte.mode_test} />}
           <a href={d.tableau} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-bleu-texte hover:underline">
             Ouvrir le tableau de bord {d.nom} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
@@ -153,7 +155,7 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
     );
   }
 
-  const complet = def.champs.every((c) => (cles[c.cle] ?? "").trim());
+  const complet = def.champs.every((c) => c.facultatif || (cles[c.cle] ?? "").trim());
   const test = choix === "stripe" ? /^rk_test_/.test(cles.cle ?? "") : choix === "flutterwave" ? /^FLWSECK_TEST-/.test(cles.cle ?? "") : /^test_/.test(cles.prive ?? "");
   return (
     <Carte>
@@ -231,9 +233,9 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
           {def.champs.map((c) => (
             <Champ
               key={c.cle}
-              label={c.libelle}
+              label={c.facultatif ? `${c.libelle} (recommandée)` : c.libelle}
               aide={c.aide}
-              type="password"
+              type={c.secret ? "password" : "text"}
               autoComplete="off"
               spellCheck={false}
               placeholder={c.placeholder}
@@ -251,5 +253,70 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
         </form>
       </div>
     </Carte>
+  );
+}
+
+// Page de paiement AkilAI (migration 075) : avec la clé publiable, le client
+// paie dans la page AkilAI (formulaire Stripe intégré) ; sans elle, sur la
+// page Stripe. La clé publiable n'est pas secrète, mais elle est vérifiée
+// (même compte, même mode que la clé restreinte).
+function ClePubliable({ etablissementId, apercu, test }: { etablissementId: string; apercu: string | null; test: boolean }) {
+  const router = useRouter();
+  const [valeur, setValeur] = useState("");
+  const [occupe, setOccupe] = useState(false);
+  const etatOccupe = useEtatAction(occupe);
+
+  async function enregistrer(publiable: string) {
+    setOccupe(true);
+    const r = await ecrireDashboard<{ wallets: "ok" | "autorisation" | "erreur" | "aucun" }>("restaurant.paiement.clePubliable", { etablissement_id: etablissementId, publiable });
+    setOccupe(false);
+    if (!r.ok) return afficherMessage({ ok: false, texte: r.error });
+    setValeur("");
+    const w = r.data.wallets;
+    afficherMessage({
+      ok: true,
+      texte:
+        w === "aucun"
+          ? "Clé publiable retirée : vos clients paieront sur la page Stripe"
+          : w === "ok"
+            ? "Clé publiable enregistrée : formulaire de paiement intégré, avec Apple Pay et Google Pay"
+            : "Clé publiable enregistrée. Apple Pay et Google Pay : ajoutez l'autorisation « Payment Method Domains : Écriture » à la clé restreinte, puis enregistrez de nouveau la clé publiable",
+    });
+    router.refresh();
+  }
+
+  return (
+    <div className="rounded-lg border border-bordure p-3">
+      <p className="text-sm font-medium text-encre">Page de paiement AkilAI</p>
+      {apercu ? (
+        <>
+          <p className="mt-1 text-sm text-texte-secondaire">
+            Vos clients paient sans quitter la page AkilAI (carte, Apple Pay, Google Pay). Clé publiable : <span className="font-mono text-encre">{apercu}</span>
+          </p>
+          <div className="mt-2">
+            <Bouton variante="secondaire" taille="petit" onClick={() => enregistrer("")} disabled={occupe}>
+              Retirer la clé publiable
+            </Bouton>
+          </div>
+        </>
+      ) : (
+        <form
+          className="mt-2 space-y-2"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valeur.trim() && !occupe) enregistrer(valeur.trim());
+          }}
+        >
+          <p className="text-sm text-texte-secondaire">
+            Ajoutez votre clé publiable pour que vos clients paient directement sur la page AkilAI, sans passer par la page Stripe. Stripe → Développeurs → Clés API → « Clé publiable » ({test ? "pk_test_…" : "pk_live_…"}).
+          </p>
+          <Champ label="Clé publiable" type="text" spellCheck={false} placeholder={test ? "pk_test_…" : "pk_live_…"} value={valeur} onChange={(e) => setValeur(e.target.value)} />
+          <Bouton type="submit" taille="petit" disabled={!valeur.trim() || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Enregistrée">
+            Enregistrer la clé publiable
+          </Bouton>
+        </form>
+      )}
+    </div>
   );
 }
