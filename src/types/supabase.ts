@@ -4394,6 +4394,7 @@ export type Database = {
       }
       restaurant_flows: {
         Row: {
+          accueil: Json | null
           channel_account_id: string
           cle_envoyee_le: string | null
           cle_privee_chiffree: string | null
@@ -4417,6 +4418,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          accueil?: Json | null
           channel_account_id: string
           cle_envoyee_le?: string | null
           cle_privee_chiffree?: string | null
@@ -4439,6 +4441,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          accueil?: Json | null
           channel_account_id?: string
           cle_envoyee_le?: string | null
           cle_privee_chiffree?: string | null

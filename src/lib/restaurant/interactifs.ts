@@ -28,6 +28,12 @@ export type Interactif =
   // R1-d : carrousel de la vente additionnelle (twilio/carousel) ; repli en
   // boutons si Twilio ou Meta le refusent en session.
   | { type: "carrousel"; cartes: CarteCarrousel[]; repli: Interactif }
+  // Vente additionnelle avant le récapitulatif (29/12) : une carte
+  // (twilio/card : photo, texte, boutons de réponse rapide, 3 au plus en
+  // session sans approbation d'après la doc Twilio). image = URL signée de la
+  // photo, dont la partie après chemin_image est une variable ({{2}}) pour
+  // réutiliser le même contenu. Repli en boutons simples si refusé.
+  | { type: "carte"; image: string; base_image: string; boutons: { id: string; titre: string }[]; repli: Interactif }
   // R1-d : menu WhatsApp (contenu whatsapp/flows, possible en session sans
   // approbation : flow_id et flow_token en variables d'après la doc Twilio).
   // jeton = flow_token neuf (restaurant_flow_sessions) ; repli en liste.
@@ -57,6 +63,15 @@ export function definitionContenu(i: Interactif): Record<string, unknown> {
         // appel au point de terminaison avant le bouton « Voir le menu ».
         flow_first_page_id: ECRAN_ACCUEIL_FLOW,
         is_flow_first_page_endpoint: false,
+      },
+    };
+  }
+  if (i.type === "carte") {
+    return {
+      "twilio/card": {
+        title: "{{1}}",
+        media: [`${i.base_image}{{2}}`],
+        actions: i.boutons.slice(0, LIMITES_INTERACTIF.boutons).map((b) => ({ type: "QUICK_REPLY", title: couper(b.titre, LIMITES_INTERACTIF.titreBouton), id: b.id.slice(0, 200) })),
       },
     };
   }
@@ -98,7 +113,7 @@ export function definitionContenu(i: Interactif): Record<string, unknown> {
 // des choix numérotés.
 export function texteAvecChoix(corps: string, i: Interactif): string {
   if (i.type === "cta") return `${corps}\n\n${i.url}`;
-  if (i.type === "carrousel" || i.type === "flow") return texteAvecChoix(corps, i.repli);
+  if (i.type === "carrousel" || i.type === "flow" || i.type === "carte") return texteAvecChoix(corps, i.repli);
   if (i.type === "boutons") return corps;
   const lignes = i.items.slice(0, LIMITES_INTERACTIF.lignes).map((x, n) => `${n + 1}. ${x.titre}${x.description ? ` — ${x.description}` : ""}`);
   return `${corps}\n\n${lignes.join("\n")}`;
@@ -115,11 +130,11 @@ export async function envoyerInteractifWhatsApp(
   // des approbations : « Approval required to reply to inbound messages » ;
   // page « session definitions » : « Can reply to inbound messages »). Essai,
   // puis repli en boutons simples en cas de refus.
-  if (entree.interactif.type === "carrousel" || entree.interactif.type === "flow") {
+  if (entree.interactif.type === "carrousel" || entree.interactif.type === "flow" || entree.interactif.type === "carte") {
     try {
       return await envoyerInteractifSimple(supabase, entree, deps);
     } catch (erreur) {
-      console.warn(`[restaurant] ${entree.interactif.type === "flow" ? "Menu WhatsApp" : "Carrousel"} refusé : repli`, { conversation: entree.conversationId, erreur: (erreur as Error)?.name });
+      console.warn(`[restaurant] ${entree.interactif.type === "flow" ? "Menu WhatsApp" : entree.interactif.type === "carte" ? "Carte" : "Carrousel"} refusé : repli`, { conversation: entree.conversationId, erreur: (erreur as Error)?.name });
       return envoyerInteractifSimple(supabase, { ...entree, interactif: entree.interactif.repli }, deps);
     }
   }
@@ -146,7 +161,7 @@ async function envoyerInteractifSimple(
     contentSid = await mesurer("twilio:contenu", () => (deps.creerContenu ?? creerContenuBrut)(compte, {
       friendly_name: `akilai_resto_${empreinte.slice(0, 16)}`,
       language: "fr",
-      variables: entree.interactif.type === "cta" || entree.interactif.type === "flow" ? { "1": "Bonjour", "2": "exemple" } : { "1": "Bonjour" },
+      variables: entree.interactif.type === "cta" || entree.interactif.type === "flow" || entree.interactif.type === "carte" ? { "1": "Bonjour", "2": "exemple" } : { "1": "Bonjour" },
       types,
     }));
     await supabase.from("restaurant_contenus_interactifs").upsert(
@@ -168,7 +183,7 @@ async function envoyerInteractifSimple(
   let metadonnees = entree.metadonnees ?? {};
   // Texte trop long pour un message interactif (récapitulatif détaillé) : il
   // part d'abord seul, puis la liste ou les boutons avec une phrase courte.
-  const limiteCorps = entree.interactif.type === "cta" ? 640 : entree.interactif.type === "carrousel" ? 1024 : LIMITES_INTERACTIF.corps;
+  const limiteCorps = entree.interactif.type === "cta" ? 640 : entree.interactif.type === "carrousel" || entree.interactif.type === "carte" ? 1024 : LIMITES_INTERACTIF.corps;
   if (corps.length > limiteCorps) {
     await envoyerTexteLibreWhatsApp(
       { supabase, compte, conversationId: entree.conversationId, from: entree.from, to: entree.to, corps, auteur: "ia", metadonnees: entree.metadonnees },
@@ -188,7 +203,13 @@ async function envoyerInteractifSimple(
       auteur: "ia",
       contentSid,
       contentVariables:
-        entree.interactif.type === "cta" ? { "1": corps, "2": entree.interactif.chemin } : entree.interactif.type === "flow" ? { "1": corps, "2": entree.interactif.jeton } : { "1": corps },
+        entree.interactif.type === "cta"
+          ? { "1": corps, "2": entree.interactif.chemin }
+          : entree.interactif.type === "flow"
+            ? { "1": corps, "2": entree.interactif.jeton }
+            : entree.interactif.type === "carte"
+              ? { "1": corps, "2": entree.interactif.image.slice(entree.interactif.base_image.length) }
+              : { "1": corps },
       metadonnees: { ...metadonnees, interactif: entree.interactif.type },
     },
     deps

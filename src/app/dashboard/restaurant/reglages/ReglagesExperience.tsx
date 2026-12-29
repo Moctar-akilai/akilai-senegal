@@ -18,7 +18,7 @@ import { DELAIS_VALIDATION, LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATI
 type Saisie = { type: TypeMontant; valeur: string };
 const versSaisie = (v: { type: TypeMontant; valeur: number } | null): Saisie => ({ type: v?.type ?? "montant", valeur: v ? String(v.valeur) : "" });
 
-export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; detail?: string[]; version?: number | null; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
+export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; detail?: string[]; version?: number | null; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null; accueilAPublier?: boolean } | null;
 
 function ChoixMontant({ label, valeur, devise, onChange, aide }: { label: string; valeur: Saisie; devise: "XOF" | "EUR"; onChange: (v: Saisie) => void; aide?: string }) {
   return (
@@ -342,7 +342,7 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
     <Carte>
       <EnTeteCarte
         titre="Menu WhatsApp"
-        description={`Sur ${numero} : un bouton « Voir le menu » ouvre le menu dans WhatsApp (catégories et plats avec photo, options, quantité, panier). Les plats, prix, options, ruptures et horaires sont lus en direct : rien à republier quand votre menu change.`}
+        description={`Sur ${numero} : un bouton « Voir le menu » ouvre le menu dans WhatsApp, directement sur vos catégories (puis plats avec photo, options, quantité, panier). Les plats, prix, options, ruptures et horaires sont lus en direct. Seule la liste des catégories du premier écran est figée à la publication : republiez quand vous ajoutez, renommez ou retirez une catégorie.`}
         action={
           <Pastille ton={statut === "actif" ? "succes" : statut === "erreur" ? "attention" : statut === "en_cours" ? "attention" : "neutre"} point>
             {statut === "actif" ? "Publié" : statut === "erreur" ? "Non publié" : statut === "en_cours" ? "En cours" : "Non configuré"}
@@ -351,6 +351,9 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
       />
       <div className="space-y-3">
         {!metaDisponible && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">La configuration Meta d&apos;AkilAI est en cours : en attendant, l&apos;assistant envoie le menu sous forme de liste WhatsApp.</p>}
+        {flow?.accueilAPublier && statut === "actif" && (
+          <p className="rounded-md bg-bleu-pale p-3 text-sm text-bleu-texte">Vos catégories ont changé depuis la publication : cliquez sur « Republier le menu WhatsApp » pour mettre à jour le premier écran du menu. En attendant, une catégorie retirée mène à la liste des catégories du moment, une catégorie ajoutée apparaît dès l&apos;écran suivant.</p>
+        )}
         {flow?.erreur && statut === "erreur" && (
           <div className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
             <p>{flow.erreur}</p>

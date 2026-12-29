@@ -25,7 +25,13 @@ import {
   ecranProduits,
   ecranRecap,
   actionDepuisEcran,
-  extrasPour,
+  ecranExtra,
+  extrasPanier,
+  ID_ACCUEIL_DERNIERES,
+  ID_ACCUEIL_FORMULES,
+  ACCUEIL_PAR_DEFAUT,
+  empreinteAccueil,
+  type AccueilFlow,
   donneesCompletes,
   ECRAN_ACCUEIL_FLOW,
   FLOW_VERSION,
@@ -41,8 +47,57 @@ import {
 import * as v3 from "./flow-v3";
 
 // Flow JSON de la version choisie : menu à listes (v5) ou menu classique (v3).
-export function flowJsonVersion(version: VersionFlow) {
-  return version === FLOW_VERSION_CLASSIQUE ? v3.construireFlowJson() : construireFlowJson();
+export function flowJsonVersion(version: VersionFlow, accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT) {
+  return version === FLOW_VERSION_CLASSIQUE ? v3.construireFlowJson() : construireFlowJson(accueil);
+}
+
+// Écran d'accueil publié (restaurant_flows.accueil) ou par défaut.
+export function lireAccueil(brut: unknown): AccueilFlow {
+  const o = (brut && typeof brut === "object" ? brut : {}) as Partial<AccueilFlow>;
+  return {
+    categories: Array.isArray(o.categories) ? o.categories.filter((x): x is string => typeof x === "string").slice(0, 20) : [],
+    formules: o.formules === true,
+    dernieres: o.dernieres === true,
+    tutoiement: o.tutoiement !== false,
+  };
+}
+
+// Écran d'accueil d'après le menu actuel de l'établissement qui prend les
+// commandes sur ce numéro : catégories qui ont au moins un plat proposé
+// (en vente ou en rupture), dans l'ordre du menu ; formules seulement avec un
+// menu AkilAI. Plusieurs établissements sur le numéro (ou aucun) : accueil
+// par défaut (« Voir le menu »), les catégories différant d'un établissement
+// à l'autre.
+export async function accueilActuel(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string): Promise<AccueilFlow> {
+  const { data: etabs } = await supabase
+    .from("restaurant_etablissements")
+    .select("id, experience")
+    .eq("gestionnaire_id", gestionnaireId)
+    .eq("channel_account_id", channelAccountId)
+    .limit(2);
+  const liste = (etabs ?? []) as { id: string; experience: unknown }[];
+  if (liste.length !== 1) return ACCUEIL_PAR_DEFAUT;
+  const e = liste[0];
+  const [{ data: cats }, { data: prods }, { data: formules }, { data: hub }] = await Promise.all([
+    supabase.from("restaurant_categories").select("id, nom, position").eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", e.id).order("position").limit(60),
+    supabase.from("restaurant_produits").select("categorie_id, statut").eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", e.id).neq("statut", "masque").limit(1000),
+    supabase.from("restaurant_formules").select("id").eq("gestionnaire_id", gestionnaireId).eq("etablissement_id", e.id).limit(1),
+    supabase.from("restaurant_etablissements").select("menu_source").eq("id", e.id).maybeSingle(),
+  ]);
+  const avecPlats = new Set(((prods ?? []) as { categorie_id: string | null }[]).map((p) => p.categorie_id));
+  const tutoiement = lireExperience(e.experience).ton === "tutoiement";
+  return {
+    categories: ((cats ?? []) as { id: string; nom: string }[]).filter((c) => avecPlats.has(c.id)).map((c) => c.nom),
+    formules: (formules ?? []).length > 0 && (hub as { menu_source?: string } | null)?.menu_source !== "hubrise",
+    dernieres: true,
+    tutoiement,
+  };
+}
+
+// Écran d'accueil publié à republier (catégories ou ton changés depuis).
+export async function accueilAPublier(supabase: SupabaseClient, gestionnaireId: string, channelAccountId: string, publie: unknown): Promise<boolean> {
+  const actuel = await accueilActuel(supabase, gestionnaireId, channelAccountId);
+  return empreinteAccueil(actuel) !== empreinteAccueil(lireAccueil(publie));
 }
 
 // ============================================================================
@@ -84,6 +139,7 @@ export type LigneFlow = {
   statut: "non_configure" | "en_cours" | "actif" | "erreur";
   flow_id: string | null;
   flow_version: number | null;
+  accueil?: unknown;
   erreur: string | null;
   cle_privee_chiffree: string | null;
   suggestions: string[];
@@ -128,13 +184,13 @@ async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: 
 }
 
 // Remplace le Flow JSON d'un brouillon (POST /{flow}/assets, multipart).
-async function envoyerJsonFlow(flowId: string, version: VersionFlow, deps: DepsGraph = {}): Promise<void> {
+async function envoyerJsonFlow(flowId: string, version: VersionFlow, deps: DepsGraph = {}, accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT): Promise<void> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
   if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
   const form = new FormData();
   form.set("name", "flow.json");
   form.set("asset_type", "FLOW_JSON");
-  form.set("file", new Blob([JSON.stringify(flowJsonVersion(version))], { type: "application/json" }), "flow.json");
+  form.set("file", new Blob([JSON.stringify(flowJsonVersion(version, accueil))], { type: "application/json" }), "flow.json");
   const rep = await (deps.fetch ?? fetch)(`${GRAPH}/${VERSION_GRAPH}/${flowId}/assets`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jeton}` },
@@ -277,6 +333,8 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
   if (!deps.jeton && !jetonMetaDisponible()) throw new ErreurFlow("Le menu WhatsApp n'est pas encore disponible : la configuration Meta d'AkilAI est en cours.");
 
   const { publique, privee } = genererClesFlow();
+  // Écran d'accueil figé à la publication (catégories du restaurant).
+  const accueil = version === FLOW_VERSION_CLASSIQUE ? ACCUEIL_PAR_DEFAUT : await accueilActuel(supabase, gestionnaireId, c.id);
   const base = { gestionnaire_id: gestionnaireId, channel_account_id: c.id, updated_at: new Date().toISOString() };
   await supabase.from("restaurant_flows").upsert({ ...base, statut: "en_cours", erreur: null }, { onConflict: "channel_account_id" });
   const { data: existante } = await supabase.from("restaurant_flows").select("flow_brouillon_id, flow_version").eq("channel_account_id", c.id).maybeSingle();
@@ -297,7 +355,7 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
         {
           name: `AkilAI Menu ${c.id.slice(0, 8)} v${version}-${Date.now().toString(36)}`,
           categories: ["OTHER"],
-          flow_json: JSON.stringify(flowJsonVersion(version)),
+          flow_json: JSON.stringify(flowJsonVersion(version, accueil)),
           endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}`,
         },
         deps
@@ -311,13 +369,13 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
       if (erreurs.length) throw new ErreurFlow(messageValidationMeta(erreurs));
     } else {
       // Brouillon existant : Flow JSON et adresse du point de terminaison remis à jour.
-      await envoyerJsonFlow(flowId, version, deps);
+      await envoyerJsonFlow(flowId, version, deps, accueil);
       await appelGraph(flowId, { endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}` }, deps);
     }
     await appelGraph(`${flowId}/publish`, {}, deps);
     await supabase
       .from("restaurant_flows")
-      .update({ ...base, statut: "actif", flow_id: flowId, flow_brouillon_id: null, flow_version: version, erreur: null, erreur_code: null, publie_le: new Date().toISOString() })
+      .update({ ...base, statut: "actif", flow_id: flowId, flow_brouillon_id: null, flow_version: version, accueil, erreur: null, erreur_code: null, publie_le: new Date().toISOString() })
       .eq("channel_account_id", c.id);
     // Diagnostic aussi après une publication réussie (statut réel du Flow,
     // santé, clé) : avant, il n'était relu qu'en cas d'échec et restait figé
@@ -551,8 +609,8 @@ export type ReponseEndpoint = { statut: number; corps: string; type: "text/plain
 export type DepsEndpoint = { maintenant?: () => Date; menu?: (s: SupabaseClient, g: string, e: string, i: Date) => Promise<MenuCompact>; images?: boolean };
 
 export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccountId: string, corps: RequeteFlowChiffree, deps: DepsEndpoint = {}): Promise<ReponseEndpoint> {
-  const { data: f } = await supabase.from("restaurant_flows").select("gestionnaire_id, cle_privee_chiffree, flow_version").eq("channel_account_id", channelAccountId).maybeSingle();
-  const ligne = f as { gestionnaire_id: string; cle_privee_chiffree: string | null; flow_version?: number | null } | null;
+  const { data: f } = await supabase.from("restaurant_flows").select("gestionnaire_id, cle_privee_chiffree, flow_version, accueil").eq("channel_account_id", channelAccountId).maybeSingle();
+  const ligne = f as { gestionnaire_id: string; cle_privee_chiffree: string | null; flow_version?: number | null; accueil?: unknown } | null;
   if (!ligne?.cle_privee_chiffree) return { statut: 421, corps: "", type: "text/plain", motif: "sans_cle" };
   let req: ReturnType<typeof dechiffrerRequeteFlow>;
   try {
@@ -605,7 +663,8 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const experience = lireExperience((etab as { experience: unknown } | null)?.experience);
   // Dernières commandes du client (3 différentes au plus), refaites avec le
   // menu actuel : catégorie « Tes dernières commandes » en tête du menu.
-  const dernieres = session.apercu || !session.contact_id ? [] : await dernieresDuClient(supabase, session, menu);
+  // Seulement tant que le panier est vide (rien n'est lu sinon).
+  const dernieres = session.apercu || !session.contact_id || panier.articles.length ? [] : await dernieresDuClient(supabase, session, menu);
   const commandesFlow = dernieres.map((d) => d.option);
   const tutoiement = experience.ton === "tutoiement";
   const ventes = experience.ventes;
@@ -634,19 +693,23 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const ficheProduit = async (ref: string, categorie: string, t: number, opts: { erreur?: string | null; saisie?: SaisieFiche | null; ligne?: ArticlePanier | null } = {}) => {
     const id = toutesLesRefs.find((x) => x.ref === ref)?.id;
     const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
-    const extras = opts.ligne ? [] : extrasPour(menu, ref, ventes);
-    // Groupe « Un petit extra ? » montré : compté dans les statistiques
-    // (vente additionnelle proposée dans le menu).
-    if (extras.length && !panier.vente_detail?.menu_vu) {
-      panier.vente_detail = { ...(panier.vente_detail ?? { type: "menu", ref_id: null, sous_total_avant: 0, articles_avant: [] }), menu_vu: true };
-      await sauverPanierSession(supabase, session, panier, maintenant);
-    }
-    return ecranProduit(menu, ref, categorie, image, { ...opts, extras, tour: t, tutoiement });
+    // v7 : « Un petit extra ? » n'est plus sur la fiche mais sur un écran à
+    // part juste avant le résumé (versRecap).
+    return ecranProduit(menu, ref, categorie, image, { ...opts, extras: [], tour: t, tutoiement });
   };
   const recapEcran = (t: number, message?: string | null) => repondre(ecranRecap(panier, menu.devise, { tutoiement, message, tour: t }));
+  // Vers le résumé : d'abord « Un petit extra ? » (mode « dans le menu »),
+  // une seule fois par panier ; montré = compté dans les statistiques.
+  const versRecap = async (t: number, message?: string | null) => {
+    const extras = panier.vente_detail?.menu_vu ? [] : extrasPanier(menu, panier, ventes);
+    if (!extras.length) return recapEcran(t, message);
+    panier.vente_detail = { ...(panier.vente_detail ?? { type: "menu", ref_id: null, sous_total_avant: sousTotal(panier.articles), articles_avant: panier.articles.map((a) => a.id) }), menu_vu: true };
+    await sauverPanierSession(supabase, session, panier, maintenant);
+    return repondre(ecranExtra(menu, extras, await miniatures(supabase, photos, extras.map((x) => x.id)), { tutoiement, message, tour: t }));
+  };
   // Après un ajout : catégories du tour suivant (« Voir ma commande » à jour),
   // ou le résumé au dernier tour.
-  const apresAjout = (t: number, message: string) => (t < TOURS_FLOW ? categoriesEcran(t + 1, message) : recapEcran(t, message));
+  const apresAjout = (t: number, message: string) => (t < TOURS_FLOW ? categoriesEcran(t + 1, message) : versRecap(t, message));
   const ajoute = (q: number, nom: string) => `✓ ${q} × ${nom} ajouté${q > 1 ? "s" : ""}`;
   const refArticle = (a: ArticlePanier) => (a.type === "formule" ? menu.formules.find((f) => f.id === a.ref_id)?.ref : menu.categories.flatMap((c) => c.produits).find((p) => p.id === a.ref_id)?.ref) ?? null;
 
@@ -657,9 +720,39 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   switch (actionDepuisEcran(d.screen, charge)) {
     case "menu":
       return categoriesEcran(1);
+    case "accueil": {
+      // Écran d'accueil figé à la publication : catégorie retrouvée par son
+      // nom dans le menu du moment (indisponible ou retirée → catégories).
+      const choix = String(charge.accueil ?? "");
+      if (choix === ID_ACCUEIL_DERNIERES) {
+        if (!commandesFlow.length) return categoriesEcran(1, panier.articles.length ? null : tutoiement ? "Pas encore de commande à refaire" : "Pas encore de commande à refaire");
+        const e = await listePlats(CATEGORIE_DERNIERES, 1);
+        return e ? repondre(e) : categoriesEcran(1);
+      }
+      if (choix === ID_ACCUEIL_FORMULES) {
+        const e = await listePlats("formules", 1);
+        return e ? repondre(e) : categoriesEcran(1, "Formules : indisponibles pour le moment");
+      }
+      const nom = lireAccueil(ligne.accueil).categories[Number(/^a(\d+)$/.exec(choix)?.[1] ?? 0) - 1];
+      const i = nom ? menu.categories.findIndex((c) => c.nom === nom && c.produits.length) : -1;
+      if (i < 0) return categoriesEcran(1, nom ? `${nom} : indisponible pour le moment` : null);
+      const e = await listePlats(`c${i + 1}`, 1);
+      return e ? repondre(e) : categoriesEcran(1);
+    }
     case "categorie": {
-      const e = await listePlats(String(charge.categorie ?? ""), tour);
+      const cat = String(charge.categorie ?? "");
+      if (cat === CATEGORIE_DERNIERES && !commandesFlow.length) return categoriesEcran(tour);
+      const e = await listePlats(cat, tour);
       return e ? repondre(e) : categoriesEcran(tour, tutoiement ? "Cette catégorie est vide pour l'instant" : "Cette catégorie est vide pour l'instant");
+    }
+    case "extra": {
+      const ref = String(charge.extra ?? "");
+      if (!extrasPanier(menu, { ...panier, vente_detail: null }, ventes).some((x) => x.ref === ref)) return recapEcran(tour);
+      const x = construireArticle(menu, { ref, quantite: 1, options: [], choix: [], remarque: null });
+      if ("erreur" in x) return recapEcran(tour);
+      ajouterArticle(panier.articles, { ...x.article, vente: "menu" });
+      await sauverPanierSession(supabase, session, panier, maintenant);
+      return recapEcran(tour, ajoute(1, x.article.nom));
     }
     case "indisponible": {
       const i = Number(/^x(\d+)$/.exec(String(charge.indispo ?? ""))?.[1] ?? 0) - 1;
@@ -667,7 +760,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
       return categoriesEcran(tour, nom ? `${nom} : indisponible pour le moment` : null);
     }
     case "recap":
-      return recapEcran(tour);
+      return base === "EXTRA" ? recapEcran(tour) : versRecap(tour);
     case "produit": {
       const ref = String(charge.produit ?? "");
       const categorie = String(charge.categorie ?? categorieDe(ref));
@@ -718,17 +811,8 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
         return e ? repondre(e) : recapEcran(tour);
       }
       ajouterArticle(panier.articles, r.article);
-      // « Un petit extra ? » : chaque plat choisi devient une ligne séparée.
-      const permis = new Set(extrasPour(menu, demande.ref, ventes).map((x) => x.ref.toUpperCase()));
-      const extrasAjoutes: string[] = [];
-      for (const ref of demande.extras.filter((x) => permis.has(x.toUpperCase()))) {
-        const x = construireArticle(menu, { ref, quantite: 1, options: [], choix: [], remarque: null });
-        if ("erreur" in x) continue;
-        ajouterArticle(panier.articles, { ...x.article, vente: "menu" });
-        extrasAjoutes.push(x.article.nom);
-      }
       await sauverPanierSession(supabase, session, panier, maintenant);
-      return apresAjout(tour, `${ajoute(r.article.quantite, r.article.nom)}${extrasAjoutes.length ? ` + ${extrasAjoutes.join(", ")}` : ""}`);
+      return apresAjout(tour, ajoute(r.article.quantite, r.article.nom));
     }
     case "modifier": {
       const a = panier.articles.find((x) => x.id === charge.modifier);

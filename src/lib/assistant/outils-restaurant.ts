@@ -1105,18 +1105,29 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
   }
   const montants = montantsPanier(ctx, a.frais);
   const prixOffert = montants.offres.produitOffert ? (ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.id === montants.offres.produitOffert!.id)?.prix ?? 0) : 0;
-  // Vente après le récapitulatif : intégrée au même message (« Une boisson
-  // avec ça ? Coca-cola (2,50 €) »), avec « Ajouter » à côté de « Je
-  // confirme » : plus deux messages qui arrivent ensemble (25/12, 16:03).
-  let vente: { texte: string; bouton: { id: string; titre: string } } | null = null;
+  // Vente « après le récapitulatif » (29/12, façon Tasty Crousty) : un
+  // message à part, juste AVANT le récapitulatif final, avec la photo du
+  // plat, son nom et son prix et deux boutons « Ajouter ✓ » / « Non merci » ;
+  // la réponse du client (AJOUTER:<ref> ou VENTE_NON) déclenche ensuite le
+  // récapitulatif seul, avec « Je confirme » / « Modifier ». Avant (25/12),
+  // la proposition était noyée dans le récapitulatif et son bouton
+  // « Ajouter » prêtait à confusion.
   if (venteApres) {
     const prop = propositionVente(ctx.menu, p, ctx.etablissement.reglages.livraison, ventes.suggestion_generale);
     p.vente_additionnelle = prop.type === "aucune" ? "aucune" : couper(prop.texte, 300);
     p.vente_detail = { type: prop.type, ref_id: "ref" in prop ? (ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === prop.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === prop.ref)?.id ?? null) : null, sous_total_avant: sousTotal(p.articles), articles_avant: p.articles.map((y) => y.id), menu_vu: p.vente_detail?.menu_vu };
     const texteProp = texteVenteApres(prop, ctx, pieces.langue);
     if (texteProp) {
-      vente = { texte: texteProp, bouton: "ref" in prop && prop.ref ? { id: `VENTE:${prop.ref}`, titre: b.ajouter } : { id: "MENU", titre: b.menu } };
       pieces.venteCeTour = true;
+      const non = { id: "VENTE_NON", titre: pieces.langue === "en" ? "No thanks" : "Non merci" };
+      const ref = "ref" in prop && prop.ref ? prop.ref : null;
+      const boutons = ref ? [{ id: `AJOUTER:${ref}`, titre: pieces.langue === "en" ? "Add ✓" : "Ajouter ✓" }, non] : [{ id: "MENU", titre: b.menu }, non];
+      const repli: Interactif = { type: "boutons", boutons };
+      pieces.recap = texteProp;
+      pieces.actions.push("vente");
+      pieces.interactif = ctx.interactifs ? ((ref ? await carteVente(supabase, ctx, ref, boutons, repli) : null) ?? repli) : null;
+      await sauverPanier(supabase, ctx, maintenant);
+      return { succes: true, vente_proposee: true, consigne: "La proposition part telle quelle avec ses boutons : n'écris rien d'autre, attends la réponse du client avant le récapitulatif." };
     }
   }
   const delaiBase = p.mode ? (p.mode === "sur_place" ? ctx.etablissement.reglages.preparation_minutes : delaiMinimalMinutes(p.mode, ctx.etablissement.reglages)) : 0;
@@ -1140,12 +1151,12 @@ export async function faireRecapitulatif(x: ContexteExecutionRestaurant, auto: b
     remises: montants.offres.remises,
     produitOffert: montants.offres.produitOffert,
     tutoiement: ctx.tutoiement,
-    vente: vente?.texte ?? null,
+    vente: null,
   });
   p.recap_empreinte = empreintePanier(p);
   p.recap_le = maintenant.toISOString();
   const boutonsRecap: Interactif | null = ctx.interactifs
-    ? { type: "boutons", boutons: [{ id: "CONFIRMER", titre: b.confirmer }, vente ? vente.bouton : { id: "MODIFIER", titre: b.modifier }] }
+    ? { type: "boutons", boutons: [{ id: "CONFIRMER", titre: b.confirmer }, { id: "MODIFIER", titre: b.modifier }] }
     : null;
   pieces.recap = recap;
   pieces.actions.push("recapitulatif");
@@ -2292,6 +2303,19 @@ export function messageMinimum(ctx: ContexteRestaurant): { texte: string; intera
 // une ou deux autres idées avec photo (carrousel : 2 cartes au moins chez
 // Meta). Une seule proposition par commande. Boutons « Ajouter » et « Non
 // merci » sur chaque carte ; repli en boutons simples si refusé.
+// Carte de la vente additionnelle proposée avant le récapitulatif : photo du
+// plat (URL signée 1 h), texte du message et boutons ; null sans photo
+// (boutons simples alors).
+export async function carteVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, boutons: { id: string; titre: string }[], repli: Interactif): Promise<Interactif | null> {
+  const produit = ctx.menu.categories.flatMap((c) => c.produits).find((x) => x.ref === ref);
+  const chemin = produit ? ctx.photos?.[produit.id] : null;
+  if (!chemin) return null;
+  const url = (await urlsPhotos(supabase, [chemin]))[chemin];
+  const m = url ? /^(https:\/\/[^?]+?\/object\/sign\/)/.exec(url) : null;
+  if (!url || !m) return null;
+  return { type: "carte", image: url, base_image: m[1], boutons, repli };
+}
+
 export async function carrouselVente(supabase: SupabaseClient, ctx: ContexteRestaurant, ref: string, langue: Langue, repli: Interactif, apresRecap = false): Promise<Interactif | null> {
   const photos = ctx.photos ?? {};
   const produits = ctx.menu.categories.flatMap((c) => c.produits);
@@ -2507,7 +2531,9 @@ export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: str
   run.outils.push("gerer_panier");
   const r = await faireRecapitulatif(x, true);
   if (r.succes && pieces.recap) {
-    pieces.etapePosee = "confirmation";
+    // Proposition de vente envoyée avant le récapitulatif : la réponse libre
+    // (« oui », « non merci ») va à l'assistant, pas à la confirmation.
+    if (!r.vente_proposee) pieces.etapePosee = "confirmation";
     // Un seul message : la phrase éventuelle, puis le récapitulatif.
     return run.fin(prefixe.trim() ? `${prefixe.trim()}\n\n${pieces.recap}` : pieces.recap);
   }
@@ -2830,9 +2856,9 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
     return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
   }
   if (choix === "VALIDER" || choix === "VENTE_NON") {
-    // « Non merci » à la proposition faite après le récapitulatif.
-    const apresRecap = !!p.recap_le && p.recap_empreinte === empreintePanier(p) && p.vente_detail?.type !== "aucune";
-    return continuer(apresRecap ? T("Pas de souci !", "Pas de souci !", "No problem!") : "");
+    // « Non merci » à la proposition (faite avant le récapitulatif final).
+    const proposee = choix === "VENTE_NON" && p.vente_additionnelle !== null && !!p.vente_detail && p.vente_detail.type !== "aucune";
+    return continuer(proposee ? T("Pas de souci !", "Pas de souci !", "No problem!") : "");
   }
   if (choix === "CONFIRMER") return confirmerCommande(x, run);
   if (choix === "MODIFIER") {

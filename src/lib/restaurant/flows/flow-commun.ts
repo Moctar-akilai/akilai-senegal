@@ -53,14 +53,22 @@ import { completerSelonModele } from "./modele-donnees";
 // v6 (29/12) : v5 sans « error_message » dans le data model de la fiche
 // (clé réservée que WhatsApp retire des données : fiche en erreur,
 // « payload-schema-error »). La v5 publiée n'est plus envoyée.
-export const FLOW_VERSION = 6;
+// v7 (29/12, retours du test de bout en bout) : ACCUEIL = catégories du
+// restaurant figées à la publication (boutons radio statiques : un appui ouvre
+// la catégorie ; Twilio n'offre aucun moyen de passer des données au premier
+// écran, voir AccueilFlow), écran « Un petit extra ? » (EXTRA_k) avant le
+// résumé en mode « dans le menu », résumé (RECAP_k) avec « ➕ Continuer ma
+// commande » en tête et « Enregistrer ma commande · total » dans le Footer
+// (Meta interdit tout autre composant à côté d'une liste de navigation : le
+// résumé n'en est plus une).
+export const FLOW_VERSION = 7;
 // Menu classique (v3, 5 écrans, flow-v3.ts) : republiable en un clic depuis
 // Réglages → Expérience si le menu à listes ne s'affiche pas.
 export const FLOW_VERSION_CLASSIQUE = 3;
 export type VersionFlow = typeof FLOW_VERSION | typeof FLOW_VERSION_CLASSIQUE;
 export const lireVersionFlow = (v: unknown): VersionFlow => (Number(v) === FLOW_VERSION_CLASSIQUE ? FLOW_VERSION_CLASSIQUE : FLOW_VERSION);
 // Taille maximale du Flow JSON visée (le client WhatsApp ne chargeait pas 227 Ko).
-export const TAILLE_MAX_FLOW_JSON = 80_000;
+export const TAILLE_MAX_FLOW_JSON = 90_000;
 export const ECRAN_ACCUEIL_FLOW = "ACCUEIL";
 export const ECRAN_FIN_FLOW = "FIN";
 // NavigationList : Flow JSON 6.2 et plus ; update/on-select-action : 6.0 et plus.
@@ -75,7 +83,9 @@ export const SLOTS_FLOW = 6;
 // autres plats dans la conversation. Ajustable ici (12 au plus, LETTRES_TOURS).
 // Identifiants d'écrans : lettres et « _ » seulement (Meta refuse les chiffres,
 // publication du 29/12 : « should only consist of alphabets and underscores »).
-export const TOURS_FLOW: number = 3;
+// v7 (29/12) : 4 tours (22 écrans, ~84 Ko) ; 5 tours dépassaient 105 Ko,
+// au-delà des ~90 Ko visés (la v5 à 57 Ko s'affichait, la v4 à 227 Ko non).
+export const TOURS_FLOW: number = 4;
 export const LETTRES_TOURS = "ABCDEFGHIJKL";
 export const IDENTIFIANT_ECRAN_VALIDE = /^[A-Za-z_]+$/;
 export const LIMITES_FLOW = {
@@ -111,11 +121,11 @@ const tableauTextes = (exemple: string[]) => ({ type: "array", items: { type: "s
 
 // --- Écrans et tours ---------------------------------------------------------------
 
-export type BaseEcran = "CATEGORIES" | "PRODUITS" | "PRODUIT" | "RECAP";
+export type BaseEcran = "CATEGORIES" | "PRODUITS" | "PRODUIT" | "EXTRA" | "RECAP";
 export const nomEcran = (base: BaseEcran, tour: number) => `${base}_${LETTRES_TOURS[Math.min(TOURS_FLOW, Math.max(1, tour)) - 1]}`;
 export function lireEcran(nom: string | undefined): { base: BaseEcran | "ACCUEIL" | "FIN" | null; tour: number } {
   if (nom === ECRAN_ACCUEIL_FLOW || nom === ECRAN_FIN_FLOW) return { base: nom, tour: 1 };
-  const m = /^(CATEGORIES|PRODUITS|PRODUIT|RECAP)_([A-Z])$/.exec(nom ?? "");
+  const m = /^(CATEGORIES|PRODUITS|PRODUIT|EXTRA|RECAP)_([A-Z])$/.exec(nom ?? "");
   const i = m ? LETTRES_TOURS.indexOf(m[2]) : -1;
   if (!m || i < 0) return { base: null, tour: 1 };
   return { base: m[1] as BaseEcran, tour: Math.min(i + 1, TOURS_FLOW) };
@@ -125,14 +135,20 @@ export function lireEcran(nom: string | undefined): { base: BaseEcran | "ACCUEIL
 export const ecranApresAjout = (tour: number) => (tour < TOURS_FLOW ? nomEcran("CATEGORIES", tour + 1) : nomEcran("RECAP", tour));
 
 export function routingModel(): Record<string, string[]> {
-  const r: Record<string, string[]> = { [ECRAN_ACCUEIL_FLOW]: [nomEcran("CATEGORIES", 1)] };
+  // ACCUEIL : une catégorie ouvre ses plats ; « Voir le menu », une catégorie
+  // indisponible ou supprimée depuis la publication → catégories du tour A.
+  const r: Record<string, string[]> = { [ECRAN_ACCUEIL_FLOW]: [nomEcran("CATEGORIES", 1), nomEcran("PRODUITS", 1)] };
   for (let k = 1; k <= TOURS_FLOW; k++) {
     const suivant = k < TOURS_FLOW ? nomEcran("CATEGORIES", k + 1) : null;
-    r[nomEcran("CATEGORIES", k)] = [nomEcran("PRODUITS", k), nomEcran("RECAP", k)];
-    // Une des dernières commandes ajoutée en un appui depuis la liste des plats.
-    r[nomEcran("PRODUITS", k)] = [nomEcran("PRODUIT", k), suivant ?? nomEcran("RECAP", k)];
+    const extra = nomEcran("EXTRA", k);
+    // « Voir ma commande » : résumé, ou d'abord « Un petit extra ? ».
+    r[nomEcran("CATEGORIES", k)] = [nomEcran("PRODUITS", k), nomEcran("RECAP", k), extra];
+    // Une des dernières commandes ajoutée en un appui depuis la liste des plats
+    // (au dernier tour : résumé, ou d'abord « Un petit extra ? »).
+    r[nomEcran("PRODUITS", k)] = suivant ? [nomEcran("PRODUIT", k), suivant] : [nomEcran("PRODUIT", k), nomEcran("RECAP", k), extra];
     // Ajout → catégories du tour suivant ; modification d'un article → résumé.
-    r[nomEcran("PRODUIT", k)] = suivant ? [suivant, nomEcran("RECAP", k)] : [nomEcran("RECAP", k)];
+    r[nomEcran("PRODUIT", k)] = suivant ? [suivant, nomEcran("RECAP", k)] : [nomEcran("RECAP", k), extra];
+    r[extra] = [nomEcran("RECAP", k)];
     // Résumé → continuer (catégories), modifier un article (fiche), enregistrer.
     r[nomEcran("RECAP", k)] = suivant ? [suivant, nomEcran("PRODUIT", k + 1), ECRAN_FIN_FLOW] : [ECRAN_FIN_FLOW];
   }
@@ -273,23 +289,128 @@ function ecranProduitJson(id: string) {
   };
 }
 
-export function construireFlowJson() {
-  const ecrans: unknown[] = [
-    {
-      id: ECRAN_ACCUEIL_FLOW,
-      title: "Menu",
-      layout: {
-        type: "SingleColumnLayout",
-        children: [
-          { type: "TextHeading", text: "Notre menu" },
-          { type: "TextBody", text: "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
-          { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
-        ],
-      },
+// Écran d'accueil figé à la publication (aucune donnée : Twilio ouvre le Flow
+// en « navigate » sur ce premier écran et son contenu whatsapp/flows n'a aucun
+// champ pour des données initiales ; un premier écran demandé au point de
+// terminaison s'ouvrait en erreur, test du 25/12 à 02:21). Il montre donc les
+// catégories du restaurant telles qu'au moment de la publication, en boutons
+// radio statiques (forme documentée par Meta ; une liste de navigation n'a de
+// forme documentée que dynamique) : un appui ouvre la catégorie. Le contenu
+// en direct (prix, ruptures, horaires, panier, dernières commandes) arrive dès
+// l'écran suivant. Une catégorie ajoutée, renommée ou retirée demande de
+// republier (empreinteAccueil, bandeau dans Réglages → Expérience) ; une
+// catégorie retirée ou indisponible mène aux catégories du moment.
+export type AccueilFlow = { categories: string[]; formules: boolean; dernieres: boolean; tutoiement: boolean };
+export const ACCUEIL_PAR_DEFAUT: AccueilFlow = { categories: [], formules: false, dernieres: false, tutoiement: true };
+export const ID_ACCUEIL_DERNIERES = "dernieres";
+export const ID_ACCUEIL_FORMULES = "formules";
+export const idAccueilCategorie = (n: number) => `a${n + 1}`;
+
+export function optionsAccueil(a: AccueilFlow): Option[] {
+  const options: Option[] = [];
+  if (a.dernieres) options.push({ id: ID_ACCUEIL_DERNIERES, title: a.tutoiement ? "Tes dernières commandes" : "Vos dernières commandes", description: "Recommander en un appui" });
+  const place = LIMITES_FLOW.options - options.length - (a.formules ? 1 : 0);
+  a.categories.slice(0, place).forEach((nom, n) => options.push({ id: idAccueilCategorie(n), title: couperFlow(nom, LIMITES_FLOW.titre) }));
+  if (a.formules) options.push({ id: ID_ACCUEIL_FORMULES, title: "Formules" });
+  return options;
+}
+
+// Empreinte de ce que l'écran d'accueil publié affiche : différente de celle
+// du menu actuel → republier pour mettre l'accueil à jour.
+export function empreinteAccueil(a: AccueilFlow): string {
+  const t = JSON.stringify(optionsAccueil(a));
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (Math.imul(31, h) + t.charCodeAt(i)) | 0;
+  return `${a.categories.length}-${(h >>> 0).toString(36)}`;
+}
+
+function ecranAccueilJson(a: AccueilFlow) {
+  const options = optionsAccueil(a);
+  const t = a.tutoiement;
+  return {
+    id: ECRAN_ACCUEIL_FLOW,
+    title: "Menu",
+    layout: {
+      type: "SingleColumnLayout",
+      children: options.length
+        ? [
+            { type: "TextHeading", text: "Notre menu" },
+            {
+              type: "RadioButtonsGroup",
+              name: "categorie",
+              label: t ? "Choisis une catégorie" : "Choisissez une catégorie",
+              required: false,
+              "data-source": options,
+              "on-select-action": { name: "data_exchange", payload: { accueil: "${form.categorie}" } },
+            },
+            { type: "Footer", label: "Voir tout le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
+          ]
+        : [
+            { type: "TextHeading", text: "Notre menu" },
+            { type: "TextBody", text: t ? "Choisis tes plats, ajoute-les au panier puis enregistre ta commande." : "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
+            { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
+          ],
     },
-  ];
+  };
+}
+
+// Résumé (v7) : écran ordinaire (une liste de navigation interdit tout autre
+// composant, dont le Footer). « ➕ Continuer ma commande » en tête (lien,
+// sauf au dernier tour), articles en boutons radio (un appui ouvre la fiche
+// pour modifier), total, puis le bouton du bas « Enregistrer ma commande ·
+// total » → écran final.
+function ecranRecapJson(id: string) {
+  return {
+    id,
+    title: "Ma commande",
+    data: {
+      message: champ("string", "✓ Burger Royal ajouté"),
+      message_visible: champ("boolean", true),
+      continuer_visible: champ("boolean", true),
+      articles_label: champ("string", "Touche pour modifier"),
+      articles: tableau([{ id: "l1", title: "2 × Burger Royal", description: "25,00 € · Saignant" }]),
+      articles_visible: champ("boolean", true),
+      lignes: champ("string", "2 × Burger Royal : 25,00 €"),
+      lignes_visible: champ("boolean", false),
+      total: champ("string", "Total : 25,00 €"),
+      limite: champ("string", "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi."),
+      limite_visible: champ("boolean", false),
+      bouton: champ("string", "Enregistrer ma commande · 25,00 €"),
+      complet: champ("boolean", true),
+    },
+    layout: {
+      type: "SingleColumnLayout",
+      children: [
+        { type: "TextSubheading", text: "${data.message}", visible: "${data.message_visible}" },
+        { type: "EmbeddedLink", text: "➕ Continuer ma commande", visible: "${data.continuer_visible}", "on-click-action": { name: "data_exchange", payload: { continuer: "1" } } },
+        {
+          type: "RadioButtonsGroup",
+          name: "article",
+          label: "${data.articles_label}",
+          required: false,
+          "data-source": "${data.articles}",
+          visible: "${data.articles_visible}",
+          "on-select-action": { name: "data_exchange", payload: { modifier: "${form.article}" } },
+        },
+        { type: "TextBody", text: "${data.lignes}", visible: "${data.lignes_visible}" },
+        { type: "TextSubheading", text: "${data.total}" },
+        { type: "TextCaption", text: "${data.limite}", visible: "${data.limite_visible}" },
+        { type: "Footer", label: "${data.bouton}", enabled: "${data.complet}", "on-click-action": { name: "data_exchange", payload: { enregistrer: "1" } } },
+      ],
+    },
+  };
+}
+
+export function construireFlowJson(accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT) {
+  const ecrans: unknown[] = [ecranAccueilJson(accueil)];
   for (let k = 1; k <= TOURS_FLOW; k++) {
-    ecrans.push(ecranListeJson(nomEcran("CATEGORIES", k), "Menu"), ecranListeJson(nomEcran("PRODUITS", k), "Menu"), ecranProduitJson(nomEcran("PRODUIT", k)), ecranListeJson(nomEcran("RECAP", k), "Ma commande"));
+    ecrans.push(
+      ecranListeJson(nomEcran("CATEGORIES", k), "Menu"),
+      ecranListeJson(nomEcran("PRODUITS", k), "Menu"),
+      ecranProduitJson(nomEcran("PRODUIT", k)),
+      ecranListeJson(nomEcran("EXTRA", k), "Un petit extra ?"),
+      ecranRecapJson(nomEcran("RECAP", k))
+    );
   }
   ecrans.push({
     id: ECRAN_FIN_FLOW,
@@ -345,14 +466,16 @@ export function donneesCompletes(ecran: string, data: Record<string, unknown>): 
 // Action d'après l'écran d'origine et les clés reçues : WhatsApp ne transmet
 // ni la clé « action » d'une charge ni les valeurs vides (test du 25/12 à
 // 02:32-02:42) ; chaque élément et chaque bouton envoie sa propre clé.
-export type ActionFlow = "menu" | "categorie" | "indisponible" | "recap" | "produit" | "maj" | "ajouter" | "modifier" | "continuer" | "enregistrer" | "rien";
+export type ActionFlow = "menu" | "accueil" | "extra" | "categorie" | "indisponible" | "recap" | "produit" | "maj" | "ajouter" | "modifier" | "continuer" | "enregistrer" | "rien";
 export function actionDepuisEcran(ecran: string | undefined, charge: Record<string, unknown>): ActionFlow {
   const a = (cle: string) => typeof charge[cle] === "string" && (charge[cle] as string) !== "";
   const { base } = lireEcran(ecran);
-  if (base === "ACCUEIL" || base === null) return "menu";
+  if (base === "ACCUEIL") return a("accueil") ? "accueil" : "menu";
+  if (base === null) return "menu";
   if (base === "CATEGORIES") return a("vers_recap") ? "recap" : a("categorie") ? "categorie" : a("indispo") ? "indisponible" : "rien";
   if (base === "PRODUITS") return a("produit") ? "produit" : "rien";
   if (base === "PRODUIT") return a("maj") ? "maj" : a("ref") ? "ajouter" : "rien";
+  if (base === "EXTRA") return a("extra") ? "extra" : "recap";
   if (base === "RECAP") return a("modifier") ? "modifier" : a("continuer") ? "continuer" : a("enregistrer") ? "enregistrer" : "rien";
   return "rien";
 }
@@ -446,7 +569,9 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
   const elements: ElementListe[] = [];
   const commande = elementCommande(panier, menu.devise);
   if (commande) elements.push(commande);
-  const dernieres = opts.dernieres ?? [];
+  // Dernières commandes : seulement tant que le panier est vide (dès qu'un
+  // plat est ajouté, elles disparaissent des écrans suivants).
+  const dernieres = nbArticles(panier) ? [] : (opts.dernieres ?? []);
   if (dernieres.length) {
     elements.push(element(CATEGORIE_DERNIERES, t ? "Tes dernières commandes" : "Vos dernières commandes", { categorie: CATEGORIE_DERNIERES }, { description: pluriel(dernieres.length, "commande"), metadata: "En un appui" }));
   }
@@ -704,34 +829,78 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
   const tour = opts.tour ?? 1;
   const t = opts.tutoiement;
   const dernierTour = tour >= TOURS_FLOW;
-  const elements: ElementListe[] = panier.articles.slice(0, LIMITES_FLOW.liste.elements - 2).map((a) => {
-    const d = detailsArticle(a);
-    return element(a.id, `${a.quantite} × ${a.nom}`, dernierTour ? { recap: "1" } : { modifier: a.id }, {
-      description: d.length ? d.join(", ") : undefined,
-      metadata: [d.length > 1 || d.join(", ").length > LIMITES_FLOW.liste.description ? d.join(", ") : null, a.remarque ? `Remarque : ${a.remarque}` : null].filter(Boolean).join(" · ") || undefined,
-      fin: prix(a.prix_unitaire * a.quantite, devise),
-      finDescription: dernierTour ? undefined : "Modifier",
-    });
-  });
-  if (!dernierTour) elements.push(element("continuer", "Continuer ma commande", { continuer: "1" }, { description: "Ajouter des plats", fin: "Ajouter" }));
-  if (panier.articles.length) {
-    elements.push(
-      element("enregistrer", "Enregistrer ma commande", { enregistrer: "1" }, {
-        metadata: t ? "Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant" : "Vous pourrez encore la modifier avant qu'elle soit envoyée au restaurant",
-        fin: prix(totalPanier(panier), devise),
-      })
-    );
-  }
   const vide = t ? "Ton panier est vide." : "Votre panier est vide.";
-  // Une liste de navigation exige au moins un élément (Meta) : panier vidé au
-  // dernier tour (ni « Continuer » ni « Enregistrer ») → ligne d'explication.
-  if (!elements.length) elements.push(element("vide", couperFlow(vide, LIMITES_FLOW.liste.titre), { recap: "1" }, { metadata: t ? "Ferme le menu et écris-moi ta commande" : "Fermez le menu et écrivez-nous votre commande" }));
-  const limite = t ? "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi." : "Pour ajouter d'autres plats, enregistrez votre commande puis écrivez-nous.";
+  const total = prix(totalPanier(panier), devise);
+  const articles: Option[] = panier.articles.slice(0, LIMITES_FLOW.options).map((a) => {
+    const d = detailsArticle(a);
+    const desc = [prix(a.prix_unitaire * a.quantite, devise), d.join(", "), a.remarque ? `Remarque : ${a.remarque}` : ""].filter(Boolean).join(" · ");
+    return { id: a.id, title: couperFlow(`${a.quantite} × ${a.nom}`, LIMITES_FLOW.titre), description: couperFlow(desc, LIMITES_FLOW.description) };
+  });
+  const modifiable = !dernierTour && articles.length > 0;
+  const lignes = panier.articles.length ? panier.articles.map((a) => ligneArticle(a, devise)).join("\n") : vide;
+  const complet = panier.articles.length > 0;
+  const etiquettes = [`Enregistrer ma commande · ${total}`, `Enregistrer · ${total}`, "Enregistrer ma commande"];
   return {
     screen: nomEcran("RECAP", tour),
     data: {
-      liste_titre: couperFlow(opts.message ?? (t ? "Ta commande" : "Votre commande"), LIMITES_FLOW.liste.label),
-      liste_description: panier.articles.length ? `Total : ${prix(totalPanier(panier), devise)} · ${pluriel(nbArticles(panier), "produit")}${dernierTour ? `. ${limite}` : ""}` : vide,
+      message: couperFlow(opts.message ?? (t ? "Ta commande" : "Votre commande"), 80),
+      message_visible: true,
+      continuer_visible: !dernierTour,
+      articles_label: t ? "Touche pour modifier" : "Touchez pour modifier",
+      // Un groupe d'options exige au moins une option, même caché.
+      articles: articles.length ? articles : [{ id: "vide", title: couperFlow(vide, LIMITES_FLOW.titre) }],
+      articles_visible: modifiable,
+      lignes,
+      lignes_visible: !modifiable,
+      total: complet ? `Total : ${total} · ${pluriel(nbArticles(panier), "produit")}` : vide,
+      limite: dernierTour
+        ? t
+          ? "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi."
+          : "Pour ajouter d'autres plats, enregistrez votre commande puis écrivez-nous."
+        : t
+          ? "Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant."
+          : "Vous pourrez encore la modifier avant qu'elle soit envoyée au restaurant.",
+      limite_visible: complet || dernierTour,
+      bouton: etiquettes.find((e) => e.length <= LIMITES_FLOW.bouton) ?? "Enregistrer",
+      complet,
+    },
+  };
+}
+
+// « Un petit extra ? » (mode « dans le menu ») : juste avant le résumé, les
+// suggestions des plats du panier (ou la suggestion générale du restaurant,
+// sinon une boisson ou un dessert absents du panier), plats sans option
+// obligatoire, 5 au plus. Un appui ajoute le plat ; « Non merci, voir ma
+// commande » mène au résumé.
+export function extrasPanier(menu: MenuCompact, panier: Panier, ventes: ReglagesVentes): ProduitMenu[] {
+  if (!ventesDansMenu(ventes) || !panier.articles.length) return [];
+  const produits = menu.categories.flatMap((c) => c.produits);
+  const dans = new Set(panier.articles.map((a) => a.ref_id));
+  const simple = (p: ProduitMenu | undefined): p is ProduitMenu => !!p && !dans.has(p.id) && !(p.options ?? []).some((g) => g.obligatoire);
+  const refs = panier.articles.flatMap((a) => produits.find((p) => p.id === a.ref_id)?.suggestions ?? []);
+  const candidats: (ProduitMenu | undefined)[] = refs.map((r) => produits.find((p) => p.ref === r));
+  if (ventes.suggestion_generale) candidats.push(produits.find((p) => p.id === ventes.suggestion_generale));
+  const liste: ProduitMenu[] = candidats.filter(simple);
+  if (!liste.length) {
+    // Une boisson, puis un dessert, d'après le nom de la catégorie.
+    for (const motif of [/boisson|drink|soft|jus|bière|vin/i, /dessert|douceur|sucré|pâtisserie/i]) {
+      const c = menu.categories.find((x) => motif.test(x.nom));
+      const p = c?.produits.filter(simple).sort((x, y) => x.prix - y.prix)[0];
+      if (p) liste.push(p);
+    }
+  }
+  return liste.filter((p, i, tab) => tab.indexOf(p) === i).slice(0, 5);
+}
+
+export function ecranExtra(menu: MenuCompact, extras: ProduitMenu[], miniatures: Miniatures, opts: { tutoiement: boolean; message?: string | null; tour?: number }) {
+  const t = opts.tutoiement;
+  const elements = extras.map((p) => element(p.ref, p.nom, { extra: p.ref }, { metadata: p.description, image: miniatures[p.id], fin: prix(p.prix, menu.devise), finDescription: "Ajouter" }));
+  elements.push(element("non", "Non merci", { extra_non: "1" }, { description: t ? "Voir ma commande" : "Voir ma commande" }));
+  return {
+    screen: nomEcran("EXTRA", opts.tour ?? 1),
+    data: {
+      liste_titre: couperFlow(opts.message ?? TITRE_EXTRA, LIMITES_FLOW.liste.label),
+      liste_description: t ? "Touche un plat pour l'ajouter à ta commande." : "Touchez un plat pour l'ajouter à votre commande.",
       elements: harmoniserListe(elements),
     },
   };

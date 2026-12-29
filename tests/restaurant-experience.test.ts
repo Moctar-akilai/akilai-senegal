@@ -68,9 +68,9 @@ describe("menu WhatsApp (Flow) : chiffrement du point de terminaison (doc Meta)"
 });
 
 describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
-  it("Flow JSON v4 : accueil statique, 12 tours de 4 écrans, FIN terminal, 6 groupes d'options", () => {
+  it("Flow JSON v7 : accueil statique, tours de 5 écrans (dont « Un petit extra ? »), FIN terminal, 6 groupes d'options", () => {
     const f = construireFlowJson();
-    expect(f.screens).toHaveLength(1 + 4 * TOURS_FLOW + 1);
+    expect(f.screens).toHaveLength(1 + 5 * TOURS_FLOW + 1);
     expect(f.screens[0].id).toBe("ACCUEIL");
     expect(f.screens.at(-1)?.id).toBe("FIN");
     // Écran d'entrée sans donnée dynamique : ouvert en « navigate » sans le point de terminaison.
@@ -146,13 +146,21 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     p.articles.push({ id: "abc123", type: "produit", ref_id: "x", nom: "Burger Royal", quantite: 2, prix_unitaire: 12.5, options: [{ groupe: "Cuisson", nom: "À point", prix: 0 }], choix: [], remarque: null } as never);
     const e = ecranRecap(p, "EUR", { tutoiement: true, tour: 2 });
     expect(e.screen).toBe("RECAP_B");
-    expect(e.data.liste_description).toBe("Total : 25,00 € · 2 produits");
-    expect(e.data.elements.map((x) => x["main-content"].title)).toEqual(["2 × Burger Royal", "Continuer ma commande", "Enregistrer ma commande"]);
-    expect(e.data.elements[0]).toMatchObject({ end: { title: "25,00 €", description: "Modifier" }, "on-click-action": { payload: { modifier: "abc123" } } });
-    expect(e.data.elements[2]["main-content"].metadata).toBe("Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant");
+    expect(e.data.total).toBe("Total : 25,00 € · 2 produits");
+    expect(e.data.articles).toEqual([{ id: "abc123", title: "2 × Burger Royal", description: "25,00 € · À point" }]);
+    expect(e.data).toMatchObject({ continuer_visible: true, articles_visible: true, bouton: "Enregistrer ma commande · 25,00 €", complet: true });
+    expect(e.data.limite).toBe("Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant.");
     expect(lireReponseFlow(JSON.stringify({ flow_token: "a".repeat(32), retirer: ["abc123", "<x>"] }))).toEqual({ jeton: "a".repeat(32), retirer: ["abc123"] });
     expect(lireReponseFlow({ response_json: JSON.stringify({ flow_token: "b".repeat(32) }) })).toEqual({ jeton: "b".repeat(32), retirer: [] });
     expect(lireReponseFlow("pas du json")).toBeNull();
+  });
+  it("carte de la vente additionnelle (twilio/card) : photo en variable, 2 boutons, repli en boutons", () => {
+    const base = "https://x.supabase.co/storage/v1/object/sign/";
+    const i = { type: "carte" as const, image: `${base}restaurant/g/produits/p.jpg?token=abc`, base_image: base, boutons: [{ id: "AJOUTER:P3", titre: "Ajouter ✓" }, { id: "VENTE_NON", titre: "Non merci" }], repli: { type: "boutons" as const, boutons: [{ id: "AJOUTER:P3", titre: "Ajouter ✓" }] } };
+    expect(definitionContenu(i)).toEqual({
+      "twilio/card": { title: "{{1}}", media: [`${base}{{2}}`], actions: [{ type: "QUICK_REPLY", title: "Ajouter ✓", id: "AJOUTER:P3" }, { type: "QUICK_REPLY", title: "Non merci", id: "VENTE_NON" }] },
+    });
+    expect(texteAvecChoix("Une boisson avec ça ? Coca-cola (2,50 €)", i)).toBe("Une boisson avec ça ? Coca-cola (2,50 €)");
   });
   it("contenu Twilio whatsapp/flows : flow_token en variable, repli en liste numérotée", () => {
     const i = { type: "flow" as const, flowId: "123", jeton: "tok", bouton: "Voir le menu", repli: { type: "liste" as const, bouton: "Catégories", items: [{ id: "CAT:1", titre: "Burgers" }] } };
