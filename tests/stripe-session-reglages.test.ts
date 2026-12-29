@@ -175,3 +175,13 @@ describe("page de paiement intégrée : ui_mode et repli vers la page Stripe", (
     await expect(preparerLienCommande(base().client(), entreeCommande, { fetch: s.fetch })).rejects.toBeInstanceOf(ErreurFournisseur);
   });
 });
+
+describe("page de paiement : Stripe.js compatible avec ui_mode = embedded_page", () => {
+  it("script « endive » et createEmbeddedCheckoutPage (initEmbeddedCheckout seulement en secours)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/app/c/[code]/PaiementStripe.tsx", "utf8");
+    expect(src).toContain('"https://js.stripe.com/endive/stripe.js"');
+    expect(src).not.toContain('"https://js.stripe.com/v3/"');
+    expect(src.indexOf("createEmbeddedCheckoutPage(options)")).toBeLessThan(src.indexOf("initEmbeddedCheckout(options)"));
+  });
+});

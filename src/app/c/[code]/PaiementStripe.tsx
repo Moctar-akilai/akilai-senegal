@@ -11,16 +11,21 @@ import { Confirmation } from "./Confirmation";
 // domaine enregistré), refus de carte et double authentification sont gérés
 // dans le formulaire par Stripe. Formulaire qui ne s'ouvre pas → page
 // sécurisée hébergée par Stripe (repli serveur).
+// Session en ui_mode = embedded_page : Stripe.js « endive » et
+// createEmbeddedCheckoutPage (doc Stripe, 29/12). Le script v3 n'accepte
+// qu'une session ui_mode = embedded avec initEmbeddedCheckout, méthode
+// retirée dans les versions récentes.
 
 type EmbeddedCheckout = { mount: (el: HTMLElement) => void; destroy: () => void };
-type StripeJs = { initEmbeddedCheckout: (o: { fetchClientSecret: () => Promise<string>; onComplete?: () => void }) => Promise<EmbeddedCheckout> };
+type OptionsCheckout = { fetchClientSecret: () => Promise<string>; onComplete?: () => void };
+type StripeJs = { createEmbeddedCheckoutPage?: (o: OptionsCheckout) => Promise<EmbeddedCheckout>; initEmbeddedCheckout?: (o: OptionsCheckout) => Promise<EmbeddedCheckout> };
 declare global {
   interface Window {
     Stripe?: (cle: string) => StripeJs;
   }
 }
 
-const SCRIPT = "https://js.stripe.com/v3/";
+const SCRIPT = "https://js.stripe.com/endive/stripe.js";
 
 function chargerStripe(): Promise<NonNullable<Window["Stripe"]>> {
   if (window.Stripe) return Promise.resolve(window.Stripe);
@@ -59,7 +64,11 @@ export function PaiementStripe({ code, publiable, clientSecret, tu, whatsapp }: 
     (async () => {
       try {
         const Stripe = await chargerStripe();
-        checkout = await Stripe(publiable).initEmbeddedCheckout({ fetchClientSecret: async () => clientSecret, onComplete: () => setEtat("termine") });
+        const stripe = Stripe(publiable);
+        const options: OptionsCheckout = { fetchClientSecret: async () => clientSecret, onComplete: () => setEtat("termine") };
+        if (stripe.createEmbeddedCheckoutPage) checkout = await stripe.createEmbeddedCheckoutPage(options);
+        else if (stripe.initEmbeddedCheckout) checkout = await stripe.initEmbeddedCheckout(options);
+        else throw new Error("Stripe.js sans formulaire intégré");
         if (annule || !zone.current) return checkout.destroy();
         checkout.mount(zone.current);
         setEtat("pret");
