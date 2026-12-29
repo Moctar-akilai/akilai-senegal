@@ -84,6 +84,10 @@ export type ReglagesPaiement = {
   // paiement à la livraison gardé tant qu'aucun paiement en ligne n'est
   // connecté ; retirée toute seule à la connexion d'un compte de paiement.
   exception_livraison?: boolean;
+  // Stripe : moyens activés dans le tableau de bord Stripe (Bancontact,
+  // EPS…) en plus de la carte ; faux par défaut = carte, Apple Pay et
+  // Google Pay seulement.
+  stripe_tous_moyens?: boolean;
   // Devise de l'établissement (lue avec la ligne, jamais enregistrée ici) :
   // règles par pays (EUR = France, XOF = Sénégal).
   devise?: string | null;
@@ -275,6 +279,7 @@ export function lireReglagesPaiement(v: unknown, devise: string | null = null, c
     // compte est connecté.
     en_ligne: o.en_ligne === undefined && connecte ? enLigneParDefaut(devise) : lireEnLigne(o.en_ligne),
     exception_livraison: o.exception_livraison === true,
+    stripe_tous_moyens: o.stripe_tous_moyens === true,
     devise,
     delai_lien_minutes: DELAIS_LIEN.includes(Number(o.delai_lien_minutes)) ? Number(o.delai_lien_minutes) : DELAI_LIEN_DEFAUT,
     rappel_minutes: DELAIS_RAPPEL_PAIEMENT.includes(Number(o.rappel_minutes)) ? Number(o.rappel_minutes) : RAPPEL_PAIEMENT_DEFAUT,
@@ -431,6 +436,7 @@ export function validerPaiement(v: unknown): ReglagesPaiement | string {
     delai_lien_minutes: delai,
     rappel_minutes: rappel,
     exception_livraison: o.exception_livraison === true && o.a_la_livraison === true,
+    stripe_tous_moyens: o.stripe_tous_moyens === true,
   };
   if (p.lien_actif && !p.lien_texte) return "Indiquez le lien ou le numéro de paiement (par exemple « Wave au 77 000 00 00 »).";
   const enLigne = Object.values(p.en_ligne).some((c) => c !== "non");

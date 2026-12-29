@@ -202,6 +202,13 @@ export async function deconnecterComptePaiement(supabase: SupabaseClient, gestio
   console.info("[restaurant] Compte de paiement déconnecté", { etablissement: e.id });
 }
 
+// Réglage « autres moyens Stripe » de l'établissement (Réglages → Paiement).
+export async function stripeTousMoyensEtablissement(supabase: SupabaseClient, etablissementId: string): Promise<boolean> {
+  const { data } = await supabase.from("restaurant_etablissements").select("paiement").eq("id", etablissementId).maybeSingle();
+  const p = (data as { paiement?: Record<string, unknown> | null } | null)?.paiement;
+  return p?.stripe_tous_moyens === true;
+}
+
 // --- Lien de paiement d'une commande -----------------------------------------------
 
 export type EntreeLienCommande = {
@@ -229,6 +236,7 @@ export async function preparerLienCommande(supabase: SupabaseClient, e: EntreeLi
   const expireLe = new Date(e.maintenant.getTime() + e.delaiMinutes * 60_000);
   const code = genererCodePaiement();
   const urlClient = urlCheckout(code, e.devise, urlApplication());
+  const stripeTousMoyens = compte.fournisseur === "stripe" ? await stripeTousMoyensEtablissement(supabase, e.etablissementId) : false;
   const entree = {
     commandeId: e.commandeId,
     reference: e.reference,
@@ -242,6 +250,7 @@ export async function preparerLienCommande(supabase: SupabaseClient, e: EntreeLi
     urlNotification: urlNotificationPaiement(compte.fournisseur, compte.etablissement_id),
     client: e.client,
     test: compte.mode_test,
+    stripeTousMoyens,
   };
   // Stripe avec clé publiable : formulaire intégré à la page AkilAI.
   if (compte.fournisseur === "stripe" && compte.cles.publiable) {

@@ -94,7 +94,7 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
   // Restaurant) : identifiant du choix gardé pour l'assistant.
   const idChoix = (params.ListId || params.ButtonPayload || "").slice(0, 200);
   const titreChoix = (params.ListTitle || params.ButtonText || corps).slice(0, 100);
-  // Réponse du menu WhatsApp (« Enregistrer ma commande ») : jeton du Flow et
+  // Réponse du menu WhatsApp (« Valider ma commande ») : jeton du Flow et
   // lignes retirées seulement (rien d'autre n'est gardé). Twilio la transmet
   // dans InteractiveData ({"flowResponse":{…}}) et FlowData (JSON encodé deux
   // fois). Fin de Flow reconnue même sans jeton lisible : message

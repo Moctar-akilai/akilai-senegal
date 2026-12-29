@@ -20,7 +20,7 @@
 //   bouton « Ajouter au panier · total », actif seulement quand tout est
 //   rempli) ; l'ajout ramène aux catégories (tour suivant).
 // - RECAP : articles (appui = Modifier), « Continuer ma commande », total,
-//   « Enregistrer ma commande » → FIN (terminal, complete).
+//   « Valider ma commande » → FIN (terminal, complete).
 // Meta interdit les cycles : chaque tour a ses propres écrans (TOURS_FLOW).
 // Le panier est la ligne restaurant_paniers de la conversation, enregistrée à
 // chaque ajout ou modification ; « Enregistrer » termine le Flow et la
@@ -36,6 +36,7 @@ import type { ArticlePanier, Panier } from "../commandes-commun";
 import { demandeQuestionOption, formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 import { completerSelonModele } from "./modele-donnees";
+import { ICONE_COUVERTS, ICONE_CROIX, ICONE_HISTORIQUE, ICONE_PANIER } from "./icones-flow";
 
 // v2 (25/12) : premier écran ACCUEIL statique (aucune donnée dynamique), ouvert
 // en « navigate » sans appel au point de terminaison ; le bouton « Voir le
@@ -59,7 +60,7 @@ import { completerSelonModele } from "./modele-donnees";
 // la catégorie ; Twilio n'offre aucun moyen de passer des données au premier
 // écran, voir AccueilFlow), écran « Un petit extra ? » (EXTRA_k) avant le
 // résumé en mode « dans le menu », résumé (RECAP_k) avec « Continuer ma
-// commande » en tête et « Enregistrer ma commande · total » dans le Footer
+// commande » en tête et « Valider ma commande · total » dans le Footer
 // (Meta interdit tout autre composant à côté d'une liste de navigation : le
 // résumé n'en est plus une).
 // v8 (29/12) : « + Continuer ma commande » (l'émoji « ➕ » s'affichait en
@@ -351,7 +352,7 @@ function ecranAccueilJson(a: AccueilFlow) {
           ]
         : [
             { type: "TextHeading", text: "Notre menu" },
-            { type: "TextBody", text: t ? "Choisis tes plats, ajoute-les au panier puis enregistre ta commande." : "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
+            { type: "TextBody", text: t ? "Choisis tes plats, ajoute-les au panier puis valide ta commande." : "Choisissez vos plats, ajoutez-les au panier puis validez votre commande." },
             { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
           ],
     },
@@ -361,7 +362,7 @@ function ecranAccueilJson(a: AccueilFlow) {
 // Résumé (v7) : écran ordinaire (une liste de navigation interdit tout autre
 // composant, dont le Footer). « + Continuer ma commande » en tête (lien,
 // sauf au dernier tour), articles en boutons radio (un appui ouvre la fiche
-// pour modifier), total, puis le bouton du bas « Enregistrer ma commande ·
+// pour modifier), total, puis le bouton du bas « Valider ma commande ·
 // total » → écran final.
 function ecranRecapJson(id: string) {
   return {
@@ -378,9 +379,9 @@ function ecranRecapJson(id: string) {
       lignes: champ("string", "2 × Burger Royal : 25,00 €"),
       lignes_visible: champ("boolean", false),
       total: champ("string", "Total : 25,00 €"),
-      limite: champ("string", "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi."),
+      limite: champ("string", "Pour ajouter d'autres plats, valide ta commande puis écris-moi."),
       limite_visible: champ("boolean", false),
-      bouton: champ("string", "Enregistrer ma commande · 25,00 €"),
+      bouton: champ("string", "Valider ma commande · 25,00 €"),
       complet: champ("boolean", true),
     },
     layout: {
@@ -422,7 +423,7 @@ export function construireFlowJson(accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT) {
     id: ECRAN_FIN_FLOW,
     title: "Ma commande",
     terminal: true,
-    data: { titre: champ("string", "Tout est bon ?"), lignes: champ("string", "1 × Burger Royal : 12,50 €"), total: champ("string", "Total : 12,50 €"), avertissement: champ("string", "Tu pourras encore la modifier.") },
+    data: { titre: champ("string", "Tout est bon ?"), lignes: champ("string", "1 × Burger Royal : 12,50 €"), total: champ("string", "Total : 12,50 €"), avertissement: champ("string", "Tu pourras encore la modifier avant qu'elle parte en cuisine.") },
     layout: {
       type: "SingleColumnLayout",
       children: [
@@ -430,7 +431,7 @@ export function construireFlowJson(accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT) {
         { type: "TextBody", text: "${data.lignes}" },
         { type: "TextSubheading", text: "${data.total}" },
         { type: "TextCaption", text: "${data.avertissement}" },
-        { type: "Footer", label: "Enregistrer ma commande", "on-click-action": { name: "complete", payload: { panier: "${data.total}" } } },
+        { type: "Footer", label: "Valider ma commande", "on-click-action": { name: "complete", payload: { panier: "${data.total}" } } },
       ],
     },
   });
@@ -559,12 +560,15 @@ export const REGEX_EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F
 export function contientEmoji(texte: string): boolean {
   return REGEX_EMOJI.test(texte);
 }
+// Bloc « start » d'une ligne sans photo : icône des couverts (verte, PNG
+// embarqué) plutôt qu'une image vide, que WhatsApp affiche en carré blanc
+// (test du 29/12).
 export function harmoniserListe(elements: ElementListe[]): ElementListe[] {
   const avecDebut = elements.some((e) => e.start);
   const avecFin = elements.some((e) => e.end);
   return elements.map((e) => ({
     ...e,
-    ...(avecDebut && !e.start ? { start: { image: IMAGE_VIDE } } : {}),
+    ...(avecDebut && !e.start ? { start: { image: ICONE_COUVERTS } } : {}),
     ...(avecFin && !e.end ? { end: { title: FIN_NEUTRE } } : {}),
   }));
 }
@@ -576,7 +580,7 @@ const pluriel = (n: number, mot: string) => nombreEt(n, mot);
 export function elementCommande(panier: Panier, devise: Devise): ElementListe | null {
   const n = nbArticles(panier);
   if (!n) return null;
-  return element("commande", "Voir ma commande", { vers_recap: "1" }, { description: pluriel(n, "produit"), fin: prix(totalPanier(panier), devise) });
+  return element("commande", "Voir ma commande", { vers_recap: "1" }, { description: pluriel(n, "produit"), fin: prix(totalPanier(panier), devise), image: ICONE_PANIER });
 }
 
 export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: Miniatures, opts: { tutoiement: boolean; message?: string | null; dernieres?: CommandeFlow[]; tour?: number }) {
@@ -588,7 +592,7 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
   // plat est ajouté, elles disparaissent des écrans suivants).
   const dernieres = nbArticles(panier) ? [] : (opts.dernieres ?? []);
   if (dernieres.length) {
-    elements.push(element(CATEGORIE_DERNIERES, t ? "Tes dernières commandes" : "Vos dernières commandes", { categorie: CATEGORIE_DERNIERES }, { description: pluriel(dernieres.length, "commande"), metadata: "En un appui" }));
+    elements.push(element(CATEGORIE_DERNIERES, t ? "Tes dernières commandes" : "Vos dernières commandes", { categorie: CATEGORIE_DERNIERES }, { description: pluriel(dernieres.length, "commande"), metadata: "En un appui", image: ICONE_HISTORIQUE }));
   }
   menu.categories.forEach((c, i) => {
     if (!c.produits.length) return;
@@ -839,7 +843,7 @@ const ligneArticle = (a: ArticlePanier, devise: Devise) => {
 };
 
 // Résumé de la commande : chaque article (appui = « Modifier »), « Continuer
-// ma commande », total, « Enregistrer ma commande ».
+// ma commande », total, « Valider ma commande ».
 export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: boolean; message?: string | null; tour?: number }) {
   const tour = opts.tour ?? 1;
   const t = opts.tutoiement;
@@ -854,7 +858,7 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
   const modifiable = !dernierTour && articles.length > 0;
   const lignes = panier.articles.length ? panier.articles.map((a) => ligneArticle(a, devise)).join("\n") : vide;
   const complet = panier.articles.length > 0;
-  const etiquettes = [`Enregistrer ma commande · ${total}`, `Enregistrer · ${total}`, "Enregistrer ma commande"];
+  const etiquettes = [`Valider ma commande · ${total}`, `Valider · ${total}`, "Valider ma commande"];
   return {
     screen: nomEcran("RECAP", tour),
     data: {
@@ -873,13 +877,13 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
       total: complet ? `Total : ${total} · ${pluriel(nbArticles(panier), "produit")}` : vide,
       limite: dernierTour
         ? t
-          ? "Pour ajouter d'autres plats, enregistre ta commande puis écris-moi."
-          : "Pour ajouter d'autres plats, enregistrez votre commande puis écrivez-nous."
+          ? "Pour ajouter d'autres plats, valide ta commande puis écris-moi."
+          : "Pour ajouter d'autres plats, validez votre commande puis écrivez-moi."
         : t
-          ? "Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant."
-          : "Vous pourrez encore la modifier avant qu'elle soit envoyée au restaurant.",
+          ? "Tu pourras encore la modifier avant qu'elle parte en cuisine."
+          : "Vous pourrez encore la modifier avant qu'elle parte en cuisine.",
       limite_visible: complet || dernierTour,
-      bouton: etiquettes.find((e) => e.length <= LIMITES_FLOW.bouton) ?? "Enregistrer",
+      bouton: etiquettes.find((e) => e.length <= LIMITES_FLOW.bouton) ?? "Valider",
       complet,
     },
   };
@@ -914,7 +918,7 @@ export function extrasPanier(menu: MenuCompact, panier: Panier, ventes: Reglages
 export function ecranExtra(menu: MenuCompact, extras: ProduitMenu[], miniatures: Miniatures, opts: { tutoiement: boolean; message?: string | null; tour?: number }) {
   const t = opts.tutoiement;
   const elements = extras.map((p) => element(p.ref, p.nom, { extra: p.ref }, { metadata: p.description, image: miniatures[p.id], fin: prix(p.prix, menu.devise), finDescription: "Ajouter" }));
-  elements.push(element("non", "Non merci", { extra_non: "1" }, { description: t ? "Voir ma commande" : "Voir ma commande" }));
+  elements.push(element("non", "Non merci", { extra_non: "1" }, { description: "Voir ma commande", image: ICONE_CROIX }));
   return {
     screen: nomEcran("EXTRA", opts.tour ?? 1),
     data: {
@@ -925,7 +929,7 @@ export function ecranExtra(menu: MenuCompact, extras: ProduitMenu[], miniatures:
   };
 }
 
-// Écran terminal : dernier regard avant « Enregistrer ma commande » (Meta
+// Écran terminal : dernier regard avant « Valider ma commande » (Meta
 // n'autorise « complete » que sur un écran terminal, où une liste de
 // navigation est interdite).
 export function ecranFin(panier: Panier, devise: Devise, opts: { tutoiement: boolean }) {
@@ -935,12 +939,12 @@ export function ecranFin(panier: Panier, devise: Devise, opts: { tutoiement: boo
       titre: "Tout est bon ?",
       lignes: panier.articles.map((a) => ligneArticle(a, devise)).join("\n") || " ",
       total: `Total : ${prix(totalPanier(panier), devise)}`,
-      avertissement: opts.tutoiement ? "Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant." : "Vous pourrez encore la modifier avant qu'elle soit envoyée au restaurant.",
+      avertissement: opts.tutoiement ? "Tu pourras encore la modifier avant qu'elle parte en cuisine." : "Vous pourrez encore la modifier avant qu'elle parte en cuisine.",
     },
   };
 }
 
-// Réponse « Enregistrer ma commande » reçue dans la conversation : jeton du
+// Réponse « Valider ma commande » reçue dans la conversation : jeton du
 // Flow et lignes à retirer. Formes reconnues (test réel du 25/12 à 02:55 :
 // Twilio envoie InteractiveData = {"flowResponse":{"panier","flow_token"}} et
 // FlowData = la même réponse encodée deux fois en JSON) :

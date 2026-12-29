@@ -57,7 +57,7 @@ export default async function ReglagesRestaurantPage({ searchParams }: { searchP
     );
   } else {
     const etab = await lireEtablissementCommande(supabase, user.id, courant.id);
-    const choix = etablissements.length > 1 ? <ChoixEtablissement etablissements={etablissements.map((x) => ({ id: x.id, nom: x.nom }))} courant={courant.id} vue={vue} /> : null;
+    const choix = <ChoixEtablissement etablissements={etablissements.map((x) => ({ id: x.id, nom: x.nom }))} courant={courant.id} vue={vue} />;
     if (vue === "commandes") {
       const numeros = await numerosWhatsApp(supabase, user.id);
       contenu = (

@@ -556,6 +556,9 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
     expect(s.appels.some((a) => a.chemin === "/checkout/sessions/cs_test_integre/expire")).toBe(true);
     expect(await basculerVersPageHebergee(b.client(), code, { fetch: s.fetch }, MIDI)).toBe("https://checkout.stripe.com/c/pay/cs_test_demo");
     expect(s.etat.sessions.filter((x) => x.get("ui_mode") !== "embedded")).toHaveLength(1);
+    // Carte seule (Apple Pay et Google Pay en font partie) : pas de Bancontact, EPS…
+    expect(s.etat.sessions.length).toBeGreaterThan(1);
+    expect(s.etat.sessions.every((x) => x.getAll("payment_method_types[0]").join() === "card")).toBe(true);
 
     // Paiement confirmé par Stripe → page « payée ».
     s.etat.paye = true;

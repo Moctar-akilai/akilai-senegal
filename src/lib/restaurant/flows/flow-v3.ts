@@ -26,7 +26,7 @@
 //   avec la confirmation (flèche de retour → plats) et le lien « Voir mon
 //   panier » ; les catégories se rafraîchissent au retour (refresh_on_back).
 // - PANIER : article + nouvelle quantité (0 = retirer) puis « Mettre à jour le
-//   panier » (même écran), « Enregistrer ma commande » (complete).
+//   panier » (même écran), « Valider ma commande » (complete).
 // Le panier est la ligne restaurant_paniers de la conversation, enregistrée à
 // chaque ajout ou modification ; « Enregistrer » termine le Flow et la
 // conversation reprend (mode, adresse, récapitulatif).
@@ -124,7 +124,7 @@ export function construireFlowJson() {
           type: "SingleColumnLayout",
           children: [
             { type: "TextHeading", text: "Notre menu" },
-            { type: "TextBody", text: "Choisissez vos plats, ajoutez-les au panier puis enregistrez votre commande." },
+            { type: "TextBody", text: "Choisissez vos plats, ajoutez-les au panier puis validez votre commande." },
             { type: "Footer", label: "Voir le menu", "on-click-action": { name: "data_exchange", payload: { ouvrir: "menu" } } },
           ],
         },
@@ -218,7 +218,7 @@ export function construireFlowJson() {
               "on-click-action": { name: "data_exchange", payload: { ligne: "${form.ligne}", nouvelle_quantite: "${form.nouvelle_quantite}" } },
             },
             { type: "TextCaption", text: "Pour ajouter d'autres plats, revenez en arrière avec la flèche en haut de l'écran." },
-            { type: "Footer", label: "Enregistrer ma commande", enabled: "${data.a_articles}", "on-click-action": { name: "complete", payload: { panier: "${data.totaux}" } } },
+            { type: "Footer", label: "Valider ma commande", enabled: "${data.a_articles}", "on-click-action": { name: "complete", payload: { panier: "${data.totaux}" } } },
           ],
         },
       },
@@ -518,7 +518,7 @@ export function ecranPanier(panier: Panier, devise: Devise, opts: { tutoiement: 
   };
 }
 
-// Réponse « Enregistrer ma commande » reçue dans la conversation : jeton du
+// Réponse « Valider ma commande » reçue dans la conversation : jeton du
 // Flow et lignes à retirer. Formes reconnues (test réel du 25/12 à 02:55 :
 // Twilio envoie InteractiveData = {"flowResponse":{"panier","flow_token"}} et
 // FlowData = la même réponse encodée deux fois en JSON) :

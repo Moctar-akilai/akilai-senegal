@@ -4,7 +4,7 @@ import { lireIdentite } from "@/lib/entreprise/identite";
 import { urlApplication } from "@/lib/url-application";
 import type { ArticlePanier, AdresseLivraison } from "../commandes-commun";
 import { annulerLienStripe, creerLienStripe, type DependancesFournisseurs } from "./fournisseurs";
-import { compteAvecCles, urlNotificationPaiement } from "./paiements";
+import { compteAvecCles, stripeTousMoyensEtablissement, urlNotificationPaiement } from "./paiements";
 import { CODE_PAIEMENT, etatCheckout, lienRetourWhatsapp, recapCheckout, urlCheckout, type EtatCheckout, type RecapCheckout } from "./checkout-commun";
 import type { Fournisseur } from "./paiements-commun";
 
@@ -162,6 +162,7 @@ export async function basculerVersPageHebergee(supabase: SupabaseClient, code: s
       urlNotification: urlNotificationPaiement("stripe", p.etablissement_id),
       client: { nom: null, telephone: null, email: null },
       test: p.mode_test,
+      stripeTousMoyens: await stripeTousMoyensEtablissement(supabase, p.etablissement_id),
     },
     deps.fetch
   );

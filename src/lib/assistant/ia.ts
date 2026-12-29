@@ -636,7 +636,7 @@ async function genererReponseInterne(
       }
     }
   }
-  // Retour du menu WhatsApp (« Enregistrer ma commande ») : le panier est
+  // Retour du menu WhatsApp (« Valider ma commande ») : le panier est
   // déjà enregistré par le serveur ; la conversation reprend par la question
   // suivante (mode, adresse, créneau…) écrite par le serveur.
   if (restaurant?.flowTermine && contexte.supabase) {

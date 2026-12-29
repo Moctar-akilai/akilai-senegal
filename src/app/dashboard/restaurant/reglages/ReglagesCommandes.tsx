@@ -62,17 +62,28 @@ export function BarreEnregistrer({ etat, onClick, modifie }: { etat: EtatBouton;
   );
 }
 
+// Établissement en cours de réglage, en haut de chaque onglet (évite de
+// connecter un compte au mauvais établissement) ; liste pour en changer.
 export function ChoixEtablissement({ etablissements, courant, vue }: { etablissements: { id: string; nom: string }[]; courant: string; vue: string }) {
   const router = useRouter();
+  const nom = etablissements.find((e) => e.id === courant)?.nom ?? "";
   return (
-    <div className="mb-4 max-w-sm">
-      <ListeDeroulante label="Établissement" value={courant} onChange={(e) => router.push(`/dashboard/restaurant/reglages?vue=${vue}&e=${e.target.value}`)}>
-        {etablissements.map((e) => (
-          <option key={e.id} value={e.id}>
-            {e.nom}
-          </option>
-        ))}
-      </ListeDeroulante>
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-bordure bg-carte px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-xs text-texte-secondaire">Vous réglez l&apos;établissement</p>
+        <p className="truncate font-display text-lg font-semibold text-encre">{nom}</p>
+      </div>
+      {etablissements.length > 1 && (
+        <div className="w-full sm:w-64">
+          <ListeDeroulante label="Changer d'établissement" value={courant} onChange={(e) => router.push(`/dashboard/restaurant/reglages?vue=${vue}&e=${e.target.value}`)}>
+            {etablissements.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.nom}
+              </option>
+            ))}
+          </ListeDeroulante>
+        </div>
+      )}
     </div>
   );
 }
@@ -696,6 +707,15 @@ export function ReglagesPaiementVue({
                 ))}
               </ListeDeroulante>
             </div>
+            {compte.fournisseur === "stripe" && (
+              <Case
+                coche={v.stripe_tous_moyens === true}
+                onChange={(c) => setV({ ...v, stripe_tous_moyens: c })}
+                aide="Non coché : carte bancaire seulement, avec Apple Pay et Google Pay quand le téléphone les propose. Coché : aussi les autres moyens activés dans votre tableau de bord Stripe (Bancontact, EPS, Amazon Pay…)."
+              >
+                Proposer les autres moyens de paiement activés dans Stripe
+              </Case>
+            )}
             <p className="text-xs text-texte-secondaire">
               Commande payée en ligne : elle n&apos;arrive en cuisine (et à votre caisse) qu&apos;une fois le paiement confirmé. Refusée ou annulée après paiement : remboursement automatique (Stripe, Flutterwave) ; en cas d&apos;échec, la carte affiche « À rembourser » avec un lien vers votre tableau de bord.
             </p>

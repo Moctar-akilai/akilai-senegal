@@ -855,7 +855,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   }
 }
 
-// Fin du Flow (« Enregistrer ma commande », reçue dans la conversation) :
+// Fin du Flow (« Valider ma commande », reçue dans la conversation) :
 // lignes retirées, session terminée. Sans jeton lisible (réponse vide ou
 // incomplète), session la plus récente de la conversation. Renvoie vrai si
 // une session du menu existe pour cette conversation.

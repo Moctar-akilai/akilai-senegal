@@ -265,6 +265,7 @@ function ClePubliable({ etablissementId, apercu, test }: { etablissementId: stri
   const [valeur, setValeur] = useState("");
   const [occupe, setOccupe] = useState(false);
   const etatOccupe = useEtatAction(occupe);
+  const [remplacer, setRemplacer] = useState(false);
 
   async function enregistrer(publiable: string) {
     setOccupe(true);
@@ -272,6 +273,7 @@ function ClePubliable({ etablissementId, apercu, test }: { etablissementId: stri
     setOccupe(false);
     if (!r.ok) return afficherMessage({ ok: false, texte: r.error });
     setValeur("");
+    setRemplacer(false);
     const w = r.data.wallets;
     afficherMessage({
       ok: true,
@@ -285,6 +287,45 @@ function ClePubliable({ etablissementId, apercu, test }: { etablissementId: stri
     router.refresh();
   }
 
+  const formulaire = (
+    <form
+      className="mt-2 space-y-2"
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valeur.trim() && !occupe) enregistrer(valeur.trim());
+      }}
+    >
+      <Champ
+        label={apercu ? "Nouvelle clé publiable" : "Clé publiable"}
+        aide="Vérifiée avec la clé restreinte déjà enregistrée : même compte Stripe, même mode. Inutile de ressaisir la clé restreinte."
+        type="text"
+        spellCheck={false}
+        placeholder={test ? "pk_test_…" : "pk_live_…"}
+        value={valeur}
+        onChange={(e) => setValeur(e.target.value)}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Bouton type="submit" taille="petit" disabled={!valeur.trim() || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Enregistrée">
+          {apercu ? "Remplacer la clé publiable" : "Enregistrer la clé publiable"}
+        </Bouton>
+        {apercu && (
+          <Bouton
+            type="button"
+            variante="discret"
+            taille="petit"
+            onClick={() => {
+              setRemplacer(false);
+              setValeur("");
+            }}
+          >
+            Annuler
+          </Bouton>
+        )}
+      </div>
+    </form>
+  );
+
   return (
     <div className="rounded-lg border border-bordure p-3">
       <p className="text-sm font-medium text-encre">Page de paiement AkilAI</p>
@@ -293,29 +334,26 @@ function ClePubliable({ etablissementId, apercu, test }: { etablissementId: stri
           <p className="mt-1 text-sm text-texte-secondaire">
             Vos clients paient sans quitter la page AkilAI (carte, Apple Pay, Google Pay). Clé publiable : <span className="font-mono text-encre">{apercu}</span>
           </p>
-          <div className="mt-2">
-            <Bouton variante="secondaire" taille="petit" onClick={() => enregistrer("")} disabled={occupe}>
-              Retirer la clé publiable
-            </Bouton>
-          </div>
+          {remplacer ? (
+            formulaire
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Bouton variante="secondaire" taille="petit" onClick={() => setRemplacer(true)} disabled={occupe}>
+                Remplacer la clé publiable
+              </Bouton>
+              <Bouton variante="discret" taille="petit" onClick={() => enregistrer("")} disabled={occupe}>
+                Retirer la clé publiable
+              </Bouton>
+            </div>
+          )}
         </>
       ) : (
-        <form
-          className="mt-2 space-y-2"
-          autoComplete="off"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valeur.trim() && !occupe) enregistrer(valeur.trim());
-          }}
-        >
-          <p className="text-sm text-texte-secondaire">
+        <>
+          <p className="mt-1 text-sm text-texte-secondaire">
             Ajoutez votre clé publiable pour que vos clients paient directement sur la page AkilAI, sans passer par la page Stripe. Stripe → Développeurs → Clés API → « Clé publiable » ({test ? "pk_test_…" : "pk_live_…"}).
           </p>
-          <Champ label="Clé publiable" type="text" spellCheck={false} placeholder={test ? "pk_test_…" : "pk_live_…"} value={valeur} onChange={(e) => setValeur(e.target.value)} />
-          <Bouton type="submit" taille="petit" disabled={!valeur.trim() || occupe} etat={etatOccupe} libelleEncours="Vérification…" libelleSucces="Enregistrée">
-            Enregistrer la clé publiable
-          </Bouton>
-        </form>
+          {formulaire}
+        </>
       )}
     </div>
   );

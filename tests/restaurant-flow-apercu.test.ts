@@ -336,16 +336,16 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     const recap = await etape("CATEGORIES_D", "data_exchange", appui(cat4, "Voir ma commande"));
     expect(recap.screen).toBe("RECAP_D");
     // Dernier tour (TOURS_FLOW = 4) : ni Modifier ni Continuer, invitation à écrire ;
-    // « Enregistrer ma commande · total » dans le bouton du bas.
-    expect(recap.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, complet: true, total: "Total : 46,00 € · 4 produits", bouton: "Enregistrer ma commande · 46,00 €" });
+    // « Valider ma commande · total » dans le bouton du bas.
+    expect(recap.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, complet: true, total: "Total : 46,00 € · 4 produits", bouton: "Valider ma commande · 46,00 €" });
     expect(String(recap.data.lignes).split("\n")).toHaveLength(3);
-    expect(String(recap.data.limite)).toBe("Pour ajouter d'autres plats, enregistre ta commande puis écris-moi.");
+    expect(String(recap.data.limite)).toBe("Pour ajouter d'autres plats, valide ta commande puis écris-moi.");
 
     // Enregistrer (bouton du bas) → FIN (terminal, « complete »).
     const fin = await etape("RECAP_D", "data_exchange", { enregistrer: "1" });
     expect(fin.screen).toBe("FIN");
     expect(fin.data.total).toBe("Total : 46,00 €");
-    expect(fin.data.avertissement).toBe("Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant.");
+    expect(fin.data.avertissement).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
     const articles = (panier()?.articles ?? []) as { nom: string; quantite: number }[];
     expect(articles.map((a) => `${a.quantite} × ${a.nom}`)).toEqual(["2 × Burger Royal", "1 × Coca", "1 × Menu Royal"]);
   });
@@ -358,7 +358,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     const recap = await etape("CATEGORIES_B", "data_exchange", appui(cat2, "Voir ma commande"));
     expect(recap.screen).toBe("RECAP_B");
     expect(articles(recap).map((x) => x.title)).toEqual(["2 × Burger Royal"]);
-    expect(recap.data).toMatchObject({ continuer_visible: true, articles_visible: true, lignes_visible: false, total: "Total : 28,00 € · 2 produits", bouton: "Enregistrer ma commande · 28,00 €", complet: true });
+    expect(recap.data).toMatchObject({ continuer_visible: true, articles_visible: true, lignes_visible: false, total: "Total : 28,00 € · 2 produits", bouton: "Valider ma commande · 28,00 €", complet: true });
 
     // Appui sur un article (on-select-action du groupe) : fiche pré-remplie.
     const modif = await etape("RECAP_B", "data_exchange", { modifier: articles(recap)[0].id });
@@ -401,8 +401,8 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     const { etape } = avecSession();
     const r = await etape(nomEcran("PRODUIT", TOURS_FLOW), "data_exchange", { ref: "P2", categorie: "c1", quantite: "1", ajout: "1" });
     expect(r.screen).toBe(nomEcran("RECAP", TOURS_FLOW));
-    expect(r.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, bouton: "Enregistrer ma commande · 3,50 €" });
-    expect(String(r.data.limite)).toContain("enregistre ta commande puis écris-moi");
+    expect(r.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, bouton: "Valider ma commande · 3,50 €" });
+    expect(String(r.data.limite)).toContain("valide ta commande puis écris-moi");
   });
 
   it("accueil figé à la publication : un appui sur une catégorie ouvre ses plats directement", async () => {
@@ -660,6 +660,6 @@ describe("listes de navigation : add-ons sur tous les éléments ou aucun (journ
     // Bouton du bas : 35 caractères au plus, même avec un total en F CFA.
     const xof = ecranRecap({ ...panier(1), articles: panier(1).articles.map((a) => ({ ...a, prix_unitaire: 125000 })) }, "XOF", { tutoiement: true, tour: 1 });
     expect(xof.data.bouton.length).toBeLessThanOrEqual(35);
-    expect(xof.data.bouton).toMatch(/^Enregistrer/);
+    expect(xof.data.bouton).toMatch(/^Valider/);
   });
 });

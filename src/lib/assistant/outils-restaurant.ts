@@ -162,7 +162,7 @@ export type ContexteRestaurant = {
   // Menu WhatsApp (Flow) actif sur ce numéro, et le numéro.
   flowId?: string | null;
   channelAccountId?: string | null;
-  // Le client vient de terminer le menu WhatsApp (« Enregistrer ma commande »).
+  // Le client vient de terminer le menu WhatsApp (« Valider ma commande »).
   flowTermine?: boolean;
   // Photos des plats et formules (id → chemin dans le bucket restaurant).
   photos?: Record<string, string>;
@@ -2792,7 +2792,7 @@ export function demandePareil(t: string | null | undefined): boolean {
   return /\b(pareil|comme (la )?(derniere|dernier) fois|comme d ?hab(itude)?|la meme (chose|commande)|meme commande|same as last time|same again|the usual)\b/.test(x);
 }
 
-// Retour du menu WhatsApp (« Enregistrer ma commande ») : une phrase qui
+// Retour du menu WhatsApp (« Valider ma commande ») : une phrase qui
 // résume la commande, puis la suite (le récapitulatif si le mode et
 // l'adresse sont déjà connus, sinon la prochaine question).
 export async function suiteApresMenu(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { constants, createCipheriv, publicEncrypt, randomBytes, createDecipheriv } from "node:crypto";
 import { chiffrerReponseFlow, dechiffrerRequeteFlow, ErreurDechiffrementFlow, genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { natureVente, sourceVenteApres } from "@/lib/restaurant/commandes-commun";
-import { actionDepuisEcran, CATEGORIE_DERNIERES, construireFlowJson, demandeDepuisFormulaire, ecranCategories, routePermise, ecranRecap, ecranProduit, ecranProduits, lireReponseFlow, saisieDepuisCharge, SLOTS_FLOW, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { actionDepuisEcran, CATEGORIE_DERNIERES, construireFlowJson, IMAGE_VIDE, demandeDepuisFormulaire, ecranCategories, routePermise, ecranRecap, ecranProduit, ecranProduits, lireReponseFlow, saisieDepuisCharge, SLOTS_FLOW, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { calculerFraisService, calculerOffres, EXPERIENCE_DEFAUT, totalCommande, validerExperience } from "@/lib/restaurant/experience-commun";
 import { validerSuggestions } from "@/lib/restaurant/flows/flows";
 import { intentionAnnulation, messageAbandon } from "@/lib/assistant/outils-restaurant";
 import { definitionContenu, texteAvecChoix } from "@/lib/restaurant/interactifs";
 import { panierVide } from "@/lib/restaurant/commandes-commun";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
+import { ICONE_COUVERTS, ICONE_HISTORIQUE, ICONE_PANIER } from "@/lib/restaurant/flows/icones-flow";
 
 const menu: MenuCompact = {
   etablissement: "Chez Awa",
@@ -102,12 +103,17 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(e.data.elements[0]).toMatchObject({ id: "commande", "main-content": { title: "Voir ma commande", description: "2 produits" }, end: { title: "7,00 €" } });
     const indispo = e.data.elements.at(-1)!;
     expect(indispo["main-content"]).toEqual({ title: "Desserts", metadata: "Indisponible pour le moment" });
-    expect(indispo.start).toBeUndefined();
+    // Icône du panier sur « Voir ma commande », icône des couverts sur les
+    // lignes sans photo (plus de carré blanc vide).
+    expect(e.data.elements[0].start?.image).toBe(ICONE_PANIER);
+    expect(indispo.start?.image).toBe(ICONE_COUVERTS);
+    expect(e.data.elements.every((x) => x.start?.image && x.start.image !== IMAGE_VIDE)).toBe(true);
   });
   it("« Tes dernières commandes » en tête des catégories, chaque commande ajoutée en un appui", () => {
     const dernieres = [{ ref: "D1", titre: "2 Burger · 25,00 €", description: "2 × Burger Royal" }];
     const e = ecranCategories(menu, panierVide("e"), {}, { tutoiement: true, dernieres });
     expect(e.data.elements.map((c) => c["main-content"].title)).toEqual(["Tes dernières commandes", "Burgers", "Boissons", "Formules"]);
+    expect(e.data.elements[0].start?.image).toBe(ICONE_HISTORIQUE);
     const p = ecranProduits(menu, CATEGORIE_DERNIERES, {}, { dernieres, tutoiement: true })!;
     expect(p.data.elements[0]["on-click-action"].payload).toEqual({ produit: "D1", categorie: CATEGORIE_DERNIERES });
     expect(routePermise("PRODUITS_A", "CATEGORIES_B")).toBe(true);
@@ -141,15 +147,15 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(demandeDepuisFormulaire({ ref: "P1", r1: "À point", c2: ["Bacon"], quantite: "2", r2: "-" })).toEqual({ ref: "P1", quantite: 2, options: ["À point", "Bacon"], choix: [], remarque: null, extras: [] });
     expect(demandeDepuisFormulaire({ ref: "F1", r1: "P1", r2: "P3", quantite: "99" })).toMatchObject({ quantite: 1, choix: ["P1", "P3"], options: [] });
   });
-  it("résumé : articles à modifier, continuer, total, enregistrer ; réponse « Enregistrer ma commande »", () => {
+  it("résumé : articles à modifier, continuer, total, enregistrer ; réponse « Valider ma commande »", () => {
     const p = panierVide("e");
     p.articles.push({ id: "abc123", type: "produit", ref_id: "x", nom: "Burger Royal", quantite: 2, prix_unitaire: 12.5, options: [{ groupe: "Cuisson", nom: "À point", prix: 0 }], choix: [], remarque: null } as never);
     const e = ecranRecap(p, "EUR", { tutoiement: true, tour: 2 });
     expect(e.screen).toBe("RECAP_B");
     expect(e.data.total).toBe("Total : 25,00 € · 2 produits");
     expect(e.data.articles).toEqual([{ id: "abc123", title: "2 × Burger Royal", description: "25,00 € · À point" }]);
-    expect(e.data).toMatchObject({ continuer_visible: true, articles_visible: true, bouton: "Enregistrer ma commande · 25,00 €", complet: true });
-    expect(e.data.limite).toBe("Tu pourras encore la modifier avant qu'elle soit envoyée au restaurant.");
+    expect(e.data).toMatchObject({ continuer_visible: true, articles_visible: true, bouton: "Valider ma commande · 25,00 €", complet: true });
+    expect(e.data.limite).toBe("Tu pourras encore la modifier avant qu'elle parte en cuisine.");
     expect(lireReponseFlow(JSON.stringify({ flow_token: "a".repeat(32), retirer: ["abc123", "<x>"] }))).toEqual({ jeton: "a".repeat(32), retirer: ["abc123"] });
     expect(lireReponseFlow({ response_json: JSON.stringify({ flow_token: "b".repeat(32) }) })).toEqual({ jeton: "b".repeat(32), retirer: [] });
     expect(lireReponseFlow("pas du json")).toBeNull();

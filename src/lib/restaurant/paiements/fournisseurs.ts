@@ -30,7 +30,18 @@ export type EntreeLien = {
   urlNotification: string;
   client: { nom: string | null; telephone: string | null; email: string | null };
   test: boolean;
+  // Stripe : carte seule par défaut (Apple Pay et Google Pay en font partie
+  // dans Checkout) ; true = moyens activés dans le tableau de bord Stripe
+  // (Bancontact, EPS, Amazon Pay…), réglé par établissement.
+  stripeTousMoyens?: boolean;
 };
+
+// Moyens proposés par Stripe Checkout : « card » seul couvre la carte
+// bancaire, Apple Pay et Google Pay (portefeuilles de la carte, affichés
+// quand l'appareil et le domaine le permettent).
+export function moyensStripe(e: Pick<EntreeLien, "stripeTousMoyens">): Record<string, string> {
+  return e.stripeTousMoyens ? {} : { "payment_method_types[0]": "card" };
+}
 export type LienCree = { referenceExterne: string; url: string; lienTableau: string | null };
 export type EtatPaiement = {
   statut: "payee" | "en_attente" | "echouee" | "expiree";
@@ -133,6 +144,7 @@ export async function creerLienStripe(cles: Cles, e: EntreeLien, f: Fetch = fetc
     "metadata[commande_id]": e.commandeId,
     "payment_intent_data[metadata][commande_id]": e.commandeId,
     "payment_intent_data[description]": `${e.reference} — ${e.restaurant}`.slice(0, 200),
+    ...moyensStripe(e),
   });
   if (e.client.email) corps.append("customer_email", e.client.email);
   const r = await stripe(f, cles.cle, "POST", "/checkout/sessions", corps);
@@ -166,6 +178,7 @@ export async function creerSessionIntegreeStripe(cles: Cles, e: EntreeLien & { u
     "metadata[commande_id]": e.commandeId,
     "payment_intent_data[metadata][commande_id]": e.commandeId,
     "payment_intent_data[description]": `${e.reference} — ${e.restaurant}`.slice(0, 200),
+    ...moyensStripe(e),
   });
   if (e.client.email) corps.append("customer_email", e.client.email);
   const r = await stripe(f, cles.cle, "POST", "/checkout/sessions", corps);
