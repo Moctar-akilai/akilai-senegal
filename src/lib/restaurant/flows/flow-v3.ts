@@ -39,6 +39,7 @@
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
+import { completerSelonModele } from "./modele-donnees";
 
 // v2 (25/12) : premier écran ACCUEIL statique (aucune donnée dynamique), ouvert
 // en « navigate » sans appel au point de terminaison ; le bouton « Voir le
@@ -131,7 +132,7 @@ export function construireFlowJson() {
         id: "CATEGORIES",
         title: "Menu",
         refresh_on_back: true,
-        data: { intro: champ("string", "Choisis une catégorie."), categories: tableau(OPTION_EXEMPLE), ...bandeauPanier, error_message: champ("string", "") },
+        data: { intro: champ("string", "Choisis une catégorie."), categories: tableau(OPTION_EXEMPLE), ...bandeauPanier },
         layout: {
           type: "SingleColumnLayout",
           children: [
@@ -147,7 +148,7 @@ export function construireFlowJson() {
         title: "Menu",
         // Pas de refresh_on_back : la requête BACK ne porte pas la catégorie
         // affichée ; le bandeau se met à jour au prochain ajout depuis la liste.
-        data: { titre: champ("string", "Burgers"), categorie: champ("string", "c1"), produits: tableau(OPTION_EXEMPLE), ...confirmation, ...bandeauPanier, error_message: champ("string", "") },
+        data: { titre: champ("string", "Burgers"), categorie: champ("string", "c1"), produits: tableau(OPTION_EXEMPLE), ...confirmation, ...bandeauPanier },
         layout: {
           type: "SingleColumnLayout",
           children: [
@@ -173,7 +174,6 @@ export function construireFlowJson() {
           bouton: champ("string", "Ajouter au panier · 12,50 €"),
           ...confirmation,
           ...bandeauPanier,
-          error_message: champ("string", ""),
           ...slotsData,
         },
         layout: {
@@ -201,7 +201,6 @@ export function construireFlowJson() {
           lignes_options: tableau([{ id: "a1", title: "1 × Burger Royal" }]),
           a_articles: champ("boolean", true),
           ...confirmation,
-          error_message: champ("string", ""),
         },
         layout: {
           type: "SingleColumnLayout",
@@ -247,14 +246,9 @@ export function routePermise(de: string | undefined, vers: string): boolean {
   return ((flowJson().routing_model as Record<string, string[]>)[de] ?? []).includes(vers);
 }
 
-// Complète les champs déclarés absents (texte vide, faux, zéro, liste vide).
+// Exactement les champs déclarés de l'écran, du bon type (voir modele-donnees.ts).
 export function donneesCompletes(ecran: string, data: Record<string, unknown>): Record<string, unknown> {
-  const sortie = { ...data };
-  for (const [nom, def] of Object.entries(champsDeclares(ecran))) {
-    if (sortie[nom] !== undefined) continue;
-    sortie[nom] = def.type === "boolean" ? false : def.type === "number" ? 0 : def.type === "array" ? [] : "";
-  }
-  return sortie;
+  return completerSelonModele(champsDeclares(ecran), data);
 }
 
 // Action du bouton d'après l'écran d'origine et les clés reçues : WhatsApp ne

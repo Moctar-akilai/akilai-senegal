@@ -34,6 +34,7 @@
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
+import { completerSelonModele } from "./modele-donnees";
 
 // v2 (25/12) : premier écran ACCUEIL statique (aucune donnée dynamique), ouvert
 // en « navigate » sans appel au point de terminaison ; le bouton « Voir le
@@ -49,7 +50,10 @@ import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
 // l'aperçu du Gestionnaire WhatsApp, sans aucune requête au point de
 // terminaison : TOURS_FLOW ramené à 3 (14 écrans). Le numéro de version
 // change pour que la v4 publiée ne soit plus envoyée (liste en repli).
-export const FLOW_VERSION = 5;
+// v6 (29/12) : v5 sans « error_message » dans le data model de la fiche
+// (clé réservée que WhatsApp retire des données : fiche en erreur,
+// « payload-schema-error »). La v5 publiée n'est plus envoyée.
+export const FLOW_VERSION = 6;
 // Menu classique (v3, 5 écrans, flow-v3.ts) : republiable en un clic depuis
 // Réglages → Expérience si le menu à listes ne s'affiche pas.
 export const FLOW_VERSION_CLASSIQUE = 3;
@@ -250,7 +254,6 @@ function ecranProduitJson(id: string) {
       quantites: tableau([{ id: "1", title: "1" }]),
       q_init: champ("string", "1"),
       remarque_init: champ("string", ""),
-      error_message: champ("string", ""),
       ...slotsData,
     },
     layout: {
@@ -334,14 +337,9 @@ export function routePermise(de: string | undefined, vers: string): boolean {
   return (flowJson().routing_model[de] ?? []).includes(vers);
 }
 
-// Complète les champs déclarés absents (texte vide, faux, zéro, liste vide).
+// Exactement les champs déclarés de l'écran, du bon type (voir modele-donnees.ts).
 export function donneesCompletes(ecran: string, data: Record<string, unknown>): Record<string, unknown> {
-  const sortie = { ...data };
-  for (const [nom, def] of Object.entries(champsDeclares(ecran))) {
-    if (sortie[nom] !== undefined) continue;
-    sortie[nom] = def.type === "boolean" ? false : def.type === "number" ? 0 : def.type === "array" ? [] : "";
-  }
-  return sortie;
+  return completerSelonModele(champsDeclares(ecran), data);
 }
 
 // Action d'après l'écran d'origine et les clés reçues : WhatsApp ne transmet

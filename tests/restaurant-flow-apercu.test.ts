@@ -4,6 +4,7 @@ import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { flowAJour, flowJsonVersion, traiterRequeteFlow, versionDeRequete } from "@/lib/restaurant/flows/flows";
 import * as v3 from "@/lib/restaurant/flows/flow-v3";
 import { construireFlowJson, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, LIMITES_FLOW, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { completerSelonModele } from "@/lib/restaurant/flows/modele-donnees";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { creerFauxSupabase } from "./faux-supabase";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
@@ -181,6 +182,25 @@ function verifierFlowJson(f: { routing_model: Record<string, string[]>; screens:
   return f;
 }
 
+// Ce que voit l'écran : WhatsApp retire de la réponse les clés réservées
+// (« error_message » s'affiche en bandeau d'erreur et n'arrive jamais dans
+// les données de l'écran, journal du 29/12 à 03:06:44 sur PRODUIT_A). Les
+// données restantes doivent correspondre exactement au data model déclaré :
+// aucune clé requise manquante, aucune clé en trop, aucun type faux.
+function verifierModeleStrict(declares: Record<string, { type: string; items?: unknown }>, reponse: { screen: string; data: Record<string, unknown> }) {
+  const vues = Object.fromEntries(Object.entries(reponse.data).filter(([k]) => k !== "error_message"));
+  if ("error_message" in reponse.data) expect(typeof reponse.data.error_message, `${reponse.screen}.error_message`).toBe("string");
+  expect(Object.keys(declares), `${reponse.screen} : clé réservée déclarée`).not.toContain("error_message");
+  expect(Object.keys(vues).sort(), `${reponse.screen} : clés`).toEqual(Object.keys(declares).sort());
+  for (const [nom, def] of Object.entries(declares)) {
+    const v = vues[nom];
+    const type = Array.isArray(v) ? "array" : v === null ? "null" : typeof v;
+    expect(type, `${reponse.screen}.${nom}`).toBe(def.type);
+    if (def.type === "number") expect(Number.isFinite(v as number), `${reponse.screen}.${nom}`).toBe(true);
+    if (def.type === "array" && (def.items as { type?: string } | undefined)?.type === "string") for (const x of v as unknown[]) expect(typeof x).toBe("string");
+  }
+}
+
 // Réponse du point de terminaison : écran permis depuis l'écran d'origine,
 // champs déclarés tous présents et du bon type, limites des composants.
 function verifierContreFlow(de: string, reponse: { screen: string; data: Record<string, unknown> }) {
@@ -188,13 +208,7 @@ function verifierContreFlow(de: string, reponse: { screen: string; data: Record<
   const routes = f.routing_model as Record<string, string[]>;
   expect(de === reponse.screen || (routes[de] ?? []).includes(reponse.screen), `${de} → ${reponse.screen}`).toBe(true);
   const ecran = (f.screens as unknown as Ecran[]).find((x) => x.id === reponse.screen)!;
-  const declares = ecran.data ?? {};
-  expect(Object.keys(reponse.data).sort()).toEqual(Object.keys(declares).sort());
-  for (const [nom, def] of Object.entries(declares)) {
-    const v = reponse.data[nom];
-    const type = Array.isArray(v) ? "array" : typeof v;
-    expect(type, `${reponse.screen}.${nom}`).toBe(def.type);
-  }
+  verifierModeleStrict(ecran.data ?? {}, reponse);
   if (ecran.layout.children.some((c) => c.type === "NavigationList")) {
     expect(String(reponse.data.liste_titre).length).toBeLessThanOrEqual(LIMITES_FLOW.liste.label);
     expect(String(reponse.data.liste_description).length).toBeLessThanOrEqual(300);
@@ -302,7 +316,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
       if (flowVersion === 3) {
         // Menu classique : route permise et champs déclarés de la v3.
         expect(v3.routePermise(de, e.screen), `${de} → ${e.screen}`).toBe(true);
-        expect(Object.keys(e.data).sort()).toEqual(Object.keys(v3.champsDeclares(e.screen)).sort());
+        verifierModeleStrict(v3.champsDeclares(e.screen) as Record<string, { type: string }>, e);
       } else verifierContreFlow(de, e);
       return e;
     };
@@ -501,7 +515,7 @@ describe("menu classique (v3) gardé pour la bascule", () => {
     expect(versionDeRequete("ACCUEIL", 3)).toBe(3);
     expect(versionDeRequete(undefined, FLOW_VERSION)).toBe(FLOW_VERSION);
     expect(versionDeRequete("ACCUEIL", 4)).toBe(FLOW_VERSION);
-    expect([flowAJour(3), flowAJour(4), flowAJour(FLOW_VERSION), flowAJour(null)]).toEqual([true, false, true, false]);
+    expect([flowAJour(3), flowAJour(4), flowAJour(5), flowAJour(FLOW_VERSION), flowAJour(null)]).toEqual([true, false, false, true, false]);
     expect([lireVersionFlow(3), lireVersionFlow("3"), lireVersionFlow(undefined), lireVersionFlow(4)]).toEqual([3, FLOW_VERSION, FLOW_VERSION, FLOW_VERSION].map((v, i) => (i === 1 ? 3 : v)));
   });
 });
@@ -517,5 +531,18 @@ describe("refus de Meta à la publication : message complet gardé et lisible", 
     expect(detail[29]).toContain("X".repeat(29));
     // Ancien format (une ligne, séparateur « ; »), déjà enregistré en base.
     expect(detailRefusMeta("Menu refusé par Meta : 'CATEGORIES_1' should only consist of alphabets and underscores. ; 'RECAP_1' should only consist of alphabets and underscores.")).toHaveLength(2);
+  });
+});
+
+describe("réponses complétées d'après le data model déclaré (journal du 29/12 à 03:06:44)", () => {
+  it("aucun écran, ni du menu à listes ni du menu classique, ne déclare la clé réservée error_message", () => {
+    for (const f of [construireFlowJson(), v3.construireFlowJson()]) {
+      for (const e of f.screens as { id: string; data?: Record<string, unknown> }[]) expect(Object.keys(e.data ?? {}), e.id).not.toContain("error_message");
+    }
+  });
+  it("champs absents, undefined ou de mauvais type → valeur neutre du type ; champs en trop retirés ; error_message gardé seulement avec un texte", () => {
+    const declares = { nom: { type: "string" }, complet: { type: "boolean" }, max: { type: "number" }, options: { type: "array" }, choix: { type: "array", items: { type: "string" } } };
+    expect(completerSelonModele(declares, { nom: undefined, complet: "oui", max: "3", options: null, choix: ["a", 2], inconnu: 1, error_message: "" })).toEqual({ nom: "", complet: false, max: 3, options: [], choix: ["a"] });
+    expect(completerSelonModele(declares, { nom: "Burger", complet: true, max: 2, options: [{ id: "1" }], choix: [], error_message: "Plat indisponible" })).toEqual({ nom: "Burger", complet: true, max: 2, options: [{ id: "1" }], choix: [], error_message: "Plat indisponible" });
   });
 });

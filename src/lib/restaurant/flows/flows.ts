@@ -799,7 +799,8 @@ export async function flowActif(supabase: SupabaseClient, g: string, channelAcco
 }
 
 export function flowAJour(version: number | null | undefined) {
-  // v4 (12 tours, ne s'affichait pas) n'est plus envoyée : v3 (classique) ou v5.
+  // v4 (12 tours, ne s'affichait pas) et v5 (« error_message » déclaré, fiche en
+  // erreur le 29/12) ne sont plus envoyées : v3 (classique) ou v6 et suivantes.
   return version === FLOW_VERSION_CLASSIQUE || (version ?? 0) >= FLOW_VERSION;
 }
 
