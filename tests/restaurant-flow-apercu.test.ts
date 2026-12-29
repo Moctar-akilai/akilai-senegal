@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { flowAJour, flowJsonVersion, traiterRequeteFlow, versionDeRequete } from "@/lib/restaurant/flows/flows";
 import * as v3 from "@/lib/restaurant/flows/flow-v3";
-import { ACCUEIL_PAR_DEFAUT, champsDeclares, construireFlowJson, ecranCategories, ecranExtra, extrasPanier, optionsAccueil, empreinteAccueil, type AccueilFlow, ecranProduits, ecranRecap, FIN_NEUTRE, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, LIMITES_FLOW, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { ACCUEIL_PAR_DEFAUT, champsDeclares, contientEmoji, construireFlowJson, ecranCategories, ecranExtra, extrasPanier, optionsAccueil, empreinteAccueil, type AccueilFlow, ecranProduits, ecranRecap, FIN_NEUTRE, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, LIMITES_FLOW, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { completerSelonModele } from "@/lib/restaurant/flows/modele-donnees";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { creerFauxSupabase } from "./faux-supabase";
@@ -163,6 +163,8 @@ function verifierFlowJson(f: { routing_model: Record<string, string[]>; screens:
         CheckboxGroup: [["label", 30]],
         NavigationList: [["label", 80], ["description", 300]],
       };
+      if ((c.type === "Footer" || c.type === "EmbeddedLink") && fixe(c[c.type === "Footer" ? "label" : "text"]))
+        expect(contientEmoji(String(c[c.type === "Footer" ? "label" : "text"])), `${e.id}.${c.type} sans émoji`).toBe(false);
       for (const [cle, n] of max[c.type] ?? []) if (fixe(c[cle])) expect((c[cle] as string).length, `${e.id}.${c.type}.${cle}`).toBeLessThanOrEqual(n);
       if (c.type === "Dropdown" && Array.isArray(c["data-source"])) expect((c["data-source"] as unknown[]).length).toBeLessThanOrEqual(200);
     }
@@ -229,6 +231,9 @@ function verifierComposants(ecran: { id: string; layout: { children: unknown[] }
       const val = (k: string) => resoudre(n[k], data);
       if (n.type && n.type in TEXTE_MAX) expect(String(val("text")).length, ou(n, "text")).toBeLessThanOrEqual(TEXTE_MAX[n.type]);
       if (n.type === "Footer") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(35);
+      // Émoji dans un lien ou un bouton du bas : losange « ? » sur le téléphone.
+      if (n.type === "Footer") expect(contientEmoji(String(val("label"))), ou(n, "label sans émoji")).toBe(false);
+      if (n.type === "EmbeddedLink") expect(contientEmoji(String(val("text"))), ou(n, "text sans émoji")).toBe(false);
       if (n.type === "TextInput" || n.type === "Dropdown") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(20);
       if (n.type === "RadioButtonsGroup" || n.type === "CheckboxGroup") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(30);
       if (n.type === "Image") expect(String(val("src")).length, ou(n, "src")).toBeGreaterThan(0);
@@ -524,7 +529,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     const { etape, panier } = avecSession();
     const cat2 = await etape("PRODUIT_A", "data_exchange", { ref: "P3", categorie: "c2", quantite: "1", ajout: "1" });
     const recap = await etape("CATEGORIES_B", "data_exchange", appui(cat2, "Voir ma commande"));
-    // « ➕ Continuer ma commande » (lien en tête du résumé).
+    // « + Continuer ma commande » (lien en tête du résumé).
     const cat3 = await etape("RECAP_B", "data_exchange", { continuer: "1" });
     expect(cat3.screen).toBe("CATEGORIES_C");
     expect(elements(cat3)[0]["main-content"].title).toBe("Voir ma commande");

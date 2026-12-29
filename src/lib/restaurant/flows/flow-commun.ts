@@ -57,11 +57,14 @@ import { completerSelonModele } from "./modele-donnees";
 // restaurant figées à la publication (boutons radio statiques : un appui ouvre
 // la catégorie ; Twilio n'offre aucun moyen de passer des données au premier
 // écran, voir AccueilFlow), écran « Un petit extra ? » (EXTRA_k) avant le
-// résumé en mode « dans le menu », résumé (RECAP_k) avec « ➕ Continuer ma
+// résumé en mode « dans le menu », résumé (RECAP_k) avec « Continuer ma
 // commande » en tête et « Enregistrer ma commande · total » dans le Footer
 // (Meta interdit tout autre composant à côté d'une liste de navigation : le
 // résumé n'en est plus une).
-export const FLOW_VERSION = 7;
+// v8 (29/12) : « + Continuer ma commande » (l'émoji « ➕ » s'affichait en
+// losange « ? »), groupe « Modifier un article » + aide (champ articles_aide
+// ajouté au modèle de données : une v7 publiée n'est plus envoyée, republier).
+export const FLOW_VERSION = 8;
 // Menu classique (v3, 5 écrans, flow-v3.ts) : republiable en un clic depuis
 // Réglages → Expérience si le menu à listes ne s'affiche pas.
 export const FLOW_VERSION_CLASSIQUE = 3;
@@ -355,7 +358,7 @@ function ecranAccueilJson(a: AccueilFlow) {
 }
 
 // Résumé (v7) : écran ordinaire (une liste de navigation interdit tout autre
-// composant, dont le Footer). « ➕ Continuer ma commande » en tête (lien,
+// composant, dont le Footer). « + Continuer ma commande » en tête (lien,
 // sauf au dernier tour), articles en boutons radio (un appui ouvre la fiche
 // pour modifier), total, puis le bouton du bas « Enregistrer ma commande ·
 // total » → écran final.
@@ -367,7 +370,8 @@ function ecranRecapJson(id: string) {
       message: champ("string", "✓ Burger Royal ajouté"),
       message_visible: champ("boolean", true),
       continuer_visible: champ("boolean", true),
-      articles_label: champ("string", "Touche pour modifier"),
+      articles_label: champ("string", "Modifier un article"),
+      articles_aide: champ("string", "Touche un article pour le changer ou le retirer"),
       articles: tableau([{ id: "l1", title: "2 × Burger Royal", description: "25,00 € · Saignant" }]),
       articles_visible: champ("boolean", true),
       lignes: champ("string", "2 × Burger Royal : 25,00 €"),
@@ -382,11 +386,12 @@ function ecranRecapJson(id: string) {
       type: "SingleColumnLayout",
       children: [
         { type: "TextSubheading", text: "${data.message}", visible: "${data.message_visible}" },
-        { type: "EmbeddedLink", text: "➕ Continuer ma commande", visible: "${data.continuer_visible}", "on-click-action": { name: "data_exchange", payload: { continuer: "1" } } },
+        { type: "EmbeddedLink", text: "+ Continuer ma commande", visible: "${data.continuer_visible}", "on-click-action": { name: "data_exchange", payload: { continuer: "1" } } },
         {
           type: "RadioButtonsGroup",
           name: "article",
           label: "${data.articles_label}",
+          description: "${data.articles_aide}",
           required: false,
           "data-source": "${data.articles}",
           visible: "${data.articles_visible}",
@@ -544,6 +549,15 @@ function element(id: string, titre: string, payload: Record<string, string>, opt
 // catégories rien). Tous ou aucun : image vide (1 px transparent) pour une
 // ligne sans photo, « › » pour une ligne sans texte de fin.
 export const FIN_NEUTRE = "›";
+
+// Émojis (pictogrammes, drapeaux, sélecteur de variante) : le lien
+// EmbeddedLink les affiche en losange « ? » (test du 29/12 : « ➕ »). Textes
+// fixes du Flow sans émoji ; « ✓ », « › », « × » s'affichent (caractères
+// simples, testés sur téléphone).
+export const REGEX_EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{20E3}]/u;
+export function contientEmoji(texte: string): boolean {
+  return REGEX_EMOJI.test(texte);
+}
 export function harmoniserListe(elements: ElementListe[]): ElementListe[] {
   const avecDebut = elements.some((e) => e.start);
   const avecFin = elements.some((e) => e.end);
@@ -846,7 +860,10 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
       message: couperFlow(opts.message ?? (t ? "Ta commande" : "Votre commande"), 80),
       message_visible: true,
       continuer_visible: !dernierTour,
-      articles_label: t ? "Touche pour modifier" : "Touchez pour modifier",
+      // WhatsApp ajoute « (facultatif) » au libellé d'un choix non obligatoire :
+      // libellé court, consigne dans l'aide (description, Flow JSON ≥ 4.0).
+      articles_label: "Modifier un article",
+      articles_aide: t ? "Touche un article pour le changer ou le retirer" : "Touchez un article pour le changer ou le retirer",
       // Un groupe d'options exige au moins une option, même caché.
       articles: articles.length ? articles : [{ id: "vide", title: couperFlow(vide, LIMITES_FLOW.titre) }],
       articles_visible: modifiable,
