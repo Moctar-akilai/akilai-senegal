@@ -8,6 +8,7 @@ import { erreurClePubliable, genererCodePaiement, urlCheckout, domainesCheckout 
 import {
   creerLien,
   creerSessionIntegreeStripe,
+  journalErreurFournisseur,
   enregistrerDomaineStripe,
   creerWebhookStripe,
   ErreurFournisseur,
@@ -253,9 +254,15 @@ export async function preparerLienCommande(supabase: SupabaseClient, e: EntreeLi
     stripeTousMoyens,
   };
   // Stripe avec clé publiable : formulaire intégré à la page AkilAI.
+  // Échec de la session intégrée : session hébergée (page Stripe) à la place ;
+  // le client n'est prévenu d'un souci que si les deux échouent.
   if (compte.fournisseur === "stripe" && compte.cles.publiable) {
-    const s = await creerSessionIntegreeStripe(compte.cles, { ...entree, urlPage: urlClient }, deps.fetch);
-    return { referenceExterne: s.referenceExterne, url: urlClient, lienTableau: null, compte, expireLe, code, urlClient, interface: "integre", clientSecret: s.clientSecret };
+    try {
+      const s = await creerSessionIntegreeStripe(compte.cles, { ...entree, urlPage: urlClient }, deps.fetch);
+      return { referenceExterne: s.referenceExterne, url: urlClient, lienTableau: null, compte, expireLe, code, urlClient, interface: "integre", clientSecret: s.clientSecret };
+    } catch (erreur) {
+      console.warn("[paiement] Stripe : session intégrée non créée, page Stripe à la place", journalErreurFournisseur(erreur));
+    }
   }
   const lien = await creerLien(compte.fournisseur, compte.cles, entree, deps);
   return { ...lien, compte, expireLe, code, urlClient, interface: "heberge", clientSecret: null };

@@ -36,7 +36,7 @@ function stripe(opts: { refuserMoyens?: boolean; refuserTout?: boolean } = {}) {
         JSON.stringify({ error: { type: "invalid_request_error", code: "parameter_invalid_empty", param: "payment_method_types", message: "The payment method type provided: card is invalid. Key rk_test_51AbCdEfGhIjKlMnOp is restricted." } }),
         { status: 400, headers: { "request-id": "req_demo123" } }
       );
-    return new Response(JSON.stringify(c.get("ui_mode") === "embedded" ? { id: "cs_test_i", client_secret: "cs_test_i_secret" } : { id: "cs_test_h", url: "https://checkout.stripe.com/c/pay/cs_test_h" }), { status: 200 });
+    return new Response(JSON.stringify(c.get("ui_mode") === "embedded_page" ? { id: "cs_test_i", client_secret: "cs_test_i_secret" } : { id: "cs_test_h", url: "https://checkout.stripe.com/c/pay/cs_test_h" }), { status: 200 });
   }) as typeof globalThis.fetch;
   return { corps, fetch };
 }
@@ -57,7 +57,7 @@ describe("création de session Stripe selon le réglage", () => {
         expect(types).toEqual(tous ? [] : ["card"]);
         // Jamais « apple_pay » ni « google_pay » (ils font partie de « card »).
         expect(String(s.corps[0])).not.toMatch(/apple_pay|google_pay/);
-        expect(s.corps[0].get("ui_mode")).toBe(integre ? "embedded" : null);
+        expect(s.corps[0].get("ui_mode")).toBe(integre ? "embedded_page" : null);
       });
 
   it("refus de Stripe avec la restriction : second essai sans, le paiement n'est pas bloqué", async () => {
@@ -108,5 +108,70 @@ describe("lien de paiement impossible : client prévenu, restaurant alerté", ()
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ type: "paiement_lien_erreur", titre: "Paiement en ligne impossible : AkilAI Burger – Toulouse Capitole", lien: "/dashboard/messages?c=c1" });
     expect(notes[0].message).toContain("Stripe : « Invalid »");
+  });
+});
+
+// Refus réel du 29/12 à 22:12 (req_RLMsDoO1F9YfgJ) : « The ui_mode value
+// `embedded` is no longer supported. Use `embedded_page` instead. »
+import { preparerLienCommande } from "@/lib/restaurant/paiements/paiements";
+import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
+import { randomBytes } from "node:crypto";
+
+describe("page de paiement intégrée : ui_mode et repli vers la page Stripe", () => {
+  // Clé de test seulement (jamais celle de la production).
+  process.env.ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
+  const base = () => {
+    const b = new BaseMemoire({});
+    b.inserer("restaurant_etablissements", { id: "e1", gestionnaire_id: "g", nom: "AkilAI Burger – Toulouse Capitole", paiement: {} });
+    b.inserer("restaurant_comptes_paiement", {
+      id: "cp1", gestionnaire_id: "g", etablissement_id: "e1", fournisseur: "stripe", mode_test: true, statut: "connecte", notification: "webhook",
+      cles_chiffrees: chiffrerCleApi(JSON.stringify({ cle: "rk_test_51AbCdEfGhIjKlMnOp", publiable: "pk_test_51AbCdEfGhIjKlMnOpXYZ", webhook_secret: "whsec_x" })),
+    });
+    return b;
+  };
+  const entreeCommande = { gestionnaireId: "g", etablissementId: "e1", etablissementNom: "AkilAI Burger – Toulouse Capitole", commandeId: "11111111-1111-4111-8111-111111111111", reference: "Commande #005", montant: 21.7, devise: "EUR" as const, delaiMinutes: 30, client: { nom: "Awa", telephone: null, email: null }, maintenant: MAINTENANT };
+  // Stripe simulé : refuse ui_mode = embedded comme le 29/12 ; optionnellement toute session intégrée, ou tout.
+  function stripeActuel(opts: { refuserIntegre?: boolean; refuserTout?: boolean } = {}) {
+    const corps: URLSearchParams[] = [];
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      const c = new URLSearchParams(String(init?.body ?? ""));
+      corps.push(c);
+      const refus = (param: string, message: string) => new Response(JSON.stringify({ error: { type: "invalid_request_error", param, message } }), { status: 400, headers: { "request-id": "req_RLMsDoO1F9YfgJ" } });
+      if (c.get("ui_mode") === "embedded") return refus("ui_mode", "The ui_mode value `embedded` is no longer supported. Use `embedded_page` instead.");
+      if (opts.refuserTout || (opts.refuserIntegre && c.has("ui_mode"))) return refus("line_items", "Invalid request.");
+      return new Response(JSON.stringify(c.has("ui_mode") ? { id: "cs_test_i", client_secret: "cs_test_i_secret" } : { id: "cs_test_h", url: "https://checkout.stripe.com/c/pay/cs_test_h" }), { status: 200 });
+    }) as typeof globalThis.fetch;
+    return { corps, fetch };
+  }
+
+  it("interface intégrée : ui_mode = embedded_page, carte seule, return_url et redirect_on_completion", async () => {
+    const s = stripeActuel();
+    const l = await preparerLienCommande(base().client(), entreeCommande, { fetch: s.fetch });
+    expect(l).toMatchObject({ interface: "integre", referenceExterne: "cs_test_i", clientSecret: "cs_test_i_secret" });
+    expect(s.corps).toHaveLength(1);
+    expect(s.corps[0].get("ui_mode")).toBe("embedded_page");
+    expect(s.corps[0].get("payment_method_types[0]")).toBe("card");
+    expect(s.corps[0].get("redirect_on_completion")).toBe("if_required");
+    expect(s.corps[0].get("return_url")).toBe(`${l.urlClient}?fin=1`);
+  });
+
+  it("session intégrée refusée pour une autre raison : page Stripe hébergée, sans message d'erreur au client", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const s = stripeActuel({ refuserIntegre: true });
+    const l = await preparerLienCommande(base().client(), entreeCommande, { fetch: s.fetch });
+    expect(l).toMatchObject({ interface: "heberge", referenceExterne: "cs_test_h", url: "https://checkout.stripe.com/c/pay/cs_test_h", clientSecret: null });
+    // Pas de second essai « sans restriction » pour un refus qui ne porte pas sur les moyens.
+    expect(s.corps).toHaveLength(2);
+    expect(s.corps[1].has("ui_mode")).toBe(false);
+    expect(s.corps[1].get("payment_method_types[0]")).toBe("card");
+    expect(JSON.stringify(warn.mock.calls)).toContain("page Stripe à la place");
+  });
+
+  it("les deux refusées : erreur remontée (le client reçoit alors « Petit souci… »)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const s = stripeActuel({ refuserTout: true });
+    await expect(preparerLienCommande(base().client(), entreeCommande, { fetch: s.fetch })).rejects.toBeInstanceOf(ErreurFournisseur);
   });
 });

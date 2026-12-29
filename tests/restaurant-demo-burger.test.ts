@@ -388,7 +388,7 @@ function stripeTest() {
     if (chemin === "/checkout/sessions" && init?.method === "POST") {
       const corps = new URLSearchParams(String(init.body ?? ""));
       etat.sessions.push(corps);
-      if (corps.get("ui_mode") === "embedded") return json({ id: "cs_test_integre", client_secret: "cs_test_integre_secret_demo" });
+      if (corps.get("ui_mode") === "embedded_page") return json({ id: "cs_test_integre", client_secret: "cs_test_integre_secret_demo" });
       return json({ id: "cs_test_demo", url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
     }
     if (chemin === "/payment_method_domains" && init?.method === "POST") return json({ id: "pmd_demo", domain_name: new URLSearchParams(String(init.body)).get("domain_name") });
@@ -528,7 +528,7 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
     expect(c.lien_paiement!.url).toBe(`https://app.akilai.sn/c/${code}`);
     // Session Stripe intégrée : retour sur la page AkilAI seulement si le moyen l'exige.
     const session = s.etat.sessions.at(-1)!;
-    expect(session.get("ui_mode")).toBe("embedded");
+    expect(session.get("ui_mode")).toBe("embedded_page");
     expect(session.get("redirect_on_completion")).toBe("if_required");
     expect(session.get("return_url")).toBe(`https://app.akilai.sn/c/${code}?fin=1`);
     const ligne = b.table("restaurant_paiements")[0] as Record<string, unknown>;
@@ -555,7 +555,7 @@ describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode t
     expect(b.table("restaurant_paiements")[0]).toMatchObject({ interface: "heberge", reference_externe: "cs_test_demo", client_secret_chiffre: null });
     expect(s.appels.some((a) => a.chemin === "/checkout/sessions/cs_test_integre/expire")).toBe(true);
     expect(await basculerVersPageHebergee(b.client(), code, { fetch: s.fetch }, MIDI)).toBe("https://checkout.stripe.com/c/pay/cs_test_demo");
-    expect(s.etat.sessions.filter((x) => x.get("ui_mode") !== "embedded")).toHaveLength(1);
+    expect(s.etat.sessions.filter((x) => x.get("ui_mode") !== "embedded_page")).toHaveLength(1);
     // Carte seule (Apple Pay et Google Pay en font partie) : pas de Bancontact, EPS…
     expect(s.etat.sessions.length).toBeGreaterThan(1);
     expect(s.etat.sessions.every((x) => x.getAll("payment_method_types[0]").join() === "card")).toBe(true);

@@ -176,9 +176,14 @@ export async function supprimerWebhookStripe(cles: Cles, id: string, f: Fetch = 
 }
 
 // Création d'une session Checkout. Moyens limités à la carte (Apple Pay et
-// Google Pay compris) sauf réglage contraire ; si Stripe refuse ce paramètre
-// (refus du 29/12 à 21:53 sur AkilAI Burger), un second essai part
-// sans restriction : le paiement n'est jamais bloqué par ce réglage.
+// Google Pay compris) sauf réglage contraire ; si Stripe refuse ce paramètre,
+// un second essai part sans restriction : le paiement n'est jamais bloqué par
+// ce réglage.
+function refusMoyens(d: DetailFournisseur | null): boolean {
+  if (!d) return false;
+  return /^payment_method/.test(d.param ?? "") || /payment.method/i.test(d.message ?? "");
+}
+
 async function postSessionStripe(f: Fetch, cle: string, champs: Record<string, string | number>, e: EntreeLien) {
   const corps = (moyens: boolean) => {
     const c = formulaire({ ...champs, ...(moyens ? moyensStripe(e) : {}) });
@@ -189,10 +194,10 @@ async function postSessionStripe(f: Fetch, cle: string, champs: Record<string, s
   try {
     return await stripe(f, cle, "POST", "/checkout/sessions", corps(restreint));
   } catch (erreur) {
-    // Tout refus (400) avec la restriction : un essai sans elle (les sessions
-    // sans restriction fonctionnaient avant le 29/12 à 21:50).
+    // Refus qui porte sur les moyens de paiement : un essai sans la
+    // restriction. Les autres refus (ui_mode, montant…) remontent tels quels.
     const d = erreur instanceof ErreurFournisseur ? erreur.detail : null;
-    if (!restreint || !(erreur instanceof ErreurFournisseur) || erreur.code !== "refus") throw erreur;
+    if (!restreint || !(erreur instanceof ErreurFournisseur) || erreur.code !== "refus" || !refusMoyens(d)) throw erreur;
     console.warn("[paiement] Stripe : moyens « carte » refusés, nouvel essai sans restriction", { code: d?.code ?? null, param: d?.param ?? null });
     return stripe(f, cle, "POST", "/checkout/sessions", corps(false));
   }
@@ -224,18 +229,21 @@ export async function creerLienStripe(cles: Cles, e: EntreeLien, f: Fetch = fetc
 }
 
 // Page de paiement AkilAI (migration 075) : session Checkout intégrée à la
-// page (ui_mode = embedded), affichée par Stripe.js avec la clé publiable du
+// page (ui_mode = embedded_page : Stripe refuse « embedded » depuis le 29/12,
+// « The ui_mode value `embedded` is no longer supported. Use `embedded_page`
+// instead. »), affichée par Stripe.js avec la clé publiable du
 // restaurant. Carte, Apple Pay, Google Pay et double authentification sont
 // gérés par Stripe. Retour en fin de paiement seulement si le moyen l'exige
 // (redirect_on_completion = if_required) ; la commande n'est marquée payée
 // que par le webhook ou la vérification du serveur.
+export const UI_MODE_INTEGRE = "embedded_page";
 export type SessionIntegree = { referenceExterne: string; clientSecret: string };
 
 export async function creerSessionIntegreeStripe(cles: Cles, e: EntreeLien & { urlPage: string }, f: Fetch = fetch): Promise<SessionIntegree> {
   const expiration = Math.max(e.expireLe.getTime(), e.maintenant.getTime() + 31 * 60_000);
   const champs = {
     mode: "payment",
-    ui_mode: "embedded",
+    ui_mode: UI_MODE_INTEGRE,
     redirect_on_completion: "if_required",
     return_url: `${e.urlPage}?fin=1`,
     "line_items[0][quantity]": 1,
