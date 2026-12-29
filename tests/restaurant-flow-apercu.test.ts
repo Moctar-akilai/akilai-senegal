@@ -3,11 +3,12 @@ import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { flowAJour, flowJsonVersion, traiterRequeteFlow, versionDeRequete } from "@/lib/restaurant/flows/flows";
 import * as v3 from "@/lib/restaurant/flows/flow-v3";
-import { construireFlowJson, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, LIMITES_FLOW, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { construireFlowJson, ecranCategories, ecranProduits, ecranRecap, FIN_NEUTRE, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, LIMITES_FLOW, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { completerSelonModele } from "@/lib/restaurant/flows/modele-donnees";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { creerFauxSupabase } from "./faux-supabase";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
+import { panierVide } from "@/lib/restaurant/commandes-commun";
 
 // Aperçu interactif du Gestionnaire WhatsApp : jeton « flows-builder-… »
 // sans session chez nous → menu de l'établissement du numéro, rien en base.
@@ -201,6 +202,85 @@ function verifierModeleStrict(declares: Record<string, { type: string; items?: u
   }
 }
 
+// Règles des composants de Meta appliquées aux données réelles d'une réponse
+// (les références ${data.x} du Flow JSON sont résolues), pour ne plus les
+// découvrir une à une sur le téléphone : listes de navigation (1 à 20
+// éléments, longueurs, identifiants uniques, add-ons « start »/« end » sur
+// tous les éléments ou aucun, journal du 29/12 à 03:16:47, badge sur un seul
+// élément), groupes d'options et listes déroulantes (source non vide,
+// identifiants uniques, longueurs, valeur initiale parmi les options),
+// textes et libellés (longueurs).
+type Noeud = Record<string, unknown> & { type?: string; children?: Noeud[] };
+function resoudre(v: unknown, data: Record<string, unknown>): unknown {
+  if (typeof v !== "string") return v;
+  const m = /^\$\{data\.([A-Za-z0-9_]+)\}$/.exec(v);
+  if (m) return data[m[1]];
+  return v.replace(/\$\{data\.([A-Za-z0-9_]+)\}/g, (_, k) => String(data[k] ?? ""));
+}
+const TEXTE_MAX: Record<string, number> = { TextHeading: 80, TextSubheading: 80, TextBody: 4096, TextCaption: 409 };
+function verifierComposants(ecran: { id: string; layout: { children: unknown[] } }, data: Record<string, unknown>) {
+  const ou = (n: Noeud, champ: string) => `${ecran.id} ${n.type}${n.name ? ` '${n.name}'` : ""} ${champ}`;
+  const parcourir = (noeuds: unknown[]) => {
+    for (const brut of noeuds) {
+      const n = brut as Noeud;
+      const val = (k: string) => resoudre(n[k], data);
+      if (n.type && n.type in TEXTE_MAX) expect(String(val("text")).length, ou(n, "text")).toBeLessThanOrEqual(TEXTE_MAX[n.type]);
+      if (n.type === "Footer") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(35);
+      if (n.type === "TextInput" || n.type === "Dropdown") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(20);
+      if (n.type === "RadioButtonsGroup" || n.type === "CheckboxGroup") expect(String(val("label")).length, ou(n, "label")).toBeLessThanOrEqual(30);
+      if (n.type === "Image") expect(String(val("src")).length, ou(n, "src")).toBeGreaterThan(0);
+      if (n.type === "RadioButtonsGroup" || n.type === "CheckboxGroup" || n.type === "Dropdown") {
+        const options = val("data-source") as { id: string; title: string; description?: string }[];
+        expect(Array.isArray(options) && options.length > 0, ou(n, "data-source non vide")).toBe(true);
+        expect(options.length, ou(n, "data-source")).toBeLessThanOrEqual(n.type === "Dropdown" ? 200 : 20);
+        expect(new Set(options.map((o) => o.id)).size, ou(n, "identifiants uniques")).toBe(options.length);
+        for (const o of options) {
+          expect(typeof o.id === "string" && o.id.length > 0, ou(n, "id")).toBe(true);
+          expect(o.title.length, ou(n, `title « ${o.title} »`)).toBeLessThanOrEqual(30);
+          expect((o.description ?? "").length, ou(n, "description")).toBeLessThanOrEqual(300);
+        }
+        const init = val("init-value");
+        const ids = options.map((o) => o.id);
+        if (typeof init === "string" && init) expect(ids, ou(n, "init-value")).toContain(init);
+        if (Array.isArray(init)) for (const x of init) expect(ids, ou(n, "init-value")).toContain(x);
+        if (n.type === "CheckboxGroup") {
+          const max = val("max-selected-items");
+          const min = val("min-selected-items");
+          if (typeof max === "number") expect(max, ou(n, "max-selected-items")).toBeLessThanOrEqual(options.length);
+          if (typeof min === "number" && typeof max === "number") expect(min, ou(n, "min ≤ max")).toBeLessThanOrEqual(max);
+        }
+      }
+      if (n.type === "NavigationList") {
+        expect(String(val("label") ?? "").length, ou(n, "label")).toBeLessThanOrEqual(80);
+        expect(String(val("description") ?? "").length, ou(n, "description")).toBeLessThanOrEqual(300);
+        const items = val("list-items") as { id: string; "main-content": Record<string, string>; start?: Record<string, string>; end?: Record<string, string>; badge?: string; "on-click-action": { name: string; payload: Record<string, string> } }[];
+        expect(items.length, ou(n, "éléments")).toBeGreaterThanOrEqual(1);
+        expect(items.length, ou(n, "éléments")).toBeLessThanOrEqual(20);
+        expect(new Set(items.map((x) => x.id)).size, ou(n, "identifiants uniques")).toBe(items.length);
+        for (const addon of ["start", "end"] as const) {
+          const avec = items.filter((x) => x[addon]).length;
+          expect(avec === 0 || avec === items.length, ou(n, `add-on « ${addon} » sur ${avec} élément(s) sur ${items.length}`)).toBe(true);
+        }
+        expect(items.filter((x) => x.badge).length, ou(n, "badge")).toBeLessThanOrEqual(1);
+        for (const x of items) {
+          expect(x["main-content"].title.length, ou(n, "title")).toBeGreaterThan(0);
+          expect(x["main-content"].title.length, ou(n, "title")).toBeLessThanOrEqual(30);
+          expect((x["main-content"].description ?? "").length, ou(n, "description")).toBeLessThanOrEqual(20);
+          expect((x["main-content"].metadata ?? "").length, ou(n, "metadata")).toBeLessThanOrEqual(80);
+          if (x.start) expect(String(x.start.image ?? "").length, ou(n, "start.image")).toBeGreaterThan(0);
+          if (x.end) {
+            expect(Object.keys(x.end).length, ou(n, "end vide")).toBeGreaterThan(0);
+            for (const v of Object.values(x.end)) expect(v.length, ou(n, `end « ${v} »`)).toBeLessThanOrEqual(10);
+          }
+          expect(["data_exchange", "navigate"], ou(n, "on-click-action")).toContain(x["on-click-action"].name);
+        }
+      }
+      if (Array.isArray(n.children)) parcourir(n.children);
+    }
+  };
+  parcourir(ecran.layout.children);
+}
+
 // Réponse du point de terminaison : écran permis depuis l'écran d'origine,
 // champs déclarés tous présents et du bon type, limites des composants.
 function verifierContreFlow(de: string, reponse: { screen: string; data: Record<string, unknown> }) {
@@ -209,6 +289,7 @@ function verifierContreFlow(de: string, reponse: { screen: string; data: Record<
   expect(de === reponse.screen || (routes[de] ?? []).includes(reponse.screen), `${de} → ${reponse.screen}`).toBe(true);
   const ecran = (f.screens as unknown as Ecran[]).find((x) => x.id === reponse.screen)!;
   verifierModeleStrict(ecran.data ?? {}, reponse);
+  verifierComposants(ecran, reponse.data);
   if (ecran.layout.children.some((c) => c.type === "NavigationList")) {
     expect(String(reponse.data.liste_titre).length).toBeLessThanOrEqual(LIMITES_FLOW.liste.label);
     expect(String(reponse.data.liste_description).length).toBeLessThanOrEqual(300);
@@ -317,6 +398,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
         // Menu classique : route permise et champs déclarés de la v3.
         expect(v3.routePermise(de, e.screen), `${de} → ${e.screen}`).toBe(true);
         verifierModeleStrict(v3.champsDeclares(e.screen) as Record<string, { type: string }>, e);
+        verifierComposants((v3.construireFlowJson().screens as unknown as { id: string; layout: { children: unknown[] } }[]).find((x) => x.id === e.screen)!, e.data);
       } else verifierContreFlow(de, e);
       return e;
     };
@@ -544,5 +626,63 @@ describe("réponses complétées d'après le data model déclaré (journal du 29
     const declares = { nom: { type: "string" }, complet: { type: "boolean" }, max: { type: "number" }, options: { type: "array" }, choix: { type: "array", items: { type: "string" } } };
     expect(completerSelonModele(declares, { nom: undefined, complet: "oui", max: "3", options: null, choix: ["a", 2], inconnu: 1, error_message: "" })).toEqual({ nom: "", complet: false, max: 3, options: [], choix: ["a"] });
     expect(completerSelonModele(declares, { nom: "Burger", complet: true, max: 2, options: [{ id: "1" }], choix: [], error_message: "Plat indisponible" })).toEqual({ nom: "Burger", complet: true, max: 2, options: [{ id: "1" }], choix: [], error_message: "Plat indisponible" });
+  });
+});
+
+describe("listes de navigation : add-ons sur tous les éléments ou aucun (journal du 29/12 à 03:16:47)", () => {
+  const MENU_ADDONS = {
+    devise: "EUR",
+    ouvert: true,
+    raison: null,
+    categories: [
+      { nom: "Burgers", produits: [{ id: "p1", ref: "P1", nom: "Burger Royal", prix: 12.5, options: [] }, { id: "p2", ref: "P2", nom: "Cheese", prix: 9, options: [] }] },
+      { nom: "Boissons", produits: [{ id: "p3", ref: "P3", nom: "Coca-cola", prix: 2.5, options: [] }] },
+    ],
+    formules: [],
+    categories_indisponibles: ["Desserts"],
+  } as unknown as MenuCompact;
+  const ecrans = construireFlowJson().screens as unknown as { id: string; layout: { children: unknown[] } }[];
+  const verifier = (e: { screen: string; data: Record<string, unknown> }) => verifierComposants(ecrans.find((x) => x.id === e.screen)!, e.data);
+  const panier = (n: number) => {
+    const p = panierVide("e");
+    for (let i = 0; i < n; i++) p.articles.push({ id: `a${i}`, type: "produit", ref_id: "p1", nom: "Burger Royal", quantite: 1, prix_unitaire: 12.5, options: [], choix: [], remarque: null } as never);
+    return p;
+  };
+  const sansIndispo = { ...MENU_ADDONS, categories_indisponibles: [] } as unknown as MenuCompact;
+
+  it("tour A sans panier : aucune ligne n'a de « end », photo sur une seule catégorie → image vide sur les autres", () => {
+    const e = ecranCategories(sansIndispo, panierVide("e"), { p1: "IMG" }, { tutoiement: true, tour: 1 });
+    verifier(e);
+    expect(e.data.elements.every((x) => !x.end)).toBe(true);
+    expect(e.data.elements.map((x) => x.start?.image !== undefined)).toEqual([true, true]);
+  });
+  it("tour B avec « Voir ma commande » : total, « › » sur les catégories, « Indispo » sur la catégorie indisponible", () => {
+    const e = ecranCategories(MENU_ADDONS, panier(1), {}, { tutoiement: true, tour: 2, message: "✓ Burger Royal ajouté" });
+    expect(e.screen).toBe("CATEGORIES_B");
+    verifier(e);
+    expect(e.data.elements.map((x) => [x["main-content"].title, x.end?.title])).toEqual([
+      ["Voir ma commande", "12,50 €"],
+      ["Burgers", FIN_NEUTRE],
+      ["Boissons", FIN_NEUTRE],
+      ["Desserts", "Indispo"],
+    ]);
+  });
+  it("catégorie indisponible sans panier : « end » partout aussi", () => {
+    const e = ecranCategories(MENU_ADDONS, panierVide("e"), {}, { tutoiement: true, tour: 1 });
+    verifier(e);
+    expect(e.data.elements.every((x) => x.end)).toBe(true);
+  });
+  it("plats : photo sur certains seulement → image vide sur les autres ; prix sur tous", () => {
+    const e = ecranProduits(MENU_ADDONS, "c1", { p2: "IMG" }, { tour: 2 })!;
+    verifier(e);
+    expect(e.data.elements.every((x) => x.start && x.end)).toBe(true);
+  });
+  it("résumé : articles, « Continuer » (Ajouter) et « Enregistrer » ont tous un « end » ; panier vide au dernier tour : une ligne sans add-on", () => {
+    const r = ecranRecap(panier(2), "EUR", { tutoiement: true, tour: 2 });
+    verifier(r);
+    expect(r.data.elements.map((x) => x.end?.title)).toEqual(["12,50 €", "12,50 €", "Ajouter", "25,00 €"]);
+    const vide = ecranRecap(panierVide("e"), "EUR", { tutoiement: true, tour: TOURS_FLOW });
+    verifier(vide);
+    expect(vide.data.elements).toHaveLength(1);
   });
 });

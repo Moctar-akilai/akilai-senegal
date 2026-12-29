@@ -414,6 +414,23 @@ function element(id: string, titre: string, payload: Record<string, string>, opt
   };
 }
 
+// Add-ons d'une liste de navigation : Meta refuse une liste où seuls certains
+// éléments portent « start » ou « end » (« NavigationList 'liste' cannot have
+// only some items in the list with "end" add-on present », journal du 29/12 à
+// 03:16:47 sur CATEGORIES_B : « Voir ma commande » avait un total, les
+// catégories rien). Tous ou aucun : image vide (1 px transparent) pour une
+// ligne sans photo, « › » pour une ligne sans texte de fin.
+export const FIN_NEUTRE = "›";
+export function harmoniserListe(elements: ElementListe[]): ElementListe[] {
+  const avecDebut = elements.some((e) => e.start);
+  const avecFin = elements.some((e) => e.end);
+  return elements.map((e) => ({
+    ...e,
+    ...(avecDebut && !e.start ? { start: { image: IMAGE_VIDE } } : {}),
+    ...(avecFin && !e.end ? { end: { title: FIN_NEUTRE } } : {}),
+  }));
+}
+
 const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
 // Ligne « Voir ma commande · N produits · total » en tête des catégories,
@@ -446,7 +463,7 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
   // « Indisponible pour le moment » (une liste de navigation ne peut pas
   // griser un élément : l'appui le rappelle simplement).
   (menu.categories_indisponibles ?? []).forEach((nom, i) => {
-    elements.push(element(`x${i + 1}`, nom, { indispo: `x${i + 1}` }, { metadata: "Indisponible pour le moment" }));
+    elements.push(element(`x${i + 1}`, nom, { indispo: `x${i + 1}` }, { metadata: "Indisponible pour le moment", fin: "Indispo" }));
   });
   const intro = menu.ouvert ? (t ? "Choisis une catégorie." : "Choisissez une catégorie.") : `Commandes fermées pour l'instant (${menu.raison ?? "fermé"}) : menu du prochain créneau.`;
   return {
@@ -454,7 +471,7 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
     data: {
       liste_titre: couperFlow(opts.message ?? "Notre menu", LIMITES_FLOW.liste.label),
       liste_description: intro,
-      elements: elements.slice(0, LIMITES_FLOW.liste.elements),
+      elements: harmoniserListe(elements.slice(0, LIMITES_FLOW.liste.elements)),
     },
   };
 }
@@ -467,7 +484,7 @@ export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: 
     data: {
       liste_titre: couperFlow(opts.message ?? titre, LIMITES_FLOW.liste.label),
       liste_description: categorie === CATEGORIE_DERNIERES ? (t ? "Touche une commande pour l'ajouter au panier." : "Touchez une commande pour l'ajouter au panier.") : t ? "Touche un plat pour le choisir." : "Touchez un plat pour le choisir.",
-      elements: elements.slice(0, LIMITES_FLOW.liste.elements),
+      elements: harmoniserListe(elements.slice(0, LIMITES_FLOW.liste.elements)),
     },
   });
   if (categorie === CATEGORIE_DERNIERES) {
@@ -696,7 +713,7 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
       finDescription: dernierTour ? undefined : "Modifier",
     });
   });
-  if (!dernierTour) elements.push(element("continuer", "Continuer ma commande", { continuer: "1" }, { description: t ? "Ajouter des plats" : "Ajouter des plats" }));
+  if (!dernierTour) elements.push(element("continuer", "Continuer ma commande", { continuer: "1" }, { description: "Ajouter des plats", fin: "Ajouter" }));
   if (panier.articles.length) {
     elements.push(
       element("enregistrer", "Enregistrer ma commande", { enregistrer: "1" }, {
@@ -715,7 +732,7 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
     data: {
       liste_titre: couperFlow(opts.message ?? (t ? "Ta commande" : "Votre commande"), LIMITES_FLOW.liste.label),
       liste_description: panier.articles.length ? `Total : ${prix(totalPanier(panier), devise)} · ${pluriel(nbArticles(panier), "produit")}${dernierTour ? `. ${limite}` : ""}` : vide,
-      elements,
+      elements: harmoniserListe(elements),
     },
   };
 }
