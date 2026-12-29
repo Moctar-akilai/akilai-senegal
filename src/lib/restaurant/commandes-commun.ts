@@ -168,7 +168,6 @@ export const DUREES_PAUSE: { minutes: number | null; libelle: string }[] = [
 // « Jusqu'à la reprise manuelle » : une date lointaine (le bouton Reprendre la lève).
 export const PAUSE_MANUELLE_JOURS = 30;
 
-export const MOTIFS_REFUS = ["Trop de commandes en ce moment", "Un plat n'est plus disponible", "Adresse hors de notre zone de livraison", "Le restaurant va fermer"];
 
 export const LIMITES_COMMANDE = {
   tables: 200,
@@ -1041,6 +1040,9 @@ export type Commande = {
   temps_estime_minutes: number | null;
   pret_estime_le: string | null;
   motif_refus: string | null;
+  motif_refus_type?: TypeMotifRefus | null;
+  motif_refus_produit?: string | null;
+  remboursement?: { automatique: boolean; le: string; reference?: string | null; erreur?: string } | null;
   refus_automatique: boolean;
   acceptee_le: string | null;
   prete_le: string | null;
@@ -1104,7 +1106,46 @@ export type Commande = {
 };
 
 export const COLONNES_COMMANDE =
-  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, heure_confirmee_caisse, caisse_modifications, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, reclamation_resume, reclamation_geste, alertes_allergie, allergie_signalee_le, created_at";
+  "id, etablissement_id, numero, conversation_id, contact_id, canal, statut, mode, table_nom, creneau, adresse, articles, remarque, nom_client, telephone_client, devise, sous_total, frais_livraison, frais_service, remise, remises, total, paiement_mode, paiement_statut, paiement_fournisseur, paiement_moyen, paiement_reference, paiement_lien_tableau, paiement_mode_test, rembourse_le, annulee_le, motif_annulation, recue_le, vente_additionnelle, intervention_humaine, temps_estime_minutes, pret_estime_le, motif_refus, motif_refus_type, motif_refus_produit, remboursement, refus_automatique, acceptee_le, prete_le, en_livraison_le, terminee_le, refusee_le, payee_le, course_commandee_le, livreurs_prevenus_le, suivi_client, hubrise_statut, hubrise_order_id, hubrise_tentatives, hubrise_erreur, hubrise_statut_caisse, hubrise_envoyee_le, hubrise_relais_erreur, heure_confirmee_caisse, caisse_modifications, livraison_prestataire, livraison_statut, livraison_id, livraison_job_id, livraison_reference, livraison_suivi_url, livraison_frais, livraison_frais_prevus, livraison_devis_compares, livraison_devise, livraison_mode_test, livraison_livreur, livraison_retrait_eta, livraison_arrivee_eta, livraison_creation_prevue_le, livraison_erreur, livraison_tentatives, livraison_creations, livraison_bascule_de, livraison_bascule_le, livraison_transporteur, livreur_nom, livreur_telephone, reclamation_le, reclamation_resume, reclamation_geste, alertes_allergie, allergie_signalee_le, created_at";
+
+// --- Motif de refus (migration 074) ----------------------------------------------
+// Le type choisit le message envoyé au client ; le texte du motif reste
+// interne (écran Commandes), il n'est jamais recopié tel quel au client.
+
+export type TypeMotifRefus = "affluence" | "rupture" | "fermeture" | "libre";
+export const TYPES_MOTIF_REFUS: { code: TypeMotifRefus; libelle: string }[] = [
+  { code: "affluence", libelle: "Trop de commandes" },
+  { code: "rupture", libelle: "Produit en rupture" },
+  { code: "fermeture", libelle: "Fermé" },
+  { code: "libre", libelle: "Autre motif" },
+];
+export const estTypeMotifRefus = (v: unknown): v is TypeMotifRefus => TYPES_MOTIF_REFUS.some((t) => t.code === v);
+
+export type DetailsStatutCaisse = { confirmedTime: Date | null; motif: string | null; motifType?: TypeMotifRefus | null; motifProduit?: string | null };
+
+const sansAccents = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Type d'un motif écrit librement (note du restaurant dans la caisse, ancien
+// motif saisi) : rupture seulement si un plat de la commande est nommé.
+export function classerMotifRefus(texte: string | null | undefined, articles: Pick<ArticlePanier, "nom">[] = []): { type: TypeMotifRefus; produit: string | null } {
+  const t = sansAccents(texte ?? "");
+  if (!t.trim()) return { type: "libre", produit: null };
+  if (/(trop de commandes|affluence|rush|deborde|surcharge|beaucoup de monde|plein)/.test(t)) return { type: "affluence", produit: null };
+  if (/(ferme|fermeture|hors horaires|horaires|plus ouvert)/.test(t)) return { type: "fermeture", produit: null };
+  if (/(rupture|plus de |epuise|indisponible|manque|n'avons plus|n'ai plus)/.test(t)) {
+    const plat = articles.find((a) => a.nom && t.includes(sansAccents(a.nom)));
+    if (plat) return { type: "rupture", produit: plat.nom };
+  }
+  return { type: "libre", produit: null };
+}
+
+// Annulation reçue de la caisse (« cancelled ») : HubRise n'a pas de champ de
+// motif ; la note du restaurant (seller_notes) sert s'il en a écrit une.
+export function motifDepuisCaisse(notes: unknown, articles: Pick<ArticlePanier, "nom">[] = []): { motif: string; type: TypeMotifRefus; produit: string | null } {
+  const texte = typeof notes === "string" ? notes.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const { type, produit } = classerMotifRefus(texte, articles);
+  return { motif: texte || "Annulée dans la caisse", type, produit };
+}
 
 export const numeroCourt = (n: number) => `#${String(n).padStart(3, "0")}`;
 
@@ -1139,7 +1180,7 @@ export function texteCourse(c: Commande, etablissement: { nom: string; adresse: 
 // ton de l'établissement, textes personnalisables (suivi-messages-commun.ts).
 export type TypeSuiviCommande = TypeMessageSuivi;
 
-type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & {
+type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temps_estime_minutes" | "motif_refus"> & Partial<Pick<Commande, "motif_refus_type" | "motif_refus_produit" | "remboursement">> & {
   paiement_statut?: StatutPaiementCommande;
   livraison_suivi_url?: string | null;
   uber_tracking_url?: string | null;
@@ -1185,7 +1226,22 @@ export function livreurPourClient(c: CommandeSuivi): string | null {
   return c.livraison_livreur?.nom?.trim() || null;
 }
 
-export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablissement: string, maintenant: Date, fuseau: string, opts: OptionsSuivi = {}) {
+// Moment de la journée pour le refus « rupture » (« je n'ai plus de … ce soir »).
+export function momentJournee(instant: Date, fuseau: string = FUSEAU_PAR_DEFAUT): string {
+  const h = Number(utcVersLocal(instant, fuseau).heure.slice(0, 2));
+  return h >= 17 || h < 4 ? "ce soir" : h >= 11 ? "ce midi" : "aujourd'hui";
+}
+
+// Refus « fermé » : phrase de la prochaine ouverture (« Je rouvre à 11:30
+// demain. »), null si elle est inconnue.
+export function phraseReouverture(ouverture: Date | null, maintenant: Date, fuseau: string = FUSEAU_PAR_DEFAUT): string | null {
+  return ouverture ? `Je rouvre à ${libelleHeureSuivi(ouverture, maintenant, fuseau)}.` : null;
+}
+
+// Données du refus fournies par l'envoi (prénom vérifié, réouverture).
+export type DonneesRefusSuivi = { prenom?: string | null; horaires?: string | null };
+
+export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablissement: string, maintenant: Date, fuseau: string, opts: OptionsSuivi & DonneesRefusSuivi = {}) {
   const instant = instantSuivi(type, c, maintenant, opts.delaiLivraisonMinutes);
   return texteMessageSuivi(
     type,
@@ -1197,7 +1253,12 @@ export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablis
       livreur: livreurPourClient(c),
       // Lien de suivi du prestataire (uber_tracking_url : ancien nom, gardé).
       lienSuivi: c.livraison_suivi_url ?? c.uber_tracking_url ?? null,
-      rembourse: c.paiement_statut === "a_rembourser",
+      rembourse: c.paiement_statut === "a_rembourser" || (c.paiement_statut === "remboursee" && !!c.remboursement?.automatique),
+      prenom: opts.prenom ?? null,
+      motifType: c.motif_refus_type ?? null,
+      produit: c.motif_refus_produit ?? null,
+      horaires: opts.horaires ?? null,
+      moment: momentJournee(maintenant, fuseau),
     },
     { tutoiement: opts.tutoiement !== false, perso: opts.perso }
   );
@@ -1213,7 +1274,7 @@ export const MODELES_SUIVI: Record<TypeSuiviCommande, string[]> = {
   prete: ["commande_prete", "commande_prete_restaurant"],
   en_livraison: ["commande_en_livraison"],
   livree: ["livraison_effectuee"],
-  refusee: ["commande_refusee"],
+  refusee: [],
   annulee: [],
   reception: [],
   relance_paiement: [],

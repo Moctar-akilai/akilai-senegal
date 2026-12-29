@@ -80,8 +80,8 @@ describe("Textes par défaut et personnalisés", () => {
 
   it("modèle hors fenêtre : relance de paiement soumise automatiquement (utilitaire) ; panier : modèle de l'entreprise seulement", () => {
     expect(CLES_MODELES_SUIVI).toContain("relance_paiement");
-    expect(modelesPourSuivi("relance_paiement", {}, true)).toEqual(["suivi_relance_paiement_tu"]);
-    expect(modelesPourSuivi("relance_paiement", {}, false)).toEqual(["suivi_relance_paiement_vous"]);
+    expect(modelesPourSuivi("relance_paiement", {}, true)).toEqual(["suivi_relance_paiement_v2_tu"]);
+    expect(modelesPourSuivi("relance_paiement", {}, false)).toEqual(["suivi_relance_paiement_v2_vous"]);
   });
 });
 

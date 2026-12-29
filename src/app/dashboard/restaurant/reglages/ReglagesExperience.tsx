@@ -8,7 +8,7 @@ import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, notifier, Pastille,
 import { MODES } from "@/lib/restaurant/commandes-commun";
 import { LIBELLES_MODES_VENTES, LIMITES_EXPERIENCE, MODES_EXPERIENCE, MODES_VENTES, type ModeVentes, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
-import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, VARIABLES_PROPOSEES, type MessagesSuiviPerso, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
+import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, VARIABLES_PROPOSEES, type CleMessagePerso, type MessagesSuiviPerso } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
 import { DELAIS_VALIDATION, LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATION, MODES_RECLAMATION, TYPES_PROBLEME, type GesteReglage, type ModeReclamation, type ReglagesReclamations, type TypeGeste, type TypeProbleme } from "@/lib/restaurant/reclamations-commun";
 
@@ -260,7 +260,7 @@ export function ReglagesExperienceVue({
 // par défaut (affiché en gris, au ton choisi, adapté au mode de la commande).
 function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" | "vouvoiement"; modes: string[]; messages: MessagesSuiviPerso; onChange: (m: MessagesSuiviPerso) => void }) {
   const tu = ton === "tutoiement";
-  const mode = (t: TypeMessageSuivi) => (t === "en_livraison" || t === "livree" || (t === "acceptee" && modes.includes("livraison")) ? "livraison" : modes.includes("a_emporter") ? "a_emporter" : (modes[0] as "sur_place" | "a_emporter" | "livraison") ?? "a_emporter");
+  const mode = (t: CleMessagePerso) => (t === "en_livraison" || t === "livree" || (t === "acceptee" && modes.includes("livraison")) ? "livraison" : modes.includes("a_emporter") ? "a_emporter" : (modes[0] as "sur_place" | "a_emporter" | "livraison") ?? "a_emporter");
   return (
     <Carte>
       <EnTeteCarte
@@ -280,7 +280,7 @@ function MessagesSuivi({ ton, modes, messages, onChange }: { ton: "tutoiement" |
                 rows={2}
                 maxLength={LONGUEUR_MAX_MESSAGE_SUIVI}
                 className={`${CLASSES_CHAMP} py-2`}
-                placeholder={messageSuiviParDefaut(t, mode(t), tu)}
+                placeholder={messageSuiviParDefaut(t, mode(t), tu, true, { moment: "ce soir", avecHoraires: true })}
                 value={messages[t] ?? ""}
                 onChange={(e) => onChange({ ...messages, [t]: e.target.value })}
                 aria-describedby={`${id}-aide`}

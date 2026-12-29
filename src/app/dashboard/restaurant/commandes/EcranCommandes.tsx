@@ -26,7 +26,8 @@ import {
   COLONNES_CUISINE,
   libellePaiement,
   libelleStatutCommande,
-  MOTIFS_REFUS,
+  TYPES_MOTIF_REFUS,
+  type TypeMotifRefus,
   numeroCourt,
   texteCourse,
   TRANSITIONS,
@@ -124,7 +125,8 @@ export function EcranCommandes({
   } | null>(null);
   const [refus, setRefus] = useState<{
     commande: Commande;
-    motif: string;
+    type: TypeMotifRefus;
+    produit: string;
     autre: string;
   } | null>(null);
   const [occupe, setOccupe] = useState<string | null>(null);
@@ -164,7 +166,8 @@ export function EcranCommandes({
     onRefuser: () =>
                           setRefus({
                             commande: c,
-                            motif: MOTIFS_REFUS[0],
+                            type: "affluence",
+                            produit: c.articles[0]?.nom ?? "",
                             autre: "",
                           }),
     onStatut: (statut: StatutCommande) =>
@@ -506,7 +509,7 @@ export function EcranCommandes({
             ? `Refuser la commande ${numeroCourt(refus.commande.numero)}`
             : ""
         }
-        description="Le motif est envoyé au client."
+        description="Le client reçoit un message adapté au motif (modifiable dans Réglages → Expérience). Le texte d'un autre motif reste interne."
         onFermer={() => setRefus(null)}
         largeur="sm"
         actions={
@@ -517,14 +520,16 @@ export function EcranCommandes({
             <Bouton
               variante="danger"
               disabled={
-                !!occupe || (refus?.motif === "autre" && !refus.autre.trim())
+                !!occupe || (refus?.type === "rupture" && !refus.produit)
               }
               onClick={async () => {
                 if (
                   refus &&
                   (await action("restaurant.commande.refuser", {
                     id: refus.commande.id,
-                    motif: refus.motif === "autre" ? refus.autre : refus.motif,
+                    type: refus.type,
+                    produit: refus.type === "rupture" ? refus.produit : undefined,
+                    motif: refus.type === "libre" ? refus.autre : undefined,
                   }))
                 )
                   setRefus(null);
@@ -537,24 +542,37 @@ export function EcranCommandes({
       >
         {refus && (
           <div className="space-y-2">
-            {[...MOTIFS_REFUS, "autre"].map((m) => (
+            {TYPES_MOTIF_REFUS.map((m) => (
               <label
-                key={m}
+                key={m.code}
                 className="flex cursor-pointer items-center gap-3 rounded-lg border border-bordure p-3 text-sm text-encre"
               >
                 <input
                   type="radio"
                   name="motif"
                   className="accent-encre"
-                  checked={refus.motif === m}
-                  onChange={() => setRefus({ ...refus, motif: m })}
+                  checked={refus.type === m.code}
+                  onChange={() => setRefus({ ...refus, type: m.code })}
                 />
-                {m === "autre" ? "Autre motif" : m}
+                {m.libelle}
               </label>
             ))}
-            {refus.motif === "autre" && (
+            {refus.type === "rupture" && (
+              <ListeDeroulante
+                label="Produit en rupture"
+                value={refus.produit}
+                onChange={(e) => setRefus({ ...refus, produit: e.target.value })}
+              >
+                {[...new Set(refus.commande.articles.map((a) => a.nom))].map((nom) => (
+                  <option key={nom} value={nom}>
+                    {nom}
+                  </option>
+                ))}
+              </ListeDeroulante>
+            )}
+            {refus.type === "libre" && (
               <Champ
-                label="Motif"
+                label="Note interne (facultative)"
                 maxLength={300}
                 value={refus.autre}
                 onChange={(e) => setRefus({ ...refus, autre: e.target.value })}
@@ -797,7 +815,8 @@ function CarteCommande({
       {c.paiement_statut === "a_rembourser" && (
         <div className="mt-2 space-y-2 rounded-lg border border-attention bg-attention-pastel p-2 text-xs text-attention-pastel-texte">
           <p>
-            Payée en ligne puis {c.statut === "annulee" ? "annulée" : "refusée"} : remboursez le client depuis votre compte{" "}
+            Payée en ligne puis {c.statut === "annulee" ? "annulée" : "refusée"}
+            {c.remboursement?.erreur ? ` (remboursement automatique impossible : ${c.remboursement.erreur.replace(/[.\s]+$/, "")})` : ""} : remboursez le client depuis votre compte{" "}
             {nomFournisseur(c.paiement_fournisseur)}, puis confirmez ici. Le client sait que le remboursement est en cours.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -1019,20 +1038,14 @@ function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; o
     );
   }
   const rejetee = c.hubrise_statut === "rejetee";
-  const prevenu = c.suivi_client?.caisse_manuelle;
+  const aTraiter = ["nouvelle", "acceptee", "en_preparation"].includes(c.statut);
   return (
-    <div role="alert" className="mt-2 space-y-2 rounded-lg border border-erreur bg-erreur-pastel p-2 text-xs text-erreur-pastel-texte">
+    <div role={aTraiter ? "alert" : undefined} className={`mt-2 space-y-2 rounded-lg border p-2 text-xs ${aTraiter ? "border-erreur bg-erreur-pastel text-erreur-pastel-texte" : "border-bordure text-texte-secondaire"}`}>
       <p className="font-medium">
-        {rejetee ? "Refusée par la caisse" : "Non transmise à la caisse"}
-        {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}. Confirmez-la manuellement depuis cet écran.
+        {rejetee ? "La caisse n'a pas pu intégrer la commande (erreur technique)" : "Non transmise à la caisse"}
+        {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}.{aTraiter ? " Confirmez-la manuellement depuis cet écran." : ""}
       </p>
-      {prevenu && (
-        <p>
-          {prevenu.moyen === "session"
-            ? "Le client a été prévenu que vous confirmez sa commande manuellement."
-            : "Le client n'a pas pu être prévenu (hors fenêtre de 24 h) : il le sera à l'acceptation."}
-        </p>
-      )}
+      {aTraiter && c.statut === "nouvelle" && <p>Le client n&apos;a rien reçu à ce sujet : il est prévenu dès que vous acceptez ou refusez la commande.</p>}
       {!rejetee && ["nouvelle", "acceptee", "en_preparation"].includes(c.statut) && (
         <Bouton taille="petit" variante="secondaire" disabled={occupe} onClick={onRenvoyer}>
           Renvoyer à la caisse

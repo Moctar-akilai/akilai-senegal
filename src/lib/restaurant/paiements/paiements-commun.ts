@@ -50,6 +50,7 @@ export const DEFINITIONS_PAIEMENT: Record<Fournisseur, DefinitionFournisseur> = 
         "Dans la liste des autorisations, laissez tout sur « Aucune », sauf : Checkout Sessions → « Écriture ».",
         "Recommandé : Webhook Endpoints → « Écriture ». AkilAI crée alors lui-même l'adresse de notification : la commande passe « Payée » dès le paiement. Sans cette autorisation, AkilAI vérifie le paiement toutes les minutes.",
         "Facultatif : PaymentIntents → « Lecture », pour afficher le moyen utilisé (carte, Apple Pay…) sur la commande.",
+        "Recommandé : Refunds → « Écriture ». Une commande payée puis refusée ou annulée est alors remboursée automatiquement ; sans cette autorisation, vous la remboursez depuis Stripe.",
         "Cliquez « Créer une clé », copiez la clé qui commence par rk_ et collez-la ci-dessous.",
         "Apple Pay et Google Pay s'affichent automatiquement s'ils sont actifs dans Paramètres → Moyens de paiement de votre compte Stripe.",
       ],

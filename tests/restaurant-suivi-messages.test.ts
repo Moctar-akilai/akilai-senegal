@@ -43,13 +43,13 @@ describe("1. heure : récapitulatif et acceptation cohérents", () => {
   it("acceptation en livraison : prête à 15:20 + 30 min de trajet = arrivée vers 15:50 (plus « livrée vers 15:20 »)", () => {
     expect(instantSuivi("acceptee", commande002, ACCEPTEE, 30)?.toISOString()).toBe("2026-12-23T15:50:24.000Z");
     const texte = messageSuivi("acceptee", commande002, "Restaurant test Akilai", ACCEPTEE, FUSEAU, { tutoiement: true, delaiLivraisonMinutes: 30 });
-    expect(texte).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! Elle arrivera chez toi vers 15:50.");
+    expect(texte).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Elle arrivera chez toi vers 15:50.");
     expect(texte).not.toContain("Restaurant test Akilai a accepté");
   });
 
   it("arrivée donnée par le prestataire (Uber, Stuart) prioritaire ; à emporter : heure où elle est prête", () => {
     expect(instantSuivi("acceptee", { ...commande002, livraison_arrivee_eta: "2026-12-23T15:58:00Z" }, ACCEPTEE, 30)?.toISOString()).toBe("2026-12-23T15:58:00.000Z");
-    expect(messageSuivi("acceptee", { ...commande002, mode: "a_emporter" }, "", ACCEPTEE, FUSEAU, { tutoiement: true, delaiLivraisonMinutes: 30 })).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! Elle sera prête vers 15:20.");
+    expect(messageSuivi("acceptee", { ...commande002, mode: "a_emporter" }, "", ACCEPTEE, FUSEAU, { tutoiement: true, delaiLivraisonMinutes: 30 })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Elle sera prête vers 15:20.");
   });
 });
 
@@ -57,20 +57,20 @@ describe("2. messages de suivi : première personne, ton, mode, personnalisation
   const d = { numero: "#002", heure: "15:20" };
   it("textes par défaut au tutoiement", () => {
     expect(texteMessageSuivi("envoyee", { ...d, mode: "livraison", heure: null }, { tutoiement: true })).toBe("C'est parti, ta commande #002 est transmise en cuisine 👨‍🍳");
-    expect(texteMessageSuivi("acceptee", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! Elle sera prête vers 15:20.");
-    expect(texteMessageSuivi("acceptee", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! On te l'apporte à ta table vers 15:20.");
-    expect(texteMessageSuivi("refusee", { ...d, mode: "livraison", motif: "plat en rupture" }, { tutoiement: true })).toBe("Désolé, on ne peut pas prendre ta commande #002 pour le moment. Raison : plat en rupture. Écris-moi si tu veux commander autre chose.");
+    expect(texteMessageSuivi("acceptee", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Elle sera prête vers 15:20.");
+    expect(texteMessageSuivi("acceptee", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Je te l'apporte à ta table vers 15:20.");
+    expect(texteMessageSuivi("refusee", { ...d, mode: "livraison", motif: "plat en rupture" }, { tutoiement: true })).toBe("Désolé, je ne peux pas prendre ta commande #002 cette fois-ci 😔");
     expect(texteMessageSuivi("prete", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Ta commande est prête, tu peux venir la récupérer !");
-    expect(texteMessageSuivi("prete", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Ta commande est prête, on te l'apporte à ta table !");
+    expect(texteMessageSuivi("prete", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Ta commande est prête, je te l'apporte à ta table !");
     expect(texteMessageSuivi("en_livraison", { ...d, mode: "livraison" }, { tutoiement: true })).toBe("Ta commande vient de partir avec le livreur 🛵 Elle arrive vers 15:20.");
     expect(texteMessageSuivi("livree", { ...d, mode: "livraison" }, { tutoiement: true })).toBe("Ta commande a été livrée. Bon appétit ! 😋");
-    expect(texteMessageSuivi("annulee", { ...d, mode: "livraison", motif: "le délai de paiement est dépassé" }, { tutoiement: true })).toBe("Ta commande #002 a été annulée. Raison : le délai de paiement est dépassé.");
+    expect(texteMessageSuivi("annulee", { ...d, mode: "livraison", motif: "le délai de paiement est dépassé" }, { tutoiement: true })).toBe("J'ai annulé ta commande #002.");
   });
 
   it("vouvoiement, remboursement, jamais à la troisième personne", () => {
     const tous = (["envoyee", "acceptee", "refusee", "prete", "en_livraison", "livree", "annulee"] as const).map((t) => texteMessageSuivi(t, { ...d, mode: "livraison", rembourse: t === "refusee" }, { tutoiement: false }));
-    expect(tous[1]).toBe("Bonne nouvelle, nous avons lancé la préparation de votre commande #002 ! Elle arrivera chez vous vers 15:20.");
-    expect(tous[2]).toContain("Votre paiement va vous être remboursé");
+    expect(tous[1]).toBe("Bonne nouvelle, j'ai lancé la préparation de votre commande #002 ! Elle arrivera chez vous vers 15:20.");
+    expect(tous[2]).toContain("Je vous rembourse votre paiement");
     for (const t of tous) {
       expect(t).not.toMatch(/\b(ta|ton|tu|toi)\b/i);
       expect(t).not.toMatch(/a accepté votre commande/);
@@ -80,13 +80,13 @@ describe("2. messages de suivi : première personne, ton, mode, personnalisation
   it("textes personnalisés : variables remplacées ; variable sans valeur → texte par défaut", () => {
     const perso = { acceptee: "C'est validé chef, ta commande {numero} sera là vers {heure} !", livree: "Livrée ! Régale-toi." };
     expect(texteMessageSuivi("acceptee", { ...d, mode: "livraison" }, { tutoiement: true, perso })).toBe("C'est validé chef, ta commande #002 sera là vers 15:20 !");
-    expect(texteMessageSuivi("acceptee", { ...d, heure: null, mode: "livraison" }, { tutoiement: true, perso })).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! On te prévient dès qu'elle est prête.");
+    expect(texteMessageSuivi("acceptee", { ...d, heure: null, mode: "livraison" }, { tutoiement: true, perso })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Je te préviens dès qu'elle est prête.");
     expect(texteMessageSuivi("livree", { ...d, mode: "livraison" }, { tutoiement: true, perso })).toBe("Livrée ! Régale-toi.");
   });
 
   it("validation des textes (Réglages → Expérience)", () => {
     expect(validerMessagesSuivi({ acceptee: "  Merci {numero}  ", prete: "" })).toEqual({ acceptee: "Merci {numero}" });
-    expect(validerMessagesSuivi({ acceptee: "Bonjour {prenom}" })).toMatch(/variable \{prenom\} inconnue/);
+    expect(validerMessagesSuivi({ acceptee: "Bonjour {client}" })).toMatch(/variable \{client\} inconnue/);
     expect(validerMessagesSuivi({ livree: "x".repeat(401) })).toMatch(/400 caractères/);
     const exp = validerExperience({ ...EXPERIENCE_DEFAUT, messages: { en_livraison: "On arrive vers {heure} ! {lien_suivi}" } }, "EUR");
     expect(typeof exp === "string" ? exp : exp.messages).toEqual({ en_livraison: "On arrive vers {heure} ! {lien_suivi}" });
@@ -100,7 +100,7 @@ describe("2. messages de suivi : première personne, ton, mode, personnalisation
         expect(() => validerDefinition(def), def.nom).not.toThrow();
       }
     }
-    expect(modelesPourSuivi("acceptee", {}, false)).toEqual(["suivi_acceptee_vous", "commande_acceptee"]);
+    expect(modelesPourSuivi("acceptee", {}, false)).toEqual(["suivi_acceptee_v2_vous", "commande_acceptee"]);
     expect(modelesPourSuivi("envoyee", {})).toEqual([]);
   });
 });
@@ -128,12 +128,12 @@ describe("2. envoi dans la fenêtre de 24 h : texte libre, ton de l'établisseme
     const b = base("2026-12-23T15:04:00Z", {});
     const e = envois();
     await envoyerSuiviClient(b.client(), lireCommande(b.table("restaurant_commandes")[0]), "acceptee", { envoyer: e.envoyer as never, maintenant: () => ACCEPTEE });
-    expect(e.textes[0]).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #002 ! Elle arrivera chez toi vers 15:50.");
+    expect(e.textes[0]).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Elle arrivera chez toi vers 15:50.");
 
     const v = base("2026-12-23T15:04:00Z", {}, { ton: "vouvoiement" });
     const e2 = envois();
     await envoyerSuiviClient(v.client(), lireCommande(v.table("restaurant_commandes")[0]), "acceptee", { envoyer: e2.envoyer as never, maintenant: () => ACCEPTEE });
-    expect(e2.textes[0]).toBe("Bonne nouvelle, nous avons lancé la préparation de votre commande #002 ! Elle arrivera chez vous vers 15:50.");
+    expect(e2.textes[0]).toBe("Bonne nouvelle, j'ai lancé la préparation de votre commande #002 ! Elle arrivera chez vous vers 15:50.");
   });
 
   it("4. le restaurant livre lui-même : pas de lien, heure d'arrivée et livreur saisi dans la fiche", async () => {

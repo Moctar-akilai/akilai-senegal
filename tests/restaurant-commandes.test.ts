@@ -326,10 +326,12 @@ describe("restaurant R1-b : écran Commandes et tâches", () => {
     expect((await changerStatutCommande(b.client(), G, { id: ID, statut: "prete" })).statut).toBe("prete");
   });
 
-  it("refus : motif obligatoire", async () => {
+  it("refus : type de motif (rupture → produit obligatoire), texte libre classé", async () => {
     const b = baseCommande();
-    await expect(refuserCommande(b.client(), G, { id: ID, motif: " " })).rejects.toThrow(/motif/);
-    expect((await refuserCommande(b.client(), G, { id: ID, motif: "Plus de poisson" })).statut).toBe("refusee");
+    await expect(refuserCommande(b.client(), G, { id: ID, type: "rupture" })).rejects.toThrow(/produit/);
+    const c = await refuserCommande(b.client(), G, { id: ID, motif: " " });
+    expect(c.statut).toBe("refusee");
+    expect(c.motif_refus_type).toBe("libre");
   });
 
   it("refus automatique après le délai réglé, avec notification ; pas avant", async () => {

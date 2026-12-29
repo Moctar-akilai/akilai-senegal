@@ -104,8 +104,8 @@ export function texteAllergieClient(
     const quoi = texteContraintes(contraintes);
     return [
       `I've warned the kitchen about your order ${liste}: ${quoi}.`,
-      plats.length ? `Careful: according to our recipes, ${plats.join(", ")} ${plats.length > 1 ? "contain" : "contains"} it. The team will get back to you to adjust your order.` : "",
-      allergie ? "We can't guarantee the total absence of traces." : "",
+      plats.length ? `Careful: according to my recipes, ${plats.join(", ")} ${plats.length > 1 ? "contain" : "contains"} it. I'll get back to you to adjust your order.` : "",
+      allergie ? "I can't guarantee the total absence of traces." : "",
     ].filter(Boolean).join(" ");
   }
   const tu = tutoiement;
@@ -113,9 +113,9 @@ export function texteAllergieClient(
   return [
     `J'ai prévenu la cuisine pour ${commande} ${liste} (${contraintes.map((c) => (c.type === "allergie" ? `allergie : ${c.texte}` : c.texte)).join(", ")}).`,
     plats.length
-      ? `Attention : d'après nos fiches, ${plats.join(", ")} ${plats.length > 1 ? "en contiennent" : "en contient"}. L'équipe va ${tu ? "te" : "vous"} recontacter pour adapter ${tu ? "ta" : "votre"} commande.`
+      ? `Attention : d'après mes fiches, ${plats.join(", ")} ${plats.length > 1 ? "en contiennent" : "en contient"}. Je reviens vers ${tu ? "toi" : "vous"} pour adapter ${tu ? "ta" : "votre"} commande.`
       : "",
-    allergie ? "Nous ne pouvons pas garantir l'absence totale de traces." : "",
+    allergie ? "Je ne peux pas garantir l'absence totale de traces." : "",
   ]
     .filter(Boolean)
     .join(" ");

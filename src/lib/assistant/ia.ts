@@ -135,6 +135,10 @@ export type MessageHistorique = {
 export const MESSAGE_TRANSFERT =
   "Je transmets votre demande à l'équipe, quelqu'un vous répond rapidement.";
 
+// Module Restaurant : le restaurant parle au client à la première personne,
+// sans jamais parler de son équipe (test du 29/12).
+export const MESSAGE_TRANSFERT_RESTAURANT = { tu: "Je regarde ta demande et je te réponds ici très vite.", vous: "Je regarde votre demande et je vous réponds ici très vite." };
+
 export type RaisonTransfert = "demande_client" | "hors_competence" | "sujet_sensible";
 
 // Trace d'un appel d'outil de rendez-vous (journalisée et gardée dans
@@ -165,7 +169,7 @@ export type ReponseAssistant = {
 // Phrase envoyée quand une commande allait être annoncée sans avoir été
 // enregistrée par valider_commande.
 export const MESSAGE_COMMANDE_NON_ENREGISTREE =
-  "Votre commande n'est pas encore enregistrée : je vous envoie le récapitulatif à confirmer avant de la transmettre au restaurant.";
+  "Votre commande n'est pas encore enregistrée : je vous envoie le récapitulatif à confirmer avant de la lancer en cuisine.";
 export const MESSAGE_COMMANDE_NON_ENREGISTREE_COURT = "Votre commande n'est pas encore enregistrée.";
 
 // Phrase envoyée quand un rendez-vous n'a pas pu être enregistré (ou que
@@ -314,7 +318,7 @@ export function echecsOutilsDepuisHistorique(messages: MessageAvecTraces[]): Rec
         if (t && typeof t === "object" && typeof (t as TraceOutil).outil === "string") compterTrace(compteurs, t as TraceOutil);
       }
     }
-    if ([MESSAGE_TRANSFERT, MESSAGE_RDV_EQUIPE, MESSAGE_ECHEC_OUTIL].some((t) => m.contenu?.startsWith(t))) compteurs = {};
+    if ([MESSAGE_TRANSFERT, MESSAGE_RDV_EQUIPE, MESSAGE_ECHEC_OUTIL, MESSAGE_TRANSFERT_RESTAURANT.tu, MESSAGE_TRANSFERT_RESTAURANT.vous].some((t) => m.contenu?.startsWith(t))) compteurs = {};
   }
   return compteurs;
 }
@@ -723,7 +727,8 @@ async function genererReponseInterne(
       // au client est fixe.
       const transfert = appelsOutils.find((a) => a.type === "function" && a.function.name === NOM_OUTIL_TRANSFERT);
       if (transfert && transfert.type === "function") {
-        return avecTraces({ texte: MESSAGE_TRANSFERT, transfert: lireTransfert(transfert.function.arguments) });
+        const phrase = restaurant ? (restaurant.tutoiement ? MESSAGE_TRANSFERT_RESTAURANT.tu : MESSAGE_TRANSFERT_RESTAURANT.vous) : MESSAGE_TRANSFERT;
+        return avecTraces({ texte: phrase, transfert: lireTransfert(transfert.function.arguments) });
       }
       messages.push(choix.message);
       let panneAgenda = false;

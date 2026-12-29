@@ -16,7 +16,7 @@ import {
   statutDepuisCaisse,
   type CorrespondanceProduit,
 } from "./hubrise-commun";
-import { COLONNES_COMMANDE, numeroCourt, type Commande, type StatutCommande } from "../commandes-commun";
+import { COLONNES_COMMANDE, motifDepuisCaisse, numeroCourt, type Commande, type DetailsStatutCaisse, type StatutCommande } from "../commandes-commun";
 import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { estFuseauIana } from "@/lib/fuseaux-iana";
 import { fuseauDe, lireFuseauEtablissement } from "../fuseau-etablissement";
@@ -218,23 +218,13 @@ async function finEchec(supabase: SupabaseClient, c: CommandeEnvoi, message: str
     message: `Elle n'a pas pu être envoyée à votre caisse : traitez-la depuis l'écran Commandes d'AkilAI.${MENTION_REFS}`,
     lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
   });
-  await prevenirClientManuel(supabase, c);
+  // Rien n'est dit au client : la mécanique interne ne le regarde pas, il
+  // reçoit l'acceptation ou le refus quand le restaurant traite la commande.
   return "echec";
 }
 
 // Rappel dans l'alerte : une caisse refuse souvent un produit sans référence.
 const MENTION_REFS = " Vérifiez que les plats et options ont une référence caisse (Réglages → Connexions).";
-
-// Le client est prévenu que le restaurant confirme sa commande manuellement
-// (import dynamique : commandes.ts importe ce fichier). Ne lève jamais.
-async function prevenirClientManuel(supabase: SupabaseClient, c: CommandeEnvoi) {
-  try {
-    const { prevenirClientConfirmationManuelle } = await import("../commandes");
-    await prevenirClientConfirmationManuelle(supabase, c);
-  } catch (erreur) {
-    console.error("[hubrise] Client non prévenu de la confirmation manuelle", { commande: c.id }, erreur);
-  }
-}
 
 // Bouton « Renvoyer à la caisse » de l'écran Commandes (commande jamais
 // arrivée). Le premier essai relancé commence par chercher la commande chez
@@ -306,7 +296,7 @@ export async function relayerStatutCaisse(supabase: SupabaseClient, c: Pick<Comm
 
 // --- Statuts venant de la caisse (callback own_order.update) --------------------
 
-export type AppliquerStatut = (c: CommandeEnvoi, cible: StatutCommande, details: { confirmedTime: Date | null; motif: string | null }) => Promise<void>;
+export type AppliquerStatut = (c: CommandeEnvoi, cible: StatutCommande, details: DetailsStatutCaisse) => Promise<void>;
 // Heure définitive changée par la caisse après l'acceptation (confirmed_time).
 export type SignalerHeure = (c: CommandeEnvoi, nouvelle: Date, precedente: Date | null) => Promise<void>;
 export const ECART_MIN_HEURE_MS = 60_000;
@@ -370,7 +360,10 @@ export async function traiterMiseAJourCaisse(
   await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statutCaisse }).eq("id", c.id);
   const cible = statutDepuisCaisse(statutCaisse);
   if (cible === "rejetee") {
-    // Rejet technique par la caisse : la commande reste à traiter dans AkilAI.
+    // « rejected » (doc HubRise : la commande n'a pas pu être transmise au
+    // point de vente, en général une erreur technique) : alerte au restaurant,
+    // la commande reste à traiter sur l'écran Commandes ; aucun message au
+    // client.
     const { data: maj } = await supabase.from("restaurant_commandes").update({ hubrise_statut: "rejetee", hubrise_alerte_le: new Date().toISOString() }).eq("id", c.id).neq("hubrise_statut", "rejetee").select("id");
     if (maj?.length) {
       await supabase.from("notifications").insert({
@@ -380,14 +373,18 @@ export async function traiterMiseAJourCaisse(
         message: `La caisse n'a pas pu prendre la commande (${LIBELLES_STATUT_CAISSE.rejected}). Traitez-la depuis l'écran Commandes d'AkilAI.${MENTION_REFS}`,
         lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
       });
-      await prevenirClientManuel(supabase, c);
     }
     return "rejetee";
   }
   const confirmedTime = lireDate(etat?.confirmed_time);
   let resultat: string = livraisonTraitee ? "livraison" : "inchange";
   if (cible && changementPossible(c.statut, cible)) {
-    await appliquer(c, cible, { confirmedTime, motif: cible === "refusee" ? "nous avons dû l'annuler" : null });
+    // « cancelled » (doc HubRise : annulée par le client ou le restaurant) :
+    // décision du restaurant, la commande est refusée dans AkilAI, le client
+    // prévenu (message selon le motif lu dans la note du restaurant) et
+    // remboursé s'il a payé en ligne.
+    const refus = cible === "refusee" ? motifDepuisCaisse(etat?.seller_notes, c.articles) : null;
+    await appliquer(c, cible, { confirmedTime, motif: refus?.motif ?? null, motifType: refus?.type ?? null, motifProduit: refus?.produit ?? null });
     await marquerHubriseFonctionnel(supabase, cx.id);
     resultat = cible;
   }

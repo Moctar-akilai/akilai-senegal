@@ -33,10 +33,12 @@ traitement en tâche de fond.
 - Menu géré dans AkilAI : chaque plat, option et formule a un champ facultatif
   « Référence caisse » renvoyé comme ref. L'écran Connexions liste les éléments
   sans référence et recommande d'importer le menu depuis HubRise.
-- Commande refusée par la caisse (`rejected`) ou impossible à transmettre :
-  alerte immédiate à l'équipe (notification + carte rouge sur l'écran
-  Commandes) et message au client : « le restaurant confirme ta commande
-  manuellement ».
+- Commande refusée par la caisse (`rejected`, « could not be transmitted to
+  the store, generally because of a system error ») ou impossible à
+  transmettre : alerte immédiate au restaurant (notification + carte rouge sur
+  l'écran Commandes), aucun message technique au client ; il est prévenu dès
+  que la commande est acceptée ou refusée (refus automatique après le délai
+  d'acceptation sinon).
 
 ## Commandes
 
@@ -80,9 +82,12 @@ n'écrit jamais le point de vente chez HubRise.
 ## Statuts et modifications venant de la caisse
 
 `accepted`, `in_preparation`, `awaiting_collection`, `in_delivery`,
-`completed` → statut AkilAI et message au client ; `cancelled` → commande
-refusée, client prévenu (remboursement signalé si payée en ligne) ;
-`rejected` → alerte à l'équipe. Articles ajoutés ou retirés (`deleted`),
+`completed` → statut AkilAI et message au client ; `cancelled` (« cancelled by
+either the customer or the store ») → commande refusée, motif tiré de
+`seller_notes` s'il existe, client prévenu, remboursement automatique si elle
+était payée en ligne ; `rejected` → alerte au restaurant seulement. Scénario
+OrderLine : pour tester l'annulation, annuler la commande (statut
+« cancelled ») ; un rejet envoie `rejected`. Articles ajoutés ou retirés (`deleted`),
 total, `seller_notes` : résumé « Modifiée dans la caisse » sur la carte de la
 commande. L'identifiant HubRise de chaque commande est affiché sur sa carte.
 

@@ -177,7 +177,7 @@ describe("5. Message de bonne réception", () => {
     const a = b.table("restaurant_avis")[0];
     expect(a).toMatchObject({ nature: "reception", statut: "envoye", moyen: "session", conversation_id: CONV });
     expect(e.appels[0].corps).toBe(
-      `Ta commande est bien arrivée ? 😊 S'il y a le moindre souci, réponds-moi ici et on s'en occupe. Et si tu t'es régalé, ton avis nous aide beaucoup : https://app.akilai.sn/api/restaurant/avis/${a.jeton}`
+      `Ta commande est bien arrivée ? 😊 S'il y a le moindre souci, réponds-moi ici et je m'en occupe. Et si tu t'es régalé, ton avis m'aide beaucoup : https://app.akilai.sn/api/restaurant/avis/${a.jeton}`
     );
     expect(e.appels[0].corps).not.toMatch(/satisfait|note|étoile|remise|code|offert|cadeau/i);
     // Une fois par commande.
@@ -204,7 +204,7 @@ describe("5. Message de bonne réception", () => {
     commande(sansLien, { mode: "a_emporter" });
     const e = envois();
     await traiterAvis(sansLien.client(), { envoyer: e.envoyer as never, maintenant: () => T });
-    expect(e.appels[0].corps).toBe("Tout s'est bien passé avec votre commande ? 😊 S'il y a le moindre souci, répondez-moi ici et nous nous en occupons.");
+    expect(e.appels[0].corps).toBe("Tout s'est bien passé avec votre commande ? 😊 S'il y a le moindre souci, répondez-moi ici et je m'en occupe.");
     expect(sansLien.table("restaurant_avis")[0].jeton ?? null).toBeNull();
 
     const recent = base({ fidelisation: receptionActive });

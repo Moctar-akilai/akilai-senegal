@@ -202,7 +202,7 @@ export function motifSansAvis(
   if (c.statut === "refusee" || c.statut === "annulee") return "Commande refusée ou annulée";
   if (c.statut !== "terminee" || !c.terminee_le) return "Commande pas encore terminée";
   if (c.reclamation_le) return "Réclamation signalée sur la commande";
-  if (c.paiement_statut === "a_rembourser" || c.paiement_statut === "rembourse") return "Commande remboursée";
+  if (c.paiement_statut === "a_rembourser" || c.paiement_statut === "remboursee") return "Commande remboursée";
   if (e.transfertApresCommande) return "Conversation transférée à l'équipe après la commande (réclamation possible)";
   if (!c.contact_id) return "Client inconnu";
   if (e.dernierAvisContact && new Date(e.dernierAvisContact).getTime() > e.maintenant.getTime() - JOURS_ENTRE_AVIS * 86_400_000) return `Avis déjà demandé à ce client il y a moins de ${JOURS_ENTRE_AVIS} jours`;
@@ -255,7 +255,7 @@ export function receptionDue(c: CommandeReception, reglages: ReglagesReception, 
 export function motifSansReception(c: CommandeAvis, e: { transfertApresCommande: boolean }): string | null {
   if (c.statut === "refusee" || c.statut === "annulee") return "Commande refusée ou annulée";
   if (c.reclamation_le) return "Réclamation signalée sur la commande";
-  if (c.paiement_statut === "a_rembourser" || c.paiement_statut === "rembourse") return "Commande remboursée";
+  if (c.paiement_statut === "a_rembourser" || c.paiement_statut === "remboursee") return "Commande remboursée";
   if (e.transfertApresCommande) return "Conversation transférée à l'équipe après la commande";
   if (!c.contact_id) return "Client inconnu";
   return null;
@@ -284,8 +284,8 @@ export function signaleProbleme(texte: string | null | undefined): boolean {
 // Texte identique pour tous les clients, sans contrepartie.
 export function texteDemandeAvis(nomEtablissement: string, lien: string, tutoiement: boolean): string {
   return tutoiement
-    ? `Merci d'avoir commandé chez ${nomEtablissement} ! Si tu as un moment, ton avis sur Google nous aiderait beaucoup : ${lien}`
-    : `Merci d'avoir commandé chez ${nomEtablissement} ! Si vous avez un moment, votre avis sur Google nous aiderait beaucoup : ${lien}`;
+    ? `Merci d'avoir commandé chez ${nomEtablissement} ! Si tu as un moment, ton avis sur Google m'aiderait beaucoup : ${lien}`
+    : `Merci d'avoir commandé chez ${nomEtablissement} ! Si vous avez un moment, votre avis sur Google m'aiderait beaucoup : ${lien}`;
 }
 
 // --- Modèles WhatsApp ---------------------------------------------------------------------
@@ -319,11 +319,12 @@ export function modeleAvis(tutoiement: boolean): DefinitionFidelisation {
 
 export function modeleRelance(tutoiement: boolean): DefinitionFidelisation {
   return {
-    nom: tutoiement ? "relance_ca_fait_longtemps_tu" : "relance_ca_fait_longtemps_vous",
+    // v2 : texte à la première personne (le premier parlait de « toute l'équipe »).
+    nom: tutoiement ? "relance_ca_fait_longtemps_v2_tu" : "relance_ca_fait_longtemps_v2_vous",
     categorie: "marketing",
     corps: tutoiement
-      ? "Bonjour {{prenom}}, ça fait longtemps ! Toute l'équipe de {{restaurant}} serait ravie de te revoir. {{offre}} Appuie sur « Recommander pareil » pour retrouver ta dernière commande."
-      : "Bonjour {{prenom}}, cela fait longtemps ! Toute l'équipe de {{restaurant}} serait ravie de vous revoir. {{offre}} Appuyez sur « Recommander pareil » pour retrouver votre dernière commande.",
+      ? "Bonjour {{prenom}}, ça fait longtemps ! Je serais ravi de te revoir chez {{restaurant}} très vite. {{offre}} Appuie sur « Recommander pareil » pour retrouver ta dernière commande."
+      : "Bonjour {{prenom}}, cela fait longtemps ! Je serais ravi de vous revoir chez {{restaurant}} très vite. {{offre}} Appuyez sur « Recommander pareil » pour retrouver votre dernière commande.",
     // Prénom absent de la fiche : « Bonjour à toi » / « Bonjour à vous ».
     defautPrenom: tutoiement ? "à toi" : "à vous",
     exemples: { prenom: "Awa", restaurant: "Chez Awa", offre: "Avec le code RETOUR10, -10 % sur ta commande jusqu'au 15/01." },

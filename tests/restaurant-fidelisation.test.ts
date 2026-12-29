@@ -278,7 +278,7 @@ describe("3. Relance « Ça fait longtemps ! »", () => {
         id: "m-relance",
         gestionnaire_id: G,
         channel_account_id: CA,
-        nom: "relance_ca_fait_longtemps_tu",
+        nom: "relance_ca_fait_longtemps_v2_tu",
         langue: "fr",
         categorie: "marketing",
         categorie_meta: "marketing",
@@ -293,7 +293,7 @@ describe("3. Relance « Ça fait longtemps ! »", () => {
 
   it("modèle pas encore approuvé : rien n'est préparé", async () => {
     const r = await preparerRelance(baseRelance("en_attente").client(), G, { etablissement_id: E }, T);
-    expect(r).toEqual({ etat: "modele_en_attente", modele: "relance_ca_fait_longtemps_tu", statut: "en_attente" });
+    expect(r).toEqual({ etat: "modele_en_attente", modele: "relance_ca_fait_longtemps_v2_tu", statut: "en_attente" });
   });
 
   it("modèle approuvé : code à usage unique et durée limitée, brouillon de campagne vers les clients inactifs, marqué relance", async () => {

@@ -233,8 +233,8 @@ export function messageLieReclamation(m: { texte: string | null; choix?: string 
 }
 export function texteReclamationEnAttente(numero: string, tu: boolean) {
   return tu
-    ? `C'est noté, je le transmets à l'équipe qui s'occupe déjà de ta réclamation sur la commande ${numero}. Elle revient vers toi ici.`
-    : `C'est noté, je le transmets à l'équipe qui s'occupe déjà de votre réclamation sur la commande ${numero}. Elle revient vers vous ici.`;
+    ? `C'est noté, je regarde ta réclamation sur la commande ${numero} et je reviens vers toi ici très vite.`
+    : `C'est noté, je regarde votre réclamation sur la commande ${numero} et je reviens vers vous ici très vite.`;
 }
 export function texteRetractation(tu: boolean) {
   return tu ? "Pas de souci, bon appétit !" : "Pas de souci, bon appétit !";
@@ -405,7 +405,7 @@ export function resumeReclamation(e: { type: TypeProbleme | null; plats: string[
 const v = (tu: boolean, a: string, b: string) => (tu ? a : b);
 
 export function texteExcusesEquipe(numero: string, tu: boolean) {
-  return v(tu, `Je suis désolé pour ce souci avec ta commande ${numero}. Je préviens tout de suite l'équipe, qui revient vers toi ici très vite.`, `Je suis désolé pour ce souci avec votre commande ${numero}. Je préviens tout de suite l'équipe, qui revient vers vous ici très vite.`);
+  return v(tu, `Je suis désolé pour ce souci avec ta commande ${numero}. Je regarde ça tout de suite et je reviens vers toi ici très vite.`, `Je suis désolé pour ce souci avec votre commande ${numero}. Je regarde ça tout de suite et je reviens vers vous ici très vite.`);
 }
 export function texteQuestionType(numero: string, tu: boolean) {
   return v(tu, `Je suis vraiment désolé pour ta commande ${numero}. Qu'est-ce qui n'allait pas ?`, `Je suis vraiment désolé pour votre commande ${numero}. Qu'est-ce qui n'allait pas ?`);
@@ -416,19 +416,19 @@ export function texteQuestionPlats(type: TypeProbleme, tu: boolean) {
   return v(tu, "Désolé ! Quel plat posait problème, et qu'est-ce qui n'allait pas ?", "Désolé ! Quel plat posait problème, et qu'est-ce qui n'allait pas ?");
 }
 export function texteQuestionPhoto(tu: boolean) {
-  return v(tu, "Merci. Si tu as une photo, envoie-la ici, ça aide beaucoup l'équipe. Sinon, touche « Pas de photo ».", "Merci. Si vous avez une photo, envoyez-la ici, cela aide beaucoup l'équipe. Sinon, touchez « Pas de photo ».");
+  return v(tu, "Merci. Si tu as une photo, envoie-la ici, ça m'aide beaucoup. Sinon, touche « Pas de photo ».", "Merci. Si vous avez une photo, envoyez-la ici, cela m'aide beaucoup. Sinon, touchez « Pas de photo ».");
 }
 export function texteConfirmationMixte(resume: string, tu: boolean) {
-  return v(tu, `Merci, j'ai tout noté (${resume}). Je transmets à l'équipe, qui revient vers toi ici très vite.`, `Merci, j'ai tout noté (${resume}). Je transmets à l'équipe, qui revient vers vous ici très vite.`);
+  return v(tu, `Merci, j'ai tout noté (${resume}). Je regarde ça et je reviens vers toi ici très vite.`, `Merci, j'ai tout noté (${resume}). Je regarde ça et je reviens vers vous ici très vite.`);
 }
 export function texteProposition(geste: string, tu: boolean) {
-  return v(tu, `Merci pour ces précisions, et encore désolé. Pour me faire pardonner, je te propose ${geste}. Ça te va ?`, `Merci pour ces précisions, et encore désolé. Pour nous faire pardonner, nous vous proposons ${geste}. Cela vous convient-il ?`);
+  return v(tu, `Merci pour ces précisions, et encore désolé. Pour me faire pardonner, je te propose ${geste}. Ça te va ?`, `Merci pour ces précisions, et encore désolé. Pour me faire pardonner, je vous propose ${geste}. Cela vous convient-il ?`);
 }
 export function texteGesteAccepte(e: { geste: string; code: string; jusquau: string }, tu: boolean) {
   return v(
     tu,
-    `C'est noté : ${e.geste}. Ton code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}). Il sera appliqué automatiquement à ta prochaine commande ici. L'équipe est prévenue. Merci pour ta patience !`,
-    `C'est noté : ${e.geste}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}). Il sera appliqué automatiquement à votre prochaine commande ici. L'équipe est prévenue. Merci pour votre patience !`
+    `C'est noté : ${e.geste}. Ton code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}). Il sera appliqué automatiquement à ta prochaine commande ici. Merci pour ta patience !`,
+    `C'est noté : ${e.geste}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}). Il sera appliqué automatiquement à votre prochaine commande ici. Merci pour votre patience !`
   );
 }
 export function texteArticleAbsent(absents: string[], numero: string, articles: ArticleCommande[], tu: boolean) {
@@ -447,21 +447,21 @@ export function texteAutreArticle(tu: boolean) {
   return v(tu, "C'est noté. Un autre article était concerné ? Sinon, touche « C'est tout ».", "C'est noté. Un autre article était concerné ? Sinon, touchez « C'est tout ».");
 }
 export function texteTransmisValidation(resume: string, tu: boolean) {
-  return v(tu, `Merci, j'ai tout noté (${resume}). Ta demande est transmise à l'équipe : tu auras une réponse ici rapidement.`, `Merci, j'ai tout noté (${resume}). Votre demande est transmise à l'équipe : vous aurez une réponse ici rapidement.`);
+  return v(tu, `Merci, j'ai tout noté (${resume}). Je vérifie ta demande et je te réponds ici rapidement.`, `Merci, j'ai tout noté (${resume}). Je vérifie votre demande et je vous réponds ici rapidement.`);
 }
 export function texteGesteValide(e: { numero: string; geste: string; code: string; jusquau: string }, tu: boolean) {
   const g = e.geste.replace(/^./, (x) => x.toUpperCase());
   return v(
     tu,
-    `Bonne nouvelle : l'équipe a validé ta demande pour la commande ${e.numero}. ${g}. Ton code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à ta prochaine commande ici. Merci pour ta patience !`,
-    `Bonne nouvelle : l'équipe a validé votre demande pour la commande ${e.numero}. ${g}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à votre prochaine commande ici. Merci pour votre patience !`
+    `Bonne nouvelle : j'ai validé ta demande pour la commande ${e.numero}. ${g}. Ton code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à ta prochaine commande ici. Merci pour ta patience !`,
+    `Bonne nouvelle : j'ai validé votre demande pour la commande ${e.numero}. ${g}. Votre code : ${e.code} (valable une fois, jusqu'au ${e.jusquau}), appliqué automatiquement à votre prochaine commande ici. Merci pour votre patience !`
   );
 }
 export function texteGesteRefuse(numero: string, tu: boolean) {
   return v(
     tu,
-    `L'équipe a examiné ta demande pour la commande ${numero} et ne peut pas accorder de geste cette fois-ci. Elle reste disponible ici si tu veux en parler.`,
-    `L'équipe a examiné votre demande pour la commande ${numero} et ne peut pas accorder de geste cette fois-ci. Elle reste disponible ici si vous souhaitez en parler.`
+    `J'ai examiné ta demande pour la commande ${numero} et je ne peux pas accorder de geste cette fois-ci. Je reste disponible ici si tu veux en parler.`,
+    `J'ai examiné votre demande pour la commande ${numero} et je ne peux pas accorder de geste cette fois-ci. Je reste disponible ici si vous souhaitez en parler.`
   );
 }
 export const jusquauGeste = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" }).format(new Date(iso));
@@ -469,12 +469,12 @@ export function texteTransfertImmediat(motif: string, numero: string, tu: boolea
   if (motif === "sante")
     return v(
       tu,
-      `Je suis vraiment désolé. Je préviens l'équipe tout de suite pour ta commande ${numero}, elle revient vers toi ici très vite. Si tu ne te sens pas bien, contacte un médecin ou les urgences sans attendre.`,
-      `Je suis vraiment désolé. Je préviens l'équipe tout de suite pour votre commande ${numero}, elle revient vers vous ici très vite. Si vous ne vous sentez pas bien, contactez un médecin ou les urgences sans attendre.`
+      `Je suis vraiment désolé. Je m'occupe tout de suite de ta commande ${numero} et je reviens vers toi ici très vite. Si tu ne te sens pas bien, contacte un médecin ou les urgences sans attendre.`,
+      `Je suis vraiment désolé. Je m'occupe tout de suite de votre commande ${numero} et je reviens vers vous ici très vite. Si vous ne vous sentez pas bien, contactez un médecin ou les urgences sans attendre.`
     );
   if (motif === "remboursement")
-    return v(tu, `Je comprends. Je transmets ta demande de remboursement à l'équipe pour ta commande ${numero} : c'est elle qui s'en occupe et revient vers toi ici très vite.`, `Je comprends. Je transmets votre demande de remboursement à l'équipe pour votre commande ${numero} : c'est elle qui s'en occupe et revient vers vous ici très vite.`);
-  if (motif === "refus") return v(tu, "Je comprends. Je transmets à l'équipe, qui revient vers toi ici très vite pour trouver une solution.", "Je comprends. Je transmets à l'équipe, qui revient vers vous ici très vite pour trouver une solution.");
+    return v(tu, `Je comprends. Je regarde ta demande de remboursement pour ta commande ${numero} et je reviens vers toi ici très vite.`, `Je comprends. Je regarde votre demande de remboursement pour votre commande ${numero} et je reviens vers vous ici très vite.`);
+  if (motif === "refus") return v(tu, "Je comprends. Je reviens vers toi ici très vite pour trouver une solution.", "Je comprends. Je reviens vers vous ici très vite pour trouver une solution.");
   return texteExcusesEquipe(numero, tu);
 }
 

@@ -21,10 +21,11 @@ import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { ACTION_MESSAGE_MODELE, debiterCredits, estimerModeles, lierCoutAuDebit, lireTarifs, rembourserCredits } from "@/lib/credits/credits";
 import { notifierEquipeCommande, urlApplication } from "@/lib/assistant/notification-equipe";
 import { exigerEtablissement } from "./menu";
-import { annulerLien, ErreurFournisseur, type DependancesFournisseurs } from "./paiements/fournisseurs";
+import { annulerLien, ErreurFournisseur, rembourserPaiement, type DependancesFournisseurs } from "./paiements/fournisseurs";
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
+import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
 import { avanceStatutLivraison, estPrestataire } from "./livraison/livraison-commun";
 import { preparerEnvoiCaisse, relayerStatutCaisse, traiterEnvoisCaisse, traiterMiseAJourCaisse, type DependancesCaisse } from "./hubrise/commandes-caisse";
@@ -73,6 +74,12 @@ import {
   type StatutCommande,
   ajoutCommandePossible,
   ajouterArticle,
+  classerMotifRefus,
+  phraseReouverture,
+  estTypeMotifRefus,
+  TYPES_MOTIF_REFUS,
+  type DetailsStatutCaisse,
+  type TypeMotifRefus,
 } from "./commandes-commun";
 
 // ============================================================================
@@ -652,7 +659,7 @@ export async function annoncerCommande(
 
 // --- Actions de l'écran Commandes -------------------------------------------------
 
-export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { envoyerCourse?: typeof envoyerModeleTwilio; caisse?: DependancesCaisse };
+export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { envoyerCourse?: typeof envoyerModeleTwilio; caisse?: DependancesCaisse; paiements?: DependancesFournisseurs };
 
 // Action faite sur l'écran Commandes : renvoyée à la caisse quand la commande
 // y a été transmise (jamais bloquant).
@@ -694,19 +701,30 @@ export async function accepterCommande(supabase: SupabaseClient, gestionnaireId:
 
 export async function refuserCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesSuivi = {}, automatique = false) {
   const c = await exigerCommande(supabase, gestionnaireId, body.id);
-  const motif = typeof body.motif === "string" ? body.motif.replace(/\s+/g, " ").trim().slice(0, 300) : "";
-  if (!motif) throw new ErreurCommande("Indiquez le motif du refus : il est transmis au client.");
+  const texte = typeof body.motif === "string" ? body.motif.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  // Type du motif : choisi sur l'écran Commandes, sinon déduit du texte.
+  const classe = classerMotifRefus(texte, c.articles);
+  const type: TypeMotifRefus = estTypeMotifRefus(body.type) ? body.type : classe.type;
+  let produit: string | null = null;
+  if (type === "rupture") {
+    produit = typeof body.produit === "string" ? body.produit.replace(/\s+/g, " ").trim().slice(0, 120) : classe.produit;
+    if (!produit) throw new ErreurCommande("Choisissez le produit en rupture.");
+  }
+  const libelle = TYPES_MOTIF_REFUS.find((t) => t.code === type)!.libelle;
+  const motif = texte || (type === "rupture" ? `Rupture : ${produit}` : libelle);
   const maintenant = deps.maintenant?.() ?? new Date();
-  const maj = await majCommande(supabase, gestionnaireId, c.id, automatique ? ["nouvelle"] : ["nouvelle", "acceptee", "en_preparation"], {
+  let maj = await majCommande(supabase, gestionnaireId, c.id, automatique ? ["nouvelle"] : ["nouvelle", "acceptee", "en_preparation"], {
     statut: "refusee",
     refusee_le: maintenant.toISOString(),
     motif_refus: motif,
+    motif_refus_type: type,
+    motif_refus_produit: produit,
     refus_automatique: automatique,
-    // Pas de remboursement automatique : le restaurant rembourse depuis son
-    // compte puis clique « Remboursée ».
+    // Payée en ligne : remboursement automatique tenté juste après ; s'il
+    // échoue, le restaurant rembourse depuis son compte puis clique « Remboursée ».
     ...(c.paiement_statut === "payee" && c.paiement_mode === "en_ligne" ? { paiement_statut: "a_rembourser" } : {}),
   });
-  if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
+  if (maj.paiement_statut === "a_rembourser") maj = await rembourserOuSignaler(supabase, maj, deps);
   else await abandonnerLienEnAttente(supabase, gestionnaireId, c.id);
   await envoyerSuiviClient(supabase, maj, "refusee", deps);
   await relayer(supabase, maj, deps);
@@ -792,21 +810,23 @@ export async function appliquerStatutCaisse(
   supabase: SupabaseClient,
   c: Commande & { gestionnaire_id: string },
   cible: StatutCommande,
-  details: { confirmedTime: Date | null; motif: string | null },
+  details: DetailsStatutCaisse,
   deps: DependancesSuivi = {}
 ) {
   const g = c.gestionnaire_id;
   const maintenant = deps.maintenant?.() ?? new Date();
   const iso = maintenant.toISOString();
   if (cible === "refusee") {
-    const maj = await majCommande(supabase, g, c.id, [c.statut], {
+    let maj = await majCommande(supabase, g, c.id, [c.statut], {
       statut: "refusee",
       refusee_le: iso,
-      motif_refus: details.motif ?? "nous avons dû l'annuler",
+      motif_refus: details.motif ?? "Annulée dans la caisse",
+      motif_refus_type: details.motifType ?? "libre",
+      motif_refus_produit: details.motifType === "rupture" ? details.motifProduit ?? null : null,
       refus_automatique: false,
       ...(c.paiement_statut === "payee" && c.paiement_mode === "en_ligne" ? { paiement_statut: "a_rembourser" } : {}),
     });
-    if (maj.paiement_statut === "a_rembourser") await signalerARembourser(supabase, maj);
+    if (maj.paiement_statut === "a_rembourser") maj = await rembourserOuSignaler(supabase, maj, deps);
     else await abandonnerLienEnAttente(supabase, g, c.id);
     await envoyerSuiviClient(supabase, maj, "refusee", deps);
     await annulerCourseSiActive(supabase, g, c, deps);
@@ -997,7 +1017,51 @@ export async function marquerRemboursee(supabase: SupabaseClient, gestionnaireId
   if (error) throw new ErreurCommande("Mise à jour impossible.", 500);
 }
 
-export async function signalerARembourser(supabase: SupabaseClient, c: Commande) {
+// Commande payée en ligne puis refusée ou annulée : remboursement automatique
+// chez le fournisseur du restaurant (Stripe avec l'autorisation « Refunds :
+// Écriture », Flutterwave ; PayDunya n'en propose pas). Un seul essai ; en cas
+// d'échec la commande reste « À rembourser » et le restaurant est prévenu avec
+// la raison. Ne lève jamais.
+export async function rembourserOuSignaler(supabase: SupabaseClient, c: Commande, deps: { paiements?: DependancesFournisseurs; maintenant?: () => Date } = {}): Promise<Commande> {
+  let raison = "Remboursement automatique impossible.";
+  try {
+    const { data: p } = await supabase
+      .from("restaurant_paiements")
+      .select("compte_id, fournisseur, reference_externe, montant")
+      .eq("commande_id", c.id)
+      .eq("statut", "payee")
+      .order("payee_le", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const paiement = p as { compte_id: string | null; fournisseur: string; reference_externe: string; montant: number } | null;
+    const g = (c as Commande & { gestionnaire_id?: string }).gestionnaire_id;
+    const compte = paiement?.compte_id ? await compteAvecCles(supabase, { id: paiement.compte_id, ...(g ? { gestionnaireId: g } : {}) }) : null;
+    if (paiement && compte) {
+      const r = await rembourserPaiement(compte.fournisseur, compte.cles, paiement.reference_externe, { montant: Number(paiement.montant), idempotence: c.id }, deps.paiements);
+      const le = (deps.maintenant?.() ?? new Date()).toISOString();
+      if (r.ok) {
+        const { data } = await supabase
+          .from("restaurant_commandes")
+          .update({ paiement_statut: "remboursee", rembourse_le: le, remboursement: { automatique: true, le, reference: r.reference }, updated_at: le })
+          .eq("id", c.id)
+          .eq("paiement_statut", "a_rembourser")
+          .select(COLONNES_COMMANDE)
+          .maybeSingle();
+        console.info("[restaurant] Remboursement automatique", { commande: c.id, fournisseur: compte.fournisseur });
+        if (data) return lireCommande(data as Record<string, unknown>);
+        return { ...c, paiement_statut: "remboursee" };
+      }
+      raison = r.raison;
+      await supabase.from("restaurant_commandes").update({ remboursement: { automatique: false, le, erreur: raison.slice(0, 200) } }).eq("id", c.id);
+    } else if (!compte) raison = "Compte de paiement déconnecté.";
+  } catch (erreur) {
+    console.error("[restaurant] Remboursement automatique", { commande: c.id, erreur: (erreur as Error)?.name });
+  }
+  await signalerARembourser(supabase, c, raison).catch(() => undefined);
+  return c;
+}
+
+export async function signalerARembourser(supabase: SupabaseClient, c: Commande, raison?: string) {
   const { data } = await supabase.from("restaurant_commandes").select("gestionnaire_id").eq("id", c.id).maybeSingle();
   const g = (data as { gestionnaire_id: string } | null)?.gestionnaire_id;
   if (!g) return;
@@ -1005,7 +1069,7 @@ export async function signalerARembourser(supabase: SupabaseClient, c: Commande)
     gestionnaire_id: g,
     type: "commande_a_rembourser",
     titre: `Commande ${numeroCourt(c.numero)} à rembourser`,
-    message: `${formaterPrix(c.total, c.devise)} payés en ligne (${nomFournisseur(c.paiement_fournisseur)}) : remboursez le client depuis votre compte, puis cliquez « Remboursée ».`,
+    message: `${formaterPrix(c.total, c.devise)} payés en ligne (${nomFournisseur(c.paiement_fournisseur)})${raison ? ` : ${raison.replace(/[.\s]+$/, "")}` : ""}. Remboursez le client depuis votre compte, puis cliquez « Remboursée ».`,
     lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}&vue=historique&q=${c.numero}`,
   });
 }
@@ -1253,42 +1317,14 @@ export async function envoyerTexteOuModele(
   return { moyen: "modele", modele: r.modele };
 }
 
-// Commande refusée par la caisse (rejet technique de HubRise ou envoi
-// impossible) : le client est prévenu que le restaurant confirme sa commande
-// manuellement. Texte libre dans la fenêtre de 24 h seulement (pas de modèle
-// pour ce cas) ; une fois par commande ; ne lève jamais.
-export function texteConfirmationManuelle(numero: string, tutoiement: boolean) {
-  return tutoiement
-    ? `Ta commande ${numero} est bien reçue. Le restaurant la confirme manuellement : je te préviens dès qu'elle est acceptée.`
-    : `Votre commande ${numero} est bien reçue. Le restaurant la confirme manuellement : je vous préviens dès qu'elle est acceptée.`;
-}
-
-export async function prevenirClientConfirmationManuelle(supabase: SupabaseClient, c: Pick<Commande, "id" | "numero" | "etablissement_id" | "conversation_id" | "suivi_client">, deps: DependancesEnvoi = {}) {
-  if (c.suivi_client?.caisse_manuelle) return "deja";
-  const enregistrer = async (moyen: "session" | "aucun", erreur: string | null) => {
-    const suivi = { ...(c.suivi_client ?? {}), caisse_manuelle: { le: new Date().toISOString(), moyen, erreur } };
-    c.suivi_client = suivi as Commande["suivi_client"];
-    await supabase.from("restaurant_commandes").update({ suivi_client: suivi }).eq("id", c.id);
-  };
-  try {
-    if (!c.conversation_id) {
-      await enregistrer("aucun", "Conversation introuvable");
-      return "aucun";
-    }
-    const [conversation, { data: etab }] = await Promise.all([
-      lireConversation(supabase, c.conversation_id),
-      supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle(),
-    ]);
-    const texte = texteConfirmationManuelle(numeroCourt(c.numero), optionsSuivi(etab as { experience?: unknown } | null).tutoiement);
-    await envoyerTexteConversation(supabase, conversation, texte, { restaurant: { commande_id: c.id, suivi: "caisse_manuelle" } }, deps);
-    await enregistrer("session", null);
-    return "session";
-  } catch (erreur) {
-    const horsFenetre = erreur instanceof ErreurHorsFenetre;
-    if (!horsFenetre) console.error("[restaurant] Message de confirmation manuelle impossible", { commande: c.id }, erreur);
-    await enregistrer("aucun", horsFenetre ? "Hors fenêtre de 24 h" : "Envoi impossible");
-    return "aucun";
-  }
+// Prochaine ouverture de l'établissement (commandes), en phrase pour le
+// client ; null si elle n'est pas trouvée dans les 7 jours.
+async function reouvertureEtablissement(supabase: SupabaseClient, g: string, etablissementId: string, maintenant: Date): Promise<string | null> {
+  const e = await lireEtablissementCommande(supabase, g, etablissementId);
+  const ctx = await chargerContexteCreneaux(supabase, g, etablissementId, maintenant);
+  const ouvertA = (d: Date) => etatCommande(e, ctx.horaires, ctx.fermetures, d, ctx.fuseau).ouvert;
+  const debut = new Date(maintenant.getTime() + 15 * 60_000);
+  return phraseReouverture(prochainCreneau(debut, ouvertA, () => false, 15), maintenant, ctx.fuseau);
 }
 
 export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, type: TypeSuivi, deps: DependancesSuivi = {}) {
@@ -1310,10 +1346,18 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const fuseau = fuseauDe(ligneEtab, fuseauCompte);
     const nomEtab = ligneEtab?.nom ?? "Le restaurant";
     const options = optionsSuivi(ligneEtab);
-    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, options);
+    const refus = type === "refusee";
+    const horaires = refus && c.motif_refus_type === "fermeture" ? await reouvertureEtablissement(supabase, conversation.gestionnaire_id, c.etablissement_id, maintenant).catch(() => null) : null;
+    const prenom = prenomPlausible((contact as { nom: string | null } | null)?.nom?.trim().split(/\s+/)[0] ?? null);
+    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, { ...options, prenom, horaires });
     const metadonnees = { restaurant: { commande_id: c.id, suivi: type } };
     if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
-      await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps);
+      // Rupture : « Tu veux que je te propose autre chose ? » + bouton du menu.
+      const interactif: Interactif | null =
+        refus && c.motif_refus_type === "rupture" && c.motif_refus_produit && conversation.canal === "whatsapp"
+          ? { type: "boutons", boutons: [{ id: "MENU", titre: options.tutoiement ? "Voir le menu" : "Voir le menu" }] }
+          : null;
+      await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps, interactif);
       return await enregistrer("session", null);
     }
     if (conversation.canal !== "whatsapp") return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
@@ -1343,7 +1387,7 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
 
 // --- Tâches automatiques (pg_cron « akilai-restaurant ») -------------------------
 
-export const MOTIF_REFUS_AUTO = "nous n'avons pas pu la confirmer à temps";
+export const MOTIF_REFUS_AUTO = "Non acceptée dans le délai";
 
 export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
@@ -1364,7 +1408,10 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
       delais.set(c.etablissement_id, (data as { delai_acceptation_minutes: number } | null)?.delai_acceptation_minutes ?? 10);
     }
     if (maintenant.getTime() - new Date(c.recue_le ?? c.created_at).getTime() < (delais.get(c.etablissement_id) ?? 10) * 60_000) continue;
-    if (c.hubrise_statut) {
+    // Rejetée par la caisse ou jamais transmise : la caisse ne l'a pas, le
+    // refus automatique s'applique comme sans caisse (le client n'attend pas
+    // indéfiniment une réponse).
+    if (c.hubrise_statut && !["rejetee", "echec"].includes(c.hubrise_statut)) {
       // Commande transmise (ou en cours de transmission) à la caisse : la
       // caisse décide, jamais de refus automatique ; une alerte unique.
       if (c.hubrise_alerte_le) continue;

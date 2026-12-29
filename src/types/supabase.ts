@@ -3834,6 +3834,8 @@ export type Database = {
           mode: string
           motif_annulation: string | null
           motif_refus: string | null
+          motif_refus_produit: string | null
+          motif_refus_type: string | null
           nom_client: string | null
           numero: number
           paiement_fournisseur: string | null
@@ -3854,6 +3856,7 @@ export type Database = {
           refusee_le: string | null
           remarque: string | null
           rembourse_le: string | null
+          remboursement: Json | null
           remise: number
           remises: Json | null
           sous_total: number
@@ -3935,6 +3938,8 @@ export type Database = {
           mode: string
           motif_annulation?: string | null
           motif_refus?: string | null
+          motif_refus_produit?: string | null
+          motif_refus_type?: string | null
           nom_client?: string | null
           numero: number
           paiement_fournisseur?: string | null
@@ -3955,6 +3960,7 @@ export type Database = {
           refusee_le?: string | null
           remarque?: string | null
           rembourse_le?: string | null
+          remboursement?: Json | null
           remise?: number
           remises?: Json | null
           sous_total: number
@@ -4035,6 +4041,8 @@ export type Database = {
           mode?: string
           motif_annulation?: string | null
           motif_refus?: string | null
+          motif_refus_produit?: string | null
+          motif_refus_type?: string | null
           nom_client?: string | null
           numero?: number
           paiement_fournisseur?: string | null
@@ -4055,6 +4063,7 @@ export type Database = {
           refusee_le?: string | null
           remarque?: string | null
           rembourse_le?: string | null
+          remboursement?: Json | null
           remise?: number
           remises?: Json | null
           sous_total?: number

@@ -348,25 +348,6 @@ describe("Référence caisse d'un menu géré dans AkilAI", () => {
   });
 });
 
-describe("Commande refusée par la caisse", () => {
-  it("texte au client selon le ton", async () => {
-    const { texteConfirmationManuelle } = await import("@/lib/restaurant/commandes");
-    expect(texteConfirmationManuelle("#006", true)).toBe("Ta commande #006 est bien reçue. Le restaurant la confirme manuellement : je te préviens dès qu'elle est acceptée.");
-    expect(texteConfirmationManuelle("#006", false)).toMatch(/^Votre commande #006 .* je vous préviens/);
-  });
-
-  it("hors fenêtre de 24 h : rien n'est envoyé, résultat gardé, une seule fois", async () => {
-    const { prevenirClientConfirmationManuelle } = await import("@/lib/restaurant/commandes");
-    const b = base();
-    b.inserer("conversations", { id: "conv1", gestionnaire_id: G, canal: "whatsapp", channel_account_id: "ca1", contact_id: CONTACT, dernier_entrant_le: "2026-12-20T10:00:00Z" });
-    b.inserer("restaurant_commandes", { id: "c1", gestionnaire_id: G, etablissement_id: E, numero: 6, conversation_id: "conv1", suivi_client: {} });
-    const c = { id: "c1", numero: 6, etablissement_id: E, conversation_id: "conv1", suivi_client: {} };
-    expect(await prevenirClientConfirmationManuelle(b.client(), c as never, { maintenant: () => T } as never)).toBe("aucun");
-    expect((b.table("restaurant_commandes")[0].suivi_client as Record<string, { erreur: string }>).caisse_manuelle.erreur).toMatch(/24 h/);
-    expect(await prevenirClientConfirmationManuelle(b.client(), c as never)).toBe("deja");
-  });
-});
-
 describe("Suppression d'un contact du CRM", () => {
   it("fiches HubRise anonymisées avant la suppression ; HubRise injoignable → rien n'est supprimé", async () => {
     const { traiterActionContacts } = await import("@/lib/dashboard/actions-contacts");

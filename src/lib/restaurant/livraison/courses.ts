@@ -416,12 +416,12 @@ async function alerterRestaurant(supabase: SupabaseClient, c: Pick<Commande, "id
 const textePour = (c: Pick<Commande, "livraison_suivi_url">, tu: boolean) =>
   c.livraison_suivi_url && /^https:\/\//.test(c.livraison_suivi_url) ? `\n${tu ? "Suis ton livreur en direct" : "Suivez votre livreur en direct"} : ${c.livraison_suivi_url}` : "";
 export const suiviCree = (c: Commande, p: Prestataire, tu: boolean) =>
-  (tu ? `On a réservé un livreur ${NOMS_COURTS[p]} pour ta commande ${numeroCourt(c.numero)}.` : `Nous avons réservé un livreur ${NOMS_COURTS[p]} pour votre commande ${numeroCourt(c.numero)}.`) + textePour(c, tu);
+  (tu ? `J'ai réservé un livreur ${NOMS_COURTS[p]} pour ta commande ${numeroCourt(c.numero)}.` : `J'ai réservé un livreur ${NOMS_COURTS[p]} pour votre commande ${numeroCourt(c.numero)}.`) + textePour(c, tu);
 export const suiviAssigne = (c: Commande, p: Prestataire, tu: boolean) => {
   const nom = c.livraison_livreur?.nom?.trim();
   const qui = nom
-    ? tu ? `${nom}, ton livreur ${NOMS_COURTS[p]}, arrive chez nous pour récupérer ta commande.` : `${nom}, votre livreur ${NOMS_COURTS[p]}, arrive chez nous pour récupérer votre commande.`
-    : tu ? `Un livreur ${NOMS_COURTS[p]} arrive chez nous pour récupérer ta commande.` : `Un livreur ${NOMS_COURTS[p]} arrive chez nous pour récupérer votre commande.`;
+    ? tu ? `${nom}, ton livreur ${NOMS_COURTS[p]}, arrive pour récupérer ta commande.` : `${nom}, votre livreur ${NOMS_COURTS[p]}, arrive pour récupérer votre commande.`
+    : tu ? `Un livreur ${NOMS_COURTS[p]} arrive pour récupérer ta commande.` : `Un livreur ${NOMS_COURTS[p]} arrive pour récupérer votre commande.`;
   return qui + textePour(c, tu);
 };
 

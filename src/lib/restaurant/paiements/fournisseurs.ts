@@ -64,12 +64,12 @@ function formulaire(valeurs: Record<string, string | number>) {
   return p;
 }
 
-async function stripe(f: Fetch, cle: string, methode: "GET" | "POST" | "DELETE", chemin: string, corps?: URLSearchParams) {
+async function stripe(f: Fetch, cle: string, methode: "GET" | "POST" | "DELETE", chemin: string, corps?: URLSearchParams, idempotence?: string) {
   let r: Response;
   try {
     r = await f(`${STRIPE}${chemin}`, {
       method: methode,
-      headers: { Authorization: `Bearer ${cle}`, ...(corps ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+      headers: { Authorization: `Bearer ${cle}`, ...(corps ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...(idempotence ? { "Idempotency-Key": idempotence } : {}) },
       body: corps,
       signal: AbortSignal.timeout(TIMEOUT),
     });
@@ -377,6 +377,47 @@ export async function verifierPaiement(f: Fournisseur, cles: Cles, reference: st
   if (f === "stripe") return verifierPaiementStripe(cles, reference, attendu, fe);
   if (f === "flutterwave") return verifierPaiementFlutterwave(cles, reference, attendu, fe);
   return verifierPaiementPaydunya(cles, reference, attendu, fe);
+}
+
+// --- Remboursement automatique (commande refusée ou annulée après paiement) ------
+// Un seul essai par commande (clé d'idempotence Stripe = id de la commande) ;
+// tout échec laisse la commande « À rembourser » avec la raison, le restaurant
+// rembourse alors depuis son compte.
+
+export type ResultatRemboursement = { ok: true; reference: string | null } | { ok: false; raison: string };
+
+export async function rembourserStripe(cles: Cles, sessionId: string, idempotence: string, f: Fetch = fetch): Promise<ResultatRemboursement> {
+  try {
+    const s = await stripe(f, cles.cle, "GET", `/checkout/sessions/${encodeURIComponent(sessionId)}`);
+    const pi = typeof s.payment_intent === "string" ? s.payment_intent : str(obj(s.payment_intent).id);
+    if (!pi) return { ok: false, raison: "Paiement Stripe introuvable." };
+    const r = await stripe(f, cles.cle, "POST", "/refunds", formulaire({ payment_intent: pi, "metadata[origine]": "akilai" }), `akilai-remboursement-${idempotence}`);
+    return { ok: true, reference: str(r.id) };
+  } catch (e) {
+    if (e instanceof ErreurFournisseur && e.code === "autorisation") return { ok: false, raison: "La clé Stripe n'a pas l'autorisation « Refunds : Écriture »." };
+    return { ok: false, raison: e instanceof ErreurFournisseur ? e.message : "Stripe n'a pas pu rembourser." };
+  }
+}
+
+export async function rembourserFlutterwave(cles: Cles, txRef: string, montant: number, f: Fetch = fetch): Promise<ResultatRemboursement> {
+  try {
+    const v = await flutterwave(f, cles.cle, "GET", `/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`);
+    const id = obj(v.json.data).id;
+    if (!v.ok || id == null) return { ok: false, raison: "Paiement Flutterwave introuvable." };
+    const r = await flutterwave(f, cles.cle, "POST", `/transactions/${encodeURIComponent(String(id))}/refund`, { amount: montant });
+    if (!r.ok) return { ok: false, raison: "Flutterwave a refusé le remboursement." };
+    const d = obj(r.json.data);
+    return { ok: true, reference: d.id != null ? String(d.id) : null };
+  } catch (e) {
+    return { ok: false, raison: e instanceof ErreurFournisseur ? e.message : "Flutterwave n'a pas pu rembourser." };
+  }
+}
+
+export async function rembourserPaiement(f: Fournisseur, cles: Cles, reference: string, e: { montant: number; idempotence: string }, deps: DependancesFournisseurs = {}): Promise<ResultatRemboursement> {
+  const fe = deps.fetch ?? fetch;
+  if (f === "stripe") return rembourserStripe(cles, reference, e.idempotence, fe);
+  if (f === "flutterwave") return rembourserFlutterwave(cles, reference, e.montant, fe);
+  return { ok: false, raison: "PayDunya ne propose pas de remboursement automatique." };
 }
 
 export async function annulerLien(f: Fournisseur, cles: Cles, reference: string, deps: DependancesFournisseurs = {}) {

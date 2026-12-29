@@ -253,10 +253,10 @@ export const memoireApresOubli = (maintenant: Date): MemoireContact => ({ oubli_
 // tutoiement null : formule neutre (ton de l'entreprise inconnu).
 export function texteOubliConfirme(tutoiement: boolean | null, langue: "fr" | "en" = "fr"): string {
   if (langue === "en") return "Done: I have erased your address, your preferences, your usual order and the summary of our conversations. Orders you already placed stay on record with the business for their follow-up.";
-  if (tutoiement === null) return "C'est fait : adresse, préférences, commande habituelle et résumé des échanges effacés. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+  if (tutoiement === null) return "C'est fait : adresse, préférences, commande habituelle et résumé des échanges effacés. Les commandes déjà passées restent enregistrées pour leur suivi.";
   return tutoiement
-    ? "C'est fait : j'ai effacé ton adresse, tes préférences, ta commande habituelle et le résumé de nos échanges. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi."
-    : "C'est fait : j'ai effacé votre adresse, vos préférences, votre commande habituelle et le résumé de nos échanges. Les commandes déjà passées restent enregistrées chez l'établissement pour leur suivi.";
+    ? "C'est fait : j'ai effacé ton adresse, tes préférences, ta commande habituelle et le résumé de nos échanges. Je garde seulement tes commandes déjà passées, pour leur suivi."
+    : "C'est fait : j'ai effacé votre adresse, vos préférences, votre commande habituelle et le résumé de nos échanges. Je garde seulement vos commandes déjà passées, pour leur suivi.";
 }
 
 // --- Résumé client (migration 058) ----------------------------------------------

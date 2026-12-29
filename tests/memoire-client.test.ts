@@ -554,8 +554,8 @@ describe("7. Rejeu du 23 décembre à 19 h 36 : allergie signalée après la com
     // Client : cuisine prévenue, plat concerné nommé, aucune garantie d'absence de traces.
     const texte = (envoyer.mock.calls[0] as unknown[])[0] as string;
     expect(texte).toContain("J'ai prévenu la cuisine pour ta commande #004 (allergie : arachides).");
-    expect(texte).toContain("d'après nos fiches, Brochettes satay en contient");
-    expect(texte).toContain("Nous ne pouvons pas garantir l'absence totale de traces.");
+    expect(texte).toContain("d'après mes fiches, Brochettes satay en contient");
+    expect(texte).toContain("Je ne peux pas garantir l'absence totale de traces.");
     expect(texte).not.toMatch(/sans risque|garanti sans|aucune trace/i);
     // Mémoire : l'allergie est gardée pour la suite.
     expect(lireMemoire((b.table("contacts")[0] as { memoire: unknown }).memoire).preferences?.[0]).toMatchObject({ texte: "arachides", type: "allergie" });
@@ -568,7 +568,7 @@ describe("7. Rejeu du 23 décembre à 19 h 36 : allergie signalée après la com
     const texte = (envoyer.mock.calls[0] as unknown[])[0] as string;
     expect(texte).toContain("J'ai prévenu la cuisine pour votre commande #004 (allergie : lactose).");
     expect(texte).not.toContain("d'après nos fiches");
-    expect(texte).toContain("Nous ne pouvons pas garantir l'absence totale de traces.");
+    expect(texte).toContain("Je ne peux pas garantir l'absence totale de traces.");
   });
 
   it("déjà transmise à la caisse : l'alerte le dit à l'équipe ; pas encore transmise : la remarque partira avec la commande", async () => {

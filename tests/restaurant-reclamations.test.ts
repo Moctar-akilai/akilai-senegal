@@ -252,7 +252,7 @@ describe("Rejeu du test réel du 23/12 à 22:51 (commandes #007 et #008, « Par 
     // Message lié à la réclamation : rendu à l'équipe, IA de nouveau en pause.
     const r4 = await client(b, "Et pour la boisson qui manquait, j'attends toujours une réponse");
     expect(r4.resultat).toBe("transfert");
-    expect(r4.texte).toContain("l'équipe qui s'occupe déjà de ta réclamation sur la commande #007");
+    expect(r4.texte).toContain("je regarde ta réclamation sur la commande #007");
     expect(r4.genererReponse).not.toHaveBeenCalled();
     expect(b.table("conversations")[0]).toMatchObject({ ia_active: false, ia_pause_raison: "transfert_outil" });
 
@@ -305,7 +305,7 @@ describe("Rejeu du test réel du 23/12 à 22:51 (commandes #007 et #008, « Par 
     const accepte = new Date("2026-12-23T22:56:01Z");
     const c = { numero: 8, mode: "livraison", pret_estime_le: new Date(accepte.getTime() + 35 * 60_000).toISOString(), livraison_arrivee_eta: null, motif_refus: null } as never;
     const t = messageSuivi("acceptee", c, "Restaurant", accepte, "Africa/Dakar", { delaiLivraisonMinutes: 30 });
-    expect(t).toBe("Bonne nouvelle, on a lancé la préparation de ta commande #008 ! Elle arrivera chez toi vers 00:01 cette nuit.");
+    expect(t).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #008 ! Elle arrivera chez toi vers 00:01 cette nuit.");
     // Départ du livreur 20 s plus tard : arrivée = départ + trajet.
     const depart = new Date("2026-12-23T22:56:20Z");
     expect(instantSuivi("en_livraison", c, depart, 30)?.toISOString()).toBe("2026-12-23T23:26:20.000Z");
@@ -332,7 +332,7 @@ describe("Rejeu de « Oui mais il manquait la boisson » dans chaque mode", () =
     const r = await client(b, "Oui mais il manquait la boisson");
     expect(r.resultat).toBe("transfert");
     expect(r.genererReponse).not.toHaveBeenCalled();
-    expect(r.texte).toBe("Je suis désolé pour ce souci avec ta commande #004. Je préviens tout de suite l'équipe, qui revient vers toi ici très vite.");
+    expect(r.texte).toBe("Je suis désolé pour ce souci avec ta commande #004. Je regarde ça tout de suite et je reviens vers toi ici très vite.");
     expect(reclamation(b)).toMatchObject({ mode: "equipe", statut: "transferee", type: "manquant", plats: ["Bissap"], motif_transfert: "mode_equipe", traitee_sans_equipe: false });
     expect(commande(b).reclamation_le).toBeTruthy();
     expect(commande(b).reclamation_resume).toContain("Article manquant : 1 × Bissap");
@@ -350,7 +350,7 @@ describe("Rejeu de « Oui mais il manquait la boisson » dans chaque mode", () =
     expect(r2.texte).toBe("C'est noté. Un autre article était concerné ? Sinon, touche « C'est tout ».");
     expect(r2.interactif?.items?.map((x) => x.id)).toEqual(["RECL_PLATS_OK", "RECL_PLAT:0"]);
     expect(r3.resultat).toBe("transfert");
-    expect(r3.texte).toBe("Merci, j'ai tout noté (article manquant : Bissap). Je transmets à l'équipe, qui revient vers toi ici très vite.");
+    expect(r3.texte).toBe("Merci, j'ai tout noté (article manquant : Bissap). Je regarde ça et je reviens vers toi ici très vite.");
     expect(reclamation(b)).toMatchObject({ mode: "mixte", statut: "transferee", motif_transfert: "mode_mixte", verifie: true });
     expect(commande(b).reclamation_resume).toBe("Article manquant : 1 × Bissap · « Oui mais il manquait la boisson »");
   });
@@ -359,7 +359,7 @@ describe("Rejeu de « Oui mais il manquait la boisson » dans chaque mode", () =
     const b = base(ASSISTANT);
     const { r3 } = await bissapManquant(b);
     expect(r3.resultat).toBe("reponse");
-    expect(r3.texte).toBe("Merci, j'ai tout noté (article manquant : Bissap). Ta demande est transmise à l'équipe : tu auras une réponse ici rapidement.");
+    expect(r3.texte).toBe("Merci, j'ai tout noté (article manquant : Bissap). Je vérifie ta demande et je te réponds ici rapidement.");
     expect(r3.interactif).toBeUndefined();
     // Geste proportionnel : 2 000 F CFA réglés, plafonnés au prix du Bissap (1 000).
     expect(reclamation(b)).toMatchObject({ statut: "a_valider", geste: expect.objectContaining({ type: "code", valeur: 1000, cout: 1000, code: "" }) });
@@ -380,7 +380,7 @@ describe("Rejeu de « Oui mais il manquait la boisson » dans chaque mode", () =
     expect(v.clientPrevenu).toBe(true);
     expect(v.code).toMatch(/^MERCI[A-Z2-9]{5}$/);
     const texte = String((envoyerTexte.mock.calls[0] as unknown[])[2]).replace(/[\u00a0\u202f]/g, " ");
-    expect(texte).toContain("Bonne nouvelle : l'équipe a validé ta demande pour la commande #004. Une réduction de 1 000 F CFA sur ta prochaine commande.");
+    expect(texte).toContain("Bonne nouvelle : j'ai validé ta demande pour la commande #004. Une réduction de 1 000 F CFA sur ta prochaine commande.");
     expect(texte).toContain(`Ton code : ${v.code}`);
     expect(reclamation(b)).toMatchObject({ statut: "acceptee", traitee_sans_equipe: true, client_prevenu: true });
     await expect(validerGesteReclamation(b.client(), G, reclamation(b).id, { maintenant: plus(16), envoyerTexte: envoyerTexte as never })).rejects.toThrow(/plus en attente/);
@@ -410,7 +410,7 @@ describe("Décision de l'équipe, annulation, rappel", () => {
     await bissapManquant(b);
     const envoyerTexte = vi.fn(async () => null);
     await refuserGesteReclamation(b.client(), G, reclamation(b).id, { maintenant: plus(10), envoyerTexte: envoyerTexte as never });
-    expect(String((envoyerTexte.mock.calls[0] as unknown[])[2])).toBe("L'équipe a examiné ta demande pour la commande #004 et ne peut pas accorder de geste cette fois-ci. Elle reste disponible ici si tu veux en parler.");
+    expect(String((envoyerTexte.mock.calls[0] as unknown[])[2])).toBe("J'ai examiné ta demande pour la commande #004 et je ne peux pas accorder de geste cette fois-ci. Je reste disponible ici si tu veux en parler.");
     expect(reclamation(b)).toMatchObject({ statut: "refusee", geste: expect.objectContaining({ code: "" }) });
     expect(commande(b).reclamation_geste).toBe("Geste refusé par votre équipe");
     expect(await gestesValables(b.client(), G, CONTACT, E, plus(30))).toEqual([]);
@@ -522,7 +522,7 @@ describe("Vérification, geste proportionnel, photo, fréquence", () => {
     await bissapManquant(refus);
     const r = await client(refus, "Non, ça ne me va pas");
     expect(r.resultat).toBe("transfert");
-    expect(r.texte).toBe("Je comprends. Je transmets à l'équipe, qui revient vers toi ici très vite pour trouver une solution.");
+    expect(r.texte).toBe("Je comprends. Je reviens vers toi ici très vite pour trouver une solution.");
     expect(reclamation(refus)).toMatchObject({ statut: "transferee", motif_transfert: "refus" });
   });
 });
@@ -533,7 +533,7 @@ describe("Garde-fous communs à tous les modes", () => {
       const b = base({ mode, gestes: GESTES, plafond: 3000 }, { paiement: "payee" });
       const r = await client(b, "Il manquait la boisson, je veux être remboursé");
       expect(r.resultat).toBe("transfert");
-      expect(r.texte).toContain("Je transmets ta demande de remboursement à l'équipe");
+      expect(r.texte).toContain("Je regarde ta demande de remboursement pour ta commande");
       expect(commande(b).paiement_statut).toBe("a_rembourser");
       expect(notifications(b, "commande_a_rembourser")).toHaveLength(1);
       expect(reclamation(b)).toMatchObject({ remboursement_demande: true, motif_transfert: "remboursement" });

@@ -758,7 +758,7 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
     expect(confirme.texte).toBe("C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 30, creneau: null });
-    expect(merci.texte).toBe("Avec plaisir ! Ta commande #001 est bien arrivée chez nous, on la confirme dans un instant.");
+    expect(merci.texte).toBe("Avec plaisir ! J'ai bien reçu ta commande #001, je la confirme dans un instant.");
     expect(merci.interactif).toBeNull();
   });
 
@@ -1273,7 +1273,7 @@ describe("parcours de commande du 25 décembre", () => {
     ]);
     for (const r of resultats) expect(r.requetes).toHaveLength(0);
     const [, , , , , ajouter, oui, reconfirme] = resultats;
-    expect(ajouter.texte).toBe("Ta commande #001 n'est pas encore acceptée : je peux encore y ajouter Coca-cola (2,50\u00a0€). On l'ajoute ?");
+    expect(ajouter.texte).toBe("Ta commande #001 n'est pas encore acceptée : je peux encore y ajouter Coca-cola (2,50\u00a0€). Je l'ajoute ?");
     expect(ajouter.interactif).toEqual({ type: "boutons", boutons: [{ id: "AJOUT_COMMANDE:P3", titre: "Oui, l'ajouter" }] });
     expect(oui.texte).toMatch(/^C'est ajouté : Coca-cola est dans ta commande #001\. Nouveau total : 15,00\s€\.$/);
     const commande = b.table("restaurant_commandes").find((c) => c.numero === 1)!;
@@ -1474,7 +1474,7 @@ describe("parcours de commande du 25 décembre", () => {
     const [choix, emporter, fin] = resultats;
     expect(b.table("restaurant_paniers")[0]).toMatchObject({ etablissement_id: E2 });
     expect(choix.texte).toBe("C'est noté ! 😊 Tu veux te faire livrer, passer récupérer ou manger sur place ?");
-    expect(emporter.texte).toBe("Parfait ! Je te prépare ça depuis notre restaurant *Capitole*. Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    expect(emporter.texte).toBe("Parfait ! Je te prépare ça depuis *Capitole*. Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
     expect(fin.texte).toMatch(/^Très bon choix ! 😋\n\n\*Ta commande\* · Capitole\n/);
     expect(fin.texte).not.toMatch(/préparée par/);
   });

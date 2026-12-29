@@ -5,7 +5,7 @@ import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe
 import { formaterPrix } from "../menu-commun";
 import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, modelesPourSuivi, numeroCourt, type Commande } from "../commandes-commun";
 import { preparerEnvoiCaisse } from "../hubrise/commandes-caisse";
-import { annoncerCommande, envoyerTexteConversation, envoyerTexteOuModele, ErreurHorsFenetre, lireCommande, optionsSuivi, signalerARembourser, type DependancesSuivi } from "../commandes";
+import { annoncerCommande, envoyerTexteConversation, envoyerTexteOuModele, ErreurHorsFenetre, lireCommande, optionsSuivi, rembourserOuSignaler, type DependancesSuivi } from "../commandes";
 import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
 import { instantRappelPaiement, nomFournisseur, STATUTS_RAPPEL_PAIEMENT, type Fournisseur } from "./paiements-commun";
@@ -133,9 +133,19 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
   if (c.statut === "refusee" || c.statut === "annulee") {
     const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "a_rembourser" }).eq("id", c.id).in("paiement_statut", ["a_payer"]).select(COLONNES_COMMANDE).maybeSingle();
     if (data) {
-      const cm = lireCommande(data as Record<string, unknown>);
-      await signalerARembourser(supabase, cm);
-      await prevenirClient(supabase, cm, "paiement_a_rembourser", `Nous avons bien reçu votre paiement de ${montant} pour la commande ${numeroCourt(c.numero)}, mais elle a été annulée. ${etab.nom} va vous rembourser : le remboursement est en cours.`, deps);
+      const cm = await rembourserOuSignaler(supabase, lireCommande(data as Record<string, unknown>), { paiements: deps.fournisseurs, maintenant: deps.maintenant });
+      const { data: e } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
+      const tu = optionsSuivi(e as { experience?: unknown; livraison?: unknown } | null).tutoiement;
+      const n = numeroCourt(c.numero);
+      await prevenirClient(
+        supabase,
+        cm,
+        "paiement_a_rembourser",
+        tu
+          ? `J'ai bien reçu ton paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Je te rembourse : le remboursement est en cours.`
+          : `J'ai bien reçu votre paiement de ${montant} pour la commande ${n}, mais elle était déjà annulée. Je vous rembourse : le remboursement est en cours.`,
+        deps
+      );
     }
     return "a_rembourser" as const;
   }
@@ -306,8 +316,9 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           const c = lireCommande(annulee as Record<string, unknown>);
           const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
           const opts = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null);
-          const motif = opts.tutoiement ? "le délai de paiement est dépassé, rien ne t'a été débité" : "le délai de paiement est dépassé, rien ne vous a été débité";
-          const texte = messageSuivi("annulee", { ...c, motif_annulation: motif }, "", maintenant, "UTC", opts) + (opts.tutoiement ? " Écris-moi si tu veux commander à nouveau." : " Écrivez-moi si vous souhaitez commander à nouveau.");
+          const texte =
+            messageSuivi("annulee", c, "", maintenant, "UTC", opts) +
+            (opts.tutoiement ? " Le délai de paiement est dépassé, rien ne t'a été débité. Écris-moi si tu veux commander à nouveau." : " Le délai de paiement est dépassé, rien ne vous a été débité. Écrivez-moi si vous souhaitez commander à nouveau.");
           await prevenirClient(supabase, c, "paiement_expire", texte, deps);
         }
       }

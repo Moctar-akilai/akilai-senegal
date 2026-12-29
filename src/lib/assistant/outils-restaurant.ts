@@ -208,11 +208,11 @@ export function texteEtatCommande(ctx: ContexteRestaurant, c: CommandeRecente, m
     case "attente_paiement":
       return `${debut} ${T(`Ta commande ${n} attend juste ton paiement, avec le lien envoyé plus haut.`, `Votre commande ${n} attend juste votre paiement, avec le lien envoyé plus haut.`, `Your order ${n} is just waiting for your payment (link above).`)}`;
     case "nouvelle":
-      return `${debut} ${T(`Ta commande ${n} est bien arrivée chez nous, on la confirme dans un instant.`, `Votre commande ${n} est bien arrivée chez nous, nous la confirmons dans un instant.`, `Your order ${n} has reached us, we'll confirm it in a moment.`)}`;
+      return `${debut} ${T(`J'ai bien reçu ta commande ${n}, je la confirme dans un instant.`, `J'ai bien reçu votre commande ${n}, je la confirme dans un instant.`, `Your order ${n} has reached us, we'll confirm it in a moment.`)}`;
     case "acceptee":
     case "en_preparation": {
       const h = heure("acceptee");
-      const quand = !h ? "" : c.mode === "livraison" ? T(`, elle arrivera chez toi vers ${h}`, `, elle arrivera chez vous vers ${h}`, `, it will arrive around ${h}`) : c.mode === "sur_place" ? T(`, on te l'apporte vers ${h}`, `, nous vous l'apportons vers ${h}`, `, we'll bring it around ${h}`) : T(`, elle sera prête vers ${h}`, `, elle sera prête vers ${h}`, `, it will be ready around ${h}`);
+      const quand = !h ? "" : c.mode === "livraison" ? T(`, elle arrivera chez toi vers ${h}`, `, elle arrivera chez vous vers ${h}`, `, it will arrive around ${h}`) : c.mode === "sur_place" ? T(`, je te l'apporte vers ${h}`, `, je vous l'apporte vers ${h}`, `, we'll bring it around ${h}`) : T(`, elle sera prête vers ${h}`, `, elle sera prête vers ${h}`, `, it will be ready around ${h}`);
       return `${debut} ${T(`Ta commande ${n} est en préparation`, `Votre commande ${n} est en préparation`, `Your order ${n} is being prepared`)}${quand}.`;
     }
     case "prete":
@@ -220,7 +220,7 @@ export function texteEtatCommande(ctx: ContexteRestaurant, c: CommandeRecente, m
         c.mode === "livraison"
           ? T(`Ta commande ${n} est prête, elle part très vite avec le livreur.`, `Votre commande ${n} est prête, elle part très vite avec le livreur.`, `Your order ${n} is ready and will leave with the courier shortly.`)
           : c.mode === "sur_place"
-            ? T(`Ta commande ${n} est prête, on te l'apporte à ta table.`, `Votre commande ${n} est prête, nous vous l'apportons à votre table.`, `Your order ${n} is ready, we're bringing it to your table.`)
+            ? T(`Ta commande ${n} est prête, je te l'apporte à ta table.`, `Votre commande ${n} est prête, je vous l'apporte à votre table.`, `Your order ${n} is ready, we're bringing it to your table.`)
             : T(`Ta commande ${n} est prête, tu peux venir la récupérer.`, `Votre commande ${n} est prête, vous pouvez venir la récupérer.`, `Your order ${n} is ready for pick-up.`)
       }`;
     case "en_livraison": {
@@ -1569,8 +1569,8 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           total: prix(commande.total),
           consigne: lp
             ? `Remercie le client et donne le numéro. Le lien de paiement ${lp.fournisseur} est ajouté automatiquement à la fin de ton message : ne l'écris pas et n'invente aucun lien.` +
-              (lp.obligatoire ? " Dis que la commande sera transmise au restaurant dès que le paiement sera confirmé." : " Dis que le restaurant va confirmer la commande (il recevra un message à l'acceptation).")
-            : "Remercie le client, donne le numéro et dis que le restaurant va confirmer la commande (il recevra un message à l'acceptation)." + (p.paiement === "lien" ? ` Rappelle le paiement : ${r.paiement.lien_texte}.` : ""),
+              (lp.obligatoire ? " Dis, à la première personne, que tu lances la commande dès que le paiement est confirmé." : " Dis, à la première personne, que tu confirmes la commande très vite (le client recevra un message à l'acceptation).")
+            : "Remercie le client, donne le numéro et dis, à la première personne, que tu confirmes la commande très vite (il recevra un message à l'acceptation)." + (p.paiement === "lien" ? ` Rappelle le paiement : ${r.paiement.lien_texte}.` : ""),
         });
       } catch (erreur) {
         if (erreur instanceof ErreurLienPaiement) {
@@ -1580,11 +1580,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             erreur:
               autres.length > 0
                 ? `Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Propose au client un autre moyen accepté (${autres.map(libellePaiement).join(", ")}), refais le récapitulatif, puis attends sa confirmation.`
-                : "Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Excuse-toi et passe la main à l'équipe avec l'outil de transfert s'il est disponible, sinon dis que l'équipe va recontacter le client.",
+                : "Le paiement en ligne est momentanément indisponible et la commande n'est pas enregistrée. Excuse-toi et passe la main à l'équipe avec l'outil de transfert s'il est disponible, sinon dis que tu reviens vers le client très vite.",
             ...(autres.length > 0 ? { paiements_possibles: autres } : {}),
           });
         }
-        return sortie({ succes: false, erreur: "La commande n'a pas pu être enregistrée : dis au client que l'équipe va le recontacter." });
+        return sortie({ succes: false, erreur: "La commande n'a pas pu être enregistrée : dis au client que tu reviens vers lui très vite." });
       }
     }
     default:
@@ -1635,7 +1635,7 @@ export function auTutoiement(t: string): string {
     .replace(/Vous pouvez aussi partager votre localisation/g, "Tu peux aussi partager ta localisation")
     .replace(/Vous pouvez écrire votre commande/g, "Tu peux écrire ta commande")
     .replace(/Quelle est votre adresse/g, "Quelle est ton adresse")
-    .replace(/vérifier que nous livrons chez vous/g, "vérifier que nous livrons chez toi");
+    .replace(/vérifier que je livre chez vous/g, "vérifier que je livre chez toi");
 }
 
 function questionAdresseVous(livraison: ReglagesCommande["livraison"], canal: string): { consigne: string; question: string } {
@@ -1802,7 +1802,7 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
     const modes = listeOu(autres.map((m) => libelleMode(m).toLowerCase()), langue);
     return q(
       "sur_place_ferme",
-      T(`Nous ne prenons pas de commande sur place pour le moment. Tu préfères ${modes} ?`, `Nous ne prenons pas de commande sur place pour le moment. Souhaitez-vous ${modes} ?`, `We're not taking dine-in orders right now. Would you like ${modes}?`),
+      T(`Je ne prends pas de commande sur place pour le moment. Tu préfères ${modes} ?`, `Je ne prends pas de commande sur place pour le moment. Souhaitez-vous ${modes} ?`, `We're not taking dine-in orders right now. Would you like ${modes}?`),
       T(`Il me manque juste le mode : ${modes} ?`, `Il me manque juste le mode : ${modes} ?`, `I just need to know: ${modes}?`),
       T(`La commande sur place n'est pas possible pour l'instant. Touche un des boutons ci-dessous (${modes}).`, `La commande sur place n'est pas possible pour l'instant. Touchez un des boutons ci-dessous (${modes}).`, `Dine-in isn't possible right now. Tap one of the buttons below (${modes}).`),
       boutons(autres.map((m) => ({ id: `MODE:${m}`, titre: libelleMode(m) })))
@@ -1850,7 +1850,7 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
         "code_postal",
         T("Quel est le code postal de ton adresse de livraison ?", "Quel est le code postal de votre adresse de livraison ?", "What is the postcode of your delivery address?"),
         T("Il me manque juste le code postal de ton adresse de livraison.", "Il me manque juste le code postal de votre adresse de livraison.", "I just need the postcode of your delivery address."),
-        T(`Pour vérifier que nous livrons chez toi, écris seulement le code postal de ton adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, `Pour vérifier que nous livrons chez vous, écrivez seulement le code postal de votre adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, "To check that we deliver to you, just type your postcode.")
+        T(`Pour vérifier que je livre chez toi, écris seulement le code postal de ton adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, `Pour vérifier que je livre chez vous, écrivez seulement le code postal de votre adresse${exempleCp ? `, par exemple « ${exempleCp} »` : ""}.`, "To check that we deliver to you, just type your postcode.")
       );
     }
     if (manque("le quartier")) {
@@ -1858,23 +1858,23 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
         "quartier",
         T("Dans quel quartier faut-il livrer ?", "Dans quel quartier faut-il livrer ?", "Which area should we deliver to?"),
         T("Il me manque juste ton quartier de livraison.", "Il me manque juste votre quartier de livraison.", "I just need your delivery area."),
-        T("Pour vérifier que nous livrons chez toi, écris seulement le nom de ton quartier.", "Pour vérifier que nous livrons chez vous, écrivez seulement le nom de votre quartier.", "To check that we deliver to you, just type the name of your area.")
+        T("Pour vérifier que je livre chez toi, écris seulement le nom de ton quartier.", "Pour vérifier que je livre chez vous, écrivez seulement le nom de votre quartier.", "To check that we deliver to you, just type the name of your area.")
       );
     }
     if (manque("une adresse dans une zone")) {
       const question = questionAdresse(r.livraison, ctx.canal, !!ctx.tutoiement).question;
       return q(
         "hors_zone",
-        en ? `We don't deliver to this address yet. Please give another address${retrait ? ", or pick up your order" : ""}.` : `Nous ne livrons pas encore à cette adresse. ${question}${retrait ? T(" Tu peux aussi venir chercher ta commande.", " Vous pouvez aussi venir chercher votre commande.", "") : ""}`,
-        T(`Nous ne livrons pas encore à cette adresse. Il me manque juste une adresse dans notre zone de livraison${retrait ? ", ou tu peux passer en retrait" : ""}.`, `Nous ne livrons pas encore à cette adresse. Il me manque juste une adresse dans notre zone de livraison${retrait ? ", ou vous pouvez passer en retrait" : ""}.`, `We don't deliver to this address yet. I need an address in our delivery area${retrait ? ", or you can pick up" : ""}.`),
-        T(`Ton adresse est en dehors de notre zone de livraison. Écris une autre adresse${retrait ? ", ou touche « À emporter » pour venir chercher ta commande" : ""}.`, `Votre adresse est en dehors de notre zone de livraison. Écrivez une autre adresse${retrait ? ", ou touchez « À emporter » pour venir chercher votre commande" : ""}.`, `Your address is outside our delivery area. Type another address${retrait ? ', or tap "Pick up"' : ""}.`),
+        en ? `We don't deliver to this address yet. Please give another address${retrait ? ", or pick up your order" : ""}.` : `Je ne livre pas encore à cette adresse. ${question}${retrait ? T(" Tu peux aussi venir chercher ta commande.", " Vous pouvez aussi venir chercher votre commande.", "") : ""}`,
+        T(`Je ne livre pas encore à cette adresse. Il me manque juste une adresse dans ma zone de livraison${retrait ? ", ou tu peux passer en retrait" : ""}.`, `Je ne livre pas encore à cette adresse. Il me manque juste une adresse dans ma zone de livraison${retrait ? ", ou vous pouvez passer en retrait" : ""}.`, `We don't deliver to this address yet. I need an address in our delivery area${retrait ? ", or you can pick up" : ""}.`),
+        T(`Ton adresse est en dehors de ma zone de livraison. Écris une autre adresse${retrait ? ", ou touche « À emporter » pour venir chercher ta commande" : ""}.`, `Votre adresse est en dehors de ma zone de livraison. Écrivez une autre adresse${retrait ? ", ou touchez « À emporter » pour venir chercher votre commande" : ""}.`, `Your address is outside our delivery area. Type another address${retrait ? ', or tap "Pick up"' : ""}.`),
         boutons(boutonRetrait)
       );
     }
     if (manque("la position du client")) {
       return q(
         "position",
-        T("Peux-tu partager ta localisation WhatsApp, pour vérifier que nous livrons chez toi ?", "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que nous livrons chez vous ?", "Could you share your WhatsApp location so we can check that we deliver to you?"),
+        T("Peux-tu partager ta localisation WhatsApp, pour vérifier que je livre chez toi ?", "Pouvez-vous partager votre localisation WhatsApp, pour vérifier que je livre chez vous ?", "Could you share your WhatsApp location so we can check that we deliver to you?"),
         T("Il me manque juste ta localisation WhatsApp, pour vérifier la distance.", "Il me manque juste votre localisation WhatsApp, pour vérifier la distance.", "I just need your WhatsApp location to check the distance."),
         T("Touche le trombone (ou le +) en bas de WhatsApp, puis « Localisation », et envoie ta position actuelle.", "Touchez le trombone (ou le +) en bas de WhatsApp, puis « Localisation », et envoyez votre position actuelle.", 'Tap the paperclip (or +) in WhatsApp, then "Location", and send your current location.')
       );
@@ -1908,7 +1908,7 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
     if (manque("le numéro de téléphone")) {
       return q(
         "telephone",
-        T("Quel numéro de téléphone pouvons-nous donner au livreur ?", "Quel numéro de téléphone pouvons-nous donner au livreur ?", "What phone number can we give the courier?"),
+        T("Quel numéro de téléphone je peux donner au livreur ?", "Quel numéro de téléphone puis-je donner au livreur ?", "What phone number can we give the courier?"),
         T("Il me manque juste un numéro de téléphone pour le livreur.", "Il me manque juste un numéro de téléphone pour le livreur.", "I just need a phone number for the courier."),
         T("Le livreur peut avoir besoin de t'appeler : écris ton numéro de téléphone, par exemple « +33 6 12 34 56 78 ».", "Le livreur peut avoir besoin de vous appeler : écrivez votre numéro de téléphone, par exemple « +33 6 12 34 56 78 ».", 'The courier may need to call you: type your phone number, e.g. "+33 6 12 34 56 78".')
       );
@@ -2401,11 +2401,11 @@ export function messageConditions(ctx: ContexteRestaurant, maintenant: Date, lan
   const T = ton(ctx, langue);
   const en = langue === "en";
   const parties: string[] = [];
-  if ((ctx.candidats?.length ?? 0) > 1) parties.push(T(`Je te prépare ça depuis notre restaurant *${ctx.etablissement.nom}*.`, `Je vous prépare cela depuis notre restaurant *${ctx.etablissement.nom}*.`, `I'll prepare it at our *${ctx.etablissement.nom}* restaurant.`));
+  if ((ctx.candidats?.length ?? 0) > 1) parties.push(T(`Je te prépare ça depuis *${ctx.etablissement.nom}*.`, `Je vous prépare cela depuis *${ctx.etablissement.nom}*.`, `I'll prepare it at our *${ctx.etablissement.nom}* restaurant.`));
   if (p.mode === "sur_place" && p.table_nom) parties.push(en ? `Table ${p.table_nom}, noted.` : `Table ${p.table_nom}, c'est noté.`);
   if (!ctx.evaluation.ouvert && ctx.evaluation.premier) {
     const h = libelleCreneau(ctx.evaluation.premier, maintenant, ctx.creneaux.fuseau);
-    parties.push(T(`Nous sommes fermés pour le moment : je te la prépare pour ${h} au plus tôt.`, `Nous sommes fermés pour le moment : je vous la prépare pour ${h} au plus tôt.`, `We're closed right now: I'll have it ready for ${h} at the earliest.`));
+    parties.push(T(`Je suis fermé pour le moment : je te la prépare pour ${h} au plus tôt.`, `Je suis fermé pour le moment : je vous la prépare pour ${h} au plus tôt.`, `We're closed right now: I'll have it ready for ${h} at the earliest.`));
   }
   // Offres en cours.
   const offres: string[] = [];
@@ -2926,8 +2926,8 @@ async function reponseBoutonAncien(x: ContexteExecutionRestaurant, run: Executio
       pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: `AJOUT_COMMANDE:${ref}`, titre: T("Oui, l'ajouter", "Oui, l'ajouter", "Yes, add it") }] } : null;
       return run.fin(
         T(
-          `Ta commande ${n} n'est pas encore acceptée : je peux encore y ajouter ${produit.nom} (${prix}). On l'ajoute ?`,
-          `Votre commande ${n} n'est pas encore acceptée : je peux encore y ajouter ${produit.nom} (${prix}). On l'ajoute ?`,
+          `Ta commande ${n} n'est pas encore acceptée : je peux encore y ajouter ${produit.nom} (${prix}). Je l'ajoute ?`,
+          `Votre commande ${n} n'est pas encore acceptée : je peux encore y ajouter ${produit.nom} (${prix}). Je l'ajoute ?`,
           `Your order ${n} hasn't been accepted by the restaurant yet: I can add ${produit.nom} (${prix}). Shall I add it?`
         )
       );
