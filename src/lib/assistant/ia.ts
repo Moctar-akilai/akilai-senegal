@@ -1,4 +1,4 @@
-import { textePromptMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { prenomPlausible, textePromptMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { consignesCollaboration, NOM_OUTIL_RECOMMANDER, OUTIL_RECOMMANDER } from "./collaboration-commun";
 import { executerRecommandation, type ContexteCollaboration } from "./collaboration";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
@@ -59,6 +59,9 @@ import {
   pareilQueLaDerniereFois,
   demandeMenuExplicite,
   suiteApresMenu,
+  phraseEtablissementAuto,
+  questionPositionEtablissement,
+  questionPositionPosee,
   type ContexteRestaurant,
   type PiecesRestaurant,
 } from "./outils-restaurant";
@@ -553,7 +556,10 @@ async function genererReponseInterne(
     pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
   const avecResto = (r: ReponseAssistant): ReponseAssistant =>
     restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee || piecesResto.avant?.length) ? { ...r, restaurant: piecesResto } : r;
-  const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecResto(avecPieces(traces.length > 0 ? { ...r, outils: traces } : r));
+  // Message d'accueil de l'établissement (premier contact ou longue absence)
+  // en tête de la réponse de ce tour.
+  const avecAccueil = (r: ReponseAssistant): ReponseAssistant => (restaurant?.accueil && r.texte && !r.texte.startsWith(restaurant.accueil) ? { ...r, texte: `${restaurant.accueil}\n\n${r.texte}` } : r);
+  const avecTraces = (r: ReponseAssistant): ReponseAssistant => avecAccueil(avecResto(avecPieces(traces.length > 0 ? { ...r, outils: traces } : r)));
   const repondre = (texte: string): ReponseAssistant => avecTraces({ texte: adapterAuCanal(texte, contexte.capacites) });
   // Rendez-vous non enregistré : l'équipe confirme (transfert).
   const transfertRendezVous = (motif: string): ReponseAssistant =>
@@ -588,27 +594,45 @@ async function genererReponseInterne(
   // Plusieurs restaurants sur ce numéro : choix du restaurant d'abord.
   if (restaurant && restaurant.candidats && restaurant.candidats.length > 1 && contexte.supabase) {
     const tu = restaurant.tutoiement;
+    const x = { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant };
+    // Établissement choisi automatiquement (le plus proche qui livre
+    // l'adresse habituelle, la position partagée ou l'adresse écrite) :
+    // annoncé en une phrase, puis la suite (mode, menu…), sans OpenAI.
+    const auto = restaurant.etablissementAuto;
+    if (auto && restaurant.panier.articles.length === 0) {
+      const phrase = phraseEtablissementAuto(auto, !!tu, piecesResto.langue);
+      const salut = auto.source === "habituelle" ? (tu ? "Avec plaisir ! 😊" : "Avec plaisir ! 😊") : piecesResto.langue === "en" ? "Got it! 😊" : "C'est noté ! 😊";
+      const r = await debutCommande(x, piecesResto.langue === "en" ? `${salut} ${phrase}` : `${salut} ${phrase}`);
+      if (r) {
+        traces.push({ outil: "choisir_etablissement", succes: true });
+        for (const o of r.outils) traces.push({ outil: o, succes: true });
+        return avecTraces({ texte: r.texte });
+      }
+    }
     if (restaurant.choixApplique?.type === "etablissement" && restaurant.interactifs) {
-      // Restaurant choisi : mode et adresse, puis conditions et menu.
-      const r = await debutCommande({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }, piecesResto.langue === "en" ? "Noted! 😊" : "C'est noté ! 😊");
+      // Restaurant choisi dans la liste : mode et adresse, puis conditions et menu.
+      const r = await debutCommande(x, piecesResto.langue === "en" ? "Noted! 😊" : "C'est noté ! 😊");
       if (r) {
         for (const o of r.outils) traces.push({ outil: o, succes: true });
         return avecTraces({ texte: r.texte });
       }
     }
     if (!restaurant.panier.etablissement_choisi) {
-      const position = !!dernierClient?.metadonnees?.localisation_client;
-      if (position) {
-        await executerResto("choisir_etablissement", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant });
+      // Réponse à la question de position non localisée : liste des
+      // restaurants (jamais la même question une seconde fois).
+      if (questionPositionPosee(restaurant.dernierSortant) && !intentionCommande(dernierClient?.contenu)) {
+        await executerResto("choisir_etablissement", "{}", x);
         traces.push({ outil: "choisir_etablissement", succes: true });
-        return avecTraces({ texte: tu ? "Voici nos restaurants, du plus proche au plus loin. Choisis celui qui te convient :" : "Voici nos restaurants, du plus proche au plus loin. Choisissez celui qui vous convient :" });
-      }
-      if (intentionCommande(dernierClient?.contenu)) {
         return avecTraces({
           texte: tu
-            ? "Avec plaisir ! Pour te proposer le restaurant le plus proche, dis-moi ton adresse ou ta ville (tu peux aussi partager ta localisation)."
-            : "Avec plaisir ! Pour vous proposer le restaurant le plus proche, indiquez-moi votre adresse ou votre ville (vous pouvez aussi partager votre localisation).",
+            ? "Je n'ai pas réussi à situer cette adresse. Choisis le restaurant qui te convient dans la liste :"
+            : "Je n'ai pas réussi à situer cette adresse. Choisissez le restaurant qui vous convient dans la liste :",
         });
+      }
+      if (intentionCommande(dernierClient?.contenu) || demandeMenuSeule(dernierClient?.contenu, restaurant.menu)) {
+        // Le message d'accueil nomme déjà le client : pas de prénom répété.
+        const prenom = restaurant.accueil ? null : prenomPlausible(restaurant.contact.nom?.split(/\s+/)[0]);
+        return avecTraces({ texte: `Avec plaisir${prenom ? ` ${prenom}` : ""} ! 😊 ${questionPositionEtablissement(!!tu, piecesResto.langue)}` });
       }
     }
   }

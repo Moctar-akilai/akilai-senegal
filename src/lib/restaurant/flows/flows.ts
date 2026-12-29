@@ -564,6 +564,21 @@ async function dernieresDuClient(supabase: SupabaseClient, s: Session, menu: Men
 
 const cacheImages = new Map<string, { b64: string; le: number }>();
 
+// Tailles des images du menu WhatsApp : vignette des listes (affichée en
+// petit carré) et photo de la fiche du plat. Images légères pour que chaque
+// réponse du point de terminaison reste rapide (mesuré par le rejeu du menu
+// de démonstration : tests/restaurant-demo-burger.test.ts).
+export const TAILLE_VIGNETTE_FLOW = 72;
+export const TAILLE_PHOTO_FICHE_FLOW = 480;
+export async function compresserImageFlow(image: Buffer, taille: number): Promise<string> {
+  const jpeg = await sharp(image)
+    .rotate()
+    .resize(taille, taille, { fit: "cover" })
+    .jpeg({ quality: taille > 200 ? 68 : 58, mozjpeg: true, chromaSubsampling: "4:2:0" })
+    .toBuffer();
+  return jpeg.toString("base64");
+}
+
 async function imageBase64(supabase: SupabaseClient, chemin: string, taille: number): Promise<string | null> {
   const cle = `${taille}:${chemin}`;
   const c = cacheImages.get(cle);
@@ -571,8 +586,7 @@ async function imageBase64(supabase: SupabaseClient, chemin: string, taille: num
   try {
     const { data } = await supabase.storage.from(BUCKET_RESTAURANT).download(chemin);
     if (!data) return null;
-    const jpeg = await sharp(Buffer.from(await data.arrayBuffer())).resize(taille, taille, { fit: "cover" }).jpeg({ quality: taille > 200 ? 75 : 65 }).toBuffer();
-    const b64 = jpeg.toString("base64");
+    const b64 = await compresserImageFlow(Buffer.from(await data.arrayBuffer()), taille);
     if (cacheImages.size > 500) cacheImages.clear();
     cacheImages.set(cle, { b64, le: Date.now() });
     return b64;
@@ -594,7 +608,7 @@ async function miniatures(supabase: SupabaseClient, photos: Record<string, strin
   await Promise.all(
     ids.slice(0, 20).map(async (id) => {
       if (!photos[id]) return;
-      const b = await imageBase64(supabase, photos[id], 120);
+      const b = await imageBase64(supabase, photos[id], TAILLE_VIGNETTE_FLOW);
       if (b) r[id] = b;
     })
   );
@@ -692,7 +706,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   };
   const ficheProduit = async (ref: string, categorie: string, t: number, opts: { erreur?: string | null; saisie?: SaisieFiche | null; ligne?: ArticlePanier | null } = {}) => {
     const id = toutesLesRefs.find((x) => x.ref === ref)?.id;
-    const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
+    const image = id && photos[id] ? await imageBase64(supabase, photos[id], TAILLE_PHOTO_FICHE_FLOW) : null;
     // v7 : « Un petit extra ? » n'est plus sur la fiche mais sur un écran à
     // part juste avant le résumé (versRecap).
     return ecranProduit(menu, ref, categorie, image, { ...opts, extras: [], tour: t, tutoiement });
@@ -932,7 +946,7 @@ async function reponseClassique(x: ContexteClassique): Promise<ReponseEndpoint> 
   };
   const ficheProduit = async (ref: string, categorie: string, opts: { erreur?: string | null; message?: string | null } = {}) => {
     const id = toutesLesRefs.find((r) => r.ref === ref)?.id;
-    const image = id && photos[id] ? await imageBase64(supabase, photos[id], 600) : null;
+    const image = id && photos[id] ? await imageBase64(supabase, photos[id], TAILLE_PHOTO_FICHE_FLOW) : null;
     const extras = v3.extrasPour(menu, ref, ventes);
     if (extras.length && !panier.vente_detail?.menu_vu) {
       panier.vente_detail = { ...(panier.vente_detail ?? { type: "menu", ref_id: null, sous_total_avant: 0, articles_avant: [] }), menu_vu: true };

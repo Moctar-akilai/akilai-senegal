@@ -34,7 +34,40 @@ export type ReglagesExperience = {
   // confirmation), les deux, ou aucune ; suggestion générale proposée après
   // le récapitulatif.
   ventes: ReglagesVentes;
+  // Message d'accueil : envoyé au premier contact ou après une longue
+  // absence (ABSENCE_ACCUEIL_JOURS), jamais à chaque commande.
+  accueil: ReglagesAccueil;
 };
+export type ReglagesAccueil = { actif: boolean; texte: string | null };
+export const ACCUEIL_DEFAUT: ReglagesAccueil = { actif: false, texte: null };
+export const ABSENCE_ACCUEIL_JOURS = 30;
+export const LONGUEUR_ACCUEIL = 400;
+export const VARIABLES_ACCUEIL = ["{prenom}", "{nom}"] as const;
+export const TEXTE_ACCUEIL_DEFAUT = {
+  tu: "Bonjour {prenom}, bienvenue chez {nom} ! Ici, tu commandes directement dans le chat : tu choisis, tu paies, je prépare et je te livre.",
+  vous: "Bonjour {prenom}, bienvenue chez {nom} ! Ici, vous commandez directement dans le chat : vous choisissez, vous payez, je prépare et je vous livre.",
+};
+export function lireAccueil(v: unknown): ReglagesAccueil {
+  const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const texte = typeof o.texte === "string" && o.texte.trim() ? o.texte.trim().slice(0, LONGUEUR_ACCUEIL) : null;
+  return { actif: o.actif === true, texte };
+}
+// Texte final : variables remplacées ; prénom inconnu → « Bonjour, … »
+// (virgule et espace retirés proprement).
+export function texteAccueil(r: ReglagesAccueil, opts: { tutoiement: boolean; prenom: string | null; nom: string }): string | null {
+  if (!r.actif) return null;
+  const base = r.texte ?? (opts.tutoiement ? TEXTE_ACCUEIL_DEFAUT.tu : TEXTE_ACCUEIL_DEFAUT.vous);
+  let t = base.replace(/\{nom\}/g, opts.nom);
+  t = opts.prenom ? t.replace(/\{prenom\}/g, opts.prenom) : t.replace(/\s*\{prenom\}\s*(?=[,!.?])/g, "").replace(/\s*\{prenom\}/g, "");
+  return t.replace(/\s{2,}/g, " ").trim() || null;
+}
+// Premier contact ou longue absence : aucun message avant celui-ci, ou le
+// précédent date de plus de ABSENCE_ACCUEIL_JOURS jours.
+export function accueilDu(precedentLe: string | null | undefined, maintenant: Date): boolean {
+  if (!precedentLe) return true;
+  const t = Date.parse(precedentLe);
+  return Number.isFinite(t) && maintenant.getTime() - t >= ABSENCE_ACCUEIL_JOURS * 86_400_000;
+}
 export type ModeVentes = "menu" | "apres" | "les_deux" | "aucune";
 export type ReglagesVentes = { mode: ModeVentes; suggestion_generale: string | null };
 export const MODES_VENTES: ModeVentes[] = ["apres", "menu", "les_deux", "aucune"];
@@ -72,6 +105,7 @@ export const EXPERIENCE_DEFAUT: ReglagesExperience = {
   messages: {},
   reclamations: RECLAMATIONS_DEFAUT,
   ventes: VENTES_DEFAUT,
+  accueil: ACCUEIL_DEFAUT,
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -103,6 +137,7 @@ export function lireExperience(v: unknown): ReglagesExperience {
     messages: lireMessagesSuivi(o.messages),
     reclamations: lireReclamations(o.reclamations),
     ventes: lireVentes(o.ventes),
+    accueil: lireAccueil(o.accueil),
   };
 }
 
@@ -186,7 +221,14 @@ export function validerExperience(v: unknown, devise: Devise): ReglagesExperienc
   if (vb.mode !== undefined && !MODES_VENTES.includes(vb.mode as ModeVentes)) return "Ventes additionnelles : choix invalide.";
   if (vb.suggestion_generale && (typeof vb.suggestion_generale !== "string" || !/^[0-9a-f-]{36}$/i.test(vb.suggestion_generale))) return "Ventes additionnelles : suggestion générale invalide.";
   const ventes = lireVentes(vb);
-  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages, reclamations, ventes };
+  const ab = objet(o.accueil);
+  if (typeof ab.texte === "string" && ab.texte.trim().length > LONGUEUR_ACCUEIL) return `Message d'accueil : ${LONGUEUR_ACCUEIL} caractères au plus.`;
+  if (typeof ab.texte === "string") {
+    const inconnue = (ab.texte.match(/\{[^}]*\}/g) ?? []).find((v) => !(VARIABLES_ACCUEIL as readonly string[]).includes(v));
+    if (inconnue) return `Message d'accueil : variable ${inconnue} inconnue (variables possibles : ${VARIABLES_ACCUEIL.join(", ")}).`;
+  }
+  const accueil = lireAccueil(ab);
+  return { ton: o.ton === "vouvoiement" ? "vouvoiement" : "tutoiement", frais_service: frais, offres: { bienvenue, produit_offert, codes }, messages, reclamations, ventes, accueil };
 }
 
 export function arrondir(v: number, devise: Devise) {

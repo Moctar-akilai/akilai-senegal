@@ -75,7 +75,7 @@ import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from 
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, paysEtablissement } from "@/lib/restaurant/geocodage";
-import { calculerFraisService, calculerOffres, totalCommande, ventesApresRecap, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
+import { accueilDu, calculerFraisService, calculerOffres, texteAccueil, totalCommande, ventesApresRecap, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 import { gestesValables } from "@/lib/restaurant/reclamations";
 import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
 import { attribuerRelance, derniereCommandeValide, dernieresCommandesValides, type DerniereCommande } from "@/lib/restaurant/fidelisation";
@@ -145,6 +145,12 @@ export type ContexteRestaurant = {
   gestes?: GesteValable[];
   // Plusieurs établissements sur ce numéro : candidats et choix du client.
   candidats?: CandidatEtablissement[];
+  // Établissement choisi automatiquement pour ce message (plusieurs sur le
+  // numéro) : annoncé en une phrase avant la suite.
+  etablissementAuto?: ChoixEtablissementAuto | null;
+  // Message d'accueil de l'établissement (premier contact ou longue
+  // absence) : placé en tête de la réponse de ce tour.
+  accueil?: string | null;
   // Commande de cette conversation qui attend son paiement obligatoire.
   commandeEnAttente?: { id: string; numero: number } | null;
   // Commande de cette conversation en cours (ou terminée depuis moins de
@@ -291,7 +297,8 @@ export async function chargerContexteRestaurant(
     contact: { nom: string | null; telephone: string | null; memoire?: MemoireContact };
     historique: MessageHisto[];
     maintenant: Date;
-  }
+  },
+  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean } = {}
 ): Promise<ContexteRestaurant | null> {
   // Seules les conversations WhatsApp reçues sur le numéro choisi pour un
   // établissement reçoivent les outils de commande (jamais Facebook,
@@ -368,13 +375,64 @@ export async function chargerContexteRestaurant(
   // d'abord). Un changement d'établissement vide le panier (menus différents).
   const choixEtab = /^ETAB:([0-9a-f-]{36})$/i.exec(choixInteractif(dernier?.metadonnees) ?? "")?.[1];
   const choisi = choixEtab ? actifs.find((e) => e.id === choixEtab) : undefined;
-  const etablissement = choisi ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
-  const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
-  if (actifs.length === 1) panier.etablissement_choisi = true;
-  else if (choisi) panier.etablissement_choisi = true;
   const memoireContact = lireMemoire(entree.contact.memoire);
-  const [candidats, creneaux, donnees, tables, adresse, recentes, gestesLus] = await Promise.all([
-    actifs.length > 1 ? candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : Promise.resolve(undefined),
+  // Dernière position partagée par le client (WhatsApp), 2 h au plus.
+  let positionClient: ContexteRestaurant["positionClient"] = null;
+  for (const m of [...entree.historique].reverse()) {
+    const loc = m.direction === "entrant" ? (m.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined) : undefined;
+    if (loc && typeof loc.latitude === "number" && typeof loc.longitude === "number" && maintenant.getTime() - Date.parse(m.created_at ?? "") < EXPIRATION_PANIER_MS) {
+      positionClient = { latitude: loc.latitude, longitude: loc.longitude, adresse: loc.adresse ?? null };
+      break;
+    }
+  }
+  const dernierSortant = (() => {
+    const h = entree.historique;
+    const i = dernier ? h.lastIndexOf(dernier) : h.length;
+    for (let k = i - 1; k >= 0; k--) if (h[k].direction === "sortant") return h[k].contenu ?? null;
+    return null;
+  })();
+  // Plusieurs établissements : choix automatique du plus proche qui livre
+  // (adresse habituelle, position partagée, ville ou adresse écrite), sinon
+  // question au client (questionPositionEtablissement) ou liste ETAB:.
+  const candidats = actifs.length > 1 ? await candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : undefined;
+  const dejaChoisi = !!existant?.etablissement_choisi && actifs.some((e) => e.id === existant!.etablissement_id);
+  const auto =
+    candidats && !choisi && !dejaChoisi
+      ? await etablissementAutomatique({
+          actifs,
+          candidats,
+          memoire: memoireContact,
+          position: positionClient,
+          dernierTexte: dernier?.contenu ?? null,
+          dernierSortant,
+          geocoder: options.geocoder,
+          geocodage: options.geocodage,
+        })
+      : null;
+  const etablissement = choisi ?? actifs.find((e) => e.id === auto?.id) ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
+  const panier: Panier = existant && existant.etablissement_id === etablissement.id ? { ...panierVide(etablissement.id), ...existant } : panierVide(etablissement.id);
+  if (actifs.length === 1 || choisi || auto) panier.etablissement_choisi = true;
+  if (auto && panier.articles.length === 0) {
+    const modes = etablissement.reglages.modes;
+    if (auto.livre && auto.adresse) {
+      // Le client vient d'écrire son adresse ou de partager sa position :
+      // livraison à cette adresse, jamais redemandée.
+      panier.mode = "livraison";
+      panier.adresse = {
+        texte: auto.adresse.texte,
+        quartier: null,
+        code_postal: auto.adresse.code_postal,
+        ville: auto.adresse.ville,
+        latitude: auto.adresse.latitude,
+        longitude: auto.adresse.longitude,
+        zone: null,
+        confirmee: !!auto.adresse.texte || auto.source === "position",
+      };
+    } else if (!auto.livre) {
+      panier.mode = modes.includes("a_emporter") ? "a_emporter" : modes.includes("sur_place") ? "sur_place" : null;
+    }
+  }
+  const [creneaux, donnees, tables, adresse, recentes, gestesLus] = await Promise.all([
     chargerContexteCreneaux(supabase, entree.gestionnaireId, etablissement.id, maintenant),
     lireMenu(supabase, entree.gestionnaireId, etablissement),
     listerTables(supabase, entree.gestionnaireId, etablissement.id),
@@ -419,16 +477,6 @@ export async function chargerContexteRestaurant(
     if (choixApplique?.succes && ref) ajoutsMessage.push(ref.toUpperCase());
   }
 
-  // Dernière position partagée par le client (WhatsApp), 2 h au plus.
-  let positionClient: ContexteRestaurant["positionClient"] = null;
-  for (const m of [...entree.historique].reverse()) {
-    const loc = m.direction === "entrant" ? (m.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined) : undefined;
-    if (loc && typeof loc.latitude === "number" && typeof loc.longitude === "number" && maintenant.getTime() - Date.parse(m.created_at ?? "") < EXPIRATION_PANIER_MS) {
-      positionClient = { latitude: loc.latitude, longitude: loc.longitude, adresse: loc.adresse ?? null };
-      break;
-    }
-  }
-
   const ctx: ContexteRestaurant = {
     gestionnaireId: entree.gestionnaireId,
     conversationId: entree.conversation.id,
@@ -451,11 +499,18 @@ export async function chargerContexteRestaurant(
     interactifs: entree.conversation.canal === "whatsapp",
     choixApplique,
     dernierMessage: dernier?.contenu ?? null,
-    dernierSortant: (() => {
+    dernierSortant,
+    etablissementAuto: auto,
+    accueil: (() => {
       const h = entree.historique;
-      const i = dernier ? h.lastIndexOf(dernier) : h.length;
-      for (let k = i - 1; k >= 0; k--) if (h[k].direction === "sortant") return h[k].contenu ?? null;
-      return null;
+      const i = dernier ? h.lastIndexOf(dernier) : -1;
+      if (i < 0) return null;
+      if (!accueilDu(i > 0 ? h[i - 1].created_at : null, maintenant)) return null;
+      return texteAccueil(etablissement.reglages.experience.accueil, {
+        tutoiement: etablissement.reglages.experience.ton === "tutoiement",
+        prenom: prenomPlausible(entree.contact.nom?.split(/\s+/)[0]),
+        nom: nomMarque(actifs.map((e) => e.nom), etablissement.nom),
+      });
     })(),
     ajoutsMessage,
     panierAbandonne,
@@ -868,6 +923,7 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   const devise = e.devise;
   const f = ctx.creneaux.fuseau;
   const lignes: string[] = [];
+  if (ctx.accueil) lignes.push("- Le message d'accueil de l'établissement est placé avant ta réponse : ne salue pas et ne te présente pas.");
   const etat = ctx.evaluation.ouvert
     ? "Commandes ouvertes"
     : `Commandes fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
@@ -2233,6 +2289,116 @@ export async function candidatsEtablissements(supabase: SupabaseClient, gestionn
   });
 }
 
+// Question posée quand plusieurs établissements partagent le numéro et que
+// rien ne permet de choisir (adresse habituelle absente ou non desservie).
+export function questionPositionEtablissement(tu: boolean, langue: Langue = "fr"): string {
+  if (langue === "en") return "Share your location or send me your town or address, and I'll prepare your order at my nearest restaurant.";
+  return tu
+    ? "Partage ta position ou écris-moi ta ville ou ton adresse, je te prépare ça depuis mon restaurant le plus proche."
+    : "Partagez votre position ou écrivez-moi votre ville ou votre adresse, je vous prépare ça depuis mon restaurant le plus proche.";
+}
+export const questionPositionPosee = (t: string | null | undefined) => !!t && /partage(z)? (ta|votre) position|share your location/i.test(t);
+
+// Nom de l'enseigne pour le message d'accueil : partie commune avant le
+// tiret quand plusieurs établissements partagent le numéro (« AkilAI Burger »),
+// sinon le nom de l'établissement.
+export function nomMarque(noms: string[], nom: string): string {
+  const avant = (n: string) => n.split(/\s[–—-]\s/)[0].trim();
+  if (noms.length > 1 && noms.every((n) => avant(n) === avant(noms[0]))) return avant(noms[0]);
+  return noms.length > 1 ? avant(nom) : nom;
+}
+
+// Nom court d'un établissement dans une phrase : « AkilAI Burger – Paris
+// Barbès » → « Paris Barbès » (partie après le tiret), sinon le nom entier.
+export function nomCourtEtablissement(nom: string): string {
+  const m = /\s[–—-]\s(.+)$/.exec(nom);
+  return (m?.[1] ?? nom).trim();
+}
+
+export type ChoixEtablissementAuto = {
+  id: string;
+  nom: string;
+  livre: boolean;
+  distanceKm: number | null;
+  source: "habituelle" | "position" | "adresse";
+  adresse: { texte: string | null; code_postal: string | null; ville: string | null; latitude: number; longitude: number } | null;
+};
+
+// Établissement le plus proche qui livre ce point (zones de chaque
+// établissement, calculées depuis sa propre adresse) ; aucun ne livre : le
+// plus proche pour un retrait (livre = false).
+export function etablissementLePlusProche(
+  actifs: EtablissementCommande[],
+  candidats: CandidatEtablissement[],
+  point: { latitude: number; longitude: number; texte?: string | null; code_postal?: string | null; quartier?: string | null }
+): { id: string; nom: string; livre: boolean; distanceKm: number | null } | null {
+  const classes = classerParDistance(candidats, point);
+  const livre = (c: (typeof classes)[number]) => {
+    const e = actifs.find((x) => x.id === c.id);
+    if (!e || !e.reglages.modes.includes("livraison") || c.latitude == null || c.longitude == null) return false;
+    const zones = e.reglages.livraison.zones;
+    if (zones.length === 0) return e.reglages.livraison.frais_mode === "uber";
+    const r = zonePour({ texte: point.texte ?? null, quartier: point.quartier ?? null, code_postal: point.code_postal ?? null, latitude: point.latitude, longitude: point.longitude, zone: null }, zones, { latitude: c.latitude, longitude: c.longitude });
+    return "zone" in r;
+  };
+  const qui = classes.find(livre);
+  if (qui) return { id: qui.id, nom: qui.nom, livre: true, distanceKm: qui.distance_km };
+  const proche = classes.find((c) => {
+    const e = actifs.find((x) => x.id === c.id);
+    return !!e && (e.reglages.modes.includes("a_emporter") || e.reglages.modes.includes("sur_place"));
+  });
+  return proche ? { id: proche.id, nom: proche.nom, livre: false, distanceKm: proche.distance_km } : null;
+}
+
+// Choix automatique de l'établissement quand plusieurs partagent le numéro :
+// 1. adresse habituelle (mémoire) desservie par l'un d'eux ;
+// 2. position partagée par le client ;
+// 3. réponse écrite à questionPositionEtablissement (ville ou adresse,
+//    géocodée). Rien de concluant : null (la question est posée).
+export async function etablissementAutomatique(args: {
+  actifs: EtablissementCommande[];
+  candidats: CandidatEtablissement[];
+  memoire: MemoireContact;
+  position: { latitude: number; longitude: number; adresse: string | null } | null;
+  dernierTexte: string | null;
+  dernierSortant: string | null;
+  geocoder?: typeof geocoderAdresse;
+  geocodage?: boolean;
+}): Promise<ChoixEtablissementAuto | null> {
+  const { actifs, candidats } = args;
+  const h = args.memoire.adresse;
+  if (h?.latitude != null && h.longitude != null) {
+    const r = etablissementLePlusProche(actifs, candidats, { latitude: h.latitude, longitude: h.longitude, texte: h.texte, code_postal: h.code_postal, quartier: h.quartier });
+    if (r?.livre) return { ...r, source: "habituelle", adresse: null };
+  }
+  if (args.position) {
+    const r = etablissementLePlusProche(actifs, candidats, args.position);
+    if (r) return { ...r, source: "position", adresse: { texte: args.position.adresse, code_postal: null, ville: null, latitude: args.position.latitude, longitude: args.position.longitude } };
+  }
+  const t = args.dernierTexte?.trim() ?? "";
+  if (t.length >= 2 && t.length <= 200 && questionPositionPosee(args.dernierSortant) && (args.geocodage ?? geocodageDisponible())) {
+    const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
+    const devise = actifs[0]?.devise ?? "EUR";
+    const g = await (args.geocoder ?? geocoderAdresse)(t, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise) }).catch(() => null);
+    if (g) {
+      const r = etablissementLePlusProche(actifs, candidats, { latitude: g.latitude, longitude: g.longitude, texte: g.adresse, code_postal: g.code_postal });
+      if (r) return { ...r, source: "adresse", adresse: { texte: g.precision === "exacte" ? g.adresse : null, code_postal: g.code_postal, ville: g.ville, latitude: g.latitude, longitude: g.longitude } };
+    }
+  }
+  return null;
+}
+
+// Phrase qui annonce l'établissement choisi automatiquement.
+export function phraseEtablissementAuto(choix: ChoixEtablissementAuto, tu: boolean, langue: Langue = "fr"): string {
+  const nom = nomCourtEtablissement(choix.nom);
+  const km = choix.distanceKm != null ? String(choix.distanceKm).replace(".", ",") : null;
+  if (langue === "en") return choix.livre ? `I'll prepare it at my ${nom} restaurant.` : `I don't deliver there yet. My nearest restaurant is ${nom}${km ? ` (${km} km)` : ""}: I'll prepare your order for pickup there.`;
+  if (choix.livre) return tu ? `Je te prépare ça depuis mon restaurant de ${nom}.` : `Je vous prépare ça depuis mon restaurant de ${nom}.`;
+  return tu
+    ? `Je ne livre pas encore à cette adresse. Mon restaurant le plus proche est celui de ${nom}${km ? ` (à ${km} km)` : ""} : je te prépare ta commande à emporter.`
+    : `Je ne livre pas encore à cette adresse. Mon restaurant le plus proche est celui de ${nom}${km ? ` (à ${km} km)` : ""} : je vous prépare votre commande à emporter.`;
+}
+
 // Classe les établissements du plus proche au plus loin (distance calculée
 // par le serveur ; sans coordonnées : à la fin).
 export function classerParDistance(candidats: CandidatEtablissement[], point: { latitude: number; longitude: number } | null) {
@@ -2418,7 +2584,7 @@ export function messageConditions(ctx: ContexteRestaurant, maintenant: Date, lan
   const T = ton(ctx, langue);
   const en = langue === "en";
   const parties: string[] = [];
-  if ((ctx.candidats?.length ?? 0) > 1) parties.push(T(`Je te prépare ça depuis *${ctx.etablissement.nom}*.`, `Je vous prépare cela depuis *${ctx.etablissement.nom}*.`, `I'll prepare it at our *${ctx.etablissement.nom}* restaurant.`));
+  if ((ctx.candidats?.length ?? 0) > 1 && !ctx.etablissementAuto) parties.push(T(`Je te prépare ça depuis *${ctx.etablissement.nom}*.`, `Je vous prépare cela depuis *${ctx.etablissement.nom}*.`, `I'll prepare it at our *${ctx.etablissement.nom}* restaurant.`));
   if (p.mode === "sur_place" && p.table_nom) parties.push(en ? `Table ${p.table_nom}, noted.` : `Table ${p.table_nom}, c'est noté.`);
   if (!ctx.evaluation.ouvert && ctx.evaluation.premier) {
     const h = libelleCreneau(ctx.evaluation.premier, maintenant, ctx.creneaux.fuseau);

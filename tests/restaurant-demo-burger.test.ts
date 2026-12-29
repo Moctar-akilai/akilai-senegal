@@ -1,0 +1,467 @@
+import { describe, expect, it } from "vitest";
+import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants } from "node:crypto";
+import sharp from "sharp";
+import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
+import { traiterRequeteFlow } from "@/lib/restaurant/flows/flows";
+import { FLOW_VERSION } from "@/lib/restaurant/flows/flow-commun";
+import { menuDisponible } from "@/lib/restaurant/menu";
+import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
+import { BaseMemoire } from "./base-memoire";
+import { verifierContreFlow } from "./flow-regles-meta";
+import { G, MENU_DEMO, NUMERO_DEMO, idEtablissement, remplirDemo } from "./demo-burger";
+
+// Restaurant de démonstration « AkilAI Burger » (29/12) : le menu complet
+// (29 plats, 3 formules, 7 groupes d'options, un plat en rupture, desserts
+// le soir seulement) rejoué dans le menu WhatsApp, écran par écran, contre
+// les règles de Meta ; poids des réponses chiffrées mesuré avec des photos
+// de synthèse (1200 × 1200, JPEG 85) compressées comme en production.
+
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? randomBytes(32).toString("base64");
+const { publique, privee } = genererClesFlow();
+const JETON = "jeton-de-session-demo-burger-01";
+const TOULOUSE = idEtablissement("toulouse");
+const MIDI = new Date("2026-12-29T11:00:00Z"); // 12:00 à Paris : desserts indisponibles
+const SOIR = new Date("2026-12-29T18:30:00Z"); // 19:30 : desserts proposés
+
+function requete(donnees: unknown) {
+  const cle = randomBytes(16);
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-128-gcm", cle, iv);
+  const chiffre = Buffer.concat([c.update(JSON.stringify(donnees), "utf8"), c.final(), c.getAuthTag()]);
+  return {
+    corps: {
+      encrypted_flow_data: chiffre.toString("base64"),
+      encrypted_aes_key: publicEncrypt({ key: publique, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, cle).toString("base64"),
+      initial_vector: iv.toString("base64"),
+    },
+    lire: (reponse: string) => {
+      const brut = Buffer.from(reponse, "base64");
+      const d = createDecipheriv("aes-128-gcm", cle, Buffer.from(iv.map((o) => o ^ 0xff)));
+      d.setAuthTag(brut.subarray(brut.length - 16));
+      return JSON.parse(Buffer.concat([d.update(brut.subarray(0, brut.length - 16)), d.final()]).toString("utf8"));
+    },
+  };
+}
+
+// Photo de synthèse ressemblant à une photo de plat (dégradés, formes,
+// grain) : 1200 × 1200, JPEG qualité 85 (≈ ce qu'un client importe).
+async function photo(graine: number): Promise<Buffer> {
+  const teinte = (graine * 47) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200">
+    <defs><radialGradient id="g" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="hsl(${teinte},70%,60%)"/><stop offset="1" stop-color="hsl(${(teinte + 40) % 360},40%,20%)"/></radialGradient></defs>
+    <rect width="1200" height="1200" fill="url(#g)"/>
+    <ellipse cx="600" cy="640" rx="430" ry="260" fill="hsl(${(teinte + 180) % 360},30%,85%)"/>
+    <ellipse cx="600" cy="560" rx="300" ry="170" fill="hsl(${(teinte + 20) % 360},65%,40%)"/>
+    <ellipse cx="600" cy="520" rx="280" ry="70" fill="hsl(${(teinte + 60) % 360},70%,55%)"/>
+    ${Array.from({ length: 40 }, (_, i) => `<circle cx="${(i * 97 + graine * 13) % 1200}" cy="${(i * 53 + graine * 7) % 1200}" r="${8 + (i % 5) * 6}" fill="hsl(${(teinte + i * 9) % 360},60%,${30 + (i % 4) * 12}%)" opacity="0.7"/>`).join("")}
+  </svg>`;
+  const base = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true });
+  // Grain : variation pseudo-aléatoire de ±12 par pixel.
+  let x = graine * 2654435761;
+  for (let i = 0; i < base.data.length; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    base.data[i] = Math.max(0, Math.min(255, base.data[i] + ((x >> 16) % 25) - 12));
+  }
+  return sharp(base.data, { raw: base.info }).jpeg({ quality: 85 }).toBuffer();
+}
+
+async function baseDemo(photos: boolean) {
+  const b = new BaseMemoire({}, {});
+  remplirDemo(b, { photos, etablissements: ["toulouse"] });
+  b.inserer("restaurant_flows", { channel_account_id: NUMERO_DEMO, gestionnaire_id: G, cle_privee_chiffree: chiffrerCleApi(privee), flow_version: FLOW_VERSION, accueil: null });
+  b.inserer("restaurant_flow_sessions", { jeton: JETON, gestionnaire_id: G, channel_account_id: NUMERO_DEMO, conversation_id: "conv-demo", contact_id: null, etablissement_id: TOULOUSE, expire_le: "2999-01-01T00:00:00Z", termine_le: null });
+  if (photos) {
+    const client = b.client();
+    let n = 0;
+    for (const cle of [...MENU_DEMO.produits.map((p) => p.cle), ...MENU_DEMO.formules.map((f) => f.cle)]) await client.storage.from("restaurant").upload(`${G}/produits/${cle}.jpg`, await photo(++n));
+  }
+  return b;
+}
+
+type Reponse = { screen: string; data: Record<string, unknown> };
+type Element = { id: string; "main-content": { title: string }; "on-click-action": { payload: Record<string, string> } };
+
+function parcours(b: BaseMemoire, maintenant: Date) {
+  const poids: { ecran: string; octets: number; quoi: string }[] = [];
+  const etape = async (de: string, data: Record<string, unknown>, quoi: string): Promise<Reponse> => {
+    const r = requete({ version: "3.0", flow_token: JETON, action: "data_exchange", screen: de, data });
+    const rep = await traiterRequeteFlow(b.client(), NUMERO_DEMO, r.corps, { maintenant: () => maintenant });
+    expect(rep.statut, `${de} ${JSON.stringify(data)}`).toBe(200);
+    const e = r.lire(rep.corps) as Reponse;
+    verifierContreFlow(de, e);
+    poids.push({ ecran: e.screen, octets: Buffer.byteLength(rep.corps), quoi });
+    return e;
+  };
+  return { etape, poids };
+}
+
+const elements = (e: Reponse) => (e.data.elements ?? []) as Element[];
+
+describe("restaurant de démonstration AkilAI Burger : menu WhatsApp", () => {
+  it("menu chargé : 6 catégories, 29 plats, 3 formules, au plus 20 éléments par liste", async () => {
+    const b = await baseDemo(false);
+    const menu = await menuDisponible(b.client(), G, TOULOUSE, SOIR);
+    expect(MENU_DEMO.produits.length).toBeGreaterThanOrEqual(25);
+    expect(MENU_DEMO.produits.length).toBeLessThanOrEqual(30);
+    expect(menu.categories.map((c) => c.nom)).toEqual(["Burgers", "Poulet", "Accompagnements", "Boissons", "Desserts", "Sauces"]);
+    // Liste des catégories : catégories + Formules + « Voir ma commande ».
+    expect(menu.categories.length + 2).toBeLessThanOrEqual(20);
+    for (const c of menu.categories) expect(c.produits.length, c.nom).toBeLessThanOrEqual(20);
+    expect(menu.formules.map((f) => f.nom)).toEqual(["Menu Classic", "Menu Signature", "Menu Poulet"]);
+    // Rupture : Chicken Wings hors du menu et hors des étapes du Menu Poulet.
+    expect(menu.ruptures).toEqual(["Chicken Wings x6"]);
+    expect(menu.categories.flatMap((c) => c.produits).some((p) => p.nom.startsWith("Chicken Wings"))).toBe(false);
+    expect(menu.formules[2].etapes[0].choix).toHaveLength(2);
+    // Option en rupture (Jalapeños) retirée du groupe « Un petit extra ? ».
+    const classic = menu.categories[0].produits[0];
+    expect(classic.options?.find((g) => g.nom === "Un petit extra ?")?.options.map((o) => o.nom)).toEqual(["Bacon", "Cheddar", "Oignons frits"]);
+    // Midi : les desserts (servis le soir) forment la catégorie indisponible.
+    const midi = await menuDisponible(b.client(), G, TOULOUSE, MIDI);
+    expect(midi.categories.map((c) => c.nom)).not.toContain("Desserts");
+    expect(midi.categories_indisponibles).toEqual(["Desserts"]);
+  });
+
+  it("parcours complet rejoué contre les règles de Meta (catégories, chaque liste de plats, chaque fiche, options, formule, extra, résumé)", async () => {
+    const b = await baseDemo(false);
+    const { etape } = parcours(b, MIDI);
+    const cats = await etape("ACCUEIL", { action: "menu" }, "catégories");
+    expect(cats.screen).toBe("CATEGORIES_A");
+    const titres = elements(cats).map((x) => x["main-content"].title);
+    expect(titres).toEqual(expect.arrayContaining(["Burgers", "Poulet", "Accompagnements", "Boissons", "Sauces", "Formules", "Desserts"]));
+    // Catégorie indisponible : affichée, l'appui le rappelle sans liste de plats.
+    const desserts = elements(cats).find((x) => x["main-content"].title === "Desserts")!;
+    const rappel = await etape("CATEGORIES_A", desserts["on-click-action"].payload, "desserts");
+    expect(rappel.screen).toBe("CATEGORIES_A");
+    expect(String(rappel.data.liste_titre)).toMatch(/indisponible/i);
+    let fiches = 0;
+    for (const c of elements(cats).filter((x) => x["main-content"].title !== "Desserts" && x["on-click-action"].payload.categorie)) {
+      const liste = await etape("CATEGORIES_A", c["on-click-action"].payload, `plats ${c["main-content"].title}`);
+      expect(liste.screen, c["main-content"].title).toBe("PRODUITS_A");
+      expect(elements(liste).length).toBeLessThanOrEqual(20);
+      for (const p of elements(liste)) {
+        const f = await etape("PRODUITS_A", p["on-click-action"].payload, `fiche ${p["main-content"].title}`);
+        expect(f.screen, p["main-content"].title).toBe("PRODUIT_A");
+        fiches++;
+      }
+    }
+    // 29 plats − 1 en rupture − 4 desserts (le soir seulement) + 3 formules.
+    expect(fiches).toBe(29 - 1 - 4 + 3);
+  });
+});
+
+// Groupe de la fiche dont le titre commence par « debut » : index 1 à 6.
+function slot(fiche: Reponse, debut: string): number {
+  for (let i = 1; i <= 6; i++) if (String(fiche.data[`s${i}_titre`]).startsWith(debut) && fiche.data[`s${i}_visible`] !== false) return i;
+  throw new Error(`groupe « ${debut} » absent : ${[1, 2, 3, 4, 5, 6].map((i) => fiche.data[`s${i}_titre`]).join(" | ")}`);
+}
+const idOption = (fiche: Reponse, i: number, titre: string) => (fiche.data[`s${i}_options`] as { id: string; title: string }[]).find((o) => o.title.startsWith(titre))!.id;
+
+describe("restaurant de démonstration AkilAI Burger : composition dans le menu WhatsApp", () => {
+  it("burger avec 2 sauces et un extra, menu composé étape par étape, « Un petit extra ? » puis résumé et enregistrement", async () => {
+    const b = await baseDemo(false);
+    const { etape } = parcours(b, SOIR);
+    const cats = await etape("ACCUEIL", { action: "menu" }, "catégories");
+    const burgers = elements(cats).find((x) => x["main-content"].title === "Burgers")!;
+    const liste = await etape("CATEGORIES_A", burgers["on-click-action"].payload, "burgers");
+    const classic = elements(liste).find((x) => x["main-content"].title === "Classic Burger")!;
+    let fiche = await etape("PRODUITS_A", classic["on-click-action"].payload, "fiche");
+    const sauces = slot(fiche, "Sauces (2 max)");
+    const extra = slot(fiche, "Un petit extra ?");
+    // Jalapeños (en rupture) absents ; supplément affiché sur chaque option.
+    expect((fiche.data[`s${extra}_options`] as { title: string }[]).map((o) => o.title)).toEqual(["Bacon", "Cheddar", "Oignons frits"]);
+    expect((fiche.data[`s${sauces}_options`] as { description?: string }[]).every((o) => o.description === "+0,50 €")).toBe(true);
+    const choix = { [`c${sauces}`]: [idOption(fiche, sauces, "Ketchup"), idOption(fiche, sauces, "Barbecue")], [`c${extra}`]: [idOption(fiche, extra, "Bacon")] };
+    fiche = await etape("PRODUIT_A", { ref: fiche.data.ref, categorie: fiche.data.categorie, quantite: "1", maj: "1", ...choix }, "fiche mise à jour");
+    expect(String(fiche.data.bouton)).toContain("11,40 €"); // 8,90 + 2 × 0,50 + 1,50
+    const apres = await etape("PRODUIT_A", { ref: fiche.data.ref, categorie: fiche.data.categorie, quantite: "1", ajout: "1", ...choix }, "ajout");
+    expect(apres.screen).toBe("CATEGORIES_B");
+
+    // Menu Classic : burger, accompagnement, boisson (suppléments par plat).
+    const formules = elements(apres).find((x) => x["main-content"].title === "Formules")!;
+    const listeF = await etape("CATEGORIES_B", formules["on-click-action"].payload, "formules");
+    const menuClassic = elements(listeF).find((x) => x["main-content"].title === "Menu Classic")!;
+    let f = await etape("PRODUITS_B", menuClassic["on-click-action"].payload, "fiche formule");
+    const [s1, s2, s3] = [slot(f, "Étape 1"), slot(f, "Étape 2"), slot(f, "Étape 3")];
+    expect(f.data.complet).toBe(false);
+    const etapes = { [`r${s1}`]: idOption(f, s1, "Smash Burger"), [`r${s2}`]: idOption(f, s2, "Potatoes"), [`r${s3}`]: idOption(f, s3, "Limonade") };
+    f = await etape("PRODUIT_B", { ref: f.data.ref, categorie: f.data.categorie, quantite: "1", maj: "1", ...etapes }, "formule mise à jour");
+    expect(f.data.complet).toBe(true);
+    expect(String(f.data.bouton)).toContain("14,20 €"); // 11,90 + 1,50 + 0,30 + 0,50
+    const apresF = await etape("PRODUIT_B", { ref: f.data.ref, categorie: f.data.categorie, quantite: "1", ajout: "1", ...etapes }, "ajout formule");
+    expect(apresF.screen).toBe("CATEGORIES_C");
+
+    // « Voir ma commande » → « Un petit extra ? » (ventes « les deux ») → résumé.
+    const voir = elements(apresF)[0];
+    expect(voir["main-content"].title).toMatch(/Voir ma commande/);
+    const extraEcran = await etape("CATEGORIES_C", voir["on-click-action"].payload, "extra");
+    expect(extraEcran.screen).toBe("EXTRA_C");
+    const premier = elements(extraEcran).find((x) => x["on-click-action"].payload.extra)!;
+    const recap = await etape("EXTRA_C", premier["on-click-action"].payload, "résumé");
+    expect(recap.screen).toBe("RECAP_C");
+    const panier = b.table("restaurant_paniers")[0] as { articles: { nom: string; vente?: string }[] };
+    expect(panier.articles.map((a) => a.nom)).toEqual(expect.arrayContaining(["Classic Burger", "Menu Classic"]));
+    expect(panier.articles.some((a) => a.vente === "menu")).toBe(true);
+    const fin = await etape("RECAP_C", { enregistrer: "1" }, "fin");
+    expect(fin.screen).toBe("FIN");
+  });
+});
+
+describe("restaurant de démonstration AkilAI Burger : poids des réponses avec photos", () => {
+  it("réponses data_exchange les plus lourdes sous 100 Ko chiffrées (vignettes 72 px, fiche 480 px)", async () => {
+    const b = await baseDemo(true);
+    const { etape, poids } = parcours(b, SOIR);
+    const cats = await etape("ACCUEIL", { action: "menu" }, "catégories");
+    for (const c of elements(cats).filter((x) => x["on-click-action"].payload.categorie)) {
+      const liste = await etape("CATEGORIES_A", c["on-click-action"].payload, `plats ${c["main-content"].title}`);
+      for (const p of elements(liste)) await etape("PRODUITS_A", p["on-click-action"].payload, `fiche ${p["main-content"].title}`);
+    }
+    const max = (debut: string) => poids.filter((p) => p.ecran.startsWith(debut)).sort((a, b) => b.octets - a.octets)[0];
+    const rapport = { categories: max("CATEGORIES"), plats: max("PRODUITS"), fiche: max("PRODUIT_") };
+    console.log("[demo-burger] poids des réponses chiffrées :", JSON.stringify(rapport));
+    for (const r of Object.values(rapport)) expect(r.octets, r.quoi).toBeLessThan(100_000);
+  }, 30_000);
+});
+
+// --- Conversation : deux établissements sur le même numéro -----------------------
+import { genererReponseAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
+import { chargerContexteRestaurant, type ContexteExecutionRestaurant } from "@/lib/assistant/outils-restaurant";
+import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
+import type { MemoireContact } from "@/lib/contacts/memoire-commun";
+import type { ResultatGeocodage } from "@/lib/restaurant/geocodage";
+
+const BARBES = idEtablissement("barbes");
+const CONV = "c0c0c0c0-0000-4000-8000-00000000c0c0";
+const CONTACT = "c1c1c1c1-0000-4000-8000-00000000c1c1";
+const PARAMETRES: ParametresAssistant = {
+  assistant_nom: "Akilai Restaurant",
+  assistant_prompt: "Tu prends les commandes d'AkilAI Burger.",
+  assistant_ton: "amical",
+  outil_faq_actif: true,
+  outil_prise_rdv_actif: false,
+  outil_transfert_humain_actif: true,
+  outil_infos_pratiques_actif: false,
+  sujets_sensibles: [],
+};
+// Géocodage simulé (aucun appel réseau) : adresses de Paris et de Toulouse.
+const ADRESSES: Record<string, ResultatGeocodage> = {
+  "12 rue de la goutte d'or, paris": { latitude: 48.8853, longitude: 2.3538, adresse: "12 Rue de la Goutte d'Or, 75018 Paris", code_postal: "75018", ville: "Paris", precision: "exacte" },
+  "toulouse": { latitude: 43.6045, longitude: 1.444, adresse: "Toulouse", code_postal: null, ville: "Toulouse", precision: "approximative" },
+  "saint-denis": { latitude: 48.9362, longitude: 2.3574, adresse: "Saint-Denis", code_postal: "93200", ville: "Saint-Denis", precision: "approximative" },
+};
+const geocoder = (async (t: string) => ADRESSES[t.trim().toLowerCase()] ?? null) as never;
+const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
+
+type Tour = { client: string; metadonnees?: Record<string, unknown> };
+async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean } = {}) {
+  const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
+  remplirDemo(b, { paiementConnecte: opts.stripe === false ? null : "stripe" });
+  const historique: (MessageHistorique & { created_at: string })[] = [];
+  let instant = MIDI.getTime();
+  if (opts.avant) historique.push({ direction: "entrant", contenu: opts.avant.contenu, metadonnees: {}, created_at: new Date(instant - opts.avant.il_y_a_jours * 86_400_000).toISOString() });
+  const sorties: { texte: string; interactif: unknown; ctx: Awaited<ReturnType<typeof chargerContexteRestaurant>> }[] = [];
+  for (const t of tours) {
+    instant += 20_000;
+    const maintenant = new Date(instant);
+    historique.push({ direction: "entrant", contenu: t.client, metadonnees: t.metadonnees ?? {}, created_at: maintenant.toISOString() });
+    const ctx = await chargerContexteRestaurant(
+      b.client(),
+      {
+        gestionnaireId: G,
+        conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO_DEMO, dernier_entrant_le: maintenant.toISOString() },
+        contact: { nom: "Awa Diallo", telephone: "+33600000002", memoire: opts.memoire },
+        historique,
+        maintenant,
+      },
+      { geocoder, geocodage: true }
+    );
+    const r = await genererReponseAssistant(
+      PARAMETRES,
+      "Awa Diallo",
+      historique,
+      { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx ?? undefined, depsRestaurant: deps },
+      {
+        creerCompletion: async () => {
+          throw new Error("aucun appel à OpenAI attendu");
+        },
+      }
+    );
+    instant += 5_000;
+    historique.push({ direction: "sortant", contenu: r.texte, metadonnees: {}, created_at: new Date(instant).toISOString() });
+    sorties.push({ texte: r.texte, interactif: r.restaurant?.interactif ?? null, ctx });
+  }
+  return { b, sorties };
+}
+const panierDe = (b: BaseMemoire) => b.table("restaurant_paniers")[0] as { etablissement_id: string; etablissement_choisi: boolean; mode: string | null; adresse: { texte: string | null; confirmee?: boolean } | null };
+
+describe("restaurant de démonstration AkilAI Burger : deux établissements sur le numéro de démo", () => {
+  it("nouveau client : message d'accueil puis une seule question (position, ville ou adresse), sans prénom répété", async () => {
+    const { sorties } = await converser([{ client: "Je veux commander" }]);
+    expect(sorties[0].texte).toBe(
+      "Bonjour Awa, bienvenue chez AkilAI Burger ! Ici, tu commandes directement dans le chat : tu choisis, tu paies, je prépare et je te livre.\n\nAvec plaisir ! 😊 Partage ta position ou écris-moi ta ville ou ton adresse, je te prépare ça depuis mon restaurant le plus proche."
+    );
+  });
+
+  it("adresse écrite à Paris : restaurant de Barbès en une phrase, livraison à cette adresse, jamais redemandée", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "12 rue de la Goutte d'Or, Paris" }]);
+    const t = sorties[1].texte;
+    expect(t).toMatch(/^C'est noté ! 😊 Je te prépare ça depuis mon restaurant de Paris Barbès\./);
+    expect(t).not.toMatch(/Partage ta position|livrer, passer|ton adresse/);
+    expect(t).toMatch(/Choisis tes plats dans le menu/);
+    expect(t).not.toMatch(/bienvenue/);
+    // Le restaurant n'est nommé qu'une fois.
+    expect(t.match(/Je te prépare ça depuis/g)).toHaveLength(1);
+    expect(t).toMatch(/-10 % sur ta première commande .* et livraison offerte dès/);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: BARBES, etablissement_choisi: true, mode: "livraison", adresse: { texte: "12 Rue de la Goutte d'Or, 75018 Paris", confirmee: true } });
+  });
+
+  it("position partagée à Toulouse : restaurant du Capitole, livraison à la position", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "", metadonnees: { localisation_client: { latitude: 43.6065, longitude: 1.4486, adresse: null } } }]);
+    expect(sorties[1].texte).toMatch(/^C'est noté ! 😊 Je te prépare ça depuis mon restaurant de Toulouse Capitole\./);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE, mode: "livraison" });
+  });
+
+  it("ville seule (Toulouse) : restaurant le plus proche, adresse précise demandée ensuite (pas la ville une 2e fois)", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "Toulouse" }]);
+    expect(sorties[1].texte).toMatch(/Toulouse Capitole/);
+    expect(sorties[1].texte).not.toMatch(/Partage ta position ou écris-moi ta ville/);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE, mode: "livraison" });
+  });
+
+  it("adresse hors zone (Saint-Denis) : aucun ne livre, retrait proposé au plus proche (Barbès)", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "Saint-Denis" }]);
+    expect(sorties[1].texte).toMatch(/^C'est noté ! 😊 Je ne livre pas encore à cette adresse\. Mon restaurant le plus proche est celui de Paris Barbès \(à 5,\d km\) : je te prépare ta commande à emporter\./);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: BARBES, mode: "a_emporter" });
+  });
+
+  it("adresse introuvable : liste des restaurants, la question n'est pas reposée", async () => {
+    const { sorties } = await converser([{ client: "Je veux commander" }, { client: "chez ma tante" }]);
+    expect(sorties[1].texte).toMatch(/^Je n'ai pas réussi à situer cette adresse\. Choisis le restaurant/);
+    expect(sorties[1].interactif).toMatchObject({ type: "liste", items: [{ id: `ETAB:${TOULOUSE}` }, { id: `ETAB:${BARBES}` }] });
+  });
+
+  it("adresse habituelle desservie par Barbès : restaurant choisi d'office, livraison habituelle proposée en une question", async () => {
+    const memoire: MemoireContact = { adresse: { texte: "12 Rue de la Goutte d'Or, 75018 Paris", quartier: null, code_postal: "75018", ville: "Paris", latitude: 48.8853, longitude: 2.3538 } };
+    const { b, sorties } = await converser([{ client: "Je veux commander" }], { memoire, avant: { contenu: "Merci !", il_y_a_jours: 3 } });
+    expect(sorties[0].texte).toMatch(/^Avec plaisir ! 😊 Je te prépare ça depuis mon restaurant de Paris Barbès\. Je te livre au 12 Rue de la Goutte d'Or/);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: BARBES, etablissement_choisi: true });
+  });
+
+  it("France sans paiement en ligne connecté : la livraison n'est pas proposée, retrait au plus proche", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "12 rue de la Goutte d'Or, Paris" }], { stripe: false });
+    expect(sorties[1].texte).toMatch(/Je ne livre pas encore à cette adresse\. Mon restaurant le plus proche est celui de Paris Barbès/);
+    expect(panierDe(b)).toMatchObject({ etablissement_id: BARBES, mode: "a_emporter" });
+  });
+
+  it("message d'accueil : après 40 jours d'absence oui, après 3 jours non", async () => {
+    const long = await converser([{ client: "Je veux commander" }], { avant: { contenu: "Merci", il_y_a_jours: 40 } });
+    expect(long.sorties[0].texte).toMatch(/^Bonjour Awa, bienvenue chez AkilAI Burger !/);
+    const court = await converser([{ client: "Je veux commander" }], { avant: { contenu: "Merci", il_y_a_jours: 3 } });
+    expect(court.sorties[0].texte).toMatch(/^Avec plaisir Awa ! 😊 Partage ta position/);
+  });
+});
+
+// --- Paiement en ligne de test avec Stripe (règle France) --------------------------
+import { connecterComptePaiement } from "@/lib/restaurant/paiements/paiements";
+import { traiterNotification, traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
+import { compteAvecCles } from "@/lib/restaurant/paiements/paiements";
+import { creerCommande, etablissementsCommande, refuserCommande } from "@/lib/restaurant/commandes";
+import type { ArticlePanier } from "@/lib/restaurant/commandes-commun";
+
+// API Stripe simulée (mode test) : session Checkout, paiement par la carte de
+// test 4242 4242 4242 4242, remboursement.
+function stripeTest() {
+  const etat = { paye: false };
+  const appels: { methode: string; chemin: string; idempotence: string | null }[] = [];
+  const fetch: typeof globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const chemin = String(url).replace("https://api.stripe.com/v1", "");
+    appels.push({ methode: init?.method ?? "GET", chemin, idempotence: new Headers(init?.headers).get("Idempotency-Key") });
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+    if (chemin.startsWith("/webhook_endpoints") && init?.method === "POST") return json({ id: "we_demo", secret: "whsec_demo" });
+    if (chemin === "/checkout/sessions" && init?.method === "POST") return json({ id: "cs_test_demo", url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
+    if (chemin.startsWith("/checkout/sessions/cs_test_demo/expire")) return json({ id: "cs_test_demo", status: "expired" });
+    if (chemin.startsWith("/checkout/sessions/cs_test_demo"))
+      return json(
+        etat.paye
+          ? { id: "cs_test_demo", status: "complete", payment_status: "paid", amount_total: 1650, currency: "eur", payment_intent: { id: "pi_demo", payment_method: { type: "card", card: {} } } }
+          : { id: "cs_test_demo", status: "open", payment_status: "unpaid", amount_total: 1650, currency: "eur", payment_intent: null }
+      );
+    if (chemin === "/refunds" && init?.method === "POST") return json({ id: "re_demo" });
+    return json({ data: [] });
+  }) as typeof globalThis.fetch;
+  return { etat, appels, fetch };
+}
+
+describe("restaurant de démonstration AkilAI Burger : paiement Stripe en mode test", () => {
+  it("connexion de la clé rk_test, lien « Payer », paiement → « Payée » puis en cuisine, relance, refus avec remboursement automatique", async () => {
+    const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
+    remplirDemo(b, { etablissements: ["toulouse"] });
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, contact_id: CONTACT, canal: "whatsapp", channel_account_id: NUMERO_DEMO, dernier_entrant_le: MIDI.toISOString(), statut: "ouvert", ia_active: true });
+    b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Awa Diallo", telephone: "+33600000002" });
+    if (!b.table("channel_accounts").length) b.inserer("channel_accounts", { id: NUMERO_DEMO, gestionnaire_id: G, canal: "whatsapp", numero_e164: "+33659888191", twilio_sous_compte_sid: null, statut: "en_ligne", numero_interne: false });
+    const s = stripeTest();
+    // Connexion dans Réglages → Paiement (clé restreinte de test).
+    const compte = await connecterComptePaiement(b.client(), G, { etablissement_id: TOULOUSE, fournisseur: "stripe", cles: { cle: "rk_test_demoAkilaiBurger0123" } }, { fetch: s.fetch });
+    expect(compte).toMatchObject({ fournisseur: "stripe", mode_test: true, notification: "webhook" });
+    const etab = b.table("restaurant_etablissements")[0] as { paiement: Record<string, unknown>; paiement_connecte: string };
+    expect(etab.paiement_connecte).toBe("stripe");
+    // Règle France : livraison payée en ligne obligatoirement, retrait au choix.
+    expect(etab.paiement.en_ligne).toEqual({ livraison: "obligatoire", a_emporter: "choix", sur_place: "choix" });
+
+    // Commande livrée : en attente de paiement, jamais en cuisine avant.
+    const [e] = await etablissementsCommande(b.client(), G);
+    const articles = [
+      { id: "l1", type: "produit", ref_id: "x", nom: "Classic Burger", prix_unitaire: 8.9, quantite: 1, options: [], choix: [], remarque: null },
+      { id: "l2", type: "produit", ref_id: "y", nom: "Frites", prix_unitaire: 3.2, quantite: 1, options: [{ groupe: "Taille", nom: "M", prix: 0 }], choix: [], remarque: null },
+      { id: "l3", type: "produit", ref_id: "z", nom: "Cola", prix_unitaire: 2.5, quantite: 1, options: [], choix: [], remarque: null },
+    ] as unknown as ArticlePanier[];
+    const annonces: unknown[] = [];
+    const notifierEquipe = (async (_s: unknown, x: unknown) => (annonces.push(x), { envoyes: 0, raison: null })) as never;
+    const c = await creerCommande(
+      b.client(),
+      {
+        gestionnaireId: G,
+        etablissement: e,
+        conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT },
+        contact: { nom: "Awa Diallo", telephone: "+33600000002" },
+        articles,
+        mode: "livraison",
+        table_nom: null,
+        creneau: null,
+        adresse: { texte: "5 rue du Taur", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.6053, longitude: 1.4417, zone: "Centre (2 km)" },
+        paiement: "en_ligne",
+        nom_client: "Awa",
+        remarque: null,
+        frais: 1.9,
+      },
+      { fournisseurs: { fetch: s.fetch }, notifierEquipe, maintenant: () => MIDI }
+    );
+    expect(c.statut).toBe("attente_paiement");
+    expect(c.lien_paiement).toMatchObject({ obligatoire: true, test: true, url: "https://checkout.stripe.com/c/pay/cs_test_demo" });
+    expect(b.table("restaurant_paiements")[0]).toMatchObject({ fournisseur: "stripe", mode_test: true, montant: 16.5, reference_externe: "cs_test_demo" });
+    expect(annonces).toHaveLength(0);
+
+    // Valeur par défaut de la colonne en base (la base mémoire n'en a pas).
+    b.table("restaurant_paiements")[0].statut ??= "en_attente";
+    // Relance unique avant l'expiration (rappel_minutes = 10 avant la fin du lien de 30 min).
+    const envoyes: string[] = [];
+    const envoyer = (async (_c: unknown, p: { corps?: string; contentVariables?: Record<string, string> }) => (envoyes.push(p.corps ?? p.contentVariables?.["1"] ?? ""), { sid: `SM${envoyes.length}` })) as never;
+    const creerContenu = (async () => "HXpayer") as never;
+    const r1 = await traiterPaiementsEnAttente(b.client(), { maintenant: () => new Date(MIDI.getTime() + 21 * 60_000), fournisseurs: { fetch: s.fetch }, envoyer, creerContenu } as never);
+    expect(r1.rappels).toBe(1);
+    expect(envoyes.at(-1)).toMatch(/^Ta commande #001 \(16,50.€\) n'est pas encore payée/);
+
+    // Paiement par carte de test puis notification de Stripe → « Payée », envoyée en cuisine.
+    s.etat.paye = true;
+    const lu = await compteAvecCles(b.client(), { etablissementId: TOULOUSE });
+    await traiterNotification(b.client(), lu!, ["cs_test_demo"], { fournisseurs: { fetch: s.fetch }, notifierEquipe, maintenant: () => new Date(MIDI.getTime() + 22 * 60_000), envoyer, creerContenu } as never);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "nouvelle", paiement_statut: "payee", paiement_mode_test: true });
+    expect(annonces).toHaveLength(1);
+    expect(envoyes).toHaveLength(2);
+
+    // Refus par le restaurant : remboursement automatique (Refunds : Écriture), idempotent.
+    await refuserCommande(b.client(), G, { id: c.id, type: "affluence" }, { envoyer, creerContenu, paiements: { fetch: s.fetch } } as never);
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ statut: "refusee", paiement_statut: "remboursee", remboursement: { automatique: true, reference: "re_demo" } });
+    expect(s.appels.find((a) => a.chemin === "/refunds")?.idempotence).toBe(`akilai-remboursement-${c.id}`);
+    expect(envoyes.at(-1)).toMatch(/Je te rembourse ton paiement/);
+  });
+});

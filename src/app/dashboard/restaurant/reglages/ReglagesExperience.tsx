@@ -6,7 +6,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Bouton, Carte, Champ, EnTeteCarte, ListeDeroulante, notifier, Pastille, useAction, useModificationsNonEnregistrees } from "@/components/ui";
 import { MODES } from "@/lib/restaurant/commandes-commun";
-import { LIBELLES_MODES_VENTES, LIMITES_EXPERIENCE, MODES_EXPERIENCE, MODES_VENTES, type ModeVentes, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
+import { LIBELLES_MODES_VENTES, LIMITES_EXPERIENCE, LONGUEUR_ACCUEIL, TEXTE_ACCUEIL_DEFAUT, ABSENCE_ACCUEIL_JOURS, MODES_EXPERIENCE, MODES_VENTES, type ModeVentes, type ReglagesExperience, type TypeMontant } from "@/lib/restaurant/experience-commun";
 import { CLASSES_CHAMP } from "@/components/ui/Champ";
 import { LIBELLES_MESSAGES_SUIVI, LONGUEUR_MAX_MESSAGE_SUIVI, messageSuiviParDefaut, TYPES_MESSAGES_SUIVI, VARIABLES_PROPOSEES, type CleMessagePerso, type MessagesSuiviPerso } from "@/lib/restaurant/suivi-messages-commun";
 import { BarreEnregistrer, Case, useEnregistrer } from "./ReglagesCommandes";
@@ -62,7 +62,8 @@ export function ReglagesExperienceVue({
   const [messages, setMessages] = useState<MessagesSuiviPerso>(experience.messages ?? {});
   const [reclamations, setReclamations] = useState<SaisieReclamations>(versSaisieReclamations(experience.reclamations));
   const [ventes, setVentes] = useState({ mode: experience.ventes?.mode ?? "apres", suggestion_generale: experience.ventes?.suggestion_generale ?? "" });
-  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ ton, frais, bienvenue, offert, codes, messages, reclamations, ventes });
+  const [accueil, setAccueil] = useState({ actif: experience.accueil?.actif === true, texte: experience.accueil?.texte ?? "" });
+  const { modifie, marquerEnregistre } = useModificationsNonEnregistrees({ ton, frais, bienvenue, offert, codes, messages, reclamations, ventes, accueil });
   const modesAffiches = MODES_EXPERIENCE.filter((m) => modes.includes(m));
   const nombre = (s: string) => (s.trim() === "" ? "" : Number(s.replace(",", ".")));
 
@@ -78,6 +79,7 @@ export function ReglagesExperienceVue({
       messages,
       reclamations: depuisSaisieReclamations(reclamations, nombre),
       ventes: { mode: ventes.mode, suggestion_generale: ventes.suggestion_generale || null },
+      accueil: { actif: accueil.actif, texte: accueil.texte.trim() || null },
     };
   }
 
@@ -100,6 +102,31 @@ export function ReglagesExperienceVue({
               </span>
             </label>
           ))}
+        </div>
+      </Carte>
+
+      <Carte>
+        <EnTeteCarte
+          titre="Message d'accueil"
+          description={`Envoyé seulement au premier message d'un client ou après ${ABSENCE_ACCUEIL_JOURS} jours sans échange, jamais à chaque commande. Placé avant la première réponse de l'assistant.`}
+        />
+        <div className="space-y-3">
+          <Case coche={accueil.actif} onChange={(v) => setAccueil({ ...accueil, actif: v })}>Envoyer un message d&apos;accueil</Case>
+          {accueil.actif && (
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-encre">Texte</span>
+              <textarea
+                className={`${CLASSES_CHAMP} min-h-24`}
+                maxLength={LONGUEUR_ACCUEIL}
+                value={accueil.texte}
+                placeholder={ton === "tutoiement" ? TEXTE_ACCUEIL_DEFAUT.tu : TEXTE_ACCUEIL_DEFAUT.vous}
+                onChange={(e) => setAccueil({ ...accueil, texte: e.target.value })}
+              />
+              <span className="mt-1 block text-xs text-texte-secondaire">
+                Vide = texte par défaut ci-dessus. Variables : {"{prenom}"} (prénom du client, retiré s&apos;il est inconnu), {"{nom}"} (nom de votre enseigne). {accueil.texte.length}/{LONGUEUR_ACCUEIL}
+              </span>
+            </label>
+          )}
         </div>
       </Carte>
 
