@@ -109,8 +109,23 @@ export function definitionContenu(i: Interactif): Record<string, unknown> {
   };
 }
 
-// Texte de repli (et contenu gardé dans la conversation) : le message suivi
-// des choix numérotés.
+// Libellé du bouton de paiement : « Payer 21,70 € » (20 caractères au plus
+// chez WhatsApp, sinon « Payer » seul).
+export function libelleBoutonPayer(montant: string | null | undefined): string {
+  const l = montant ? `Payer ${montant}` : "Payer";
+  return l.length <= LIMITES_INTERACTIF.titreBouton ? l : "Payer";
+}
+
+// Texte gardé dans la conversation quand le message interactif est parti :
+// le bouton de paiement y figure par son libellé, jamais par l'adresse brute
+// (l'adresse ne sert qu'au texte de repli).
+export function texteConserve(corps: string, i: Interactif): string {
+  if (i.type === "cta") return `${corps}\n\n[${i.bouton}]`;
+  return texteAvecChoix(corps, i);
+}
+
+// Texte de repli (message sans bouton) : le message suivi des choix
+// numérotés, ou de l'adresse du lien.
 export function texteAvecChoix(corps: string, i: Interactif): string {
   if (i.type === "cta") return `${corps}\n\n${i.url}`;
   if (i.type === "carrousel" || i.type === "flow" || i.type === "carte") return texteAvecChoix(corps, i.repli);
@@ -199,7 +214,7 @@ async function envoyerInteractifSimple(
       conversationId: entree.conversationId,
       from: entree.from,
       to: entree.to,
-      corps: texteAvecChoix(corps, entree.interactif),
+      corps: texteConserve(corps, entree.interactif),
       auteur: "ia",
       contentSid,
       contentVariables:

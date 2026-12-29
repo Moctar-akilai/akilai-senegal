@@ -31,6 +31,7 @@
 // actionDepuisEcran.
 // ============================================================================
 
+import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
@@ -568,7 +569,7 @@ export function harmoniserListe(elements: ElementListe[]): ElementListe[] {
   }));
 }
 
-const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+const pluriel = (n: number, mot: string) => nombreEt(n, mot);
 
 // Ligne « Voir ma commande · N produits · total » en tête des catégories,
 // dès que le panier n'est pas vide.

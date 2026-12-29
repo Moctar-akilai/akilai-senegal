@@ -1,4 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import { nombreEt } from "@/lib/pluriel";
 import { texteMessageSuivi, type MessagesSuiviPerso } from "@/lib/restaurant/suivi-messages-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
@@ -1308,7 +1309,7 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         return sortie({ succes: true, avertissement, plats, ...(plats.length > 10 ? { note: "Seuls les 10 premiers sont dans la liste WhatsApp : cite les autres en texte." } : {}) });
       }
       if (ctx.interactifs) {
-        if (menu.categories.length > 1) pieces.interactif = { type: "liste", bouton: b.categories, items: menu.categories.slice(0, 10).map((c, i) => ({ id: `CAT:${i + 1}`, titre: c.nom, description: `${c.produits.length} ${pieces.langue === "en" ? "items" : c.produits.length > 1 ? "plats" : "plat"}` })) };
+        if (menu.categories.length > 1) pieces.interactif = { type: "liste", bouton: b.categories, items: menu.categories.slice(0, 10).map((c, i) => ({ id: `CAT:${i + 1}`, titre: c.nom, description: pieces.langue === "en" ? nombreEt(c.produits.length, "item") : nombreEt(c.produits.length, "plat") })) };
         else if (menu.categories.length === 1) pieces.interactif = { type: "liste", bouton: b.plats, items: menu.categories[0].produits.slice(0, 10).map((pr) => ({ id: pr.ref, titre: pr.nom, description: prix(pr.prix) })) };
         if (pieces.interactif) pieces.listeMenu = "accueil";
         // R1-d : menu WhatsApp (Flow) quand il est configuré pour ce numéro ;
@@ -2575,8 +2576,8 @@ export function resumeArticles(ctx: ContexteRestaurant, langue: Langue): string 
 // (parcours du 25/12 à 16:03) : une phrase courte avec le bouton « Voir le
 // menu ». Ni délai ni frais ici (ils sont au récapitulatif) ; seuls le
 // minimum de commande et les offres en cours, qui influencent le choix des
-// plats, en une demi-phrase. Le nom de l'établissement n'apparaît que si
-// plusieurs établissements partagent ce numéro.
+// plats, en une demi-phrase. Le restaurant n'est jamais nommé ici : il est
+// annoncé une seule fois par commande, au moment où il est choisi.
 export function messageConditions(ctx: ContexteRestaurant, maintenant: Date, langue: Langue = "fr"): string {
   const p = ctx.panier;
   const r = ctx.etablissement.reglages;
@@ -2584,7 +2585,6 @@ export function messageConditions(ctx: ContexteRestaurant, maintenant: Date, lan
   const T = ton(ctx, langue);
   const en = langue === "en";
   const parties: string[] = [];
-  if ((ctx.candidats?.length ?? 0) > 1 && !ctx.etablissementAuto) parties.push(T(`Je te prépare ça depuis *${ctx.etablissement.nom}*.`, `Je vous prépare cela depuis *${ctx.etablissement.nom}*.`, `I'll prepare it at our *${ctx.etablissement.nom}* restaurant.`));
   if (p.mode === "sur_place" && p.table_nom) parties.push(en ? `Table ${p.table_nom}, noted.` : `Table ${p.table_nom}, c'est noté.`);
   if (!ctx.evaluation.ouvert && ctx.evaluation.premier) {
     const h = libelleCreneau(ctx.evaluation.premier, maintenant, ctx.creneaux.fuseau);

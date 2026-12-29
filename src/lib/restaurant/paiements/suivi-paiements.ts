@@ -12,7 +12,7 @@ import { instantRappelPaiement, nomFournisseur, STATUTS_RAPPEL_PAIEMENT, type Fo
 import { texteMessageSuivi, type MessagesSuiviPerso } from "../suivi-messages-commun";
 import { lireReglagesPaiement } from "../commandes-commun";
 import { lireExperience } from "../experience-commun";
-import type { Interactif } from "../interactifs";
+import { libelleBoutonPayer, type Interactif } from "../interactifs";
 import { urlApplication } from "@/lib/url-application";
 
 // ============================================================================
@@ -103,6 +103,14 @@ async function etablissementNom(supabase: SupabaseClient, id: string) {
   return (data as { id: string; nom: string } | null) ?? { id, nom: "Le restaurant" };
 }
 
+// Message au client quand son paiement est reçu : première personne, au ton
+// de l'établissement. enCuisine = la commande attendait ce paiement pour
+// partir en cuisine (sinon elle y était déjà).
+export function messagePaiementRecu(montant: string, numero: string, tu: boolean, enCuisine: boolean): string {
+  if (enCuisine) return tu ? `Paiement de ${montant} reçu, merci ! C'est parti, ta commande ${numero} est transmise en cuisine 👨‍🍳` : `Paiement de ${montant} reçu, merci ! C'est parti, votre commande ${numero} est transmise en cuisine 👨‍🍳`;
+  return tu ? `Paiement de ${montant} reçu pour ta commande ${numero}, merci !` : `Paiement de ${montant} reçu pour votre commande ${numero}, merci !`;
+}
+
 // Paiement confirmé par le fournisseur : commande « Payée », arrivée en
 // cuisine si le paiement était obligatoire, client prévenu. Un paiement reçu
 // pour une commande refusée ou annulée devient « À rembourser ».
@@ -127,15 +135,16 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     payee_le: maintenant.toISOString(),
     updated_at: maintenant.toISOString(),
   };
-  const etab = await etablissementNom(supabase, c.etablissement_id);
   const montant = formaterPrix(p.montant, p.devise);
+  const { data: reglagesEtab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
+  // Ton de l'établissement (tutoiement par défaut), à la première personne.
+  const tu = optionsSuivi(reglagesEtab as { experience?: unknown; livraison?: unknown } | null).tutoiement;
+  const etab = await etablissementNom(supabase, c.etablissement_id);
 
   if (c.statut === "refusee" || c.statut === "annulee") {
     const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "a_rembourser" }).eq("id", c.id).in("paiement_statut", ["a_payer"]).select(COLONNES_COMMANDE).maybeSingle();
     if (data) {
       const cm = await rembourserOuSignaler(supabase, lireCommande(data as Record<string, unknown>), { paiements: deps.fournisseurs, maintenant: deps.maintenant });
-      const { data: e } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
-      const tu = optionsSuivi(e as { experience?: unknown; livraison?: unknown } | null).tutoiement;
       const n = numeroCourt(c.numero);
       await prevenirClient(
         supabase,
@@ -161,7 +170,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     if (data) {
       const cm = lireCommande(data as Record<string, unknown>);
       await annoncerCommande(supabase, p.gestionnaire_id, cm, etab, deps);
-      await prevenirClient(supabase, cm, "paiement_recu", `Paiement de ${montant} reçu, merci ! Votre commande ${numeroCourt(c.numero)} est transmise à ${etab.nom} : vous recevrez un message dès qu'elle sera acceptée.`, deps);
+      await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, true), deps);
     }
     return "envoyee_en_cuisine" as const;
   }
@@ -175,7 +184,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     } catch (erreur) {
       console.error("[paiements] Envoi à la caisse", { commande: cm.id, erreur: (erreur as Error)?.name });
     }
-    await prevenirClient(supabase, cm, "paiement_recu", `Paiement de ${montant} reçu pour votre commande ${numeroCourt(c.numero)}. Merci !`, deps);
+    await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, false), deps);
   }
   return "payee" as const;
 }
@@ -346,7 +355,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           { numero, mode: c.mode, heure: null, montant, lienPaiement: lien, obligatoire: p.obligatoire, jusqua: libelleCreneau(p.expire_le, maintenant, fuseau) },
           { tutoiement: reglages.tutoiement, perso: reglages.perso }
         );
-        await prevenirClient(supabase, c, "rappel_paiement", texte, deps, { type: "cta", bouton: "Payer", chemin: p.id, url: lien }, {
+        await prevenirClient(supabase, c, "rappel_paiement", texte, deps, { type: "cta", bouton: libelleBoutonPayer(montant), chemin: p.id, url: lien }, {
           noms: modelesPourSuivi("relance_paiement", c, reglages.tutoiement),
           valeurs: { numero, montant, lien_paiement: lien },
         });

@@ -1598,7 +1598,8 @@ describe("parcours de commande du 25 décembre", () => {
     const [choix, emporter, fin] = resultats;
     expect(b.table("restaurant_paniers")[0]).toMatchObject({ etablissement_id: E2 });
     expect(choix.texte).toBe("C'est noté ! 😊 Tu veux te faire livrer, passer récupérer ou manger sur place ?");
-    expect(emporter.texte).toBe("Parfait ! Je te prépare ça depuis *Capitole*. Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
+    // Restaurant choisi par le client dans la liste : il n'est plus redit (test réel du 29/12, #001).
+    expect(emporter.texte).toBe("Parfait ! Choisis tes plats dans le menu, ou écris-moi ta commande 👇");
     expect(fin.texte).toMatch(/^Très bon choix ! 😋\n\n\*Ta commande\* · Capitole\n/);
     expect(fin.texte).not.toMatch(/préparée par/);
   });

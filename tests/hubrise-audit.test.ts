@@ -109,7 +109,9 @@ describe("Point de vente HubRise : horaires et temps de préparation", () => {
 
   it("callback location.update avec « suivre la caisse » : horaires, préparation et pause appliqués", async () => {
     const b = base();
-    const f = vi.fn(async () => reponse(200, { ...LOCATION, order_acceptance: { mode: "paused", resume_at: "2026-12-29T20:00:00+01:00" } }));
+    // Reprise toujours dans le futur (le test ne dépend pas de la date du jour).
+    const reprise = new Date(Math.ceil((Date.now() + 2 * 3_600_000) / 3_600_000) * 3_600_000);
+    const f = vi.fn(async () => reponse(200, { ...LOCATION, order_acceptance: { mode: "paused", resume_at: reprise.toISOString() } }));
     const r = await traiterEvenementHubrise(b.client(), { id: "ev", charge_utile: { resource_type: "location", event_type: "update", location_id: "loc-1" } }, { caisse: { fetch: f as never } } as never);
     expect(r).toBe("caisse_catalogue");
     expect(String((f.mock.calls[0] as unknown as [string])[0])).toBe("https://api.hubrise.com/v1/location");
@@ -117,7 +119,7 @@ describe("Point de vente HubRise : horaires et temps de préparation", () => {
     expect(e.horaires_mode).toBe("specifiques");
     expect((e.horaires_commande as Record<string, unknown>)["1"]).toEqual({ midi: { debut: "11:30", fin: "14:30" }, soir: { debut: "18:30", fin: "23:59" } });
     expect(e.preparation_minutes).toBe(15);
-    expect(new Date(e.pause_jusqu_au as string).toISOString()).toBe("2026-12-29T19:00:00.000Z");
+    expect(new Date(e.pause_jusqu_au as string).toISOString()).toBe(reprise.toISOString());
     expect(b.table("restaurant_hubrise")[0]).toMatchObject({ pause_par_caisse: true, location_erreur: null });
 
     // La caisse reprend : pause levée, supplément d'affluence ajouté.

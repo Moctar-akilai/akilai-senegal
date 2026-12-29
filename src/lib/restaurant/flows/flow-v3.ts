@@ -36,6 +36,7 @@
 // actionDepuisEcran.
 // ============================================================================
 
+import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
 import { ventesDansMenu, type ReglagesVentes } from "../experience-commun";
@@ -336,11 +337,11 @@ export function ecranCategories(menu: MenuCompact, panier: Panier, miniatures: M
     .map((c) => {
       const i = menu.categories.indexOf(c);
       const image = c.produits.map((p) => miniatures[p.id]).find(Boolean);
-      return { id: idCategorie(i), title: couperFlow(c.nom, LIMITES_FLOW.titre), description: `${c.produits.length} ${c.produits.length > 1 ? "plats" : "plat"}`, ...(image ? { image } : {}) };
+      return { id: idCategorie(i), title: couperFlow(c.nom, LIMITES_FLOW.titre), description: nombreEt(c.produits.length, "plat"), ...(image ? { image } : {}) };
     });
   if (menu.formules.length) {
     const image = menu.formules.map((f) => miniatures[f.id]).find(Boolean);
-    categories.push({ id: "formules", title: "Formules", description: `${menu.formules.length} ${menu.formules.length > 1 ? "formules" : "formule"}`, ...(image ? { image } : {}) });
+    categories.push({ id: "formules", title: "Formules", description: nombreEt(menu.formules.length, "formule"), ...(image ? { image } : {}) });
   }
   if (dernieres.length) {
     categories.unshift({

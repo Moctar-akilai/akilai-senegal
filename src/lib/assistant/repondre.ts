@@ -16,7 +16,7 @@ import { preparerPhotoPourEnvoi } from "@/lib/connaissances/connaissances";
 import type { Adresse } from "@/lib/localisation/adresses-commun";
 import { chargerContexteModule, type ContexteModule } from "./outils-module";
 import { chargerContexteRestaurant, intentionCommande, type ContexteRestaurant } from "./outils-restaurant";
-import { texteAvecChoix, type Interactif } from "@/lib/restaurant/interactifs";
+import { libelleBoutonPayer, texteAvecChoix, type Interactif } from "@/lib/restaurant/interactifs";
 import {
   historiqueConversation,
   mettreIaEnPause,
@@ -464,7 +464,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   let ctaPaiement: Interactif | null = null;
   if (resto?.lienPaiement && resto.paiementId && demande.envoyerInteractif && !resto.interactif) {
     const tu = contexteRestaurant?.tutoiement;
-    ctaPaiement = { type: "cta", bouton: "Payer", chemin: resto.paiementId, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
+    ctaPaiement = { type: "cta", bouton: libelleBoutonPayer(resto.commande?.total), chemin: resto.paiementId, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
     reponse.texte = `${reponse.texte.trim()}\n\n${tu ? "Écris-moi pour modifier ta commande." : "Écrivez-moi pour modifier votre commande."}`;
   } else if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
   const metadonnees =

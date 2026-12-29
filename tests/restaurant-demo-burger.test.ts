@@ -341,9 +341,15 @@ describe("restaurant de démonstration AkilAI Burger : deux établissements sur 
 
   it("adresse habituelle desservie par Barbès : restaurant choisi d'office, livraison habituelle proposée en une question", async () => {
     const memoire: MemoireContact = { adresse: { texte: "12 Rue de la Goutte d'Or, 75018 Paris", quartier: null, code_postal: "75018", ville: "Paris", latitude: 48.8853, longitude: 2.3538 } };
-    const { b, sorties } = await converser([{ client: "Je veux commander" }], { memoire, avant: { contenu: "Merci !", il_y_a_jours: 3 } });
+    const { b, sorties } = await converser(
+      [{ client: "Je veux commander" }, { client: "Livraison", metadonnees: { interactif_choix: "Livraison (ADRESSE_HABITUELLE)" } }],
+      { memoire, avant: { contenu: "Merci !", il_y_a_jours: 3 } }
+    );
     expect(sorties[0].texte).toMatch(/^Avec plaisir ! 😊 Je te prépare ça depuis mon restaurant de Paris Barbès\. Je te livre au 12 Rue de la Goutte d'Or/);
     expect(panierDe(b)).toMatchObject({ etablissement_id: BARBES, etablissement_choisi: true });
+    // Test réel du 29/12 (#001) : le restaurant n'est annoncé qu'une fois par commande.
+    expect(sorties[1].texte).toMatch(/^Parfait ! /);
+    expect(sorties[1].texte).not.toMatch(/Je te prépare ça depuis|AkilAI Burger/);
   });
 
   it("France sans paiement en ligne connecté : la livraison n'est pas proposée, retrait au plus proche", async () => {

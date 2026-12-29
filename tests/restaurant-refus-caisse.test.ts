@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { messagePaiementRecu } from "@/lib/restaurant/paiements/suivi-paiements";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { BaseMemoire } from "./base-memoire";
 import { traiterMiseAJourCaisse } from "@/lib/restaurant/hubrise/commandes-caisse";
@@ -250,8 +251,11 @@ describe("Refus depuis AkilAI, par motif", () => {
 // Le restaurant parle au client à la première personne du singulier, sans
 // jamais parler de sa mécanique interne.
 const INTERDITS = [/\bon\b/i, /le restaurant/i, /manuellement/i, /caisse/i, /l'équipe/i, /hubrise/i, /\bnous\b/i, /\bnotre\b/i];
-function verifier(texte: string, contexte: string) {
+// Établissement réglé sur le tutoiement : jamais de « vous » ni de « votre ».
+const VOUVOIEMENT = /\b(vous|votre|vos)\b/i;
+function verifier(texte: string, contexte: string, tu?: boolean) {
   for (const m of INTERDITS) expect(texte, `${contexte} : ${texte}`).not.toMatch(m);
+  if (tu === true) expect(texte, `${contexte} (tutoiement) : ${texte}`).not.toMatch(VOUVOIEMENT);
 }
 
 describe("Vocabulaire des messages envoyés au client", () => {
@@ -259,10 +263,10 @@ describe("Vocabulaire des messages envoyés au client", () => {
     for (const type of TYPES_MESSAGES_SUIVI) {
       for (const mode of ["livraison", "a_emporter", "sur_place"] as const) {
         for (const tu of [true, false]) {
-          verifier(messageSuiviParDefaut(type, mode, tu, true, { moment: "ce soir", avecHoraires: true }), `${type}/${mode}/${tu}`);
+          verifier(messageSuiviParDefaut(type, mode, tu, true, { moment: "ce soir", avecHoraires: true }), `${type}/${mode}/${tu}`, tu);
           const d = { numero: "#020", mode, heure: "20:40", prenom: "Mohamed", produit: "Burger Royal", horaires: "Je rouvre à 11:30 demain.", lien_suivi: "https://suivi.exemple.fr/x", livreur: "Fatou", montant: "12,00 €", lien_paiement: "https://pay.exemple.fr/x", articles: "1 Burger Royal", rembourse: true };
           for (const motifType of ["affluence", "rupture", "fermeture", "libre"] as const) {
-            verifier(texteMessageSuivi(type as never, { ...d, motifType } as never, { tutoiement: tu }), `${type}/${mode}/${motifType}`);
+            verifier(texteMessageSuivi(type as never, { ...d, motifType } as never, { tutoiement: tu }), `${type}/${mode}/${motifType}`, tu);
           }
         }
       }
@@ -271,16 +275,26 @@ describe("Vocabulaire des messages envoyés au client", () => {
 
   it("modèles Meta du suivi hors fenêtre", () => {
     for (const [cle, corps] of Object.entries(CORPS_MODELES_SUIVI)) {
-      verifier(corps.tu, cle);
+      verifier(corps.tu, cle, true);
       verifier(corps.vous, cle);
+    }
+  });
+
+  it("paiement reçu (test réel du 29/12, #001) : première personne, au ton de l'établissement", () => {
+    expect(messagePaiementRecu("21,70 €", "#001", true, true)).toBe("Paiement de 21,70 € reçu, merci ! C'est parti, ta commande #001 est transmise en cuisine 👨‍🍳");
+    expect(messagePaiementRecu("21,70 €", "#001", false, true)).toBe("Paiement de 21,70 € reçu, merci ! C'est parti, votre commande #001 est transmise en cuisine 👨‍🍳");
+    for (const tu of [true, false]) for (const enCuisine of [true, false]) {
+      const t = messagePaiementRecu("21,70 €", "#001", tu, enCuisine);
+      verifier(t, "paiement reçu", tu);
+      expect(t).not.toMatch(/AkilAI Burger|transmise à|vous recevrez/);
     }
   });
 
   it("allergie, avis, relance", () => {
     for (const tu of [true, false]) {
-      verifier(texteAllergieClient(["#004"], [{ type: "allergie", texte: "arachides" }] as never, ["Brochettes satay"], tu), "allergie");
-      verifier(texteDemandeAvis("Chez Awa", "https://g.page/r/x", tu), "avis");
-      verifier(modeleRelance(tu).corps, "relance");
+      verifier(texteAllergieClient(["#004"], [{ type: "allergie", texte: "arachides" }] as never, ["Brochettes satay"], tu), "allergie", tu);
+      verifier(texteDemandeAvis("Chez Awa", "https://g.page/r/x", tu), "avis", tu);
+      verifier(modeleRelance(tu).corps, "relance", tu);
     }
   });
 });
@@ -298,7 +312,7 @@ describe("Vocabulaire : sources des messages client", () => {
     "src/lib/restaurant/hubrise/commandes-caisse.ts",
     "src/lib/assistant/outils-restaurant.ts",
   ];
-  const PHRASES = /chez nous|\bon (te|la|l'|vous|a )|nous vous|l'équipe va|le restaurant va|confirme manuellement|Confirmation manuelle|Nous sommes fermés|notre zone|Nous ne |pouvons-nous/;
+  const PHRASES = /est transmise à \$\{|vous recevrez un message dès|chez nous|\bon (te|la|l'|vous|a )|nous vous|l'équipe va|le restaurant va|confirme manuellement|Confirmation manuelle|Nous sommes fermés|notre zone|Nous ne |pouvons-nous/;
   it.each(FICHIERS)("%s", async (f) => {
     const { readFileSync } = await import("node:fs");
     const lignes = readFileSync(f, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l) && !/console\./.test(l));
