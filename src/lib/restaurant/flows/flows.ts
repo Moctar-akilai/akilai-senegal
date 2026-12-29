@@ -114,7 +114,7 @@ async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: 
   const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
   if (!rep.ok) {
     const e = (json.error ?? {}) as { message?: string; code?: number; error_user_msg?: string };
-    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400), e.code ?? null);
+    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`, e.code ?? null);
   }
   return json;
 }
@@ -137,10 +137,10 @@ async function envoyerJsonFlow(flowId: string, deps: DepsGraph = {}): Promise<vo
   const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
   if (!rep.ok) {
     const e = (json.error ?? {}) as { message?: string; code?: number; error_user_msg?: string };
-    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`.slice(0, 400), e.code ?? null);
+    throw new ErreurFlow(`Meta a refusé la demande${e.code ? ` (code ${e.code})` : ""} : ${e.error_user_msg ?? e.message ?? rep.status}`, e.code ?? null);
   }
   const erreurs = Array.isArray(json.validation_errors) ? (json.validation_errors as { message?: string }[]) : [];
-  if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
+  if (erreurs.length) throw new ErreurFlow(messageValidationMeta(erreurs));
 }
 
 // Lecture Graph (GET), jeton en en-tête seulement.
@@ -153,7 +153,7 @@ async function lireGraph(chemin: string, champs: string, deps: DepsGraph = {}): 
   const json = (await rep.json().catch(() => ({}))) as Record<string, unknown>;
   if (!rep.ok) {
     const e = (json.error ?? {}) as { message?: string; code?: number };
-    throw new ErreurFlow(`${e.code ?? rep.status} : ${e.message ?? ""}`.slice(0, 300), e.code ?? null);
+    throw new ErreurFlow(`${e.code ?? rep.status} : ${e.message ?? ""}`, e.code ?? null);
   }
   return json;
 }
@@ -219,6 +219,23 @@ export async function diagnostiquerFlow(supabase: SupabaseClient, channelAccount
   return diagnostic;
 }
 
+// Refus de validation du Flow JSON : message complet de Meta, sans coupure
+// (toutes les validation_errors, une par ligne, gardées dans restaurant_flows.erreur).
+export const PREFIXE_REFUS_META = "Menu refusé par Meta :";
+export function messageValidationMeta(erreurs: { message?: string; error?: string; line_start?: number; column_start?: number; pointers?: unknown }[]): string {
+  const lignes = erreurs.map((e) => [e.error, e.message].filter(Boolean).join(" : ") || JSON.stringify(e)).filter(Boolean);
+  return `${PREFIXE_REFUS_META}\n${lignes.map((l) => `- ${l}`).join("\n")}`;
+}
+// Détail des refus de Meta (une ligne par erreur) pour Réglages → Expérience.
+export function detailRefusMeta(erreur: string | null): string[] {
+  if (!erreur) return [];
+  const corps = erreur.startsWith(PREFIXE_REFUS_META) ? erreur.slice(PREFIXE_REFUS_META.length) : erreur;
+  return corps
+    .split(/\n- |\n| ; /)
+    .map((l) => l.replace(/^- /, "").trim())
+    .filter(Boolean);
+}
+
 // Message affiché dans Réglages → Expérience à la place de l'erreur brute.
 export function messageFlowPourClient(code: number | null | undefined, erreur: string | null): string | null {
   if (!erreur) return null;
@@ -281,7 +298,7 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
       if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du menu.");
       await supabase.from("restaurant_flows").update({ flow_brouillon_id: flowId, flow_version: FLOW_VERSION }).eq("channel_account_id", c.id);
       const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
-      if (erreurs.length) throw new ErreurFlow(`Menu refusé par Meta : ${erreurs.map((e) => e.message).filter(Boolean).join(" ; ").slice(0, 300)}`);
+      if (erreurs.length) throw new ErreurFlow(messageValidationMeta(erreurs));
     } else {
       // Brouillon existant : Flow JSON et adresse du point de terminaison remis à jour.
       await envoyerJsonFlow(flowId, deps);

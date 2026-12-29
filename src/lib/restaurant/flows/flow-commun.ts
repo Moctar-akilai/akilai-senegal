@@ -52,9 +52,13 @@ export const FLOW_JSON_VERSION = "7.1";
 export const SLOTS_FLOW = 6;
 // Tours du menu : un tour = catégories → plats → fiche (ou résumé). Meta
 // interdit les cycles dans le routing_model : les écrans sont répétés
-// (CATEGORIES_1 … CATEGORIES_12) pour revenir « aux catégories » après chaque
+// (CATEGORIES_A … CATEGORIES_L) pour revenir « aux catégories » après chaque
 // ajout en allant toujours en avant. 1 + 4 × 12 + 1 = 50 écrans (100 au plus).
+// Identifiants d'écrans : lettres et « _ » seulement (Meta refuse les chiffres,
+// publication du 29/12 : « should only consist of alphabets and underscores »).
 export const TOURS_FLOW = 12;
+export const LETTRES_TOURS = "ABCDEFGHIJKL";
+export const IDENTIFIANT_ECRAN_VALIDE = /^[A-Za-z_]+$/;
 export const LIMITES_FLOW = {
   options: 20,
   titre: 30,
@@ -64,7 +68,13 @@ export const LIMITES_FLOW = {
   // NavigationList (doc Meta) : 20 éléments ; titre 30, description 20,
   // métadonnée 80 ; bloc de fin 10 caractères ; libellé de la liste 80.
   liste: { elements: 20, titre: 30, description: 20, metadata: 80, fin: 10, label: 80, descriptionListe: 300 },
+  // Libellé d'un groupe d'options (RadioButtonsGroup / CheckboxGroup) et d'un bouton.
+  libelleGroupe: 30,
+  bouton: 35,
 };
+
+// Libellé de groupe ≤ 30 caractères, le suffixe (« · Requis ») toujours gardé.
+const libelleGroupe = (nom: string, suffixe: string) => `${couperFlow(nom, LIMITES_FLOW.libelleGroupe - suffixe.length)}${suffixe}`;
 
 // Image transparente 1 × 1 (Image cachée quand le plat n'a pas de photo).
 export const IMAGE_VIDE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
@@ -83,12 +93,13 @@ const tableauTextes = (exemple: string[]) => ({ type: "array", items: { type: "s
 // --- Écrans et tours ---------------------------------------------------------------
 
 export type BaseEcran = "CATEGORIES" | "PRODUITS" | "PRODUIT" | "RECAP";
-export const nomEcran = (base: BaseEcran, tour: number) => `${base}_${tour}`;
+export const nomEcran = (base: BaseEcran, tour: number) => `${base}_${LETTRES_TOURS[Math.min(TOURS_FLOW, Math.max(1, tour)) - 1]}`;
 export function lireEcran(nom: string | undefined): { base: BaseEcran | "ACCUEIL" | "FIN" | null; tour: number } {
   if (nom === ECRAN_ACCUEIL_FLOW || nom === ECRAN_FIN_FLOW) return { base: nom, tour: 1 };
-  const m = /^(CATEGORIES|PRODUITS|PRODUIT|RECAP)_(\d{1,2})$/.exec(nom ?? "");
-  if (!m) return { base: null, tour: 1 };
-  return { base: m[1] as BaseEcran, tour: Math.min(TOURS_FLOW, Math.max(1, Number(m[2]))) };
+  const m = /^(CATEGORIES|PRODUITS|PRODUIT|RECAP)_([A-Z])$/.exec(nom ?? "");
+  const i = m ? LETTRES_TOURS.indexOf(m[2]) : -1;
+  if (!m || i < 0) return { base: null, tour: 1 };
+  return { base: m[1] as BaseEcran, tour: i + 1 };
 }
 // Écran affiché après un ajout au tour t : catégories du tour suivant, ou le
 // résumé au dernier tour.
@@ -236,7 +247,7 @@ function ecranProduitJson(id: string) {
         { type: "TextBody", text: "${data.description}" },
         ...slotsComposants,
         { type: "Dropdown", name: "quantite", label: "Quantité", "data-source": "${data.quantites}", required: true, "init-value": "${data.q_init}", "on-select-action": maj },
-        { type: "TextInput", name: "remarque", label: "Remarque (facultatif)", required: false, "init-value": "${data.remarque_init}" },
+        { type: "TextInput", name: "remarque", label: "Remarque", "helper-text": "Facultatif", required: false, "init-value": "${data.remarque_init}" },
         { type: "TextCaption", text: "${data.manquant_texte}", visible: "${data.manquant}" },
         { type: "Footer", label: "${data.bouton}", enabled: "${data.complet}", "on-click-action": { name: "data_exchange", payload: { ...charge, ajout: "1" } } },
       ],
@@ -465,11 +476,11 @@ export function ecranProduits(menu: MenuCompact, categorie: string, miniatures: 
   );
 }
 
-type Slot = { titre: string; options: Option[]; supplements: Record<string, number>; unique: boolean; requis: boolean; min: number; max: number; extra?: boolean };
+type Slot = { titre: string; groupe?: string; options: Option[]; supplements: Record<string, number>; unique: boolean; requis: boolean; min: number; max: number; extra?: boolean };
 
 function slotExtra(extras: ProduitMenu[], devise: Devise): Slot {
   return {
-    titre: `${TITRE_EXTRA} · Facultatif`,
+    titre: libelleGroupe(TITRE_EXTRA, " · Facultatif"),
     options: extras.map((x) => ({ id: `+${x.ref}`, title: couperFlow(x.nom, LIMITES_FLOW.titre), description: `+${prix(x.prix, devise)}` })),
     supplements: Object.fromEntries(extras.map((x) => [`+${x.ref}`, x.prix])),
     unique: false,
@@ -490,7 +501,8 @@ export function slotsProduit(p: ProduitMenu, devise: Devise, extras: ProduitMenu
     const max = unique ? 1 : Math.max(1, Math.min(g.max || g.options.length, g.options.length));
     const options = g.options.slice(0, LIMITES_FLOW.options);
     return {
-      titre: couperFlow(`${g.nom} · ${g.obligatoire ? "Requis" : "Facultatif"}`, 80),
+      titre: libelleGroupe(g.nom, g.obligatoire ? " · Requis" : " · Facultatif"),
+      groupe: g.nom,
       options: options.map((o) => ({ id: o.nom.slice(0, 80), title: couperFlow(o.nom, LIMITES_FLOW.titre), ...(o.prix ? { description: `+${prix(o.prix, devise)}` } : {}) })),
       supplements: Object.fromEntries(options.map((o) => [o.nom.slice(0, 80), o.prix])),
       unique,
@@ -511,7 +523,7 @@ export function slotsFormule(f: FormuleMenu, menu: MenuCompact, extras: ProduitM
   const slots: Slot[] = f.etapes.map((e, n) => {
     const choix = e.choix.filter((c) => parRef.has(c.ref)).slice(0, LIMITES_FLOW.options);
     return {
-      titre: couperFlow(`Étape ${n + 1} · ${e.nom}${e.quantite > 1 ? ` (${e.quantite} au choix)` : ""} · Requis`, 80),
+      titre: libelleGroupe(`Étape ${n + 1} · ${e.nom}`, `${e.quantite > 1 ? ` (${e.quantite})` : ""} · Requis`),
       options: choix.map((c) => ({ id: c.ref, title: couperFlow(parRef.get(c.ref)!.nom, LIMITES_FLOW.titre), ...(c.supplement ? { description: `+${prix(c.supplement, menu.devise)}` } : {}) })),
       supplements: Object.fromEntries(choix.map((c) => [c.ref, c.supplement])),
       unique: e.quantite === 1,
@@ -553,8 +565,7 @@ export function saisieDepuisArticle(menu: MenuCompact, a: ArticlePanier, slots: 
         const etape = formule.etapes[i];
         valeurs = a.choix.filter((x) => !etape || x.etape === etape.nom).map((x) => refDe.get(x.produit_id) ?? "").filter((v) => s.options.some((o) => o.id === v));
       } else {
-        const nomGroupe = s.titre.replace(/ · (Requis|Facultatif)$/, "");
-        valeurs = a.options.filter((o) => o.groupe === nomGroupe || nomGroupe.startsWith(o.groupe)).map((o) => o.nom.slice(0, 80)).filter((v) => s.options.some((o) => o.id === v));
+        valeurs = a.options.filter((o) => o.groupe === s.groupe).map((o) => o.nom.slice(0, 80)).filter((v) => s.options.some((o) => o.id === v));
       }
     }
     r.push(s?.unique ? (valeurs[0] ?? "") : "");
@@ -573,7 +584,7 @@ export function evaluerFiche(base: number, slots: Slot[], saisie: SaisieFiche): 
     const somme = choisis.reduce((t, v) => t + (s.supplements[v] ?? 0), 0);
     if (s.extra) extras += somme;
     else supplements += somme;
-    if (s.requis && choisis.length < (s.unique ? 1 : s.min)) manquants.push(s.titre.replace(/ · Requis$/, ""));
+    if (s.requis && choisis.length < (s.unique ? 1 : s.min)) manquants.push(s.groupe ?? s.titre.replace(/ · Requis$/, ""));
   });
   return { total: (base + supplements) * saisie.quantite + extras, complet: manquants.length === 0, manquants };
 }

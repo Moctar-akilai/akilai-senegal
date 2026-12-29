@@ -78,14 +78,14 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(JSON.stringify(f.screens[0])).not.toContain("${data.");
     expect(f.routing_model.FIN).toEqual([]);
     expect(f.screens.filter((s) => s.terminal).map((s) => s.id)).toEqual(["FIN"]);
-    const produit = f.screens.find((s) => s.id === "PRODUIT_1")!;
+    const produit = f.screens.find((s) => s.id === "PRODUIT_A")!;
     const enfants = (produit.layout.children as { type: string }[]).filter((c) => c.type === "RadioButtonsGroup" || c.type === "CheckboxGroup");
     expect(enfants).toHaveLength(SLOTS_FLOW * 2);
     expect(JSON.stringify(f).length).toBeLessThan(1_000_000);
   });
   it("catégories en liste de navigation : photo, nom, nombre de plats, formules, panier vide sans « Voir ma commande »", () => {
     const e = ecranCategories(menu, panierVide("e"), { "11111111-1111-4111-8111-111111111111": "IMG" }, { tutoiement: true });
-    expect(e.screen).toBe("CATEGORIES_1");
+    expect(e.screen).toBe("CATEGORIES_A");
     expect(e.data.elements.map((c) => c["main-content"].title)).toEqual(["Burgers", "Boissons", "Formules"]);
     expect(e.data.elements[0].start?.image).toBe("IMG");
     expect(e.data.elements[0]["on-click-action"]).toEqual({ name: "data_exchange", payload: { categorie: "c1" } });
@@ -97,7 +97,7 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     const p = panierVide("e");
     p.articles.push({ id: "abc123", type: "produit", ref_id: "x", nom: "Frites", quantite: 2, prix_unitaire: 3.5, options: [], choix: [], remarque: null } as never);
     const e = ecranCategories({ ...menu, categories_indisponibles: ["Desserts"] }, p, {}, { tutoiement: true, tour: 3, message: "✓ 2 × Frites ajoutés" });
-    expect(e.screen).toBe("CATEGORIES_3");
+    expect(e.screen).toBe("CATEGORIES_C");
     expect(e.data.liste_titre).toBe("✓ 2 × Frites ajoutés");
     expect(e.data.elements[0]).toMatchObject({ id: "commande", "main-content": { title: "Voir ma commande", description: "2 produits" }, end: { title: "7,00 €" } });
     const indispo = e.data.elements.at(-1)!;
@@ -110,13 +110,13 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     expect(e.data.elements.map((c) => c["main-content"].title)).toEqual(["Tes dernières commandes", "Burgers", "Boissons", "Formules"]);
     const p = ecranProduits(menu, CATEGORIE_DERNIERES, {}, { dernieres, tutoiement: true })!;
     expect(p.data.elements[0]["on-click-action"].payload).toEqual({ produit: "D1", categorie: CATEGORIE_DERNIERES });
-    expect(routePermise("PRODUITS_1", "CATEGORIES_2")).toBe(true);
-    expect(actionDepuisEcran("PRODUITS_1", { produit: "D1", categorie: CATEGORIE_DERNIERES })).toBe("produit");
+    expect(routePermise("PRODUITS_A", "CATEGORIES_B")).toBe(true);
+    expect(actionDepuisEcran("PRODUITS_A", { produit: "D1", categorie: CATEGORIE_DERNIERES })).toBe("produit");
     expect(ecranProduits(menu, CATEGORIE_DERNIERES, {}, {})).toBeNull();
   });
   it("fiche : groupes Requis / Facultatif, suppléments, total en direct, bouton actif une fois tout rempli", () => {
     const e = ecranProduit(menu, "P1", "c1", null)!;
-    expect(e.screen).toBe("PRODUIT_1");
+    expect(e.screen).toBe("PRODUIT_A");
     expect(e.data.s1_titre).toBe("Cuisson · Requis");
     expect(e.data.s2_titre).toBe("Suppléments · Facultatif");
     expect((e.data.s2_options as { description?: string }[]).map((o) => o.description)).toEqual(["+1,50 €", "+1,00 €", "+0,50 €"]);
@@ -145,7 +145,7 @@ describe("menu WhatsApp (Flow) : écrans générés depuis le menu", () => {
     const p = panierVide("e");
     p.articles.push({ id: "abc123", type: "produit", ref_id: "x", nom: "Burger Royal", quantite: 2, prix_unitaire: 12.5, options: [{ groupe: "Cuisson", nom: "À point", prix: 0 }], choix: [], remarque: null } as never);
     const e = ecranRecap(p, "EUR", { tutoiement: true, tour: 2 });
-    expect(e.screen).toBe("RECAP_2");
+    expect(e.screen).toBe("RECAP_B");
     expect(e.data.liste_description).toBe("Total : 25,00 € · 2 produits");
     expect(e.data.elements.map((x) => x["main-content"].title)).toEqual(["2 × Burger Royal", "Continuer ma commande", "Enregistrer ma commande"]);
     expect(e.data.elements[0]).toMatchObject({ end: { title: "25,00 €", description: "Modifier" }, "on-click-action": { payload: { modifier: "abc123" } } });

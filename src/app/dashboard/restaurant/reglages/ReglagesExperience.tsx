@@ -18,7 +18,7 @@ import { DELAIS_VALIDATION, LIBELLES_GESTE, LIBELLES_PROBLEME, LIMITES_RECLAMATI
 type Saisie = { type: TypeMontant; valeur: string };
 const versSaisie = (v: { type: TypeMontant; valeur: number } | null): Saisie => ({ type: v?.type ?? "montant", valeur: v ? String(v.valeur) : "" });
 
-export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
+export type FlowAffiche = { statut: "non_configure" | "en_cours" | "actif" | "erreur"; erreur: string | null; detail?: string[]; publie_le: string | null; suggestions: string[]; suggestions_appliquees_le: string | null; suggestions_erreur: string | null } | null;
 
 function ChoixMontant({ label, valeur, devise, onChange, aide }: { label: string; valeur: Saisie; devise: "XOF" | "EUR"; onChange: (v: Saisie) => void; aide?: string }) {
   return (
@@ -341,7 +341,21 @@ function MenuWhatsApp({ etablissementId, numero, flow, metaDisponible }: { etabl
       />
       <div className="space-y-3">
         {!metaDisponible && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">La configuration Meta d&apos;AkilAI est en cours : en attendant, l&apos;assistant envoie le menu sous forme de liste WhatsApp.</p>}
-        {flow?.erreur && statut === "erreur" && <p className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">{flow.erreur}</p>}
+        {flow?.erreur && statut === "erreur" && (
+          <div className="rounded-md bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
+            <p>{flow.erreur}</p>
+            {!!flow.detail?.length && (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs font-medium">Message complet de Meta ({flow.detail.length} {flow.detail.length > 1 ? "points" : "point"})</summary>
+                <ul className="mt-2 max-h-64 list-disc space-y-1 overflow-y-auto break-words pl-5 text-xs">
+                  {flow.detail.map((l, i) => (
+                    <li key={i}>{l}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
         <Bouton variante="secondaire" onClick={configurer} disabled={!metaDisponible || occupe} etat={publication.etat} libelleEncours="Publication…" libelleSucces="Publié">
           {statut === "actif" ? "Republier le menu WhatsApp" : "Publier le menu WhatsApp"}
         </Bouton>
