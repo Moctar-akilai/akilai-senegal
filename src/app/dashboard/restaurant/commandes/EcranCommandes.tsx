@@ -1042,7 +1042,7 @@ function BlocCaisse({ c, occupe, onRenvoyer }: { c: Commande; occupe: boolean; o
   return (
     <div role={aTraiter ? "alert" : undefined} className={`mt-2 space-y-2 rounded-lg border p-2 text-xs ${aTraiter ? "border-erreur bg-erreur-pastel text-erreur-pastel-texte" : "border-bordure text-texte-secondaire"}`}>
       <p className="font-medium">
-        {rejetee ? "La caisse n'a pas pu intégrer la commande (erreur technique)" : "Non transmise à la caisse"}
+        {rejetee ? "Refusée dans la caisse" : "Non transmise à la caisse (erreur technique)"}
         {c.hubrise_erreur ? ` : ${c.hubrise_erreur.replace(/[.\s]+$/, "")}` : ""}.{aTraiter ? " Confirmez-la manuellement depuis cet écran." : ""}
       </p>
       {aTraiter && c.statut === "nouvelle" && <p>Le client n&apos;a rien reçu à ce sujet : il est prévenu dès que vous acceptez ou refusez la commande.</p>}

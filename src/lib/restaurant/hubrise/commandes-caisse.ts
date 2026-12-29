@@ -8,9 +8,9 @@ import {
   corpsCommandeHubrise,
   DELAIS_ESSAIS_MS,
   isoAvecDecalage,
-  LIBELLES_STATUT_CAISSE,
   MAX_ESSAIS_ENVOI,
   memesModifications,
+  messageRefusCaisse,
   modificationsDepuisHubrise,
   STATUT_VERS_CAISSE,
   statutDepuisCaisse,
@@ -324,7 +324,7 @@ export async function traiterMiseAJourCaisse(
   const c0 = lire(data as Record<string, unknown>);
   const cx: ConnexionAvecJeton | null = await connexionAvecJeton(supabase, { locationId: evenement.location_id, gestionnaireId: c0.gestionnaire_id });
   if (!cx || cx.etablissement_id !== c0.etablissement_id) return "ignore";
-  let etat = (evenement.new_state ?? null) as { status?: string; confirmed_time?: string | null; delivery?: Record<string, unknown> | null; items?: unknown; total?: unknown; seller_notes?: unknown } | null;
+  let etat = (evenement.new_state ?? null) as { status?: string; confirmed_time?: string | null; delivery?: Record<string, unknown> | null; items?: unknown; total?: unknown; seller_notes?: unknown; custom_fields?: unknown } | null;
   if (!etat?.status) {
     // Sans état joint : relu chez HubRise.
     try {
@@ -359,31 +359,18 @@ export async function traiterMiseAJourCaisse(
   if (!statutCaisse) return livraisonTraitee ? "livraison" : "ignore";
   await supabase.from("restaurant_commandes").update({ hubrise_statut_caisse: statutCaisse }).eq("id", c.id);
   const cible = statutDepuisCaisse(statutCaisse);
-  if (cible === "rejetee") {
-    // « rejected » (doc HubRise : la commande n'a pas pu être transmise au
-    // point de vente, en général une erreur technique) : alerte au restaurant,
-    // la commande reste à traiter sur l'écran Commandes ; aucun message au
-    // client.
-    const { data: maj } = await supabase.from("restaurant_commandes").update({ hubrise_statut: "rejetee", hubrise_alerte_le: new Date().toISOString() }).eq("id", c.id).neq("hubrise_statut", "rejetee").select("id");
-    if (maj?.length) {
-      await supabase.from("notifications").insert({
-        gestionnaire_id: c.gestionnaire_id,
-        type: "caisse_erreur",
-        titre: `Commande ${numeroCourt(c.numero)} refusée par la caisse`,
-        message: `La caisse n'a pas pu prendre la commande (${LIBELLES_STATUT_CAISSE.rejected}). Traitez-la depuis l'écran Commandes d'AkilAI.${MENTION_REFS}`,
-        lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}`,
-      });
-    }
-    return "rejetee";
-  }
   const confirmedTime = lireDate(etat?.confirmed_time);
   let resultat: string = livraisonTraitee ? "livraison" : "inchange";
   if (cible && changementPossible(c.statut, cible)) {
-    // « cancelled » (doc HubRise : annulée par le client ou le restaurant) :
-    // décision du restaurant, la commande est refusée dans AkilAI, le client
-    // prévenu (message selon le motif lu dans la note du restaurant) et
-    // remboursé s'il a payé en ligne.
-    const refus = cible === "refusee" ? motifDepuisCaisse(etat?.seller_notes, c.articles) : null;
+    // « cancelled » ou « rejected » : décision du restaurant, la commande est
+    // refusée dans AkilAI, le client prévenu (texte choisi d'après le message
+    // saisi dans la caisse) et remboursé s'il a payé en ligne.
+    const message = cible === "refusee" ? messageRefusCaisse(etat) : null;
+    if (cible === "refusee") {
+      const cf = etat?.custom_fields && typeof etat.custom_fields === "object" ? Object.keys(etat.custom_fields as object) : [];
+      console.info("[hubrise] Commande refusée dans la caisse", { commande: c.id, statut: statutCaisse, message: !!message, champs_perso: cf, seller_notes: !!etat?.seller_notes });
+    }
+    const refus = cible === "refusee" ? motifDepuisCaisse(message, c.articles) : null;
     await appliquer(c, cible, { confirmedTime, motif: refus?.motif ?? null, motifType: refus?.type ?? null, motifProduit: refus?.produit ?? null });
     await marquerHubriseFonctionnel(supabase, cx.id);
     resultat = cible;

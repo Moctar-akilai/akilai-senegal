@@ -105,9 +105,9 @@ describe("Commande : paiement, client, options, charges", () => {
   } as never;
   const correspondances = { p1: { produit_nom: "Burger", sku_nom: null, sku_ref: "BRG", options: { Sauces: { Ketchup: "K1" } } } };
 
-  it("au moins un paiement, même « sur place » ; options identiques en objets séparés ; ref de la charge de service", () => {
+  it("au moins un paiement (non payé : montant 0), même « sur place » ; options identiques en objets séparés ; ref de la charge de service", () => {
     const corps = commun.corpsCommandeHubrise({ commande, correspondances, fuseau: "Europe/Paris", maintenant: T, chargeLivraison: null, chargeService: { ref: "SRV", nom: "Frais de service" } });
-    expect(corps.payments).toEqual([{ name: "À régler sur place", ref: "AKILAI_SUR_PLACE", amount: "15.00 EUR" }]);
+    expect(corps.payments).toEqual([{ name: "À régler sur place (non payé)", ref: "AKILAI_SUR_PLACE", amount: "0.00 EUR" }]);
     const item = (corps.items as Record<string, unknown>[])[0];
     expect(item.sku_ref).toBe("BRG");
     expect(item.options).toEqual([

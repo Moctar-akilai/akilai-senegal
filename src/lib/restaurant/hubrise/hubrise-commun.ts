@@ -102,10 +102,13 @@ export type StatutCaisse =
   | "in_delivery" | "completed" | "rejected" | "cancelled" | "delivery_failed";
 
 // Statut AkilAI correspondant à un statut de la caisse. null : rien à changer
-// (new / received / delivery_failed). « rejetee » : la caisse n'a pas pu
-// prendre la commande (erreur technique) : elle reste à traiter sur l'écran
-// Commandes, le client n'est pas refusé.
-export function statutDepuisCaisse(s: unknown): StatutCommande | "rejetee" | null {
+// (new / received / delivery_failed). « rejected » et « cancelled » sont des
+// décisions du restaurant (test OrderLine #021 du 29/12 : « Rejetée » est le
+// bouton normal de refus, avec un message pour le client ; une commande
+// acceptée ne propose pas « Annulée ») : la commande est refusée. Les vraies
+// erreurs techniques se voient autrement : envoi en échec, ou commande restée
+// « new » (alerte après 5 min, puis refus automatique au délai d'acceptation).
+export function statutDepuisCaisse(s: unknown): StatutCommande | null {
   switch (s) {
     case "accepted":
       return "acceptee";
@@ -119,12 +122,41 @@ export function statutDepuisCaisse(s: unknown): StatutCommande | "rejetee" | nul
     case "completed":
       return "terminee";
     case "cancelled":
-      return "refusee";
     case "rejected":
-      return "rejetee";
+      return "refusee";
     default:
       return null;
   }
+}
+
+// Message du restaurant saisi dans la caisse au refus. La doc HubRise ne
+// définit aucun champ « message pour le client » : on lit, dans l'ordre, la
+// cause de refus de la convention EPOS (custom_fields.epos.rejection.cause),
+// la note du restaurant (seller_notes), puis tout champ personnalisé dont le
+// nom évoque un message ou un motif. Sert seulement à choisir le texte
+// envoyé au client (affluence, rupture, fermeture, motif libre) : il n'est
+// jamais recopié tel quel.
+export function messageRefusCaisse(etat: { seller_notes?: unknown; custom_fields?: unknown } | null | undefined): string | null {
+  if (!etat) return null;
+  const texte = (v: unknown) => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 300) : null);
+  const cf = etat.custom_fields && typeof etat.custom_fields === "object" ? (etat.custom_fields as Record<string, unknown>) : {};
+  const epos = cf.epos && typeof cf.epos === "object" ? (cf.epos as Record<string, unknown>) : {};
+  const rejet = epos.rejection && typeof epos.rejection === "object" ? (epos.rejection as Record<string, unknown>) : {};
+  const direct = texte(rejet.cause) ?? texte(etat.seller_notes);
+  if (direct) return direct;
+  // Recherche bornée (2 niveaux) d'un champ « message », « motif », « reason »…
+  const cles = /message|motif|reason|raison|comment|note|cause/i;
+  const chercher = (o: Record<string, unknown>, profondeur: number): string | null => {
+    for (const [k, v] of Object.entries(o)) {
+      if (cles.test(k) && texte(v)) return texte(v);
+      if (profondeur > 0 && v && typeof v === "object" && !Array.isArray(v)) {
+        const t = chercher(v as Record<string, unknown>, profondeur - 1);
+        if (t) return t;
+      }
+    }
+    return null;
+  };
+  return chercher(cf, 2);
 }
 
 export const STATUT_VERS_CAISSE: Partial<Record<StatutCommande, StatutCaisse>> = {
@@ -146,7 +178,7 @@ export const LIBELLES_STATUT_CAISSE: Record<string, string> = {
   awaiting_collection: "Prête (caisse)",
   in_delivery: "En livraison (caisse)",
   completed: "Terminée (caisse)",
-  rejected: "Refusée par la caisse (erreur)",
+  rejected: "Refusée dans la caisse",
   cancelled: "Annulée dans la caisse",
   delivery_failed: "Livraison échouée (caisse)",
 };
@@ -630,7 +662,16 @@ export function paiementHubrise(c: Pick<Commande, "paiement_mode" | "paiement_st
     };
   }
   const nom = NOMS_PAIEMENT[c.paiement_mode] ?? "À régler";
-  return { name: c.paiement_statut === "payee" ? `${nom} (réglé)` : nom, ref: `AKILAI_${(c.paiement_mode || "A_REGLER").toUpperCase()}`, amount: montantHubrise(c.total, c.devise) };
+  const ref = `AKILAI_${(c.paiement_mode || "A_REGLER").toUpperCase()}`;
+  // Réglé hors ligne avant l'envoi (bouton « Payée » de l'écran Commandes).
+  if (c.paiement_statut === "payee") return { name: `${nom} (réglé)`, ref, amount: montantHubrise(c.total, c.devise) };
+  // Pas encore payé (test OrderLine #021-#022 du 29/12 : un paiement du
+  // montant total affichait « Payé »). Doc HubRise : la somme des paiements
+  // doit égaler le total, sinon l'écart va dans payment_discrepancy ; sans
+  // paiement, la commande est non payée. Le guide demande pourtant au moins
+  // un paiement : on garde le moyen de paiement (nom + ref) avec un montant
+  // de 0, donc payment_discrepancy = total = reste à encaisser.
+  return { name: `${nom} (non payé)`, ref, amount: montantHubrise(0, c.devise) };
 }
 
 // Coordonnées du client au format HubRise (commande invité ou fiche client).

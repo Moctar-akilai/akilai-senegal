@@ -119,7 +119,7 @@ describe("HubRise : statuts", () => {
     expect(statutDepuisCaisse("awaiting_shipment")).toBe("prete");
     expect(statutDepuisCaisse("awaiting_collection")).toBe("prete");
     expect(statutDepuisCaisse("cancelled")).toBe("refusee");
-    expect(statutDepuisCaisse("rejected")).toBe("rejetee");
+    expect(statutDepuisCaisse("rejected")).toBe("refusee");
     expect(statutDepuisCaisse("received")).toBeNull();
   });
   it("jamais en arrière", () => {
@@ -221,7 +221,7 @@ describe("HubRise : commande AkilAI → commande HubRise", () => {
       charges: [{ name: "Frais de livraison", ref: "LIV", price: "3.00 EUR" }],
       customer: { first_name: "Awa", last_name: "Diop Ndiaye", phone: "+221770000000", address_1: "12 rue Carnot", address_2: "Plateau", latitude: "14.67", longitude: "-17.43" },
     });
-    expect(corps.payments).toEqual([{ name: "À régler à la livraison", ref: "AKILAI_LIVRAISON", amount: "26.00 EUR" }]);
+    expect(corps.payments).toEqual([{ name: "À régler à la livraison (non payé)", ref: "AKILAI_LIVRAISON", amount: "0.00 EUR" }]);
     expect(String(corps.customer_notes)).toContain("à régler à la livraison");
     const item = (corps.items as Record<string, unknown>[])[0];
     expect(item).toMatchObject({ product_name: "Poulet", sku_name: "Moyen", sku_ref: "POULET-M", price: "9.00 EUR", quantity: "2", customer_notes: "Sans piment" });

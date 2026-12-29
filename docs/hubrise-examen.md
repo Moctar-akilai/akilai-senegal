@@ -33,18 +33,22 @@ traitement en tâche de fond.
 - Menu géré dans AkilAI : chaque plat, option et formule a un champ facultatif
   « Référence caisse » renvoyé comme ref. L'écran Connexions liste les éléments
   sans référence et recommande d'importer le menu depuis HubRise.
-- Commande refusée par la caisse (`rejected`, « could not be transmitted to
-  the store, generally because of a system error ») ou impossible à
-  transmettre : alerte immédiate au restaurant (notification + carte rouge sur
-  l'écran Commandes), aucun message technique au client ; il est prévenu dès
-  que la commande est acceptée ou refusée (refus automatique après le délai
-  d'acceptation sinon).
+- Commande refusée dans la caisse (`rejected` ou `cancelled`) : décision du
+  restaurant (dans OrderLine, « Rejetée » est le bouton normal de refus, avec
+  un « Message pour le client », et une commande acceptée ne propose pas
+  « Annulée ») : commande refusée dans AkilAI, client prévenu à la première
+  personne, remboursement automatique si elle était payée en ligne.
+- Vraies erreurs techniques : envoi vers HubRise en échec (4 essais), ou
+  commande restée `new` sans réponse de la caisse (alerte après 5 minutes
+  pendant l'ouverture, puis refus automatique au délai d'acceptation) :
+  alerte au restaurant (notification + carte rouge sur l'écran Commandes),
+  aucun message technique au client.
 
 ## Commandes
 
 Envoyées à la validation, après confirmation du paiement si le client paie en
-ligne ; toujours au moins un paiement (« À régler sur place / à la livraison »
-sinon) ; heures dans le fuseau du point de vente ; `expected_time` futur ou
+ligne ; toujours au moins un paiement (voir « Paiements » : montant 0 tant
+que la commande n'est pas payée) ; heures dans le fuseau du point de vente ; `expected_time` futur ou
 absent (« dès que possible ») ; options identiques en objets séparés
 (`quantity: 1`) ; `private_ref` = identifiant AkilAI de la commande ; alerte si
 une commande reste `new` plus de 5 minutes pendant les heures d'ouverture.
@@ -82,20 +86,41 @@ n'écrit jamais le point de vente chez HubRise.
 ## Statuts et modifications venant de la caisse
 
 `accepted`, `in_preparation`, `awaiting_collection`, `in_delivery`,
-`completed` → statut AkilAI et message au client ; `cancelled` (« cancelled by
-either the customer or the store ») → commande refusée, motif tiré de
-`seller_notes` s'il existe, client prévenu, remboursement automatique si elle
-était payée en ligne ; `rejected` → alerte au restaurant seulement. Scénario
-OrderLine : pour tester l'annulation, annuler la commande (statut
-« cancelled ») ; un rejet envoie `rejected`. Articles ajoutés ou retirés (`deleted`),
+`completed` → statut AkilAI et message au client ; `cancelled` et `rejected`
+→ commande refusée, client prévenu, remboursement automatique si elle était
+payée en ligne. Le message du restaurant sert à choisir le texte envoyé
+(affluence, rupture avec bouton « Voir le menu », fermeture avec l'heure de
+réouverture, sinon motif libre), jamais recopié tel quel. La doc HubRise ne
+définit aucun champ « message pour le client » : AkilAI lit, dans l'ordre,
+`custom_fields.epos.rejection.cause` (convention EPOS), `seller_notes`, puis
+un champ personnalisé dont le nom évoque un message ou un motif. Au test du
+29/12 (#021, « Rejetée » dans OrderLine), aucun de ces champs n'était rempli :
+le client a reçu le refus au motif libre. Chaque refus de la caisse est
+journalisé (`[hubrise] Commande refusée dans la caisse` : message trouvé ou
+non, noms des champs personnalisés présents) pour repérer le champ utilisé
+par OrderLine. Articles ajoutés ou retirés (`deleted`),
 total, `seller_notes` : résumé « Modifiée dans la caisse » sur la carte de la
 commande. L'identifiant HubRise de chaque commande est affiché sur sa carte.
 
 ## Paiements et clients
 
-Paiement en ligne confirmé : `name` (« En ligne (carte) »), `ref`
-(`AKILAI_STRIPE`…), `amount` = total, `info.transaction_id` (identifiant du
-prestataire). Le champ `type` est obsolète (doc Orders) et n'est jamais envoyé.
+Doc Orders : la somme des paiements doit égaler le total, sinon l'écart va
+dans `payment_discrepancy` ; sans paiement, la commande est non payée. Le
+guide demande au moins un paiement par commande. Au test du 29/12, #021 et
+#022 (« À régler à la livraison ») portaient un paiement du montant total et
+OrderLine les affichait « Payé ». Désormais :
+
+| Moyen | Paiement envoyé |
+|---|---|
+| En ligne, confirmé | `name` « En ligne (carte) », `ref` `AKILAI_STRIPE`…, `amount` = total, `info.transaction_id` + `provider` |
+| À la livraison (espèces ou carte : AkilAI ne les distingue pas) | `name` « À régler à la livraison (non payé) », `ref` `AKILAI_LIVRAISON`, `amount` 0 |
+| Sur place / au retrait | `name` « À régler sur place (non payé) », `ref` `AKILAI_SUR_PLACE`, `amount` 0 |
+| Lien de paiement du restaurant | `name` « Lien de paiement du restaurant (non payé) », `ref` `AKILAI_LIEN`, `amount` 0 |
+| Marquée « Payée » dans AkilAI avant l'envoi | même `ref`, nom « … (réglé) », `amount` = total |
+
+Le moyen de paiement reste visible dans la caisse, et `payment_discrepancy`
+= total = reste à encaisser. Le champ `type` est obsolète et n'est jamais
+envoyé.
 Clients : `POST /customer_lists/:id/customers` à la première commande, `PATCH`
 juste avant chaque commande, `customer_id` dans la commande, anonymisation sur
 demande. Aucun catalogue n'est envoyé vers HubRise : la caisse reste la
@@ -151,9 +176,16 @@ OrderLine ouvert sur le même point de vente.
 6. **Rupture** : dans l'onglet Inventaire d'OrderLine, mettre un plat à 0.
    Attendu en quelques secondes : plat indisponible dans le menu WhatsApp (menu
    ou « Je veux commander ») ; le remettre en stock le fait revenir.
-7. **Annulation par la caisse** : passer une deuxième commande puis l'annuler
-   dans OrderLine. Attendu : commande « Refusée » dans AkilAI, message au
-   client « Désolé, on ne peut pas prendre ta commande… ».
+7. **Refus par la caisse** : passer une deuxième commande (paiement à la
+   livraison) ; dans OrderLine, vérifier qu'elle n'est pas affichée « Payé »
+   (reste à encaisser = total), puis la passer en « Rejetée » avec un
+   « Message pour le client » (ex. « Trop de commandes en ce moment »).
+   Attendu : commande « Refusée » dans AkilAI, message au client « Désolé
+   [prénom], je ne peux pas prendre ta commande #… tout de suite : j'ai trop
+   de commandes en ce moment 😔… ». Avec « Plus de Burger Royal » : texte de
+   rupture + bouton « Voir le menu ». Sans message : « Désolé [prénom], je ne
+   peux pas prendre ta commande #… cette fois-ci 😔 ». Payée en ligne :
+   remboursement automatique annoncé dans le même message.
 8. **Livraison** (facultatif) : refaire 2-3 en livraison. Attendu : l'heure
    annoncée est l'heure choisie dans OrderLine, sans trajet ajouté.
 

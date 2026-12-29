@@ -10,8 +10,8 @@ import { texteDemandeAvis, modeleRelance } from "@/lib/restaurant/fidelisation-c
 
 // Test HubRise avec OrderLine, commande #020 (29/12) : « cancelled » de la
 // caisse = décision du restaurant (commande refusée, client prévenu,
-// remboursement automatique) ; « rejected » = problème technique (alerte au
-// restaurant, rien au client). Refus par motif à la première personne.
+// remboursement automatique) ; « rejected » = refus du restaurant aussi
+// (bouton « Rejetée » d'OrderLine, test #021). Refus par motif à la première personne.
 
 // Messages interactifs : on enregistre le bouton demandé (le contenu Twilio
 // n'est pas créé dans les tests).
@@ -129,18 +129,66 @@ describe("Caisse : « cancelled » = décision du restaurant", () => {
   });
 });
 
-describe("Caisse : « rejected » = problème technique", () => {
-  it("alerte sur l'écran Commandes, notification au restaurant, aucun message au client", async () => {
-    const b = base();
+describe("Caisse : « rejected » = refus du restaurant (bouton « Rejetée » d'OrderLine)", () => {
+  const rejeter = async (new_state: Record<string, unknown>, c: Record<string, unknown> = {}) => {
+    const b = base(c);
     const e = envois();
-    const appliquer = vi.fn(async () => undefined);
-    const r = await traiterMiseAJourCaisse(b.client(), { order_id: "ord-1", location_id: "loc-1", new_state: { status: "rejected" } }, appliquer);
-    expect(r).toBe("rejetee");
-    expect(appliquer).not.toHaveBeenCalled();
-    expect(ligne(b)).toMatchObject({ statut: "nouvelle", hubrise_statut: "rejetee" });
-    expect(b.table("notifications").some((n) => n.type === "caisse_erreur")).toBe(true);
+    const appliquer = (x: never, cible: never, details: never) => appliquerStatutCaisse(b.client(), x, cible, details, { envoyer: e.envoyer as never, maintenant: () => T });
+    const r = await traiterMiseAJourCaisse(b.client(), { order_id: "ord-1", location_id: "loc-1", new_state: { status: "rejected", ...new_state } }, appliquer as never);
+    return { b, e, r };
+  };
+
+  it("rejeu de #021 (charge réelle : ni seller_notes ni champ personnalisé) : refusée, message libre à la première personne", async () => {
+    const { b, e, r } = await rejeter({ seller_notes: null, custom_fields: {} });
+    expect(r).toBe("refusee");
+    expect(ligne(b)).toMatchObject({ statut: "refusee", motif_refus_type: "libre" });
+    expect(e.textes).toEqual(["Désolé Mohamed, je ne peux pas prendre ta commande #020 cette fois-ci 😔"]);
+    expect(b.table("notifications").some((n) => n.type === "caisse_erreur")).toBe(false);
+  });
+
+  it("cause de la convention EPOS (custom_fields.epos.rejection.cause) : affluence", async () => {
+    const { e } = await rejeter({ custom_fields: { epos: { rejection: { cause: "Trop de commandes en ce moment" } } } });
+    expect(e.textes[0]).toBe("Désolé Mohamed, je ne peux pas prendre ta commande #020 tout de suite : j'ai trop de commandes en ce moment 😔 Tu peux réessayer d'ici une trentaine de minutes.");
+  });
+
+  it("commande acceptée puis rejetée, message dans un champ personnalisé : rupture avec le bouton du menu", async () => {
+    const { b, e } = await rejeter({ custom_fields: { orderline: { customer_message: "Désolé, plus de burger royal" } } }, { statut: "acceptee", acceptee_le: T.toISOString() });
+    expect(ligne(b)).toMatchObject({ statut: "refusee", motif_refus_type: "rupture", motif_refus_produit: "Burger Royal" });
+    expect(e.textes[0]).toContain("je n'ai plus de Burger Royal");
+    expect(interactifsEnvoyes.at(-1)).toEqual({ type: "boutons", boutons: [{ id: "MENU", titre: "Voir le menu" }] });
+  });
+
+  it("note du restaurant (seller_notes) : fermeture ; payée en ligne : remboursée", async () => {
+    const b = base({ paiement_mode: "en_ligne", paiement_statut: "payee", paiement_fournisseur: "stripe" }, { paiement: true });
+    const e = envois();
+    const s = stripe();
+    const appliquer = (x: never, cible: never, details: never) => appliquerStatutCaisse(b.client(), x, cible, details, { envoyer: e.envoyer as never, paiements: { fetch: s.fetch as never }, maintenant: () => T });
+    await traiterMiseAJourCaisse(b.client(), { order_id: "ord-1", location_id: "loc-1", new_state: { status: "rejected", seller_notes: "On est fermés ce soir" } }, appliquer as never);
+    expect(ligne(b)).toMatchObject({ statut: "refusee", motif_refus_type: "fermeture", paiement_statut: "remboursee" });
+    expect(e.textes[0]).toMatch(/^Désolé Mohamed, je ne peux pas prendre ta commande #020 : je suis fermé en ce moment 😔/);
+    expect(e.textes[0]).toContain("Je te rembourse ton paiement");
+  });
+
+  it("commande déjà terminée : rien ne change", async () => {
+    const { b, e, r } = await rejeter({}, { statut: "terminee" });
+    expect(r).not.toBe("refusee");
+    expect(ligne(b).statut).toBe("terminee");
     expect(e.envoyer).not.toHaveBeenCalled();
-    expect(ligne(b).suivi_client).toEqual({});
+  });
+});
+
+describe("Paiement déclaré à HubRise", () => {
+  const base0 = { total: 12.5, devise: "EUR", paiement_moyen: null, paiement_fournisseur: null, paiement_reference: null };
+  it("à la livraison, sur place, lien : moyen de paiement avec un montant de 0 (non payé, écart = total)", async () => {
+    const { paiementHubrise } = await import("@/lib/restaurant/hubrise/hubrise-commun");
+    expect(paiementHubrise({ ...base0, paiement_mode: "livraison", paiement_statut: "a_payer" } as never)).toEqual({ name: "À régler à la livraison (non payé)", ref: "AKILAI_LIVRAISON", amount: "0.00 EUR" });
+    expect(paiementHubrise({ ...base0, paiement_mode: "sur_place", paiement_statut: "a_payer" } as never)).toEqual({ name: "À régler sur place (non payé)", ref: "AKILAI_SUR_PLACE", amount: "0.00 EUR" });
+    expect(paiementHubrise({ ...base0, paiement_mode: "lien", paiement_statut: "a_payer" } as never).amount).toBe("0.00 EUR");
+  });
+  it("réglé (en ligne avec transaction, ou marqué « Payée ») : montant total", async () => {
+    const { paiementHubrise } = await import("@/lib/restaurant/hubrise/hubrise-commun");
+    expect(paiementHubrise({ ...base0, paiement_mode: "en_ligne", paiement_statut: "payee", paiement_moyen: "carte", paiement_fournisseur: "stripe", paiement_reference: "pi_1" } as never)).toEqual({ name: "En ligne (carte)", ref: "AKILAI_STRIPE", amount: "12.50 EUR", info: { transaction_id: "pi_1", provider: "stripe" } });
+    expect(paiementHubrise({ ...base0, paiement_mode: "livraison", paiement_statut: "payee" } as never)).toEqual({ name: "À régler à la livraison (réglé)", ref: "AKILAI_LIVRAISON", amount: "12.50 EUR" });
   });
 });
 
