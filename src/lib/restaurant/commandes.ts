@@ -22,7 +22,7 @@ import { enregistrerCout } from "@/lib/whatsapp/couts";
 import { ACTION_MESSAGE_MODELE, debiterCredits, estimerModeles, lierCoutAuDebit, lireTarifs, rembourserCredits } from "@/lib/credits/credits";
 import { notifierEquipeCommande, urlApplication } from "@/lib/assistant/notification-equipe";
 import { exigerEtablissement } from "./menu";
-import { annulerLien, ErreurFournisseur, rembourserPaiement, type DependancesFournisseurs } from "./paiements/fournisseurs";
+import { annulerLien, journalErreurFournisseur, raisonErreurFournisseur, rembourserPaiement, type DependancesFournisseurs } from "./paiements/fournisseurs";
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
@@ -476,11 +476,35 @@ export type EntreeCreation = {
 export type LienPaiementCommande = { id?: string; code?: string; url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
 export type CommandeCreee = Commande & { lien_paiement?: LienPaiementCommande };
 
+// raison = message du fournisseur (sans clé ni donnée personnelle), pour
+// l'alerte au restaurant.
 export class ErreurLienPaiement extends ErreurCommande {
-  constructor(message: string) {
+  constructor(message: string, public raison: string | null = null) {
     super(message, 502);
     this.name = "ErreurLienPaiement";
   }
+}
+
+// Lien de paiement non créé : alerte au restaurant avec la raison (une par
+// conversation et par 10 minutes), le client attend une réponse.
+export async function alerterLienPaiementImpossible(supabase: SupabaseClient, x: { gestionnaireId: string; etablissementId: string; etablissementNom: string; conversationId: string | null; raison: string | null }, maintenant = new Date()) {
+  const lien = x.conversationId ? `/dashboard/messages?c=${x.conversationId}` : `/dashboard/restaurant/reglages?vue=paiement&e=${x.etablissementId}`;
+  const { data } = await supabase
+    .from("notifications")
+    .select("id")
+    .eq("gestionnaire_id", x.gestionnaireId)
+    .eq("type", "paiement_lien_erreur")
+    .eq("lien", lien)
+    .gte("created_at", new Date(maintenant.getTime() - 10 * 60_000).toISOString())
+    .limit(1);
+  if (data?.length) return;
+  await supabase.from("notifications").insert({
+    gestionnaire_id: x.gestionnaireId,
+    type: "paiement_lien_erreur",
+    titre: `Paiement en ligne impossible : ${x.etablissementNom}`,
+    message: `Le lien de paiement n'a pas pu être créé${x.raison ? ` (${x.raison})` : ""}. La commande n'est pas enregistrée et votre client attend une réponse : ouvrez la conversation. Vérifiez aussi Restaurant → Réglages → Paiement.`,
+    lien,
+  });
 }
 
 export type DependancesCreation = {
@@ -532,8 +556,8 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
         deps.fournisseurs
       );
     } catch (erreur) {
-      console.error("[restaurant] Lien de paiement non créé", { etablissement: e.etablissement.id, erreur: (erreur as Error)?.name, code: erreur instanceof ErreurFournisseur ? erreur.code : undefined });
-      throw new ErreurLienPaiement("Le lien de paiement n'a pas pu être créé.");
+      console.error("[restaurant] Lien de paiement non créé", { etablissement: e.etablissement.id, ...journalErreurFournisseur(erreur) });
+      throw new ErreurLienPaiement("Le lien de paiement n'a pas pu être créé.", raisonErreurFournisseur(erreur));
     }
   }
 

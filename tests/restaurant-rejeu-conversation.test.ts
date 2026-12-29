@@ -596,6 +596,42 @@ describe("récapitulatif et formules (partie A)", () => {
   });
 });
 
+// Régression du 29/12 à 21:53 : lien de paiement non créé (Stripe refuse) →
+// message fixe au client, alerte au restaurant, aucune commande enregistrée.
+describe("lien de paiement en ligne impossible après « Je confirme »", () => {
+  const sansIA: Script = () => {
+    throw new Error("OpenAI ne doit pas être appelé");
+  };
+  it("le client reçoit « Petit souci avec le paiement en ligne… », le restaurant une alerte", async () => {
+    const { b, resultats } = await rejouer(
+      [
+        { client: "Je veux commander", script: sansIA },
+        { client: "Sur place", choix: "Sur place (MODE:sur_place)", script: sansIA },
+        { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+        { client: "Je confirme", choix: "Je confirme (CONFIRMER)", script: sansIA },
+      ],
+      {
+        // Paiement en ligne obligatoire sur place, compte Stripe annoncé
+        // connecté mais aucune session possible.
+        preparer: (b) => {
+          const e = b.table("restaurant_etablissements")[0];
+          e.paiement = { sur_place: false, a_la_livraison: false, en_ligne: { sur_place: "obligatoire", a_emporter: "obligatoire", livraison: "obligatoire" } };
+          e.paiement_connecte = "stripe";
+        },
+      }
+    );
+    const confirme = resultats.at(-1)!;
+    expect(confirme.texte).toBe("Petit souci avec le paiement en ligne, je regarde ça et je reviens vers toi très vite 🙏");
+    expect(confirme.requetes).toHaveLength(0);
+    expect(b.table("restaurant_commandes")).toHaveLength(0);
+    const notes = b.table("notifications").filter((n) => n.type === "paiement_lien_erreur") as { lien: string; message: string }[];
+    expect(notes).toHaveLength(1);
+    expect(notes[0].lien).toBe(`/dashboard/messages?c=${CONV}`);
+    expect(notes[0].message).toContain("Aucun compte de paiement connecté");
+  });
+});
+
 // Performance (24/12) : clics et choix traités par le serveur, sans OpenAI.
 describe("clics et choix sans IA", () => {
   const sansIA: Script = (_r) => {

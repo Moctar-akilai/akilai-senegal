@@ -15,6 +15,7 @@ import {
   creerCommande,
   ajouterACommande,
   ErreurLienPaiement,
+  alerterLienPaiementImpossible,
   etablissementsCommande,
   evaluerCreneaux,
   listerTables,
@@ -271,6 +272,9 @@ export type PiecesRestaurant = {
   listeMenu: "accueil" | "plats" | null;
   // Commande enregistrée qui attend le paiement en ligne obligatoire.
   paiementObligatoire: boolean;
+  // Lien de paiement en ligne non créé (fournisseur en erreur) : le serveur
+  // répond lui-même au client (message fixe) et le restaurant est alerté.
+  paiementIndisponible?: boolean;
   // R1-d : carte de localisation à envoyer avant le texte (adresse à
   // confirmer), lien de paiement en bouton (identifiant du paiement).
   localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null;
@@ -1680,6 +1684,10 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         });
       } catch (erreur) {
         if (erreur instanceof ErreurLienPaiement) {
+          pieces.paiementIndisponible = true;
+          await alerterLienPaiementImpossible(supabase, { gestionnaireId: ctx.gestionnaireId, etablissementId: ctx.etablissement.id, etablissementNom: ctx.etablissement.nom, conversationId: ctx.conversationId, raison: erreur.raison }, maintenant).catch((e) =>
+            console.error("[restaurant] Alerte lien de paiement non envoyée", { erreur: (e as Error)?.name })
+          );
           const autres = paiementsPossibles(p.mode, ctx.etablissement.reglages.paiement, false, parPrestataire(ctx.etablissement.reglages.livraison));
           return sortie({
             succes: false,
@@ -2292,6 +2300,14 @@ export function retirerFormuleHoraire(texte: string, maintenant: Date, fuseau: s
 
 // Message du serveur après valider_commande (jamais « confirmée » : le
 // restaurant doit encore l'accepter).
+// Lien de paiement non créé : le client n'est jamais laissé sans réponse.
+export function messagePaiementIndisponible(langue: Langue, tutoiement?: boolean): string {
+  if (langue === "en") return "Small problem with online payment, I'm looking into it and will get back to you shortly 🙏";
+  return tutoiement === false
+    ? "Petit souci avec le paiement en ligne, je regarde ça et je reviens vers vous très vite 🙏"
+    : "Petit souci avec le paiement en ligne, je regarde ça et je reviens vers toi très vite 🙏";
+}
+
 export function messageCommandeEnvoyee(numero: string, opts: { paiementObligatoire: boolean; langue: Langue; tutoiement?: boolean; perso?: MessagesSuiviPerso | null; mode?: ModeCommande | null }): string {
   const tu = !!opts.tutoiement;
   if (opts.langue === "en") {
@@ -3224,6 +3240,11 @@ async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Exec
 async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution): Promise<ReponseServeur | null> {
   const { ctx, pieces } = x;
   const r = await run.exec("valider_commande", { confirmation_client: true });
+  if (pieces.paiementIndisponible) {
+    pieces.etapePosee = null;
+    pieces.interactif = null;
+    return run.fin(messagePaiementIndisponible(pieces.langue, ctx.tutoiement));
+  }
   if (pieces.validee && pieces.commande) {
     pieces.etapePosee = null;
     return run.fin(messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode }));
@@ -3688,6 +3709,10 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
     return pieces.recap;
   }
   if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode });
+  if (pieces.paiementIndisponible) {
+    pieces.interactif = null;
+    return messagePaiementIndisponible(pieces.langue, ctx.tutoiement);
+  }
   const question = /\?/.test(ctx.dernierMessage ?? "");
   if (question || appels.some((a) => !a.succes)) return null;
   const tu = !!ctx.tutoiement;

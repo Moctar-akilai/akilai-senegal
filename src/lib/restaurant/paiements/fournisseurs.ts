@@ -11,11 +11,49 @@ import { libelleMoyen, montantStripe, type Fournisseur } from "./paiements-commu
 export type Cles = Record<string, string>;
 export type Fetch = typeof fetch;
 
+// Détail technique de la réponse du fournisseur (journaux et alerte au
+// restaurant) : jamais de clé, de jeton, d'adresse e-mail ni de téléphone.
+export type DetailFournisseur = { fournisseur: string; statut: number; type?: string | null; code?: string | null; param?: string | null; message?: string | null; requete?: string | null };
+
 export class ErreurFournisseur extends Error {
-  constructor(message: string, public code: "cle_invalide" | "autorisation" | "indisponible" | "refus" = "refus", public status = 400) {
+  constructor(
+    message: string,
+    public code: "cle_invalide" | "autorisation" | "indisponible" | "refus" = "refus",
+    public status = 400,
+    public detail: DetailFournisseur | null = null
+  ) {
     super(message);
     this.name = "ErreurFournisseur";
   }
+}
+
+// Masque ce qui pourrait être secret ou personnel dans un message renvoyé
+// par un fournisseur (Stripe cite parfois la fin d'une clé).
+export function masquerTexteFournisseur(t: string | null | undefined): string | null {
+  if (!t) return null;
+  return t
+    .replace(/\b(sk|rk|pk|whsec|cs|pi|seti|ch|re)_(test|live)?_?[A-Za-z0-9_*]{6,}/g, (m) => `${m.split("_")[0]}_…`)
+    .replace(/FLW(SECK|PUBK)[A-Za-z0-9_-]*/g, "FLW…")
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[e-mail]")
+    .replace(/\+?\d[\d .-]{7,}\d/g, "[numéro]")
+    .replace(/[A-Za-z0-9]{32,}/g, "[…]")
+    .slice(0, 300);
+}
+
+// Journal d'une erreur de fournisseur de paiement, avec le détail renvoyé.
+export function journalErreurFournisseur(erreur: unknown): Record<string, unknown> {
+  if (!(erreur instanceof ErreurFournisseur)) return { erreur: (erreur as Error)?.name ?? "inconnue", message: masquerTexteFournisseur((erreur as Error)?.message) };
+  return { erreur: erreur.name, categorie: erreur.code, ...(erreur.detail ?? {}) };
+}
+
+// Texte court pour le restaurant (notification) : message du fournisseur.
+export function raisonErreurFournisseur(erreur: unknown): string {
+  if (erreur instanceof ErreurFournisseur) {
+    const d = erreur.detail;
+    if (d?.message) return `${d.fournisseur} : « ${d.message} »${d.code ? ` (${d.code}${d.param ? `, ${d.param}` : ""})` : ""}`;
+    return erreur.message;
+  }
+  return masquerTexteFournisseur((erreur as Error)?.message) ?? "erreur inattendue";
 }
 
 export type EntreeLien = {
@@ -88,6 +126,16 @@ async function stripe(f: Fetch, cle: string, methode: "GET" | "POST" | "DELETE",
     throw new ErreurFournisseur("Stripe ne répond pas pour l'instant. Réessayez dans un moment.", "indisponible", 502);
   }
   const json = await lireJson(r);
+  if (!r.ok) {
+    const e = obj(json.error);
+    const detail: DetailFournisseur = { fournisseur: "Stripe", statut: r.status, type: str(e.type), code: str(e.code) ?? str(e.decline_code), param: str(e.param), message: masquerTexteFournisseur(str(e.message)), requete: r.headers?.get?.("request-id") ?? null };
+    // Méthode et chemin sans identifiant (ni session, ni paiement).
+    console.error("[paiement] Stripe a refusé la demande", { methode, chemin: chemin.replace(/\/(cs|pi|re|we|pmd)_[A-Za-z0-9_]+/g, "/$1_…").split("?")[0], ...detail });
+    if (r.status === 401) throw new ErreurFournisseur("Stripe refuse cette clé : vérifiez-la ou créez-en une nouvelle.", "cle_invalide", 400, detail);
+    if (r.status === 403) throw new ErreurFournisseur("Cette clé n'a pas l'autorisation nécessaire.", "autorisation", 400, detail);
+    if (r.status >= 500) throw new ErreurFournisseur("Stripe ne répond pas pour l'instant. Réessayez dans un moment.", "indisponible", 502, detail);
+    throw new ErreurFournisseur(`Stripe a refusé la demande${detail.code ? ` (${detail.code})` : ""}.`, "refus", 400, detail);
+  }
   if (r.status === 401) throw new ErreurFournisseur("Stripe refuse cette clé : vérifiez-la ou créez-en une nouvelle.", "cle_invalide");
   if (r.status === 403) throw new ErreurFournisseur("Cette clé n'a pas l'autorisation nécessaire.", "autorisation");
   if (r.status >= 500) throw new ErreurFournisseur("Stripe ne répond pas pour l'instant. Réessayez dans un moment.", "indisponible", 502);
@@ -127,11 +175,34 @@ export async function supprimerWebhookStripe(cles: Cles, id: string, f: Fetch = 
   await stripe(f, cles.cle, "DELETE", `/webhook_endpoints/${encodeURIComponent(id)}`).catch(() => undefined);
 }
 
+// Création d'une session Checkout. Moyens limités à la carte (Apple Pay et
+// Google Pay compris) sauf réglage contraire ; si Stripe refuse ce paramètre
+// (refus du 29/12 à 21:53 sur AkilAI Burger), un second essai part
+// sans restriction : le paiement n'est jamais bloqué par ce réglage.
+async function postSessionStripe(f: Fetch, cle: string, champs: Record<string, string | number>, e: EntreeLien) {
+  const corps = (moyens: boolean) => {
+    const c = formulaire({ ...champs, ...(moyens ? moyensStripe(e) : {}) });
+    if (e.client.email) c.append("customer_email", e.client.email);
+    return c;
+  };
+  const restreint = Object.keys(moyensStripe(e)).length > 0;
+  try {
+    return await stripe(f, cle, "POST", "/checkout/sessions", corps(restreint));
+  } catch (erreur) {
+    // Tout refus (400) avec la restriction : un essai sans elle (les sessions
+    // sans restriction fonctionnaient avant le 29/12 à 21:50).
+    const d = erreur instanceof ErreurFournisseur ? erreur.detail : null;
+    if (!restreint || !(erreur instanceof ErreurFournisseur) || erreur.code !== "refus") throw erreur;
+    console.warn("[paiement] Stripe : moyens « carte » refusés, nouvel essai sans restriction", { code: d?.code ?? null, param: d?.param ?? null });
+    return stripe(f, cle, "POST", "/checkout/sessions", corps(false));
+  }
+}
+
 export async function creerLienStripe(cles: Cles, e: EntreeLien, f: Fetch = fetch): Promise<LienCree> {
   // Stripe impose une expiration d'au moins 30 minutes : AkilAI expire
   // lui-même la session à son propre délai si celui-ci est plus court.
   const expiration = Math.max(e.expireLe.getTime(), e.maintenant.getTime() + 31 * 60_000);
-  const corps = formulaire({
+  const champs = {
     mode: "payment",
     "line_items[0][quantity]": 1,
     "line_items[0][price_data][currency]": e.devise.toLowerCase(),
@@ -144,10 +215,8 @@ export async function creerLienStripe(cles: Cles, e: EntreeLien, f: Fetch = fetc
     "metadata[commande_id]": e.commandeId,
     "payment_intent_data[metadata][commande_id]": e.commandeId,
     "payment_intent_data[description]": `${e.reference} — ${e.restaurant}`.slice(0, 200),
-    ...moyensStripe(e),
-  });
-  if (e.client.email) corps.append("customer_email", e.client.email);
-  const r = await stripe(f, cles.cle, "POST", "/checkout/sessions", corps);
+  };
+  const r = await postSessionStripe(f, cles.cle, champs, e);
   const id = str(r.id);
   const url = str(r.url);
   if (!id || !url) throw new ErreurFournisseur("Stripe n'a pas renvoyé de lien de paiement.", "indisponible", 502);
@@ -164,7 +233,7 @@ export type SessionIntegree = { referenceExterne: string; clientSecret: string }
 
 export async function creerSessionIntegreeStripe(cles: Cles, e: EntreeLien & { urlPage: string }, f: Fetch = fetch): Promise<SessionIntegree> {
   const expiration = Math.max(e.expireLe.getTime(), e.maintenant.getTime() + 31 * 60_000);
-  const corps = formulaire({
+  const champs = {
     mode: "payment",
     ui_mode: "embedded",
     redirect_on_completion: "if_required",
@@ -178,10 +247,8 @@ export async function creerSessionIntegreeStripe(cles: Cles, e: EntreeLien & { u
     "metadata[commande_id]": e.commandeId,
     "payment_intent_data[metadata][commande_id]": e.commandeId,
     "payment_intent_data[description]": `${e.reference} — ${e.restaurant}`.slice(0, 200),
-    ...moyensStripe(e),
-  });
-  if (e.client.email) corps.append("customer_email", e.client.email);
-  const r = await stripe(f, cles.cle, "POST", "/checkout/sessions", corps);
+  };
+  const r = await postSessionStripe(f, cles.cle, champs, e);
   const id = str(r.id);
   const secret = str(r.client_secret);
   if (!id || !secret) throw new ErreurFournisseur("Stripe n'a pas renvoyé de session de paiement.", "indisponible", 502);
@@ -304,7 +371,11 @@ export async function creerLienFlutterwave(cles: Cles, e: EntreeLien, f: Fetch =
     meta: { commande_id: e.commandeId },
   });
   const url = str(obj(r.json.data).link);
-  if (!r.ok || !url) throw new ErreurFournisseur("Flutterwave n'a pas créé le lien de paiement.", "refus", 502);
+  if (!r.ok || !url) {
+    const detail: DetailFournisseur = { fournisseur: "Flutterwave", statut: r.status, code: str(r.json.status), message: masquerTexteFournisseur(str(r.json.message)) };
+    console.error("[paiement] Flutterwave a refusé la demande", { chemin: "/payments", ...detail });
+    throw new ErreurFournisseur("Flutterwave n'a pas créé le lien de paiement.", "refus", 502, detail);
+  }
   return { referenceExterne: txRef, url, lienTableau: null };
 }
 
@@ -383,7 +454,11 @@ export async function creerLienPaydunya(cles: Cles, e: EntreeLien, f: Fetch = fe
   });
   const token = str(r.json.token);
   const url = str(r.json.response_text);
-  if (r.json.response_code !== "00" || !token || !url || !/^https:\/\//.test(url)) throw new ErreurFournisseur("PayDunya n'a pas créé le lien de paiement.", "refus", 502);
+  if (r.json.response_code !== "00" || !token || !url || !/^https:\/\//.test(url)) {
+    const detail: DetailFournisseur = { fournisseur: "PayDunya", statut: r.status, code: str(r.json.response_code), message: masquerTexteFournisseur(str(r.json.response_text)) };
+    console.error("[paiement] PayDunya a refusé la demande", { chemin: "/checkout-invoice/create", ...detail });
+    throw new ErreurFournisseur("PayDunya n'a pas créé le lien de paiement.", "refus", 502, detail);
+  }
   return { referenceExterne: token, url, lienTableau: null };
 }
 
