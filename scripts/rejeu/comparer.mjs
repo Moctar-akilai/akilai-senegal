@@ -3,9 +3,12 @@
 // réponses de l'assistant, toutes les valeurs observées et l'état final de la
 // base (messages, notifications, commandes…) doivent être identiques.
 //
-//   node scripts/rejeu/comparer.mjs [référence, origin/main par défaut] [--ignorer=colonne,colonne]
+//   node scripts/rejeu/comparer.mjs [référence, origin/main par défaut] [--ignorer=colonne,colonne] [--paquets]
 //
 // --ignorer : colonnes ajoutées par l'étape (absentes de la référence).
+// --paquets : la référence est jouée avec SES dépendances (npm ci de son
+// package-lock.json). Obligatoire pour une mise à jour de paquets : sans cette
+// option, les deux côtés utilisent les paquets installés ici.
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,9 +22,12 @@ const ref = args.find((a) => !a.startsWith("--")) ?? "origin/main";
 const ignorer = new Set(["cle_privee_chiffree", "cle_publique"].concat((args.find((a) => a.startsWith("--ignorer="))?.slice(10) ?? "").split(",").filter(Boolean)));
 const tmp = mkdtempSync(path.join(tmpdir(), "rejeu-"));
 const racine = path.join(tmp, "reference");
+const paquets = args.includes("--paquets");
+// Avec --paquets : une deuxième copie des tests, pour les paquets actuels.
+const racineActuelle = paquets ? path.join(tmp, "actuelle") : racine;
 const git = (...a) => execFileSync("git", ["-C", depot, ...a], { encoding: "utf8" }).trim();
 
-function jouer(src, sortie) {
+function jouer(racine, src, sortie) {
   return new Promise((ok) => {
     const p = spawn(process.execPath, [path.join(depot, "node_modules/vitest/vitest.mjs"), "run", "--config", path.join(depot, "scripts/rejeu/vitest.trace.config.ts"), "--silent", "--reporter=dot"], {
       cwd: racine,
@@ -52,10 +58,18 @@ const lire = (dossier) => Object.fromEntries(readdirSync(dossier).sort().map((f)
 let echec = false;
 try {
   git("worktree", "add", "--detach", racine, ref);
-  symlinkSync(path.join(depot, "node_modules"), path.join(racine, "node_modules"));
+  if (paquets) {
+    git("worktree", "add", "--detach", racineActuelle, ref);
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: racine, stdio: ["ignore", "ignore", "inherit"] });
+  }
+  symlinkSync(path.join(depot, "node_modules"), path.join(racineActuelle, "node_modules"));
   // Base en mémoire actuelle (valeurs par défaut des nouvelles colonnes), la même des deux côtés.
-  cpSync(path.join(depot, "tests/base-memoire.ts"), path.join(racine, "tests/base-memoire.ts"));
-  const [avant, apres] = await Promise.all([jouer(path.join(racine, "src"), path.join(tmp, "avant")), jouer(path.join(depot, "src"), path.join(tmp, "apres"))]);
+  for (const r of new Set([racine, racineActuelle])) cpSync(path.join(depot, "tests/base-memoire.ts"), path.join(r, "tests/base-memoire.ts"));
+  if (paquets) {
+    const version = (r, n) => JSON.parse(readFileSync(path.join(r, "node_modules", n, "package.json"), "utf8")).version;
+    for (const n of ["next", "axios", "zod", "qs"]) console.log(`${n} : ${version(racine, n)} → ${version(racineActuelle, n)}`);
+  }
+  const [avant, apres] = await Promise.all([jouer(racine, path.join(racine, "src"), path.join(tmp, "avant")), jouer(racineActuelle, path.join(depot, "src"), path.join(tmp, "apres"))]);
   for (const [nom, r] of [["référence", avant], ["code actuel", apres]]) if (r.code) {
     console.log(`Tests en échec (${nom}) :\n${r.texte.slice(-3000)}`);
     echec = true;
@@ -88,7 +102,7 @@ try {
   for (const [t, n] of parTest) console.log(`${n} écart(s) : ${t}`);
   console.log(`\nRéférence ${git("rev-parse", "--short", ref)} : ${bilan.fichiers} fichiers, ${bilan.tests} tests, ${bilan.valeurs} valeurs comparées (dont ${bilan.reponses} réponses complètes de l'assistant et ${bilan.bases} états de base), ${bilan.ecarts} écart(s).`);
 } finally {
-  git("worktree", "remove", "--force", racine);
+  for (const r of new Set([racine, racineActuelle])) git("worktree", "remove", "--force", r);
   rmSync(tmp, { recursive: true, force: true });
 }
 process.exit(echec ? 1 : 0);

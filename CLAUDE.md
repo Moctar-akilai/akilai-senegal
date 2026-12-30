@@ -137,6 +137,7 @@ npm run build    # build de production (Turbopack)
 npm run lint     # ESLint
 npm test         # tests (vitest, dossier tests/)
 node scripts/rejeu/comparer.mjs   # rejeu comparé mot à mot avec origin/main
+node scripts/rejeu/comparer.mjs origin/main --paquets   # idem pour une mise à jour de dépendances (référence jouée avec ses anciens paquets)
 ```
 
 Pas de script dédié pour ces deux-là :
