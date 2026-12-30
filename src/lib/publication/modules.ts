@@ -19,8 +19,8 @@ export const LIBELLE_MODULE: Record<Module, string> = {
   publication: "Publication et calendrier",
   // Module Restaurant (migration 044) : menu, puis commandes en R1-b.
   restaurant: "Restaurant",
-  // Module Commerce (migration 083) : catalogue et stock ; commandes à l'étape C2.
-  commerce: "Commerce et e-commerce (catalogue et stock, commandes en préparation)",
+  // Module Commerce (migrations 083 et 085) : catalogue, stock et commandes.
+  commerce: "Commerce (catalogue, stock et commandes)",
 };
 
 export function estModule(v: unknown): v is Module {

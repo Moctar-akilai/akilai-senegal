@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { libelleSecteur, MAX_SECTEUR_AUTRE, SECTEURS, type CodeSecteur } from "./profil-commun";
 
 import { libelleMetier, metiersOuverts } from "@/lib/metiers/metiers";
+import { modulesActifs } from "@/lib/publication/modules";
 
 // ============================================================================
 // Secteur et métiers du compte (migrations 068-069).
@@ -9,7 +10,8 @@ import { libelleMetier, metiersOuverts } from "@/lib/metiers/metiers";
 //   d'accueil, ou Profil de l'entreprise s'il n'en a pas encore).
 // - Chaque assistant a SON métier, fixé à la création puis verrouillé.
 // - Un nouvel assistant se crée seulement dans un métier ouvert : le métier
-//   principal ou un métier ajouté par AkilAI (metiers_supplementaires).
+//   principal, un métier ajouté par AkilAI (metiers_supplementaires) ou le
+//   métier d'un module actif (restaurant, commerce).
 // Seul un administrateur change le secteur, les métiers ouverts ou le métier
 // d'un assistant, par des fonctions de la base (les déclencheurs refusent
 // tout le reste), avec une trace dans le journal d'activité.
@@ -17,6 +19,7 @@ import { libelleMetier, metiersOuverts } from "@/lib/metiers/metiers";
 
 export const MESSAGE_SECTEUR_VERROUILLE = "Votre secteur d'activité est déjà choisi. Pour changer de métier, contactez AkilAI.";
 export const MESSAGE_METIER_VERROUILLE = "Le métier d'un assistant est fixé à sa création. Pour le changer, contactez AkilAI.";
+export const MESSAGE_METIER_A_CHOISIR = "Choisissez le métier de l'assistant.";
 export const MESSAGE_METIER_NON_OUVERT = "Ce métier n'est pas encore ouvert sur votre compte. Utilisez « Ajouter un métier » pour le demander à AkilAI.";
 
 export type SecteurCompte = { code: CodeSecteur | null; libelle: string | null; supplementaires: CodeSecteur[] };
@@ -30,8 +33,8 @@ export async function lireSecteurCompte(supabase: SupabaseClient, gestionnaireId
 }
 
 export async function lireMetiersOuverts(supabase: SupabaseClient, gestionnaireId: string): Promise<CodeSecteur[]> {
-  const s = await lireSecteurCompte(supabase, gestionnaireId);
-  return metiersOuverts(s.code, s.supplementaires);
+  const [s, modules] = await Promise.all([lireSecteurCompte(supabase, gestionnaireId), modulesActifs(supabase, gestionnaireId)]);
+  return metiersOuverts(s.code, s.supplementaires, modules);
 }
 
 // Secteur demandé (code connu ; libellé libre pour « autre »).
@@ -61,9 +64,9 @@ export async function demanderChangementSecteur(
   const demande = lireSecteurDemande(corps);
   if (!demande.ok) return demande;
   const ajout = corps.nature === "ajout";
-  const actuel = await lireSecteurCompte(supabase, gestionnaireId);
+  const [actuel, ouverts] = await Promise.all([lireSecteurCompte(supabase, gestionnaireId), lireMetiersOuverts(supabase, gestionnaireId)]);
   if (ajout) {
-    if (metiersOuverts(actuel.code, actuel.supplementaires).includes(demande.code) && demande.code !== "autre") return { ok: false, erreur: "Ce métier est déjà ouvert sur votre compte." };
+    if (ouverts.includes(demande.code) && demande.code !== "autre") return { ok: false, erreur: "Ce métier est déjà ouvert sur votre compte." };
   } else if (actuel.code === demande.code && (demande.code !== "autre" || actuel.libelle === demande.libelle)) return { ok: false, erreur: "C'est déjà le secteur de votre entreprise." };
   const titre = ajout ? "Demande d'ajout de métier" : "Demande de changement de métier";
   const lien = `/admin/clients/${gestionnaireId}#secteur`;
@@ -85,7 +88,7 @@ export async function demanderChangementSecteur(
     type: "demande_changement_secteur",
     titre,
     message: ajout
-      ? `${nom} souhaite ajouter le métier « ${demande.libelle} » (métiers ouverts : ${metiersOuverts(actuel.code, actuel.supplementaires).map(libelleMetier).join(", ")})${motif ? `. Motif : ${motif}` : ""}`
+      ? `${nom} souhaite ajouter le métier « ${demande.libelle} » (métiers ouverts : ${ouverts.map(libelleMetier).join(", ")})${motif ? `. Motif : ${motif}` : ""}`
       : `${nom} : ${libelleSecteurCompte(actuel)} → ${demande.libelle}${motif ? `. Motif : ${motif}` : ""}`,
     lien,
   }));

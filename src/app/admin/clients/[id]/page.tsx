@@ -199,6 +199,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
               gestionnaireId={id}
               principal={(profilEntreprise?.secteur_code as string | null) ?? null}
               supplementaires={(profilEntreprise?.metiers_supplementaires as string[] | null) ?? []}
+              modules={(parametresCompte?.modules_actifs as string[] | null) ?? []}
               assistants={(automatisations ?? []).map((a) => ({ id: a.id, nom: a.nom, metier: (a.metier_code as string | null) ?? null, statut: a.statut }))}
             />
           </div>

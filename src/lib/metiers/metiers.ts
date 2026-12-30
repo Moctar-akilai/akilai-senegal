@@ -38,28 +38,34 @@ export function estCodeMetier(v: unknown): v is CodeSecteur {
   return typeof v === "string" && MODELES_METIERS.some((m) => m.code === v);
 }
 
-// Métier des assistants d'un compte : celui du secteur d'activité
-// (verrouillé, migration 068), « autre » tant qu'aucun n'est choisi. Le
-// client ne choisit jamais le métier d'un assistant.
-export function metierDuCompte(secteur: string | null | undefined): CodeSecteur {
-  return estCodeMetier(secteur) ? secteur : "autre";
+// Métier servi par un module actif du compte (« publication » n'en a pas).
+const METIER_DU_MODULE: Record<string, CodeSecteur> = { restaurant: "restauration", commerce: "commerce" };
+
+export function metiersDesModules(modules: readonly string[] | null | undefined): CodeSecteur[] {
+  return [...new Set((modules ?? []).flatMap((m) => METIER_DU_MODULE[m] ?? []))];
+}
+
+// Métier présélectionné à la création : celui du module actif s'il n'y en a
+// qu'un ; sinon aucun, l'entreprise choisit.
+export function metierParDefaut(modules: readonly string[] | null | undefined): CodeSecteur | null {
+  const metiers = metiersDesModules(modules);
+  return metiers.length === 1 ? metiers[0] : null;
 }
 
 // Métiers ouverts sur le compte (migration 069) : le métier principal (le
-// secteur, « autre » s'il n'est pas choisi et qu'aucun autre métier n'est
-// ouvert) puis ceux ajoutés par AkilAI. Un nouvel assistant ne peut être
+// secteur, « autre » si aucun métier n'est ouvert), ceux ajoutés par AkilAI,
+// puis ceux des modules actifs. Un nouvel assistant ne peut être
 // créé que dans l'un d'eux ; chaque assistant garde ensuite SON métier.
-export function metiersOuverts(secteur: string | null | undefined, supplementaires: readonly string[] | null | undefined): CodeSecteur[] {
+export function metiersOuverts(secteur: string | null | undefined, supplementaires: readonly string[] | null | undefined, modules: readonly string[] | null | undefined = []): CodeSecteur[] {
   const liste: CodeSecteur[] = [];
   if (estCodeMetier(secteur)) liste.push(secteur);
-  for (const m of supplementaires ?? []) if (estCodeMetier(m) && !liste.includes(m)) liste.push(m);
+  for (const m of [...(supplementaires ?? []), ...metiersDesModules(modules)]) if (estCodeMetier(m) && !liste.includes(m)) liste.push(m);
   return liste.length ? liste : ["autre"];
 }
 
-// Métier d'un nouvel assistant : celui demandé s'il est ouvert, sinon le
-// métier principal (premier ouvert). null = métier demandé non ouvert.
+// Métier d'un nouvel assistant : toujours choisi, et ouvert sur le compte.
+// null = métier absent ou non ouvert.
 export function metierPourCreation(demande: unknown, ouverts: readonly CodeSecteur[]): CodeSecteur | null {
-  if (demande === undefined || demande === null || demande === "") return ouverts[0];
   return estCodeMetier(demande) && ouverts.includes(demande) ? demande : null;
 }
 
@@ -119,7 +125,7 @@ export type ConfigurationMetier = {
   outil_demandes_actif: boolean;
 };
 
-const METIERS_PHOTOS = new Set(["commerce", "ecommerce", "restauration", "beaute_bien_etre", "immobilier", "hotellerie_tourisme", "artisanat_btp", "agence_marketing", "evenementiel"]);
+const METIERS_PHOTOS = new Set(["commerce", "restauration", "beaute_bien_etre", "immobilier", "hotellerie_tourisme", "artisanat_btp", "agence_marketing", "evenementiel"]);
 const METIERS_SANS_DEMANDES = new Set(["sante", "autre"]);
 
 export function outilsModuleDuMetier(code: string) {

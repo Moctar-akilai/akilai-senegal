@@ -46,7 +46,7 @@ describe("métiers ouverts sur le compte (migration 069)", () => {
   });
   it("un nouvel assistant se crée seulement dans un métier ouvert (par défaut : le principal)", () => {
     const ouverts = metiersOuverts("hotellerie_tourisme", ["restauration"]);
-    expect(metierPourCreation(undefined, ouverts)).toBe("hotellerie_tourisme");
+    expect(metierPourCreation(undefined, ouverts)).toBeNull();
     expect(metierPourCreation("restauration", ouverts)).toBe("restauration");
     expect(metierPourCreation("immobilier", ouverts)).toBeNull();
     expect(metierPourCreation("n_importe_quoi", ouverts)).toBeNull();

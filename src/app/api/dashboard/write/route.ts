@@ -1,5 +1,5 @@
 import { after, NextResponse } from "next/server";
-import { lireMetiersOuverts, MESSAGE_METIER_NON_OUVERT, MESSAGE_METIER_VERROUILLE } from "@/lib/entreprise/secteur";
+import { lireMetiersOuverts, MESSAGE_METIER_A_CHOISIR, MESSAGE_METIER_NON_OUVERT, MESSAGE_METIER_VERROUILLE } from "@/lib/entreprise/secteur";
 import { rafraichirAvatar, rafraichirAvatarsDuGestionnaire } from "@/lib/comptes/avatars";
 import { ErreurProfil, lireProfilWhatsapp, modifierProfilWhatsapp } from "@/lib/whatsapp/profil";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -101,8 +101,8 @@ function estString(v: unknown): v is string {
 // Configuration d'un nouvel assistant préparée depuis un modèle de métier.
 // Le rendez-vous n'est activé que si Google Agenda est connecté.
 // Le métier doit être ouvert sur le compte (migration 069 : métier
-// principal ou métier ajouté par AkilAI) ; sinon refus (403). Absent : le
-// métier principal.
+// principal, métier ajouté par AkilAI ou métier d'un module actif) ; sinon
+// refus (403). Il est toujours choisi : absent = refus.
 async function lireConfigurationAssistant(
   v: unknown,
   gestionnaireId: string,
@@ -110,7 +110,8 @@ async function lireConfigurationAssistant(
 ): Promise<{ ok: true; valeurs: Record<string, unknown> } | { ok: false; erreur: string; status?: number }> {
   if (!v || typeof v !== "object") return { ok: false, erreur: "Configuration invalide." };
   const c = v as Record<string, unknown>;
-  if (c.metier_code !== undefined && c.metier_code !== null && !estCodeMetier(c.metier_code)) return { ok: false, erreur: "Métier inconnu." };
+  if (!c.metier_code) return { ok: false, erreur: MESSAGE_METIER_A_CHOISIR };
+  if (!estCodeMetier(c.metier_code)) return { ok: false, erreur: "Métier inconnu." };
   const metierCompte = metierPourCreation(c.metier_code, await lireMetiersOuverts(supabase, gestionnaireId));
   if (!metierCompte) return { ok: false, erreur: MESSAGE_METIER_NON_OUVERT, status: 403 };
   if (!TONS_ASSISTANT.includes(c.ton as (typeof TONS_ASSISTANT)[number])) return { ok: false, erreur: "Ton invalide." };
@@ -267,17 +268,12 @@ export async function POST(request: Request) {
         return erreur("Limite atteinte — contactez le support pour en débloquer davantage.");
       }
 
-      // Configuration préparée depuis un modèle de métier (facultative) : le
+      // Configuration préparée depuis un modèle de métier : le
       // client a relu et complété les champs ; tout est revalidé ici.
-      let configuration: Record<string, unknown> = {};
-      if (body.configuration !== undefined) {
-        const lu = await lireConfigurationAssistant(body.configuration, gestionnaire.id, supabase);
-        if (!lu.ok) return erreur(lu.erreur, lu.status ?? 400);
-        configuration = lu.valeurs;
-      } else {
-        // Sans configuration : le métier principal du compte, verrouillé.
-        configuration = { metier_code: (await lireMetiersOuverts(supabase, gestionnaire.id))[0] };
-      }
+      if (body.configuration === undefined) return erreur(MESSAGE_METIER_A_CHOISIR);
+      const lu = await lireConfigurationAssistant(body.configuration, gestionnaire.id, supabase);
+      if (!lu.ok) return erreur(lu.erreur, lu.status ?? 400);
+      const configuration = lu.valeurs;
 
       const { data, error: err } = await supabase
         .from("automatisations")

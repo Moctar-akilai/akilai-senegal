@@ -7,8 +7,8 @@ import { paysCompte } from "@/lib/fuseaux-iana";
 // ============================================================================
 
 export const SECTEURS = [
-  { code: "commerce", libelle: "Commerce et boutique" },
-  { code: "ecommerce", libelle: "E-commerce" },
+  // Boutique physique et vente en ligne (« ecommerce » fusionné, migration 086).
+  { code: "commerce", libelle: "Commerce" },
   { code: "restauration", libelle: "Restauration et traiteur" },
   { code: "beaute_bien_etre", libelle: "Beauté, coiffure et bien-être" },
   { code: "sante", libelle: "Santé (cabinet, clinique, pharmacie)" },

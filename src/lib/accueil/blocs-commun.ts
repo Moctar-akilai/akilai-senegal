@@ -29,7 +29,7 @@ export type BlocAccueil =
 // Famille d'accueil d'un métier (codes de SECTEURS).
 export function familleDuMetier(code: string): FamilleAccueil {
   if (code === "restauration") return "restaurant";
-  if (code === "commerce" || code === "ecommerce") return "commerce";
+  if (code === "commerce") return "commerce";
   if (code === "immobilier") return "immobilier";
   if (code === "hotellerie_tourisme") return "hotellerie";
   return "general";

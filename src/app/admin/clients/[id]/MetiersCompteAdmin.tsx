@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bouton, ListeDeroulante, Modale, Pastille } from "@/components/ui";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
 import { SECTEURS } from "@/lib/entreprise/profil-commun";
-import { libelleMetier } from "@/lib/metiers/metiers";
+import { libelleMetier, metiersDesModules } from "@/lib/metiers/metiers";
 
 type AssistantMetier = { id: string; nom: string; metier: string | null; statut: string };
 
@@ -17,11 +17,13 @@ export function MetiersCompteAdmin({
   gestionnaireId,
   principal,
   supplementaires,
+  modules,
   assistants,
 }: {
   gestionnaireId: string;
   principal: string | null;
   supplementaires: string[];
+  modules: string[];
   assistants: AssistantMetier[];
 }) {
   const router = useRouter();
@@ -32,6 +34,8 @@ export function MetiersCompteAdmin({
   const [nouveau, setNouveau] = useState("");
   const [proposer, setProposer] = useState(true);
   const ouverts = [...(principal ? [principal] : []), ...supplementaires.filter((m) => m !== principal)];
+  // Ouverts par un module actif, sans ajout manuel.
+  const parModule = metiersDesModules(modules).filter((m) => !ouverts.includes(m));
 
   async function modifier(operation: "ajouter" | "retirer", metier: string) {
     setErreur(null);
@@ -65,7 +69,7 @@ export function MetiersCompteAdmin({
       <div>
         <p className="text-xs text-texte-secondaire">Métiers ouverts (un nouvel assistant se crée dans l&apos;un d&apos;eux)</p>
         <ul className="mt-1.5 flex flex-wrap gap-2">
-          {ouverts.length === 0 && <li className="text-sm text-texte-secondaire">Aucun (secteur non choisi)</li>}
+          {ouverts.length + parModule.length === 0 && <li className="text-sm text-texte-secondaire">Aucun (secteur non choisi)</li>}
           {ouverts.map((m) => {
             const utilise = assistants.filter((a) => a.metier === m).length;
             return (
@@ -87,12 +91,18 @@ export function MetiersCompteAdmin({
               </li>
             );
           })}
+          {parModule.map((m) => (
+            <li key={m} className="flex items-center gap-2 rounded-lg border border-bordure px-2.5 py-1 text-sm text-encre">
+              {libelleMetier(m)}
+              <Pastille ton="neutre">module actif</Pastille>
+            </li>
+          ))}
         </ul>
         <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="sm:w-64">
             <ListeDeroulante label="Ajouter un métier" value={ajout} onChange={(e) => setAjout(e.target.value)}>
               <option value="">Choisir</option>
-              {SECTEURS.filter((s) => !ouverts.includes(s.code)).map((s) => (
+              {SECTEURS.filter((s) => !ouverts.includes(s.code) && !parModule.includes(s.code)).map((s) => (
                 <option key={s.code} value={s.code}>
                   {s.libelle}
                 </option>

@@ -167,13 +167,9 @@ const MODELES_FORMULAIRE: Record<string, { nom: string; champs: ModeleChamp[] }>
     nom: "Demande de réservation",
     champs: [NOM, c("Date d'arrivée", "date", true), c("Date de départ", "date", true), c("Nombre de personnes", "nombre", true), c("Demandes particulières", "texte", false), c("E-mail", "email", false)],
   },
-  ecommerce: {
-    nom: "Commande",
-    champs: [NOM, c("Produits et quantités", "texte", true), c("Adresse de livraison", "adresse", true), TELEPHONE],
-  },
   commerce: {
     nom: "Commande ou réservation de produit",
-    champs: [NOM, c("Produits et quantités", "texte", true), c("Retrait ou livraison", "choix", true, "", ["Retrait en boutique", "Livraison"]), c("Adresse de livraison", "adresse", false, "Seulement pour une livraison.")],
+    champs: [NOM, c("Produits et quantités", "texte", true), c("Retrait ou livraison", "choix", true, "", ["Retrait en boutique", "Livraison"]), c("Adresse de livraison", "adresse", false, "Seulement pour une livraison."), TELEPHONE],
   },
   transport_logistique: {
     nom: "Demande de transport",

@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
+  AXES_PROPOSES,
   cleVariante,
+  estAxePropose,
+  exempleValeurs,
   etatPromotion,
   etatStockProduit,
   fourchettePrix,
@@ -271,5 +274,18 @@ describe("migrations 083 et 084", () => {
     const formules = readFileSync("supabase/migration_084_formules_par_metier.sql", "utf8");
     expect(formules).toContain("revoke all on public.formules_supplementaires from anon, authenticated");
     for (const f of ["commandes_facturables", "figer_commandes_facturees"]) expect(formules).toMatch(new RegExp(`revoke execute on function public\\.${f}\\([^)]*\\) from public, anon, authenticated`));
+  });
+});
+
+describe("caractéristiques prédéfinies", () => {
+  it("nom prédéfini reconnu (accents et casse compris), nom libre non", () => {
+    for (const n of AXES_PROPOSES) expect(estAxePropose(n)).toBe(true);
+    expect(estAxePropose("taille")).toBe(true);
+    expect(estAxePropose("Longueur")).toBe(false);
+  });
+  it("l'exemple suit la caractéristique", () => {
+    expect(AXES_PROPOSES.map((nom) => exempleValeurs({ nom }))).toEqual(["S, M, L", "Rouge, Noir, Blanc", "38, 39, 40", "128 Go, 256 Go", "Classique, Sport"]);
+    expect(exempleValeurs({ nom: "Longueur" })).toBe("Valeur 1, Valeur 2");
+    expect(exempleValeurs({ nom: "", libre: true })).toBe("Valeur 1, Valeur 2");
   });
 });

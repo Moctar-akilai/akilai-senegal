@@ -27,7 +27,7 @@ describe("identité de l'entreprise", () => {
 describe("accueil adapté aux métiers", () => {
   it("familles des métiers", () => {
     expect(familleDuMetier("restauration")).toBe("restaurant");
-    expect(familleDuMetier("ecommerce")).toBe("commerce");
+    expect(familleDuMetier("commerce")).toBe("commerce");
     expect(familleDuMetier("hotellerie_tourisme")).toBe("hotellerie");
     expect(familleDuMetier("sante")).toBe("general");
   });

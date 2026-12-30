@@ -202,6 +202,21 @@ export function lireQuantite(v: unknown): number | null {
 
 export const AXES_PROPOSES = ["Taille", "Couleur", "Pointure", "Capacité", "Modèle"] as const;
 
+// Nom prédéfini : jamais renommé dans la fiche (« Autre… » pour un nom libre).
+export const estAxePropose = (nom: string) => AXES_PROPOSES.some((n) => memeTexte(n, nom));
+
+const EXEMPLES_AXES: Record<(typeof AXES_PROPOSES)[number], string> = {
+  Taille: "S, M, L",
+  Couleur: "Rouge, Noir, Blanc",
+  Pointure: "38, 39, 40",
+  "Capacité": "128 Go, 256 Go",
+  "Modèle": "Classique, Sport",
+};
+export function exempleValeurs(axe: { nom: string; libre?: boolean }): string {
+  const nom = axe.libre ? undefined : AXES_PROPOSES.find((n) => memeTexte(n, axe.nom));
+  return nom ? EXEMPLES_AXES[nom] : "Valeur 1, Valeur 2";
+}
+
 // Toutes les combinaisons des caractéristiques, dans l'ordre (la dernière
 // varie le plus vite). Une variante existante garde ses réglages.
 export function combinaisons(axes: Axe[]): string[][] {
@@ -327,8 +342,9 @@ export const PAR_PAGE = 50;
 
 // --- Fiche produit : variantes recalculées quand les caractéristiques changent ---------
 
-// `id` : identité de la caractéristique dans la fiche (elle peut être renommée).
-export type AxeSaisi = { id: string; nom: string; valeurs: string[] };
+// `id` : identité de la caractéristique dans la fiche ; `libre` : créée avec
+// « Autre… », la seule dont le nom se modifie.
+export type AxeSaisi = { id: string; nom: string; valeurs: string[]; libre?: boolean };
 export type LigneVariante = { id: string | null; valeurs: string[]; sku: string; code_barres: string; prix: string; stock: string; stockInitial: string | null; reserve: number; actif: boolean };
 
 export const nouvelleLigne = (valeurs: string[]): LigneVariante => ({ id: null, valeurs, sku: "", code_barres: "", prix: "", stock: "", stockInitial: null, reserve: 0, actif: true });

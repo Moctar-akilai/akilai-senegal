@@ -24,6 +24,8 @@ import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
 import {
   AXES_PROPOSES,
+  estAxePropose,
+  exempleValeurs,
   combinaisons,
   combinaisonsManquantes,
   etatPromotion,
@@ -77,7 +79,7 @@ function depuis(p: Produit | null): Saisie {
     statut: p?.statut ?? "en_vente",
     suivi_stock: p?.suivi_stock ?? true,
     seuil_stock_bas: String(p?.seuil_stock_bas ?? 3),
-    axes: (p?.axes ?? []).map((a, i) => ({ id: `a${i}`, ...a })),
+    axes: (p?.axes ?? []).map((a, i) => ({ id: `a${i}`, ...a, libre: !estAxePropose(a.nom) })),
     variantes: p ? p.variantes.map((v) => ({ id: v.id, valeurs: v.valeurs, sku: v.sku ?? "", code_barres: v.code_barres ?? "", prix: montant(v.prix), stock: String(v.stock), stockInitial: String(v.stock), reserve: v.reserve, actif: v.actif })) : [nouvelleLigne([])],
   };
 }
@@ -244,7 +246,7 @@ export function FicheProduit({ produit, rayons, devise, jour, boutiqueId, retour
                     {n}
                   </Bouton>
                 ))}
-                <Bouton variante="discret" onClick={() => maj({ axes: [...s.axes, { id: crypto.randomUUID(), nom: "", valeurs: [] }] })}>
+                <Bouton variante="discret" onClick={() => maj({ axes: [...s.axes, { id: crypto.randomUUID(), nom: "", valeurs: [], libre: true }] })}>
                   Autre…
                 </Bouton>
               </div>
@@ -355,8 +357,12 @@ function Caracteristique({ axe, onChanger, onRetirer }: { axe: AxeSaisi; onChang
   }
   return (
     <div className="rounded-lg border border-bordure p-3">
-      <div className="flex items-end gap-2">
-        <Champ className="min-w-0 flex-1 sm:max-w-60" label="Caractéristique" value={axe.nom} maxLength={30} placeholder="Longueur" onChange={(e) => onChanger({ ...axe, nom: e.target.value })} />
+      <div className={`flex gap-2 ${axe.libre ? "items-end" : "items-center justify-between"}`}>
+        {axe.libre ? (
+          <Champ className="min-w-0 flex-1 sm:max-w-60" label="Caractéristique" value={axe.nom} maxLength={30} placeholder="Longueur" onChange={(e) => onChanger({ ...axe, nom: e.target.value })} />
+        ) : (
+          <p className="text-sm font-semibold text-encre">{axe.nom}</p>
+        )}
         <Bouton variante="discret" className="!px-2.5" onClick={onRetirer} aria-label={`Retirer ${axe.nom || "la caractéristique"}`}>
           <Trash2 className="h-4 w-4" aria-hidden="true" />
         </Bouton>
@@ -383,7 +389,7 @@ function Caracteristique({ axe, onChanger, onRetirer }: { axe: AxeSaisi; onChang
             ajouter(texte);
           }}
           onBlur={() => ajouter(texte)}
-          placeholder="S, M, L"
+          placeholder={exempleValeurs(axe)}
           aria-label={`Valeurs de ${axe.nom || "la caractéristique"}, séparées par des virgules`}
           className={`${CHAMP} min-w-0 flex-1`}
         />

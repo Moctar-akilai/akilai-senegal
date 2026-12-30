@@ -2,12 +2,12 @@ import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { estGoogleCalendarConnecte } from "@/lib/integrations/statut";
-import { estCodeMetier, metiersOuverts } from "@/lib/metiers/metiers";
+import { metierParDefaut, metiersOuverts } from "@/lib/metiers/metiers";
 import { BoutonLien, EnTetePage, PageVide } from "@/components/ui";
 import { NouvelAssistantMetier } from "./NouvelAssistantMetier";
 
 // Création d'un assistant dans un métier ouvert sur le compte (migration
-// 069 : métier principal = secteur, ou métier ajouté par AkilAI) ; le
+// 069 : secteur, métier ajouté par AkilAI ou métier d'un module actif) ; le
 // métier est ensuite verrouillé pour cet assistant.
 export default async function NouvelAssistantPage() {
   const supabase = createServiceClient();
@@ -18,6 +18,7 @@ export default async function NouvelAssistantPage() {
     supabase.from("profils_entreprise").select("secteur_code, langues, metiers_supplementaires").eq("gestionnaire_id", user.id).maybeSingle(),
     estGoogleCalendarConnecte(supabase, user.id),
   ]);
+  const modules = (parametres?.modules_actifs as string[] | null) ?? [];
   const limite = parametres?.limite_assistants ?? 1;
 
   return (
@@ -39,9 +40,9 @@ export default async function NouvelAssistantPage() {
         />
       ) : (
         <NouvelAssistantMetier
-          ouverts={metiersOuverts(profil?.secteur_code, profil?.metiers_supplementaires)}
-          secteurChoisi={estCodeMetier(profil?.secteur_code)}
-          modules={(parametres?.modules_actifs as string[] | null) ?? []}
+          ouverts={metiersOuverts(profil?.secteur_code, profil?.metiers_supplementaires, modules)}
+          parDefaut={metierParDefaut(modules)}
+          modules={modules}
           langues={(profil?.langues as string[] | null) ?? []}
           agendaConnecte={agenda}
         />

@@ -5,7 +5,10 @@ import {
   champsACompleter,
   changementsModele,
   configurationDepuisMetier,
+  estCodeMetier,
   fusionnerModele,
+  metierParDefaut,
+  metiersOuverts,
   questionsPourAssistant,
   TOUTES_LES_PARTIES,
   validerQuestionsFrequentes,
@@ -30,7 +33,7 @@ describe("modèles de métier", () => {
     const total = m.questions.length + (m.questionsSansModule?.questions.length ?? 0);
     expect(m.questions.length).toBeGreaterThanOrEqual(3);
     expect(total).toBeGreaterThanOrEqual(5);
-    expect(total).toBeLessThanOrEqual(8);
+    expect(total).toBeLessThanOrEqual(10);
     expect(m.sujets.length).toBeGreaterThan(0);
     expect(m.sujets.length).toBeLessThanOrEqual(20);
     for (const s of m.sujets) expect(s.length).toBeLessThanOrEqual(80);
@@ -53,6 +56,39 @@ describe("modèles de métier", () => {
     expect(sante.consignes).toContain("1515");
     expect(sante.consignes).toMatch(/le 15 ou le 112/);
     expect(sante.sujets.some((s) => /médical/i.test(s))).toBe(true);
+  });
+});
+
+describe("métier « Commerce » unique (boutique et vente en ligne)", () => {
+  const commerce = MODELES_METIERS.find((m) => m.code === "commerce")!;
+  it("un seul métier Commerce, plus de « Boutique » ni « E-commerce » dans les listes", () => {
+    expect(SECTEURS.filter((s) => /commerce|boutique/i.test(s.libelle)).map((s) => s.libelle)).toEqual(["Commerce"]);
+    expect(estCodeMetier("ecommerce")).toBe(false);
+  });
+  it("reprend ce que seul l'ancien métier E-commerce avait", () => {
+    expect(commerce.consignes).toMatch(/suivi de commande/);
+    expect(commerce.consignes).toMatch(/\[adresse du site\]/);
+    expect(commerce.consignes).toMatch(/numéro de suivi/);
+    expect(commerce.sujets).toEqual(expect.arrayContaining(["Litige de paiement", "Colis perdu", "Colis endommagé"]));
+    expect(commerce.modelesWhatsapp.map((m) => m.nom)).toEqual(expect.arrayContaining(["confirmation_commande_en_ligne", "commande_expediee", "panier_abandonne", "promotion_boutique"]));
+    const avec = configurationDepuisMetier("commerce", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: false, modules: ["commerce"] });
+    expect(avec.sujets_sensibles).toEqual(expect.arrayContaining(["Litige de paiement", "Colis perdu ou endommagé"]));
+    expect(avec.prompt).toMatch(/numéro de suivi/);
+  });
+});
+
+describe("métier proposé à la création", () => {
+  it("celui du seul module métier actif, sinon aucun", () => {
+    expect(metierParDefaut(["publication", "commerce"])).toBe("commerce");
+    expect(metierParDefaut(["restaurant"])).toBe("restauration");
+    expect(metierParDefaut(["restaurant", "commerce"])).toBeNull();
+    expect(metierParDefaut(["publication"])).toBeNull();
+    expect(metierParDefaut(null)).toBeNull();
+  });
+  it("seulement les métiers activés : secteur, ajouts d'AkilAI et modules actifs", () => {
+    expect(metiersOuverts(null, ["restauration"], ["publication", "restaurant", "commerce"])).toEqual(["restauration", "commerce"]);
+    expect(metiersOuverts("sante", [], [])).toEqual(["sante"]);
+    expect(metiersOuverts(null, [], [])).toEqual(["autre"]);
   });
 });
 
@@ -93,7 +129,7 @@ describe("configuration d'un assistant depuis un métier", () => {
   it("rendez-vous activés seulement si le métier s'en sert et que Google Agenda est connecté", () => {
     expect(configurationDepuisMetier("beaute_bien_etre", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: true }).outil_prise_rdv_actif).toBe(true);
     expect(configurationDepuisMetier("beaute_bien_etre", { ton: "chaleureux", langues: ["fr"], googleAgendaConnecte: false }).outil_prise_rdv_actif).toBe(false);
-    expect(configurationDepuisMetier("ecommerce", { ton: "formel", langues: ["fr"], googleAgendaConnecte: true }).outil_prise_rdv_actif).toBe(false);
+    expect(configurationDepuisMetier("commerce", { ton: "formel", langues: ["fr"], googleAgendaConnecte: true }).outil_prise_rdv_actif).toBe(false);
   });
 
   it("ton, langues cochées et transfert immédiat dans les consignes", () => {

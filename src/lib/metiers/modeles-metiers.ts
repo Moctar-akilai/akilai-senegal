@@ -116,44 +116,48 @@ const INFOS_BASE = ["Nom : [nom de l'entreprise]", "Adresse : [adresse]", "Horai
 // et paiement viennent du catalogue et des réglages (pas de champ à remplir).
 const AVEC_COMMERCE: NonNullable<ModeleMetier["avecModule"]> = {
   module: "commerce",
-  version: 2,
+  version: 3,
   resume: "Présente vos articles avec photos, conseille, prend les commandes (taille, couleur, livraison ou retrait) et suit leur avancement. Les prix et le stock viennent de votre catalogue.",
   capacites: ["Articles, prix et disponibilités du catalogue", "Conseil de taille", "Commandes livrées ou retirées en boutique", "Suivi de commande", "Transfert des réclamations, échanges et retours"],
   tonLibre: true,
   consignes: consignes({
     role: "répondre aux clients de [nom de l'entreprise], une boutique de [type de produits].",
-    infos: ["Nom : [nom de l'entreprise]", "Adresse : [adresse]", "Horaires : [horaires]", "Échanges et retours : [conditions d'échange et de retour]"],
+    infos: ["Nom : [nom de l'entreprise]", "Adresse : [adresse]", "Horaires : [horaires]", "Site internet, si vous vendez en ligne : [adresse du site]", "Échanges et retours : [conditions d'échange et de retour]"],
     faire: [
       "Aider à choisir : poser une seule question à la fois (occasion, taille habituelle, couleur, budget), puis montrer un ou deux articles.",
       "Échange, retour ou article abîmé : rappeler les conditions ci-dessus, noter le numéro de commande et le problème, puis passer la main.",
     ],
-    nePasFaire: ["Négocier un prix ou accorder une remise.", "Accepter un remboursement, un échange ou un retour.", "Garantir qu'une taille ira."],
+    nePasFaire: ["Négocier un prix ou accorder une remise.", "Accepter un remboursement, un échange ou un retour.", "Garantir qu'une taille ira.", "Inventer un statut de livraison ou un numéro de suivi."],
   }),
   questions: [
     { question: "Quels sont tes horaires ?", reponse: "La boutique est ouverte [horaires]." },
     { question: "Où se trouve la boutique ?", reponse: "La boutique est au [adresse]." },
     { question: "Je peux échanger ou retourner un article ?", reponse: "[conditions d'échange et de retour]" },
   ],
-  sujets: ["Réclamation", "Remboursement", "Échange ou retour", "Produit défectueux", "Grosse commande ou prix de gros"],
+  sujets: ["Réclamation", "Remboursement", "Échange ou retour", "Produit défectueux", "Colis perdu ou endommagé", "Litige de paiement", "Grosse commande ou prix de gros"],
 };
 
 export const MODELES_METIERS: ModeleMetier[] = [
   {
     code: "commerce",
     avecModule: AVEC_COMMERCE,
-    version: 1,
-    resume: "Renseigne sur les produits, les prix et la disponibilité, et prend les commandes à retirer ou à livrer.",
-    capacites: ["Informations produits et prix", "Disponibilité en stock", "Horaires et adresse", "Commandes à retirer ou à livrer", "Transfert des réclamations"],
+    // Version 3 : boutique et vente en ligne (ancien métier « e-commerce »).
+    version: 3,
+    resume: "Renseigne sur les produits, les prix, la livraison et les retours, aide à choisir et prend les commandes à retirer ou à livrer, en boutique comme en ligne.",
+    capacites: ["Informations produits et prix", "Aide au choix", "Horaires, adresse et site", "Commandes à retirer ou à livrer", "Suivi de commande, échanges et retours", "Transfert des réclamations et des litiges"],
     rendezVous: false,
     consignes: consignes({
       role: "répondre aux clients de [nom de l'entreprise], une boutique de [type de produits].",
-      infos: [...INFOS_BASE, "Produits phares et prix : [produits et prix]", "Moyens de paiement : [moyens de paiement]", "Livraison : [zones, délais et frais de livraison]"],
+      infos: [...INFOS_BASE, "Produits phares et prix : [produits et prix]", "Moyens de paiement : [moyens de paiement]", "Livraison : [zones, délais et frais de livraison]", "Échanges et retours : [conditions d'échange et de retour]", "Site internet, si vous vendez en ligne : [adresse du site]"],
       faire: [
         "Présenter les produits et donner les prix indiqués ci-dessus.",
+        "Aider à choisir un produit en posant une ou deux questions sur le besoin ; pour la vente en ligne, orienter vers la page du produit sur le site.",
         "Pour une commande : noter les articles, les quantités, le nom du client et le mode de retrait ou de livraison (adresse), récapituler, puis dire que l'équipe confirme la disponibilité et le total.",
+        "Pour un suivi de commande : demander le numéro de commande, puis dire que l'équipe vérifie et revient vers le client si l'information n'est pas dans la conversation.",
+        "Expliquer la livraison, les échanges et les retours selon les conditions ci-dessus.",
         "Si un produit n'est pas dans la liste, dire que l'équipe va vérifier.",
       ],
-      nePasFaire: ["Inventer un prix, une promotion ou un stock.", "Promettre un remboursement ou un geste commercial."],
+      nePasFaire: ["Inventer un prix, une promotion ou un stock.", "Inventer un statut de livraison ou un numéro de suivi.", "Promettre un remboursement ou un geste commercial.", "Accepter un remboursement ou un retour hors des conditions indiquées."],
     }),
     questions: [
       { question: "Quels sont vos horaires ?", reponse: "Nous sommes ouverts [horaires]." },
@@ -162,44 +166,19 @@ export const MODELES_METIERS: ModeleMetier[] = [
       { question: "Quels moyens de paiement acceptez-vous ?", reponse: "Vous pouvez payer par [moyens de paiement]." },
       { question: "Avez-vous ce produit en stock ?", reponse: "Dites-nous le produit souhaité : nous vérifions la disponibilité et revenons vers vous rapidement." },
       { question: "Puis-je réserver un article ?", reponse: "Oui, nous pouvons le garder [durée de réservation]. Indiquez-nous l'article et votre nom." },
+      { question: "Où en est ma commande ?", reponse: "Envoyez-nous votre numéro de commande : nous vérifions son statut et revenons vers vous." },
+      { question: "Comment échanger ou retourner un article ?", reponse: "Vous pouvez échanger ou retourner un article [conditions d'échange et de retour]." },
+      { question: "Livrez-vous à l'étranger ?", reponse: "[pays livrés, délais et frais]" },
+      { question: "Comment choisir la bonne taille ?", reponse: "[guide des tailles ou conseils de choix]" },
     ],
-    sujets: ["Réclamation", "Remboursement", "Produit défectueux", "Grosse commande ou prix de gros"],
+    sujets: ["Réclamation", "Remboursement", "Produit défectueux", "Litige de paiement", "Colis perdu", "Colis endommagé", "Grosse commande ou prix de gros"],
     modelesWhatsapp: [
       wa("Confirmation de commande", "Confirmer une commande et son montant.", "confirmation_commande", "utilitaire", "Bonjour {{prenom}}, votre commande {{reference}} est bien enregistrée pour un montant de {{montant}}. Nous vous prévenons dès qu'elle est prête.", { ...EX, montant: "15 000 FCFA" }),
       wa("Commande prête", "Prévenir que la commande peut être retirée.", "commande_prete", "utilitaire", "Bonjour {{prenom}}, votre commande {{reference}} est prête. Vous pouvez venir la retirer aux heures d'ouverture.", EX),
-      wa("Promotion", "Annoncer une offre aux contacts qui ont donné leur accord.", "promotion_boutique", "marketing", "Bonjour {{prenom}}, profitez de {{offre}} jusqu'au {{date}} dans notre boutique. Répondez à ce message pour en savoir plus.", { ...EX, offre: "20 % sur la nouvelle collection" }),
-    ],
-  },
-  {
-    code: "ecommerce",
-    avecModule: AVEC_COMMERCE,
-    version: 1,
-    resume: "Suit les commandes, renseigne sur la livraison et les retours, et aide à choisir.",
-    capacites: ["Suivi de commande", "Livraison et délais", "Retours et échanges", "Aide au choix", "Transfert des litiges"],
-    rendezVous: false,
-    consignes: consignes({
-      role: "répondre aux clients de la boutique en ligne [nom de l'entreprise] ([adresse du site]).",
-      infos: ["Nom : [nom de l'entreprise]", "Site : [adresse du site]", "Délais et frais de livraison : [délais et frais de livraison]", "Politique de retour : [conditions de retour]", "Moyens de paiement : [moyens de paiement]", "Horaires du service client : [horaires]"],
-      faire: [
-        "Pour un suivi de commande : demander le numéro de commande, puis dire que l'équipe vérifie et revient vers le client si l'information n'est pas dans la conversation.",
-        "Expliquer la livraison et les retours selon les conditions ci-dessus.",
-        "Aider à choisir un produit en posant une ou deux questions sur le besoin, puis orienter vers la page du produit sur le site.",
-      ],
-      nePasFaire: ["Inventer un statut de livraison ou un numéro de suivi.", "Accepter un remboursement ou un retour hors des conditions indiquées."],
-    }),
-    questions: [
-      { question: "Où en est ma commande ?", reponse: "Envoyez-nous votre numéro de commande : nous vérifions son statut et revenons vers vous." },
-      { question: "Quels sont les délais de livraison ?", reponse: "La livraison prend [délais de livraison] et coûte [frais de livraison]." },
-      { question: "Comment retourner un article ?", reponse: "Vous pouvez retourner un article [conditions de retour]." },
-      { question: "Quels moyens de paiement acceptez-vous ?", reponse: "Vous pouvez payer par [moyens de paiement]." },
-      { question: "Livrez-vous à l'étranger ?", reponse: "[zones de livraison]" },
-      { question: "Comment choisir la bonne taille ?", reponse: "[guide des tailles ou conseils de choix]" },
-    ],
-    sujets: ["Litige de paiement", "Colis perdu", "Colis endommagé", "Remboursement", "Réclamation"],
-    modelesWhatsapp: [
-      wa("Confirmation de commande", "Confirmer une commande passée sur le site.", "confirmation_commande_en_ligne", "utilitaire", "Bonjour {{prenom}}, merci pour votre commande {{reference}}. Nous la préparons et vous prévenons dès son expédition.", EX),
+      wa("Confirmation de commande en ligne", "Confirmer une commande passée sur le site.", "confirmation_commande_en_ligne", "utilitaire", "Bonjour {{prenom}}, merci pour votre commande {{reference}}. Nous la préparons et vous prévenons dès son expédition.", EX),
       wa("Expédition", "Prévenir que la commande est partie.", "commande_expediee", "utilitaire", "Bonjour {{prenom}}, votre commande {{reference}} a été expédiée. Livraison prévue le {{date}}. Répondez à ce message pour toute question.", EX),
       wa("Panier abandonné", "Relancer un contact qui a donné son accord et n'a pas terminé sa commande.", "panier_abandonne", "marketing", "Bonjour {{prenom}}, vous avez laissé des articles dans votre panier. Ils vous attendent encore : répondez à ce message si vous avez besoin d'aide pour finaliser.", EX),
+      wa("Promotion", "Annoncer une offre aux contacts qui ont donné leur accord.", "promotion_boutique", "marketing", "Bonjour {{prenom}}, profitez de {{offre}} jusqu'au {{date}} dans notre boutique. Répondez à ce message pour en savoir plus.", { ...EX, offre: "20 % sur la nouvelle collection" }),
     ],
   },
   {

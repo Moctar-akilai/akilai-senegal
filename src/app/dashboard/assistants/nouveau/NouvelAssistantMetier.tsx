@@ -20,10 +20,11 @@ import {
 import { AvertissementCrochets, ChoixOutils, CrochetsRestants, EditeurQuestions, EditeurSujets, type OutilsAssistant } from "../metier/composants";
 
 type Props = {
-  // Métiers ouverts sur le compte (migration 069) : le métier principal
-  // d'abord. Le métier choisi est ensuite verrouillé pour cet assistant.
+  // Métiers activés sur le compte. Le métier choisi est ensuite verrouillé
+  // pour cet assistant.
   ouverts: string[];
-  secteurChoisi: boolean;
+  // Métier du seul module actif ; null = l'entreprise doit choisir.
+  parDefaut: string | null;
   langues: string[];
   agendaConnecte: boolean;
   modules: string[];
@@ -54,12 +55,12 @@ function champsDepuis(config: ConfigurationMetier): Champs {
   };
 }
 
-// Création d'un assistant : métier présélectionné d'après le profil de
-// l'entreprise, champs pré-remplis à relire, crochets signalés sans blocage.
-export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaConnecte, modules }: Props) {
+// Création d'un assistant : le métier est choisi d'abord, puis les champs
+// apparaissent, champs pré-remplis à relire, crochets signalés sans blocage.
+export function NouvelAssistantMetier({ ouverts, parDefaut, langues, agendaConnecte, modules }: Props) {
   const router = useRouter();
   const [nom, setNom] = useState("");
-  const [metier, setMetier] = useState(ouverts[0] ?? "autre");
+  const [metier, setMetier] = useState(parDefaut ?? "");
   const [ton, setTon] = useState<TonMetier>("chaleureux");
   const config = useMemo(() => configurationDepuisMetier(metier, { ton, langues, googleAgendaConnecte: agendaConnecte, modules }), [metier, ton, langues, agendaConnecte, modules]);
   const [champs, setChamps] = useState<Champs>(() => champsDepuis(config));
@@ -104,6 +105,10 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
       setErreur("Donnez un nom à votre assistant.");
       return;
     }
+    if (!metier) {
+      setErreur("Choisissez le métier de l'assistant.");
+      return;
+    }
     if (!forcer && restants.length > 0) {
       setAvertir(true);
       return;
@@ -139,8 +144,11 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <Champ label="Nom de l'assistant" value={nom} maxLength={80} onChange={(e) => setNom(e.target.value)} placeholder="Ex. : Accueil clients" />
           <div>
-            {ouverts.length > 1 ? (
-              <ListeDeroulante label="Métier" value={metier} onChange={(e) => demanderChangement({ metier: e.target.value, ton })}>
+            {ouverts.length > 1 || !metier ? (
+              <ListeDeroulante label="Métier" required value={metier} onChange={(e) => demanderChangement({ metier: e.target.value, ton })}>
+                <option value="" disabled>
+                  Choisir un métier
+                </option>
                 {ouverts.map((m) => (
                   <option key={m} value={m}>
                     {libelleMetier(m)}
@@ -154,9 +162,7 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
               </>
             )}
             <p className="mt-1 text-xs text-texte-secondaire">
-              {secteurChoisi
-                ? "Fixé à la création de l'assistant. Pour un autre métier, demandez-le à AkilAI."
-                : "Choisissez d'abord le secteur de votre entreprise dans Paramètres → Profil de l'entreprise."}
+              Fixé à la création de l&apos;assistant. Pour un autre métier, demandez-le à AkilAI.
             </p>
             <div className="mt-2">
               <BoutonAjouterMetier ouverts={ouverts} />
@@ -164,26 +170,28 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
           </div>
         </div>
 
-        <fieldset className="mt-4">
-          <legend className="mb-1.5 text-sm font-medium text-encre">Ton</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {TONS_METIER.map((t) => (
-              <label key={t.code} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${ton === t.code ? "border-encre bg-brume" : "border-bordure bg-carte hover:bg-brume/60"}`}>
-                <input type="radio" name="ton" value={t.code} checked={ton === t.code} onChange={() => demanderChangement({ metier, ton: t.code })} className="mt-0.5 h-4 w-4 accent-encre" />
-                <span>
-                  <span className="block text-sm font-medium text-encre">{t.libelle}</span>
-                  <span className="block text-xs text-texte-secondaire">{t.aide}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {metier && (
+          <fieldset className="mt-4">
+            <legend className="mb-1.5 text-sm font-medium text-encre">Ton</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {TONS_METIER.map((t) => (
+                <label key={t.code} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${ton === t.code ? "border-encre bg-brume" : "border-bordure bg-carte hover:bg-brume/60"}`}>
+                  <input type="radio" name="ton" value={t.code} checked={ton === t.code} onChange={() => demanderChangement({ metier, ton: t.code })} className="mt-0.5 h-4 w-4 accent-encre" />
+                  <span>
+                    <span className="block text-sm font-medium text-encre">{t.libelle}</span>
+                    <span className="block text-xs text-texte-secondaire">{t.aide}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
 
         {changementEnAttente && (
           <div role="alert" className="mt-4 rounded-lg border border-bordure-forte bg-brume p-4">
             <p className="text-sm font-medium text-encre">Remplacer vos modifications ?</p>
             <p className="mt-1 text-sm text-texte-secondaire">
-              Les consignes, questions et sujets seront préparés à nouveau pour « {libelleMetier(metier)} ». Ce que vous avez
+              Les consignes, questions et sujets seront préparés à nouveau pour « {libelleMetier(changementEnAttente.metier)} ». Ce que vous avez
               saisi sera perdu.
             </p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -197,72 +205,81 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
           </div>
         )}
 
-        <div className="mt-5 rounded-lg bg-brume p-4">
-          <p className="text-sm text-encre">{modele.resume}</p>
-          <ul className="mt-2 grid gap-1 sm:grid-cols-2">
-            {modele.capacites.map((c) => (
-              <li key={c} className="flex gap-2 text-sm text-texte-secondaire">
-                <Check className="mt-0.5 h-4 w-4 shrink-0 text-succes" strokeWidth={2} aria-hidden="true" />
-                {c}
-              </li>
-            ))}
-          </ul>
-        </div>
+        {metier ? (
+          <div className="mt-5 rounded-lg bg-brume p-4">
+            <p className="text-sm text-encre">{modele.resume}</p>
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              {modele.capacites.map((c) => (
+                <li key={c} className="flex gap-2 text-sm text-texte-secondaire">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-succes" strokeWidth={2} aria-hidden="true" />
+                  {c}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="mt-5 rounded-lg bg-brume p-4 text-sm text-texte-secondaire">Choisissez un métier : les consignes, les questions fréquentes et les outils seront préparés pour lui.</p>
+        )}
       </Carte>
 
-      <Carte>
-        <EnTeteCarte
-          titre="Consignes"
-          description="Ce que l'assistant sait de votre entreprise et sa façon de répondre. Remplacez chaque passage entre crochets par vos informations."
-        />
-        <label htmlFor="consignes" className="sr-only">
-          Consignes de l&apos;assistant
-        </label>
-        <textarea
-          id="consignes"
-          value={champs.prompt}
-          onChange={(e) => maj({ prompt: e.target.value })}
-          rows={16}
-          maxLength={20000}
-          className={`${CLASSES_CHAMP} mt-4 py-2 font-mono text-[13px] leading-relaxed sm:text-[13px]`}
-        />
-        <CrochetsRestants textes={[champs.prompt]} />
-      </Carte>
+      {metier && (
+        <>
+        <Carte>
+          <EnTeteCarte
+            titre="Consignes"
+            description="Ce que l'assistant sait de votre entreprise et sa façon de répondre. Remplacez chaque passage entre crochets par vos informations."
+          />
+          <label htmlFor="consignes" className="sr-only">
+            Consignes de l&apos;assistant
+          </label>
+          <textarea
+            id="consignes"
+            value={champs.prompt}
+            onChange={(e) => maj({ prompt: e.target.value })}
+            rows={16}
+            maxLength={20000}
+            className={`${CLASSES_CHAMP} mt-4 py-2 font-mono text-[13px] leading-relaxed sm:text-[13px]`}
+          />
+          <CrochetsRestants textes={[champs.prompt]} />
+        </Carte>
 
-      <Carte>
-        <EnTeteCarte titre="Questions fréquentes" description="Les réponses validées que l'assistant reprend. Une question dont la réponse contient encore des crochets n'est pas utilisée." />
-        <div className="mt-4">
-          <EditeurQuestions questions={champs.questions} onChange={(questions) => maj({ questions })} />
-        </div>
-      </Carte>
+        <Carte>
+          <EnTeteCarte titre="Questions fréquentes" description="Les réponses validées que l'assistant reprend. Une question dont la réponse contient encore des crochets n'est pas utilisée." />
+          <div className="mt-4">
+            <EditeurQuestions questions={champs.questions} onChange={(questions) => maj({ questions })} />
+          </div>
+        </Carte>
 
-      <Carte>
-        <EnTeteCarte titre="Sujets à transférer" description="Sur ces sujets, l'assistant passe la main à votre équipe au lieu de répondre." />
-        <div className="mt-4">
-          <EditeurSujets sujets={champs.sujets} onChange={(sujets) => maj({ sujets })} />
-        </div>
-      </Carte>
+        <Carte>
+          <EnTeteCarte titre="Sujets à transférer" description="Sur ces sujets, l'assistant passe la main à votre équipe au lieu de répondre." />
+          <div className="mt-4">
+            <EditeurSujets sujets={champs.sujets} onChange={(sujets) => maj({ sujets })} />
+          </div>
+        </Carte>
 
-      <Carte>
-        <EnTeteCarte titre="Outils" description="Ce que l'assistant peut faire pendant la conversation." />
-        <div className="mt-4">
-          <ChoixOutils outils={champs.outils} onChange={(outils) => maj({ outils })} agendaConnecte={agendaConnecte} rendezVousConseille={modele.rendezVous} />
-        </div>
-      </Carte>
+        <Carte>
+          <EnTeteCarte titre="Outils" description="Ce que l'assistant peut faire pendant la conversation." />
+          <div className="mt-4">
+            <ChoixOutils outils={champs.outils} onChange={(outils) => maj({ outils })} agendaConnecte={agendaConnecte} rendezVousConseille={modele.rendezVous} />
+          </div>
+        </Carte>
 
-      {avertir && restants.length > 0 && <AvertissementCrochets champs={restants} envoi={envoi} onEnregistrer={() => enregistrer(true)} onCompleter={() => setAvertir(false)} />}
+        </>
+      )}
+
+      {metier && avertir && restants.length > 0 && <AvertissementCrochets champs={restants} envoi={envoi} onEnregistrer={() => enregistrer(true)} onCompleter={() => setAvertir(false)} />}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
         <BoutonLien href="/dashboard/assistants" variante="discret">
           Annuler
         </BoutonLien>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          {restants.length > 0 && !avertir && (
+          {metier && restants.length > 0 && !avertir && (
             <span className="text-xs text-attention-pastel-texte">
               {restants.length} information{restants.length > 1 ? "s" : ""} à compléter
             </span>
           )}
-          <Bouton onClick={() => enregistrer(false)} disabled={avertir} etat={etatEnvoi} libelleEncours="Création…" libelleSucces="Créé">
+          <Bouton onClick={() => enregistrer(false)} disabled={avertir || !metier} etat={etatEnvoi} libelleEncours="Création…" libelleSucces="Créé">
             Créer l&apos;assistant
           </Bouton>
         </div>
