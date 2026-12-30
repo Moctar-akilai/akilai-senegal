@@ -3,6 +3,7 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { Bookmark, Globe2, Heart, MessageCircle, Music2, Play, Repeat2, Send, Share2, ThumbsUp } from "lucide-react";
 import type { FormatPublication, Reseau } from "@/lib/canaux/publication/types";
+import { useT } from "@/lib/i18n/contexte";
 
 // Aperçu approché d'une publication telle qu'elle apparaîtra sur chaque
 // réseau (fil Instagram, story, Reel, post Facebook ou LinkedIn, vidéo ou
@@ -126,6 +127,7 @@ function ApercuReseau({
   titre?: string;
   miniature?: MediaApercu;
 }) {
+  const tr = useT();
   const premier = medias[0];
 
   if (format === "story" || format === "reel" || format === "short" || reseau === "tiktok") {
@@ -165,13 +167,13 @@ function ApercuReseau({
           <div>
             <p className="font-semibold">{nom}</p>
             <p className="flex items-center gap-1 text-[11px] text-texte-secondaire">
-              {linkedin ? (profil ? "Votre titre · À l'instant" : "Abonnés · À l'instant") : "À l'instant"} · <Globe2 className="h-3 w-3" aria-hidden="true" />
+              {linkedin ? (profil ? tr("Votre titre · À l'instant") : tr("Abonnés · À l'instant")) : tr("À l'instant")} · <Globe2 className="h-3 w-3" aria-hidden="true" />
             </p>
           </div>
         </div>
         {texte && (
           <p className="px-3 pb-2">
-            <Coupe texte={texte} lignes={linkedin ? 3 : 5} suite={linkedin ? "…voir plus" : "Voir plus"} />
+            <Coupe texte={texte} lignes={linkedin ? 3 : 5} suite={linkedin ? tr("…voir plus") : tr("Voir plus")} />
           </p>
         )}
         {medias.length > 0 && (
@@ -183,13 +185,13 @@ function ApercuReseau({
         )}
         <div className="flex justify-around border-t border-bordure p-2 text-xs text-texte-secondaire">
           <span className="flex items-center gap-1">
-            <ThumbsUp className="h-4 w-4" aria-hidden="true" /> J&apos;aime
+            <ThumbsUp className="h-4 w-4" aria-hidden="true" /> {tr("J'aime")}
           </span>
           <span className="flex items-center gap-1">
-            <MessageCircle className="h-4 w-4" aria-hidden="true" /> Commenter
+            <MessageCircle className="h-4 w-4" aria-hidden="true" /> {tr("Commenter")}
           </span>
           <span className="flex items-center gap-1">
-            {linkedin ? <Repeat2 className="h-4 w-4" aria-hidden="true" /> : <Share2 className="h-4 w-4" aria-hidden="true" />} {linkedin ? "Republier" : "Partager"}
+            {linkedin ? <Repeat2 className="h-4 w-4" aria-hidden="true" /> : <Share2 className="h-4 w-4" aria-hidden="true" />} {linkedin ? tr("Republier") : tr("Partager")}
           </span>
         </div>
       </div>
@@ -210,8 +212,8 @@ function ApercuReseau({
       <div className="mt-2 flex gap-2">
         <Avatar nom={nom} />
         <div className="min-w-0">
-          <p className="line-clamp-2 font-semibold">{titre || "Titre de la vidéo"}</p>
-          <p className="text-[11px] text-texte-secondaire">{nom} · 0 vue · à l&apos;instant</p>
+          <p className="line-clamp-2 font-semibold">{titre || tr("Titre de la vidéo")}</p>
+          <p className="text-[11px] text-texte-secondaire">{nom} · {tr("0 vue · à l'instant")}</p>
         </div>
       </div>
     </div>

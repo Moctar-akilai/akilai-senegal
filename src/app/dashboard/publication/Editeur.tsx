@@ -80,6 +80,17 @@ import {
   lienYoutubeStudio,
   MESSAGE_YOUTUBE_ENVOYEE,
 } from "@/lib/publication/verrou-youtube";
+import { useLangue, useT } from "@/lib/i18n/contexte";
+import { localeDe, traduire, type Langue } from "@/lib/i18n/langue";
+
+// Erreur de vérification « YouTube refusera cette publication : … » :
+// préfixe et motif traduits séparément (motif inconnu gardé en français).
+function traduireErreur(langue: Langue, e: string): string {
+  if (langue === "fr") return e;
+  const m = /^(.+?) refusera cette publication : (.*)$/.exec(e);
+  if (!m) return traduire(langue, e);
+  return traduire(langue, "{reseau} refusera cette publication : {motif}", { reseau: m[1], motif: traduire(langue, m[2]) });
+}
 
 // ============================================================================
 // Éditeur de publication (refonte, étape 5).
@@ -257,6 +268,8 @@ export function Editeur({
   aujourdhui: string;
 }) {
   const router = useRouter();
+  const tr = useT();
+  const langue = useLangue();
   const publication = nouvelle ? null : publicationInitiale;
   const statut = publication?.statut ?? "brouillon";
   const modifiable =
@@ -377,19 +390,19 @@ export function Editeur({
   const premiereErreur = versions.flatMap((v) =>
     verifications[v.reseau].erreurs.map((e) =>
       e.includes(LIBELLE_RESEAU[v.reseau])
-        ? e
-        : `${LIBELLE_RESEAU[v.reseau]} : ${e}`,
+        ? traduireErreur(langue, e)
+        : `${LIBELLE_RESEAU[v.reseau]}${tr(" : ")}${traduireErreur(langue, e)}`,
     ),
   )[0];
   const raisonSansDate =
     versions.length === 0
-      ? "Choisissez au moins un réseau."
+      ? tr("Choisissez au moins un réseau.")
       : chargementTiktok
         ? "Vérification du compte TikTok en cours…"
         : (premiereErreur ?? null);
   const raisonEnvoi =
     raisonSansDate ??
-    (!date && !immediat ? "Choisissez la date de publication." : null);
+    (!date && !immediat ? tr("Choisissez la date de publication.") : null);
   const raisonValidation = chargementTiktok
     ? "Vérification du compte TikTok en cours…"
     : erreursTiktok[0]
@@ -591,7 +604,7 @@ export function Editeur({
   async function action(
     nom: string,
     payload: Record<string, unknown> = {},
-    succes = "Enregistré.",
+    succes = tr("Enregistré."),
     liste?: VersionEditeur[],
   ) {
     setOccupe(true);
@@ -649,13 +662,13 @@ export function Editeur({
     const noms = versions.map((v) => LIBELLE_RESEAU[v.reseau]).join(", ");
     if (
       !confirm(
-        `Publier maintenant sur ${noms} ? L'envoi commence dans la minute.`,
+        tr("Publier maintenant sur {reseaux} ? L'envoi commence dans la minute.", { reseaux: noms }),
       )
     )
       return;
     envoyer(
       "publication.publierMaintenant",
-      "Publication lancée : elle part dans la minute.",
+      tr("Publication lancée : elle part dans la minute."),
     );
   }
 
@@ -682,7 +695,7 @@ export function Editeur({
               droits.envoyerAValider
                 ? envoyer(
                     "publication.envoyer",
-                    "Envoyée à valider : elle sera publiée dès sa validation.",
+                    tr("Envoyée à valider : elle sera publiée dès sa validation."),
                     { immediat: true },
                   )
                 : publierMaintenant()
@@ -695,7 +708,7 @@ export function Editeur({
               )
             }
           >
-            {droits.envoyerAValider ? "Envoyer à valider" : "Publier maintenant"}
+            {droits.envoyerAValider ? tr("Envoyer à valider") : tr("Publier maintenant")}
           </Bouton>
         </span>
       )}
@@ -715,7 +728,7 @@ export function Editeur({
             onClick={publierMaintenant}
             icone={<Zap className="h-4 w-4" aria-hidden="true" />}
           >
-            Publier maintenant
+            {tr("Publier maintenant")}
           </Bouton>
         </span>
       )}
@@ -728,13 +741,13 @@ export function Editeur({
               envoyer(
                 "publication.envoyer",
                 droits.envoyerAValider
-                  ? "Envoyée à valider."
-                  : "Publication programmée.",
+                  ? tr("Envoyée à valider.")
+                  : tr("Publication programmée."),
               )
             }
             icone={<Send className="h-4 w-4" aria-hidden="true" />}
           >
-            {droits.envoyerAValider ? "Envoyer à valider" : "Programmer"}
+            {droits.envoyerAValider ? tr("Envoyer à valider") : tr("Programmer")}
           </Bouton>
         </span>
       )}
@@ -747,12 +760,12 @@ export function Editeur({
               action(
                 "publication.valider",
                 {},
-                `${attenteImmediate ? "Publication validée : elle part maintenant." : "Publication validée et programmée."}${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`,
+                `${attenteImmediate ? tr("Publication validée : elle part maintenant.") : tr("Publication validée et programmée.")}${tiktokDirect ? ` ${MESSAGE_DELAI_TIKTOK}` : ""}`,
               )
             }
             icone={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
           >
-            Valider
+            {tr("Valider")}
           </Bouton>
         </span>
       )}
@@ -763,11 +776,11 @@ export function Editeur({
             action(
               "publication.reessayer",
               {},
-              "Nouvelle tentative programmée.",
+              tr("Nouvelle tentative programmée."),
             )
           }
         >
-          Réessayer maintenant
+          {tr("Réessayer maintenant")}
         </Bouton>
       )}
     </>
@@ -780,24 +793,23 @@ export function Editeur({
       {publication && (
         <div className="flex flex-wrap items-center gap-2">
           <Pastille ton={TON_STATUT_PUBLICATION[statut]} point>
-            {LIBELLE_STATUT_PUBLICATION[statut]}
+            {tr(LIBELLE_STATUT_PUBLICATION[statut])}
           </Pastille>
           {statut === "planifie" && (
             <span className="text-xs text-texte-secondaire">
-              Validée : elle partira automatiquement à l&apos;heure prévue.
+              {tr("Validée : elle partira automatiquement à l'heure prévue.")}
             </span>
           )}
           {modifiable && statut !== "brouillon" && (
             <span className="text-xs text-texte-secondaire">
-              Toute modification du contenu la repasse en brouillon : elle devra
-              être validée à nouveau.
+              {tr("Toute modification du contenu la repasse en brouillon : elle devra être validée à nouveau.")}
             </span>
           )}
         </div>
       )}
       {publication?.refus_commentaire && statut === "brouillon" && (
         <p className="rounded-lg bg-erreur-pastel p-3 text-sm text-erreur-pastel-texte">
-          <strong>Refusée :</strong> {publication.refus_commentaire}
+          <strong>{tr("Refusée :")}</strong> {publication.refus_commentaire}
         </p>
       )}
       {videoYoutube && statut !== "publie" && statut !== "annule" && (
@@ -805,14 +817,14 @@ export function Editeur({
           role="status"
           className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte"
         >
-          <p>{MESSAGE_YOUTUBE_ENVOYEE}</p>
+          <p>{tr(MESSAGE_YOUTUBE_ENVOYEE)}</p>
           <a
             href={lienYoutubeStudio(videoYoutube)}
             target="_blank"
             rel="noopener noreferrer"
             className="mt-1 inline-flex items-center gap-1 font-medium underline"
           >
-            Ouvrir la vidéo dans YouTube Studio{" "}
+            {tr("Ouvrir la vidéo dans YouTube Studio")}{" "}
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
@@ -820,8 +832,7 @@ export function Editeur({
       {!modifiable &&
         !(videoYoutube && statut !== "publie" && statut !== "annule") && (
           <p className="rounded-lg bg-neutre-pastel p-3 text-sm text-neutre-pastel-texte">
-            Cette publication ne peut plus être modifiée (
-            {LIBELLE_STATUT_PUBLICATION[statut].toLowerCase()}).
+            {tr("Cette publication ne peut plus être modifiée ({statut}).", { statut: tr(LIBELLE_STATUT_PUBLICATION[statut]).toLowerCase() })}
           </p>
         )}
 
@@ -830,7 +841,7 @@ export function Editeur({
       )}
 
       {/* Étapes sur téléphone */}
-      <nav aria-label="Étapes" className="lg:hidden">
+      <nav aria-label={tr("Étapes")} className="lg:hidden">
         <ol className="grid grid-cols-4 gap-1">
           {ETAPES.map((e, i) => (
             <li key={e}>
@@ -845,7 +856,7 @@ export function Editeur({
                 >
                   {i + 1}
                 </span>
-                {e}
+                {tr(e)}
               </button>
             </li>
           ))}
@@ -859,18 +870,18 @@ export function Editeur({
             className={`${visibleEtape(0)} rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)] sm:p-5`}
           >
             <h2 className="font-display text-lg font-semibold text-encre">
-              Contenu commun
+              {tr("Contenu commun")}
             </h2>
             <p className="mb-4 text-sm text-texte-secondaire">
-              Repris par chaque réseau, puis adaptable dans son onglet.
+              {tr("Repris par chaque réseau, puis adaptable dans son onglet.")}
             </p>
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="pub-titre" className={LIBELLE}>
-                    Titre{" "}
+                    {tr("Titre")}{" "}
                     <span className="font-normal text-texte-secondaire">
-                      (pour vous, non publié)
+                      {tr("(pour vous, non publié)")}
                     </span>
                   </label>
                   <input
@@ -887,7 +898,7 @@ export function Editeur({
                 </div>
                 <div>
                   <label htmlFor="pub-theme" className={LIBELLE}>
-                    Thème
+                    {tr("Thème")}
                   </label>
                   <input
                     id="pub-theme"
@@ -898,7 +909,7 @@ export function Editeur({
                     }}
                     list="themes-publication"
                     maxLength={60}
-                    placeholder="promotion, nouveauté, conseil…"
+                    placeholder={tr("promotion, nouveauté, conseil…")}
                     disabled={!modifiable}
                     className={CHAMP}
                   />
@@ -911,7 +922,7 @@ export function Editeur({
               </div>
               <div>
                 <label htmlFor="pub-texte" className={LIBELLE}>
-                  Texte commun
+                  {tr("Texte commun")}
                 </label>
                 <textarea
                   id="pub-texte"
@@ -923,7 +934,7 @@ export function Editeur({
                 />
               </div>
               <div>
-                <p className={LIBELLE}>Publier sur</p>
+                <p className={LIBELLE}>{tr("Publier sur")}</p>
                 <div className="flex flex-wrap gap-2">
                   {reseaux.map((r) => {
                     const actif = versions.some((v) => v.reseau === r);
@@ -959,23 +970,22 @@ export function Editeur({
           >
             <div className="p-4 pb-0 sm:p-5 sm:pb-0">
               <h2 className="font-display text-lg font-semibold text-encre">
-                Versions par réseau
+                {tr("Versions par réseau")}
               </h2>
               <p className="text-sm text-texte-secondaire">
-                Texte, format et options propres à chaque réseau. Un problème
-                sur un réseau ne bloque pas la préparation des autres.
+                {tr("Texte, format et options propres à chaque réseau. Un problème sur un réseau ne bloque pas la préparation des autres.")}
               </p>
             </div>
             {versions.length === 0 ? (
               <p className="m-4 rounded-lg border border-dashed border-bordure-forte p-6 text-center text-sm text-texte-secondaire sm:m-5">
-                Choisissez au moins un réseau dans le contenu commun.
+                {tr("Choisissez au moins un réseau dans le contenu commun.")}
               </p>
             ) : (
               <>
                 <div
                   className="relative mt-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:px-5"
                   role="tablist"
-                  aria-label="Réseaux"
+                  aria-label={tr("Réseaux")}
                 >
                   {versions.map((v) => {
                     const n = verifications[v.reseau]?.erreurs.length ?? 0;
@@ -1000,28 +1010,28 @@ export function Editeur({
                           {n > 0 ? (
                             <AlertTriangle
                               className="ml-auto h-3.5 w-3.5 text-erreur"
-                              aria-label={`${n} point${n > 1 ? "s" : ""} à corriger`}
+                              aria-label={n > 1 ? tr("{n} points à corriger", { n }) : tr("1 point à corriger")}
                             />
                           ) : (
                             <CheckCircle2
                               className="ml-auto h-3.5 w-3.5 text-succes"
-                              aria-label="Prêt"
+                              aria-label={tr("Prêt")}
                             />
                           )}
                         </span>
                         <span className="flex flex-wrap gap-1">
                           <span className="rounded bg-brume px-1 text-[10px] text-texte-secondaire">
-                            {
+                            {tr(
                               CAPACITES_PUBLICATION[v.reseau].formats[v.format]
-                                ?.libelle
-                            }
+                                ?.libelle ?? "",
+                            )}
                           </span>
                           {controles.map((c) => (
                             <span
                               key={c.libelle}
                               className={`rounded px-1 text-[10px] ${c.ok ? "bg-succes-pastel text-succes-pastel-texte" : "bg-erreur-pastel text-erreur-pastel-texte"}`}
                             >
-                              {c.libelle}
+                              {tr(c.libelle)}
                             </span>
                           ))}
                         </span>
@@ -1064,12 +1074,12 @@ export function Editeur({
             className={`${visibleEtape(3)} rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)] sm:p-5`}
           >
             <h2 className="font-display text-lg font-semibold text-encre">
-              Programmation
+              {tr("Programmation")}
             </h2>
             {choixVisible && (
               <div
                 role="radiogroup"
-                aria-label="Quand publier"
+                aria-label={tr("Quand publier")}
                 className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-bordure bg-brume p-1"
               >
                 {(
@@ -1094,7 +1104,7 @@ export function Editeur({
                     }`}
                   >
                     <Icone className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {libelle}
+                    {tr(libelle)}
                   </button>
                 ))}
               </div>
@@ -1102,20 +1112,20 @@ export function Editeur({
             <p className={`${choixVisible ? "mt-3" : ""} mb-4 text-sm text-texte-secondaire`}>
               {immediat
                 ? validationRequise
-                  ? "La publication est envoyée à valider, puis part dès sa validation."
-                  : "La publication part dans la minute sur les réseaux choisis."
+                  ? tr("La publication est envoyée à valider, puis part dès sa validation.")
+                  : tr("La publication part dans la minute sur les réseaux choisis.")
                 : choixImmediat
                   ? validationRequise
-                    ? "La publication part à l'heure prévue une fois validée."
-                    : "La publication part à l'heure prévue."
+                    ? tr("La publication part à l'heure prévue une fois validée.")
+                    : tr("La publication part à l'heure prévue.")
                   : validationRequise
-                    ? "La publication part à l'heure prévue une fois validée."
-                    : "La publication part à l'heure prévue, ou tout de suite avec « Publier maintenant »."}
+                    ? tr("La publication part à l'heure prévue une fois validée.")
+                    : tr("La publication part à l'heure prévue, ou tout de suite avec « Publier maintenant ».")}
             </p>
             <div className={`${immediat ? "hidden" : ""} grid gap-4 sm:grid-cols-2`}>
               <div>
                 <label htmlFor="pub-date" className={LIBELLE}>
-                  Date
+                  {tr("Date")}
                 </label>
                 <input
                   id="pub-date"
@@ -1132,7 +1142,7 @@ export function Editeur({
               </div>
               <div>
                 <label htmlFor="pub-heure" className={LIBELLE}>
-                  Heure{" "}
+                  {tr("Heure")}{" "}
                   <span className="font-normal text-texte-secondaire">
                     ({fuseauLibelle})
                   </span>
@@ -1157,7 +1167,7 @@ export function Editeur({
               className={`${visibleEtape(3)} rounded-lg border border-bordure bg-carte p-4 sm:p-5`}
             >
               <h2 className="font-display text-base font-semibold text-encre">
-                Historique
+                {tr("Historique")}
               </h2>
               <ol className="mt-2 space-y-2 text-sm">
                 {historique.map((h, i) => (
@@ -1166,7 +1176,7 @@ export function Editeur({
                       {h.date}
                     </span>
                     <span className="text-encre">
-                      {LIBELLE_ACTION[h.action] ?? h.action}
+                      {LIBELLE_ACTION[h.action] ? tr(LIBELLE_ACTION[h.action]) : h.action}
                       {h.commentaire && (
                         <span className="text-texte-secondaire">
                           {" "}
@@ -1206,13 +1216,13 @@ export function Editeur({
         {droits.valider && (
           <div className="mb-2 flex flex-col gap-2 sm:flex-row">
             <label htmlFor="pub-refus" className="sr-only">
-              Ce qui doit changer
+              {tr("Ce qui doit changer")}
             </label>
             <input
               id="pub-refus"
               value={refus}
               onChange={(e) => setRefus(e.target.value)}
-              placeholder="Ce qui doit changer (obligatoire pour refuser)"
+              placeholder={tr("Ce qui doit changer (obligatoire pour refuser)")}
               className={`${CHAMP} sm:flex-1`}
               maxLength={1000}
             />
@@ -1223,11 +1233,11 @@ export function Editeur({
                 action(
                   "publication.refuser",
                   { commentaire: refus },
-                  "Publication refusée.",
+                  tr("Publication refusée."),
                 )
               }
             >
-              Refuser
+              {tr("Refuser")}
             </Bouton>
           </div>
         )}
@@ -1251,12 +1261,12 @@ export function Editeur({
                   disabled={occupe}
                   onClick={() =>
                     confirm(
-                      "Annuler cette publication ? Rien ne sera publié.",
+                      tr("Annuler cette publication ? Rien ne sera publié."),
                     ) &&
-                    action("publication.annuler", {}, "Publication annulée")
+                    action("publication.annuler", {}, tr("Publication annulée"))
                   }
                 >
-                  Annuler la publication
+                  {tr("Annuler la publication")}
                 </Bouton>
               )}
               {supprimable && (
@@ -1266,11 +1276,11 @@ export function Editeur({
                   className="hover:text-erreur"
                   disabled={occupe}
                   onClick={() =>
-                    confirm("Supprimer définitivement cette publication ?") &&
-                    action("publication.supprimer", {}, "Publication supprimée")
+                    confirm(tr("Supprimer définitivement cette publication ?")) &&
+                    action("publication.supprimer", {}, tr("Publication supprimée"))
                   }
                 >
-                  Supprimer
+                  {tr("Supprimer")}
                 </Bouton>
               )}
             </div>
@@ -1283,7 +1293,7 @@ export function Editeur({
                 onClick={() => allerA(etape - 1)}
                 icone={<ChevronLeft className="h-4 w-4" aria-hidden="true" />}
               >
-                Retour
+                {tr("Retour")}
               </Bouton>
             )}
             {droits.brouillon && (
@@ -1291,18 +1301,18 @@ export function Editeur({
                 variante="secondaire"
                 disabled={occupe || versions.length === 0}
                 onClick={() =>
-                  action("enregistrer", {}, "Brouillon enregistré")
+                  action("enregistrer", {}, tr("Brouillon enregistré"))
                 }
               >
                 <span>
-                  Enregistrer
-                  <span className="hidden sm:inline"> le brouillon</span>
+                  <span className="sm:hidden">{tr("Enregistrer")}</span>
+                  <span className="hidden sm:inline">{tr("Enregistrer le brouillon")}</span>
                 </span>
               </Bouton>
             )}
             {etape < 3 && (
               <Bouton className="lg:hidden" onClick={() => allerA(etape + 1)}>
-                Suivant <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                {tr("Suivant")} <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </Bouton>
             )}
             <span className={etape === 3 ? "contents" : "hidden lg:contents"}>
@@ -1317,7 +1327,7 @@ export function Editeur({
           >
             {raisonAffichee}
             {!chargementTiktok && erreursTotales > 1
-              ? " (d'autres points sont signalés dans les onglets)"
+              ? tr(" (d'autres points sont signalés dans les onglets)")
               : ""}
           </p>
         )}
@@ -1329,11 +1339,11 @@ export function Editeur({
                 taille="petit"
                 disabled={occupe}
                 onClick={() =>
-                  confirm("Annuler cette publication ? Rien ne sera publié.") &&
-                  action("publication.annuler", {}, "Publication annulée")
+                  confirm(tr("Annuler cette publication ? Rien ne sera publié.")) &&
+                  action("publication.annuler", {}, tr("Publication annulée"))
                 }
               >
-                Annuler la publication
+                {tr("Annuler la publication")}
               </Bouton>
             )}
             {supprimable && (
@@ -1342,11 +1352,11 @@ export function Editeur({
                 taille="petit"
                 disabled={occupe}
                 onClick={() =>
-                  confirm("Supprimer définitivement cette publication ?") &&
-                  action("publication.supprimer", {}, "Publication supprimée")
+                  confirm(tr("Supprimer définitivement cette publication ?")) &&
+                  action("publication.supprimer", {}, tr("Publication supprimée"))
                 }
               >
-                Supprimer
+                {tr("Supprimer")}
               </Bouton>
             )}
           </div>
@@ -1357,10 +1367,10 @@ export function Editeur({
         <SelecteurMedias
           titre={
             choixMedias === "miniature"
-              ? "Choisir la miniature YouTube"
+              ? tr("Choisir la miniature YouTube")
               : choixMedias === "tous"
-                ? "Ajouter un média à tous les réseaux"
-                : `Ajouter un média — ${LIBELLE_RESEAU[choixMedias]}`
+                ? tr("Ajouter un média à tous les réseaux")
+                : `${tr("Ajouter un média")} — ${LIBELLE_RESEAU[choixMedias]}`
           }
           medias={mediasPrets.filter((m) => {
             if (choixMedias === "miniature") return m.type === "image";
@@ -1403,11 +1413,12 @@ function MediasCommuns({
   ajouter: () => void;
   retirer: (id: string) => void;
 }) {
+  const tr = useT();
   const ids = mediasCommuns(versions);
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <p className="text-sm font-medium text-encre">Médias</p>
+        <p className="text-sm font-medium text-encre">{tr("Médias")}</p>
         {modifiable && (
           <Bouton
             variante="secondaire"
@@ -1417,19 +1428,19 @@ function MediasCommuns({
             icone={<ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />}
             title={
               versions.length === 0
-                ? "Choisissez d'abord les réseaux."
+                ? tr("Choisissez d'abord les réseaux.")
                 : undefined
             }
           >
-            Ajouter à tous les réseaux
+            {tr("Ajouter à tous les réseaux")}
           </Bouton>
         )}
       </div>
       {ids.length === 0 ? (
         <p className="rounded-lg border border-dashed border-bordure-forte p-4 text-center text-xs text-texte-secondaire">
           {versions.length === 0
-            ? "Choisissez d'abord les réseaux, puis ajoutez vos photos ou votre vidéo."
-            : "Aucun média : ajoutez des photos ou une vidéo depuis la médiathèque ou votre appareil."}
+            ? tr("Choisissez d'abord les réseaux, puis ajoutez vos photos ou votre vidéo.")
+            : tr("Aucun média : ajoutez des photos ou une vidéo depuis la médiathèque ou votre appareil.")}
         </p>
       ) : (
         <ul className="flex flex-wrap gap-2">
@@ -1459,7 +1470,7 @@ function MediasCommuns({
                     type="button"
                     onClick={() => retirer(id)}
                     className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-bordure bg-carte text-texte-secondaire hover:text-erreur"
-                    aria-label="Retirer de tous les réseaux"
+                    aria-label={tr("Retirer de tous les réseaux")}
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -1474,11 +1485,12 @@ function MediasCommuns({
 }
 
 function CompteurTexte({ n, max }: { n: number; max: number }) {
+  const locale = localeDe(useLangue());
   return (
     <span
       className={`text-xs tabular-nums ${n > max ? "font-medium text-erreur" : n > max * 0.9 ? "text-attention-pastel-texte" : "text-texte-secondaire"}`}
     >
-      {n.toLocaleString("fr-FR")} / {max.toLocaleString("fr-FR")}
+      {n.toLocaleString(locale)} / {max.toLocaleString(locale)}
     </span>
   );
 }
@@ -1493,10 +1505,12 @@ function ErreurAvecAction({
   erreur: string;
   codeErreur?: string | null;
 }) {
+  const tr = useT();
+  const langue = useLangue();
   const a = actionPourErreur(reseau, erreur, codeErreur);
   return (
     <span>
-      {erreur}
+      {traduireErreur(langue, erreur)}
       {a &&
         (a.href ? (
           <>
@@ -1505,11 +1519,11 @@ function ErreurAvecAction({
               href={a.href}
               className="whitespace-nowrap font-medium underline"
             >
-              {a.libelle}
+              {tr(a.libelle)}
             </Link>
           </>
         ) : (
-          <span className="block text-xs font-medium">→ {a.libelle}</span>
+          <span className="block text-xs font-medium">→ {tr(a.libelle)}</span>
         ))}
     </span>
   );
@@ -1546,6 +1560,10 @@ function OngletVersion({
   ouvrirMedias: () => void;
   ouvrirMiniature: () => void;
 }) {
+  const tr = useT();
+  // Libellés propres à YouTube en anglais seulement (écran français inchangé).
+  const langue = useLangue();
+  const youtubeEn = version.reseau === "youtube" && langue === "en";
   const capacites = CAPACITES_PUBLICATION[version.reseau];
   const regle = capacites.formats[version.format]!;
   const [hashtagsTexte, setHashtagsTexte] = useState(
@@ -1597,7 +1615,7 @@ function OngletVersion({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor={`${id}-format`} className={LIBELLE}>
-            Format
+            {tr("Format")}
           </label>
           <select
             id={`${id}-format`}
@@ -1610,7 +1628,7 @@ function OngletVersion({
           >
             {Object.entries(capacites.formats).map(([f, r]) => (
               <option key={f} value={f}>
-                {r!.libelle}
+                {tr(r!.libelle)}
               </option>
             ))}
           </select>
@@ -1619,13 +1637,13 @@ function OngletVersion({
               role="status"
               className="mt-1.5 rounded-lg bg-attention-pastel px-2.5 py-2 text-xs text-attention-pastel-texte"
             >
-              {avertissementYoutube}
+              {tr(avertissementYoutube)}
             </p>
           )}
         </div>
         <div>
           <label htmlFor={`${id}-compte`} className={LIBELLE}>
-            Compte
+            {youtubeEn ? tr("Chaîne YouTube") : tr("Compte")}
           </label>
           {comptes.length > 0 ? (
             <select
@@ -1637,7 +1655,7 @@ function OngletVersion({
               }
               className={CHAMP}
             >
-              <option value="">Choisir…</option>
+              <option value="">{tr("Choisir…")}</option>
               {comptes.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.nom}
@@ -1647,18 +1665,18 @@ function OngletVersion({
           ) : (
             <span className="flex min-h-10 items-center rounded-lg border border-dashed border-bordure-forte px-3 py-2 text-xs text-texte-secondaire">
               {simulation ? (
-                "Aucun compte connecté : publication simulée."
+                tr("Aucun compte connecté : publication simulée.")
               ) : version.reseau === "facebook" ||
                 version.reseau === "instagram" ? (
-                `Publication ${capacites.libelle} bientôt disponible.`
+                tr("Publication {reseau} bientôt disponible.", { reseau: capacites.libelle })
               ) : (
                 <span>
-                  Aucun compte {capacites.libelle} connecté.{" "}
+                  {tr("Aucun compte {reseau} connecté.", { reseau: capacites.libelle })}{" "}
                   <Link
                     href="/dashboard/parametres#publication"
                     className="font-medium text-encre underline"
                   >
-                    Connecter {capacites.libelle}
+                    {tr("Connecter {reseau}", { reseau: capacites.libelle })}
                   </Link>
                 </span>
               )}
@@ -1685,7 +1703,7 @@ function OngletVersion({
               htmlFor={`${id}-texte`}
               className="text-sm font-medium text-encre"
             >
-              Texte {capacites.libelle}
+              {youtubeEn ? tr("Description YouTube") : tr("Texte {reseau}", { reseau: capacites.libelle })}
             </label>
             <CompteurTexte n={longueur(final)} max={capacites.texteMax} />
           </div>
@@ -1708,7 +1726,7 @@ function OngletVersion({
               onChange={(e) => setSynchro(e.target.checked)}
               className="accent-encre"
             />
-            Suivre le texte commun
+            {tr("Suivre le texte commun")}
           </label>
         </div>
       )}
@@ -1743,11 +1761,11 @@ function OngletVersion({
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <p className="text-sm font-medium text-encre">
-            Médias{" "}
+            {tr("Médias")}{" "}
             <span className="font-normal text-texte-secondaire">
               ({version.medias.length}/{regle.maxMedias}
               {regle.videos && regle.dureeMax
-                ? ` · vidéo de ${dureeLisible(regle.dureeMin ?? 0)} à ${dureeLisible(regle.dureeMax)}`
+                ? tr(" · vidéo de {min} à {max}", { min: dureeLisible(regle.dureeMin ?? 0), max: dureeLisible(regle.dureeMax) })
                 : ""}
               )
             </span>
@@ -1759,14 +1777,13 @@ function OngletVersion({
               onClick={ouvrirMedias}
               icone={<ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              Ajouter
+              {tr("Ajouter")}
             </Bouton>
           )}
         </div>
         {version.medias.length === 0 ? (
           <p className="rounded-lg border border-dashed border-bordure-forte p-4 text-center text-xs text-texte-secondaire">
-            Aucun média. Recadrage conseillé pour les photos :{" "}
-            {FORMATS_IMAGE[regle.formatImage].libelle}.
+            {tr("Aucun média. Recadrage conseillé pour les photos : {format}.", { format: tr(FORMATS_IMAGE[regle.formatImage].libelle) })}
           </p>
         ) : (
           <ul className="space-y-2">
@@ -1787,13 +1804,13 @@ function OngletVersion({
                   )}
                   <div className="min-w-0 flex-1 text-xs">
                     <p className="truncate font-medium text-encre">
-                      {m?.nomFichier ?? "Média supprimé"}
+                      {m?.nomFichier ?? tr("Média supprimé")}
                     </p>
                     {m?.type === "image" ? (
                       <label className="mt-1 flex min-w-0 items-center gap-1.5 text-texte-secondaire">
-                        <span className="hidden sm:inline">Recadrage</span>
+                        <span className="hidden sm:inline">{tr("Recadrage")}</span>
                         <select
-                          aria-label="Recadrage"
+                          aria-label={tr("Recadrage")}
                           value={c.format}
                           disabled={!modifiable}
                           onChange={(e) =>
@@ -1812,16 +1829,16 @@ function OngletVersion({
                         >
                           {m.formats.map((f) => (
                             <option key={f} value={f}>
-                              {FORMATS_IMAGE[f].libelle}
+                              {tr(FORMATS_IMAGE[f].libelle)}
                             </option>
                           ))}
-                          <option value="original">Original</option>
+                          <option value="original">{tr("Original")}</option>
                         </select>
                       </label>
                     ) : (
                       m && (
                         <p className="text-texte-secondaire">
-                          Vidéo · {dureeLisible(m.dureeSecondes)}
+                          {tr("Vidéo")} · {dureeLisible(m.dureeSecondes)}
                           {m.largeur ? ` · ${m.largeur}×${m.hauteur}` : ""}
                         </p>
                       )
@@ -1833,7 +1850,7 @@ function OngletVersion({
                         type="button"
                         onClick={() => deplacer(i, -1)}
                         className="flex h-9 w-9 items-center justify-center rounded text-texte-secondaire hover:bg-brume"
-                        aria-label="Monter"
+                        aria-label={tr("Monter")}
                       >
                         <ArrowUp className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -1841,7 +1858,7 @@ function OngletVersion({
                         type="button"
                         onClick={() => deplacer(i, 1)}
                         className="flex h-9 w-9 items-center justify-center rounded text-texte-secondaire hover:bg-brume"
-                        aria-label="Descendre"
+                        aria-label={tr("Descendre")}
                       >
                         <ArrowDown className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -1853,7 +1870,7 @@ function OngletVersion({
                           })
                         }
                         className="flex h-9 w-9 items-center justify-center rounded text-texte-secondaire hover:bg-brume hover:text-erreur"
-                        aria-label="Retirer"
+                        aria-label={tr("Retirer")}
                       >
                         <X className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -1891,12 +1908,12 @@ function OngletVersion({
           disabled={!modifiable}
         >
           <legend className="px-1 text-texte-secondaire">
-            Options YouTube
+            {tr("Options YouTube")}
           </legend>
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <label htmlFor={`${id}-titre`} className="font-medium text-encre">
-                Titre
+                {youtubeEn ? tr("Titre de la vidéo") : tr("Titre")}
               </label>
               <CompteurTexte
                 n={longueur(typeof o.titre === "string" ? o.titre : "")}
@@ -1912,7 +1929,7 @@ function OngletVersion({
           </div>
           <div>
             <label htmlFor={`${id}-visibilite`} className={LIBELLE}>
-              Visibilité
+              {tr("Visibilité")}
             </label>
             <select
               id={`${id}-visibilite`}
@@ -1926,14 +1943,14 @@ function OngletVersion({
             >
               {Object.entries(CONFIDENTIALITES_YOUTUBE).map(([k, l]) => (
                 <option key={k} value={k}>
-                  {l}
+                  {tr(l)}
                 </option>
               ))}
             </select>
           </div>
           <div>
             <p className="font-medium text-encre">
-              Vidéo conçue pour les enfants ? (obligation légale)
+              {tr("Vidéo conçue pour les enfants ? (obligation légale)")}
             </p>
             <div className="mt-1 flex gap-4">
               <label className="flex items-center gap-1.5">
@@ -1944,7 +1961,7 @@ function OngletVersion({
                   onChange={() => majOption("pour_enfants", true)}
                   className="accent-encre"
                 />{" "}
-                Oui
+                {tr("Oui")}
               </label>
               <label className="flex items-center gap-1.5">
                 <input
@@ -1954,7 +1971,7 @@ function OngletVersion({
                   onChange={() => majOption("pour_enfants", false)}
                   className="accent-encre"
                 />{" "}
-                Non
+                {tr("Non")}
               </label>
             </div>
           </div>
@@ -1970,7 +1987,7 @@ function OngletVersion({
                 taille="petit"
                 onClick={ouvrirMiniature}
               >
-                {miniature ? "Changer la miniature" : "Choisir une miniature"}
+                {miniature ? tr("Changer la miniature") : tr("Choisir une miniature")}
               </Bouton>
               {miniature && (
                 <Bouton
@@ -1978,7 +1995,7 @@ function OngletVersion({
                   taille="petit"
                   onClick={() => majOption("miniature_id", undefined)}
                 >
-                  Retirer
+                  {tr("Retirer")}
                 </Bouton>
               )}
             </div>
@@ -2001,17 +2018,17 @@ function OngletVersion({
       {verification.avertissements.length > 0 && (
         <ul className="space-y-1 text-xs text-attention-pastel-texte">
           {verification.avertissements.map((e, i) => (
-            <li key={`a${i}`}>{e}</li>
+            <li key={`a${i}`}>{tr(e)}</li>
           ))}
         </ul>
       )}
       <details className="text-xs text-texte-secondaire">
         <summary className="cursor-pointer font-medium">
-          Règles {capacites.libelle}
+          {tr("Règles {reseau}", { reseau: capacites.libelle })}
         </summary>
         <ul className="mt-1 list-inside list-disc space-y-0.5">
           {capacites.remarques.map((r) => (
-            <li key={r}>{r}</li>
+            <li key={r}>{tr(r)}</li>
           ))}
         </ul>
       </details>
@@ -2036,20 +2053,21 @@ function PanneauApercu({
   comptes: Compte[];
   nomEntreprise: string;
 }) {
+  const tr = useT();
   const version =
     versions.find((v) => v.reseau === onglet) ?? versions[0] ?? null;
   return (
     <div className="rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)]">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="font-display text-base font-semibold text-encre">
-          Aperçu
+          {tr("Aperçu")}
         </h2>
         {version && (
           <span className="text-xs text-texte-secondaire">
-            {
+            {tr(
               CAPACITES_PUBLICATION[version.reseau].formats[version.format]
-                ?.libelle
-            }
+                ?.libelle ?? "",
+            )}
           </span>
         )}
       </div>
@@ -2057,7 +2075,7 @@ function PanneauApercu({
         <div
           className="mb-4 flex flex-wrap gap-1.5"
           role="group"
-          aria-label="Réseau de l'aperçu"
+          aria-label={tr("Réseau de l'aperçu")}
         >
           {versions.map((v) => (
             <button
@@ -2075,7 +2093,7 @@ function PanneauApercu({
       )}
       {!version ? (
         <p className="rounded-lg border border-dashed border-bordure-forte p-8 text-center text-sm text-texte-secondaire">
-          L&apos;aperçu apparaît dès qu&apos;un réseau est choisi.
+          {tr("L'aperçu apparaît dès qu'un réseau est choisi.")}
         </p>
       ) : (
         <ApercuVersion
@@ -2086,8 +2104,7 @@ function PanneauApercu({
         />
       )}
       <p className="mt-3 text-[11px] text-texte-secondaire">
-        Rendu indicatif : chaque application a ses propres marges et coupures de
-        texte.
+        {tr("Rendu indicatif : chaque application a ses propres marges et coupures de texte.")}
       </p>
     </div>
   );
@@ -2166,6 +2183,8 @@ function Resultats({
   versions: VersionEditeur[];
 }) {
   const router = useRouter();
+  const tr = useT();
+  const langue = useLangue();
   const [erreur, setErreur] = useState<string | null>(null);
   const [renvoi, setRenvoi] = useState(false);
   async function renvoyerEnBrouillon() {
@@ -2188,7 +2207,7 @@ function Resultats({
   return (
     <section className="rounded-lg border border-bordure bg-carte p-4 shadow-[var(--shadow-carte)] sm:p-5">
       <h2 className="font-display text-lg font-semibold text-encre">
-        Sur les réseaux
+        {tr("Sur les réseaux")}
       </h2>
       <ul className="mt-3 grid gap-3 md:grid-cols-2">
         {versions.map((v) => (
@@ -2203,8 +2222,8 @@ function Resultats({
               </span>
               {v.statut && (
                 <Pastille ton={TON_STATUT_PUBLICATION[v.statut]}>
-                  {LIBELLE_STATUT_PUBLICATION[v.statut]}
-                  {v.statut === "publie" && v.simulation ? " (simulation)" : ""}
+                  {tr(LIBELLE_STATUT_PUBLICATION[v.statut])}
+                  {v.statut === "publie" && v.simulation ? tr(" (simulation)") : ""}
                 </Pastille>
               )}
               {v.lien_publie && (
@@ -2214,14 +2233,14 @@ function Resultats({
                   rel="noreferrer"
                   className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-lg border border-bordure-forte px-2.5 text-xs font-medium text-encre hover:bg-brume"
                 >
-                  Voir le post{" "}
+                  {v.reseau === "youtube" ? tr("Voir la vidéo") : tr("Voir le post")}{" "}
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
               )}
             </div>
             {v.publie_le && v.statut === "publie" && (
               <p className="text-xs text-texte-secondaire">
-                Publiée le {v.publie_le}
+                {tr("Publiée le {date}", { date: v.publie_le })}
               </p>
             )}
             {v.reseau === "tiktok" &&
@@ -2253,7 +2272,7 @@ function Resultats({
                 />
                 {v.statut === "planifie" && v.tentatives ? (
                   <span className="block">
-                    Nouvelle tentative prévue ({v.tentatives}/3).
+                    {tr("Nouvelle tentative prévue ({n}/3).", { n: v.tentatives })}
                   </span>
                 ) : null}
               </p>
@@ -2311,16 +2330,16 @@ function Resultats({
               <dl className="grid grid-cols-4 gap-2 border-t border-bordure pt-2">
                 {(
                   [
-                    ["Vues", v.statistiques.vues],
-                    ["Portée", v.statistiques.portee],
-                    ["Réactions", v.statistiques.reactions],
-                    ["Commentaires", v.statistiques.commentaires],
+                    [tr("Vues"), v.statistiques.vues],
+                    [tr("Portée"), v.statistiques.portee],
+                    [tr("Réactions"), v.statistiques.reactions],
+                    [tr("Commentaires"), v.statistiques.commentaires],
                   ] as const
                 ).map(([k, n]) => (
                   <div key={k}>
                     <dt className="text-[11px] text-texte-secondaire">{k}</dt>
                     <dd className="font-display text-base font-semibold tabular-nums text-encre">
-                      {n === null ? "—" : n.toLocaleString("fr-FR")}
+                      {n === null ? "—" : n.toLocaleString(localeDe(langue))}
                     </dd>
                   </div>
                 ))}
@@ -2328,8 +2347,8 @@ function Resultats({
                   className="col-span-4 text-[11px] text-texte-secondaire"
                   suppressHydrationWarning
                 >
-                  {formaterReleve(v.statistiques.releve_le)}
-                  {v.simulation ? " · valeurs simulées" : ""}
+                  {formaterReleve(v.statistiques.releve_le, langue)}
+                  {v.simulation ? tr(" · valeurs simulées") : ""}
                 </p>
               </dl>
             ) : (
@@ -2337,7 +2356,7 @@ function Resultats({
                 <p className="text-[11px] text-texte-secondaire">
                   {v.reseau === "tiktok"
                     ? "Statistiques TikTok non relevées par AkilAI."
-                    : "Statistiques relevées toutes les 6 heures pendant 30 jours."}
+                    : tr("Statistiques relevées toutes les 6 heures pendant 30 jours.")}
                 </p>
               )
             )}
@@ -2349,11 +2368,11 @@ function Resultats({
   );
 }
 
-function formaterReleve(iso: string) {
+function formaterReleve(iso: string, langue: Langue = "fr") {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ""
-    : `relevé le ${d.toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+    : traduire(langue, "relevé le {date}", { date: d.toLocaleString(localeDe(langue), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) });
 }
 
 // Choix d'un média : médiathèque (filtrée selon le format) ou import direct
@@ -2373,6 +2392,7 @@ function SelecteurMedias({
 }) {
   // Parcours des dossiers (sans étiquette choisie) ; une étiquette cherche
   // dans tous les dossiers.
+  const tr = useT();
   const avecDossiers = dossiers.length > 0;
   const [courant, setCourant] = useState<string | null>(null);
   const router = useRouter();
@@ -2416,7 +2436,7 @@ function SelecteurMedias({
     <Modale
       ouvert
       titre={titre}
-      description="Choisissez dans la médiathèque ou importez depuis votre appareil. Les photos sont recadrées aux formats des réseaux."
+      description={tr("Choisissez dans la médiathèque ou importez depuis votre appareil. Les photos sont recadrées aux formats des réseaux.")}
       onFermer={fermer}
       largeur="lg"
     >
@@ -2428,7 +2448,7 @@ function SelecteurMedias({
             onClick={() => selecteur.current?.click()}
             icone={<Upload className="h-3.5 w-3.5" aria-hidden="true" />}
           >
-            Importer depuis l&apos;appareil
+            {tr("Importer depuis l'appareil")}
           </Bouton>
           <input
             ref={selecteur}
@@ -2452,7 +2472,7 @@ function SelecteurMedias({
         </div>
         {avecDossiers && !etiquette && <FilAriane dossiers={dossiers} courant={courant} onAller={setCourant} />}
         {dossiersIci.length > 0 && (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Dossiers">
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label={tr("Dossiers")}>
             {dossiersIci.map((d) => (
               <li key={d.id}>
                 <button
@@ -2470,13 +2490,13 @@ function SelecteurMedias({
         <ListeEnvois envois={envois} />
         {envois.some((e) => e.etat === "termine") && (
           <p className="text-xs text-texte-secondaire">
-            Fichier importé : touchez-le ci-dessous pour l&apos;ajouter.
+            {tr("Fichier importé : touchez-le ci-dessous pour l'ajouter.")}
           </p>
         )}
         {liste.length === 0 ? (
           dossiersIci.length > 0 ? null : (
           <p className="p-6 text-center text-sm text-texte-secondaire">
-            {avecDossiers && courant ? "Aucun média adapté à ce format dans ce dossier." : "Aucun média adapté à ce format pour l\u2019instant : importez-en un."}
+            {avecDossiers && courant ? tr("Aucun média adapté à ce format dans ce dossier.") : tr("Aucun média adapté à ce format pour l’instant : importez-en un.")}
           </p>
           )
         ) : (

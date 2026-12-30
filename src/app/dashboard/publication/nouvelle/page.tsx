@@ -3,6 +3,7 @@ import type { Reseau } from "@/lib/canaux/publication/types";
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { traduire } from "@/lib/i18n/langue";
 import { utcVersLocal } from "@/lib/fuseau";
 import { lireDossiers } from "@/lib/publication/dossiers";
 import { exigerModulePage, lireMediatheque } from "../donnees";
@@ -27,9 +28,9 @@ export default async function NouvellePublicationPage({ searchParams }: { search
     <div className="space-y-4">
       <div>
         <Link href="/dashboard/publication" className="text-sm text-texte-secondaire underline">
-          ← Calendrier
+          ← {traduire(user.langue, "Calendrier")}
         </Link>
-        <h1 className="mt-1 font-display text-2xl font-semibold text-encre">Nouvelle publication</h1>
+        <h1 className="mt-1 font-display text-2xl font-semibold text-encre">{traduire(user.langue, "Nouvelle publication")}</h1>
       </div>
       <Editeur
         publication={

@@ -27,6 +27,8 @@ import {
 import { Bouton, CLASSES_CHAMP, PageVide, Pastille } from "@/components/ui";
 import { IconeReseau } from "./IconeReseau";
 import { classeFiltre } from "./filtres";
+import { useLangue, useT } from "@/lib/i18n/contexte";
+import { localeDe } from "@/lib/i18n/langue";
 
 // ============================================================================
 // Calendrier des publications (refonte, étape 5).
@@ -76,21 +78,21 @@ function moisSuivant(d: string, n: number) {
   x.setUTCMonth(x.getUTCMonth() + n);
   return versTexte(x);
 }
-const libelleMois = (d: string) =>
-  new Intl.DateTimeFormat("fr-FR", {
+const libelleMoisL = (d: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
   }).format(jour(d));
-const libelleJour = (d: string) =>
-  new Intl.DateTimeFormat("fr-FR", {
+const libelleJourL = (d: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, {
     weekday: "long",
     day: "numeric",
     month: "long",
     timeZone: "UTC",
   }).format(jour(d));
-const libelleCourt = (d: string) =>
-  new Intl.DateTimeFormat("fr-FR", {
+const libelleCourtL = (d: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, {
     day: "numeric",
     month: "short",
     timeZone: "UTC",
@@ -108,6 +110,12 @@ export function Calendrier({
   vueDemandee: Vue | null;
 }) {
   const router = useRouter();
+  const tr = useT();
+  const locale = localeDe(useLangue());
+  const libelleMois = (d: string) => libelleMoisL(d, locale);
+  const libelleJour = (d: string) => libelleJourL(d, locale);
+  const libelleCourt = (d: string) => libelleCourtL(d, locale);
+  const majuscule = (texte: string) => majusculeL(texte, locale);
   const [choixVue, setVue] = useState<Vue | null>(null);
   // Sur ordinateur, la vue mois par défaut ; la liste sur téléphone.
   const grandEcran = useSyncExternalStore(
@@ -168,15 +176,16 @@ export function Calendrier({
     const p = publications.find((x) => x.id === id);
     if (!p) return;
     const refus = refusDeplacement(p);
-    if (refus) return setMessage({ ok: false, texte: refus });
+    if (refus) return setMessage({ ok: false, texte: tr(refus) });
     const local = p.prevueLe ? utcVersLocal(p.prevueLe, fuseau) : null;
     const heure = local?.heure ?? HEURE_PAR_DEFAUT;
     if (local?.date === date) return;
     if (date < aujourdhui)
       return setMessage({
         ok: false,
-        texte:
+        texte: tr(
           "Une publication ne peut pas être déplacée dans le passé : choisissez aujourd'hui ou un jour à venir.",
+        ),
       });
     setMessage(null);
     let r = await ecrireDashboard("publication.changerDate", {
@@ -190,7 +199,7 @@ export function Calendrier({
     ) {
       if (
         !confirm(
-          `« ${p.titre} » est déjà validée. La déplacer au ${libelleJour(date)} à ${heure} ?`,
+          tr("« {titre} » est déjà validée. La déplacer au {jour} à {heure} ?", { titre: p.titre, jour: libelleJour(date), heure }),
         )
       )
         return;
@@ -204,7 +213,7 @@ export function Calendrier({
     if (!r.ok) return setMessage({ ok: false, texte: r.error });
     setMessage({
       ok: true,
-      texte: `« ${p.titre} » est prévue le ${libelleJour(date)} à ${heure}.`,
+      texte: tr("« {titre} » est prévue le {jour} à {heure}.", { titre: p.titre, jour: libelleJour(date), heure }),
     });
     router.refresh();
   }
@@ -239,7 +248,7 @@ export function Calendrier({
           compact ? "p-1" : "p-2"
         } ${verrou ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${glisse === p.id ? "opacity-50" : ""}`}
         style={couleur ? { borderLeft: `3px solid ${couleur}` } : undefined}
-        title={`${p.titre} — ${LIBELLE_STATUT_PUBLICATION[p.statut]}${verrou ? ` (${verrou})` : ""}`}
+        title={`${p.titre} — ${tr(LIBELLE_STATUT_PUBLICATION[p.statut])}${verrou ? ` (${tr(verrou)})` : ""}`}
       >
         <VignetteCalendrier
           vignette={p.vignette}
@@ -274,7 +283,7 @@ export function Calendrier({
           {!compact && (
             <span className="mt-1 flex flex-wrap items-center gap-1.5">
               <Pastille ton={TON_STATUT_PUBLICATION[p.statut]} point>
-                {LIBELLE_STATUT_PUBLICATION[p.statut]}
+                {tr(LIBELLE_STATUT_PUBLICATION[p.statut])}
               </Pastille>
               {p.theme && (
                 <span className="text-[11px] text-texte-secondaire">
@@ -321,7 +330,7 @@ export function Calendrier({
         type="button"
         onClick={() => nouvelleLe(date)}
         className="flex h-6 w-6 items-center justify-center rounded text-texte-secondaire opacity-0 transition-opacity hover:bg-brume hover:text-encre focus-visible:opacity-100 group-hover:opacity-100"
-        aria-label={`Nouvelle publication le ${libelleJour(date)}`}
+        aria-label={tr("Nouvelle publication le {jour}", { jour: libelleJour(date) })}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
@@ -336,7 +345,7 @@ export function Calendrier({
       ? libelleMois(reference)
       : vue === "semaine"
         ? `${libelleCourt(debutSemaine)} – ${libelleCourt(ajouter(debutSemaine, 6))}`
-        : "À venir";
+        : tr("À venir");
   const precedent = () =>
     setReference(
       vue === "mois" ? moisSuivant(reference, -1) : ajouter(reference, -7),
@@ -354,7 +363,7 @@ export function Calendrier({
         <div
           className="flex rounded-lg border border-bordure bg-carte p-0.5"
           role="group"
-          aria-label="Vue du calendrier"
+          aria-label={tr("Vue du calendrier")}
         >
           {(["mois", "semaine", "liste"] as const).map((v) => (
             <button
@@ -364,7 +373,7 @@ export function Calendrier({
               onClick={() => setVue(v)}
               className={`min-h-9 rounded-md px-3 text-sm font-medium transition-colors ${vue === v ? "bg-encre text-white" : "text-texte-secondaire hover:bg-brume hover:text-encre"}`}
             >
-              {v === "mois" ? "Mois" : v === "semaine" ? "Semaine" : "Liste"}
+              {v === "mois" ? tr("Mois") : v === "semaine" ? tr("Semaine") : tr("Liste")}
             </button>
           ))}
         </div>
@@ -374,7 +383,7 @@ export function Calendrier({
               variante="discret"
               taille="petit"
               onClick={precedent}
-              aria-label="Période précédente"
+              aria-label={tr("Période précédente")}
               className="w-9 px-0"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -384,13 +393,13 @@ export function Calendrier({
               taille="petit"
               onClick={() => setReference(aujourdhui)}
             >
-              Aujourd&apos;hui
+              {tr("Aujourd'hui")}
             </Bouton>
             <Bouton
               variante="discret"
               taille="petit"
               onClick={suivant}
-              aria-label="Période suivante"
+              aria-label={tr("Période suivante")}
               className="w-9 px-0"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -409,7 +418,7 @@ export function Calendrier({
           onClick={() => setVoletBrouillons((v) => !v)}
           icone={<FileText className="h-3.5 w-3.5" aria-hidden="true" />}
         >
-          Brouillons{" "}
+          {tr("Brouillons")}{" "}
           <span
             className={
               voletBrouillons ? "text-white/70" : "text-texte-secondaire"
@@ -425,7 +434,7 @@ export function Calendrier({
         <div
           className="flex flex-wrap gap-1.5"
           role="group"
-          aria-label="Filtrer par réseau"
+          aria-label={tr("Filtrer par réseau")}
         >
           {RESEAUX.map((r) => (
             <button
@@ -452,14 +461,14 @@ export function Calendrier({
                 setStatut(e.target.value as StatutPublication | "")
               }
               className={`${CLASSES_CHAMP} min-h-9`}
-              aria-label="Filtrer par statut"
+              aria-label={tr("Filtrer par statut")}
             >
-              <option value="">Tous les statuts</option>
+              <option value="">{tr("Tous les statuts")}</option>
               {(
                 Object.keys(LIBELLE_STATUT_PUBLICATION) as StatutPublication[]
               ).map((s) => (
                 <option key={s} value={s}>
-                  {LIBELLE_STATUT_PUBLICATION[s]}
+                  {tr(LIBELLE_STATUT_PUBLICATION[s])}
                 </option>
               ))}
             </select>
@@ -469,9 +478,9 @@ export function Calendrier({
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
               className={`${CLASSES_CHAMP} min-h-9`}
-              aria-label="Filtrer par thème"
+              aria-label={tr("Filtrer par thème")}
             >
-              <option value="">Tous les thèmes</option>
+              <option value="">{tr("Tous les thèmes")}</option>
               {themes.map((t) => (
                 <option key={t} value={t}>
                   {t}
@@ -489,7 +498,7 @@ export function Calendrier({
                 setTheme("");
               }}
             >
-              Effacer
+              {tr("Effacer")}
             </Bouton>
           )}
         </div>
@@ -504,7 +513,7 @@ export function Calendrier({
           <button
             type="button"
             onClick={() => setMessage(null)}
-            aria-label="Fermer le message"
+            aria-label={tr("Fermer le message")}
             className="shrink-0"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -526,7 +535,7 @@ export function Calendrier({
                     key={j}
                     className="border-b border-bordure px-2 py-2 text-xs font-medium text-texte-secondaire"
                   >
-                    {j}
+                    {tr(j)}
                   </div>
                 ))}
                 {Array.from({ length: 42 }, (_, i) =>
@@ -562,8 +571,7 @@ export function Calendrier({
                           }}
                           className="text-[11px] font-medium text-texte-secondaire hover:text-encre"
                         >
-                          + {elements.length - 3} autre
-                          {elements.length - 3 > 1 ? "s" : ""}
+                          {elements.length - 3 > 1 ? tr("+ {n} autres", { n: elements.length - 3 }) : tr("+ 1 autre")}
                         </button>
                       )}
                     </>,
@@ -594,7 +602,7 @@ export function Calendrier({
                     <div className="space-y-1.5">
                       {elements.length === 0 ? (
                         <p className="text-xs text-texte-secondaire lg:hidden">
-                          {d >= aujourdhui ? "Rien de prévu" : "—"}
+                          {d >= aujourdhui ? tr("Rien de prévu") : "—"}
                         </p>
                       ) : (
                         elements.map((p) => element(p))
@@ -618,8 +626,8 @@ export function Calendrier({
 
           <p className="text-xs text-texte-secondaire">
             {grandEcran
-              ? "Glissez une publication sur un autre jour pour la déplacer, ou cliquez sur un jour libre pour en créer une."
-              : "Ouvrez une publication pour changer sa date."}
+              ? tr("Glissez une publication sur un autre jour pour la déplacer, ou cliquez sur un jour libre pour en créer une.")
+              : tr("Ouvrez une publication pour changer sa date.")}
           </p>
         </div>
 
@@ -630,21 +638,21 @@ export function Calendrier({
           >
             <div className="flex items-center justify-between border-b border-bordure px-4 py-3">
               <h2 className="font-display text-base font-semibold text-encre">
-                Brouillons
+                {tr("Brouillons")}
               </h2>
               <Bouton
                 variante="discret"
                 taille="petit"
                 className="w-8 px-0"
                 onClick={() => setVoletBrouillons(false)}
-                aria-label="Fermer les brouillons"
+                aria-label={tr("Fermer les brouillons")}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </Bouton>
             </div>
             {brouillons.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-texte-secondaire">
-                Aucun brouillon.
+                {tr("Aucun brouillon.")}
               </p>
             ) : (
               <div className="max-h-[70vh] space-y-1.5 overflow-y-auto p-3">
@@ -659,8 +667,8 @@ export function Calendrier({
                     {!p.prevueLe && (
                       <p className="mt-0.5 px-1 text-[11px] text-texte-secondaire">
                         {p.statut === "a_valider"
-                          ? "À valider : publiée dès sa validation"
-                          : `Sans date${grandEcran ? " : glissez-le sur un jour" : ""}`}
+                          ? tr("À valider : publiée dès sa validation")
+                          : grandEcran ? tr("Sans date : glissez-le sur un jour") : tr("Sans date")}
                       </p>
                     )}
                   </div>
@@ -675,6 +683,7 @@ export function Calendrier({
 }
 
 function PointStatut({ statut }: { statut: StatutPublication }) {
+  const tr = useT();
   const couleur: Record<string, string> = {
     succes: "bg-succes",
     attention: "bg-attention",
@@ -685,9 +694,9 @@ function PointStatut({ statut }: { statut: StatutPublication }) {
   return (
     <span
       className={`ml-auto h-1.5 w-1.5 shrink-0 rounded-full ${couleur[TON_STATUT_PUBLICATION[statut]]}`}
-      title={LIBELLE_STATUT_PUBLICATION[statut]}
+      title={tr(LIBELLE_STATUT_PUBLICATION[statut])}
     >
-      <span className="sr-only">{LIBELLE_STATUT_PUBLICATION[statut]}</span>
+      <span className="sr-only">{tr(LIBELLE_STATUT_PUBLICATION[statut])}</span>
     </span>
   );
 }
@@ -758,6 +767,10 @@ function Liste({
   aujourdhui: string;
   element: (p: Element) => ReactNode;
 }) {
+  const tr = useT();
+  const locale = localeDe(useLangue());
+  const libelleJour = (d: string) => libelleJourL(d, locale);
+  const majuscule = (texte: string) => majusculeL(texte, locale);
   const sansDate = publications.filter((p) => !p.prevueLe);
   const jours = [...parJour.keys()].sort();
   const aVenir = jours.filter((d) => d >= aujourdhui);
@@ -766,20 +779,20 @@ function Liste({
     return toutes === 0 ? (
       <PageVide
         icone={<FileText className="h-5 w-5" aria-hidden="true" />}
-        titre="Aucune publication pour l'instant"
-        aide="Préparez votre première publication : un texte commun, puis une version adaptée à chaque réseau."
+        titre={tr("Aucune publication pour l'instant")}
+        aide={tr("Préparez votre première publication : un texte commun, puis une version adaptée à chaque réseau.")}
         action={
           <Link
             href="/dashboard/publication/nouvelle"
             className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-encre px-4 text-sm font-medium text-white hover:bg-encre-survol"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" /> Nouvelle publication
+            <Plus className="h-4 w-4" aria-hidden="true" /> {tr("Nouvelle publication")}
           </Link>
         }
       />
     ) : (
       <p className="rounded-lg border border-dashed border-bordure-forte bg-carte p-8 text-center text-sm text-texte-secondaire">
-        Aucune publication ne correspond à ces filtres.
+        {tr("Aucune publication ne correspond à ces filtres.")}
       </p>
     );
   }
@@ -795,21 +808,21 @@ function Liste({
     <div className="space-y-4">
       {aVenir.length === 0 && sansDate.length === 0 && (
         <p className="text-sm text-texte-secondaire">
-          Rien de prévu dans les jours à venir.
+          {tr("Rien de prévu dans les jours à venir.")}
         </p>
       )}
       {aVenir.map((d) =>
         bloc(
           d,
-          d === aujourdhui ? `Aujourd'hui — ${libelleJour(d)}` : libelleJour(d),
+          d === aujourdhui ? `${tr("Aujourd'hui")} — ${libelleJour(d)}` : libelleJour(d),
           parJour.get(d)!,
         ),
       )}
-      {sansDate.length > 0 && bloc("sans-date", "Sans date", sansDate)}
+      {sansDate.length > 0 && bloc("sans-date", tr("Sans date"), sansDate)}
       {passes.length > 0 && (
         <details className="rounded-lg border border-bordure bg-carte p-3">
           <summary className="cursor-pointer text-sm font-medium text-encre">
-            Publications passées
+            {tr("Publications passées")}
           </summary>
           <div className="mt-3 space-y-4">
             {passes.map((d) => bloc(d, libelleJour(d), parJour.get(d)!))}
@@ -831,6 +844,6 @@ function lireGrandEcran() {
 }
 
 // Première lettre en majuscule seulement (« Mardi 22 décembre », jamais « Mardi 22 Décembre »).
-function majuscule(texte: string): string {
-  return texte.charAt(0).toLocaleUpperCase("fr-FR") + texte.slice(1);
+function majusculeL(texte: string, locale: string): string {
+  return texte.charAt(0).toLocaleUpperCase(locale) + texte.slice(1);
 }

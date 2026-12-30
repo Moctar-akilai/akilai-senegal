@@ -37,6 +37,15 @@ const FICHIERS = [
   "src/components/ChoixLangue.tsx",
   "src/components/ui/Modale.tsx",
   "src/components/ui/Notifications.tsx",
+  // Vérification Google OAuth (projet akilai-youtube) : comptes de publication, éditeur, calendrier.
+  "src/app/dashboard/parametres/ConnexionPublication.tsx",
+  "src/app/dashboard/publication/page.tsx",
+  "src/app/dashboard/publication/nouvelle/page.tsx",
+  "src/app/dashboard/publication/[id]/page.tsx",
+  "src/app/dashboard/publication/Calendrier.tsx",
+  "src/app/dashboard/publication/Editeur.tsx",
+  "src/app/dashboard/publication/Apercu.tsx",
+  "src/app/dashboard/publication/ReglageValidation.tsx",
 ];
 
 function phrasesTraduites(source: string): string[] {

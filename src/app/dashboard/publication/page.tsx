@@ -2,6 +2,7 @@ import { Images, Plus } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { utcVersLocal } from "@/lib/fuseau";
+import { traduire } from "@/lib/i18n/langue";
 import { enCoursReprenable, titrePublication, type Publication } from "@/lib/publication/publications";
 import { urlsApercu } from "@/lib/publication/medias";
 import { RESEAUX, type ChoixMedia, type Reseau, type StatutPublication } from "@/lib/canaux/publication/types";
@@ -82,15 +83,15 @@ export default async function PublicationsPage({ searchParams }: { searchParams:
   return (
     <div>
       <EnTetePage
-        titre="Publications"
-        description="Préparez vos publications pour Facebook, Instagram, TikTok, LinkedIn et YouTube, faites-les valider, et AkilAI les publie à l'heure prévue."
+        titre={traduire(user.langue, "Publications")}
+        description={traduire(user.langue, "Préparez vos publications pour Facebook, Instagram, TikTok, LinkedIn et YouTube, faites-les valider, et AkilAI les publie à l'heure prévue.")}
         actions={
           <>
             <BoutonLien href="/dashboard/publication/medias" variante="secondaire" icone={<Images className="h-4 w-4" aria-hidden="true" />}>
-              Médiathèque
+              {traduire(user.langue, "Médiathèque")}
             </BoutonLien>
             <BoutonLien href="/dashboard/publication/nouvelle" icone={<Plus className="h-4 w-4" aria-hidden="true" />}>
-              Nouvelle publication
+              {traduire(user.langue, "Nouvelle publication")}
             </BoutonLien>
           </>
         }
@@ -100,7 +101,7 @@ export default async function PublicationsPage({ searchParams }: { searchParams:
         {reglages.simulation && <BandeauSimulation />}
         {(aValider ?? 0) > 0 && (
           <p className="rounded-lg bg-attention-pastel p-3 text-sm text-attention-pastel-texte">
-            {aValider} publication{(aValider ?? 0) > 1 ? "s attendent" : " attend"} votre validation.
+            {(aValider ?? 0) > 1 ? traduire(user.langue, "{n} publications attendent votre validation.", { n: aValider ?? 0 }) : traduire(user.langue, "1 publication attend votre validation.")}
           </p>
         )}
 

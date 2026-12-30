@@ -77,9 +77,9 @@ export function utcVersLocal(instant: Date | string, fuseau: string = FUSEAU_PAR
 }
 
 // « mercredi 24 décembre à 18:00 » dans le fuseau.
-export function formaterDateHeure(instant: Date | string, fuseau: string = FUSEAU_PAR_DEFAUT) {
+export function formaterDateHeure(instant: Date | string, fuseau: string = FUSEAU_PAR_DEFAUT, locale = "fr-FR") {
   const d = typeof instant === "string" ? new Date(instant) : instant;
-  return new Intl.DateTimeFormat("fr-FR", {
+  return new Intl.DateTimeFormat(locale, {
     timeZone: fuseau,
     weekday: "long",
     day: "numeric",

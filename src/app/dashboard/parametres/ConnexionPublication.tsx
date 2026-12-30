@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { AvatarCompte } from "../AvatarCompte";
+import { useLangue, useT } from "@/lib/i18n/contexte";
+import { localeDe, type Langue } from "@/lib/i18n/langue";
 
 // ============================================================================
 // Paramètres > Comptes de publication (phase 2b) : LinkedIn (page entreprise
@@ -80,8 +82,8 @@ const bouton =
 const boutonSecondaire =
   "w-full rounded-lg border border-bordure px-3 py-2 text-sm font-medium text-encre hover:bg-bordure/60 disabled:opacity-50 sm:w-auto";
 
-function dateCourte(iso: string) {
-  return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+function dateCourte(iso: string, langue: Langue) {
+  return new Date(iso).toLocaleDateString(localeDe(langue), { day: "numeric", month: "long", year: "numeric" });
 }
 
 export function ConnexionPublication({
@@ -97,6 +99,7 @@ export function ConnexionPublication({
   notice: string | null;
   reseauNotice: string | null;
 }) {
+  const tr = useT();
   const avis = notice ? NOTICES[notice] : null;
   return (
     <div className="space-y-4">
@@ -105,8 +108,8 @@ export function ConnexionPublication({
           role={avis.erreur ? "alert" : undefined}
           className={`rounded-lg px-3 py-2 text-sm ${avis.erreur ? "bg-erreur-pastel/50 text-erreur-pastel-texte" : "bg-neutre-pastel text-neutre-pastel-texte"}`}
         >
-          {reseauNotice && reseauNotice in TITRES ? `${TITRES[reseauNotice as FournisseurVue].titre} : ` : ""}
-          {avis.texte}
+          {reseauNotice && reseauNotice in TITRES ? `${tr(TITRES[reseauNotice as FournisseurVue].titre)}${tr(" : ")}` : ""}
+          {tr(avis.texte)}
         </p>
       )}
       {selection && <ChoixComptes selection={selection} />}
@@ -120,6 +123,7 @@ export function ConnexionPublication({
 }
 
 function CarteFournisseur({ carte, comptes }: { carte: CarteFournisseurVue; comptes: ComptePublicationVue[] }) {
+  const tr = useT();
   const t = TITRES[carte.fournisseur];
   const aReconnecter = comptes.some((c) => c.statut === "a_reconnecter");
   // Plusieurs pages LinkedIn possibles ; un seul profil, compte TikTok ou chaîne par connexion.
@@ -127,8 +131,8 @@ function CarteFournisseur({ carte, comptes }: { carte: CarteFournisseurVue; comp
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-bordure p-4">
       <div>
-        <p className="font-medium text-encre">{t.titre}</p>
-        <p className="text-sm text-texte-secondaire">{t.description}</p>
+        <p className="font-medium text-encre">{tr(t.titre)}</p>
+        <p className="text-sm text-texte-secondaire">{tr(t.description)}</p>
       </div>
 
       {comptes.length > 0 && (
@@ -142,7 +146,7 @@ function CarteFournisseur({ carte, comptes }: { carte: CarteFournisseurVue; comp
       {carte.limites.length > 0 && (
         <ul className="list-inside list-disc space-y-1 text-xs text-texte-secondaire">
           {carte.limites.map((l) => (
-            <li key={l}>{l}</li>
+            <li key={l}>{tr(l)}</li>
           ))}
         </ul>
       )}
@@ -151,11 +155,11 @@ function CarteFournisseur({ carte, comptes }: { carte: CarteFournisseurVue; comp
         {carte.configure ? (
           aReconnecter || comptes.length === 0 || plusieurs ? (
             <a href={`/api/auth/${carte.fournisseur}/connecter`} className={bouton}>
-              {aReconnecter ? "Reconnecter" : comptes.length > 0 ? "Connecter un autre compte" : t.bouton}
+              {aReconnecter ? tr("Reconnecter") : comptes.length > 0 ? tr("Connecter un autre compte") : tr(t.bouton)}
             </a>
           ) : null
         ) : (
-          <p className="text-sm text-texte-secondaire">Connexion bientôt disponible.</p>
+          <p className="text-sm text-texte-secondaire">{tr("Connexion bientôt disponible.")}</p>
         )}
       </div>
     </div>
@@ -164,12 +168,14 @@ function CarteFournisseur({ carte, comptes }: { carte: CarteFournisseurVue; comp
 
 function LigneCompte({ compte }: { compte: ComptePublicationVue }) {
   const router = useRouter();
+  const tr = useT();
+  const langue = useLangue();
   const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const statut = STATUTS[compte.statut] ?? STATUTS.a_reconnecter;
 
   async function deconnecter() {
-    if (!window.confirm(`Déconnecter « ${compte.nom ?? "ce compte"} » ? L'autorisation donnée à AkilAI sera retirée ; les publications programmées sur ce compte ne partiront pas.`)) return;
+    if (!window.confirm(tr("Déconnecter « {nom} » ? L'autorisation donnée à AkilAI sera retirée ; les publications programmées sur ce compte ne partiront pas.", { nom: compte.nom ?? tr("ce compte") }))) return;
     setEnvoi(true);
     setMessage(null);
     const r = await ecrireDashboard("comptePublication.deconnecter", { id: compte.id });
@@ -185,14 +191,14 @@ function LigneCompte({ compte }: { compte: ComptePublicationVue }) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-encre">{compte.nom ?? "—"}</p>
           {compte.echeance && compte.statut === "en_ligne" && (
-            <p className="text-xs text-texte-secondaire">Autorisation valable jusqu&apos;au {dateCourte(compte.echeance)}</p>
+            <p className="text-xs text-texte-secondaire">{tr("Autorisation valable jusqu'au {date}", { date: dateCourte(compte.echeance, langue) })}</p>
           )}
         </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${statut.classe}`}>{statut.texte}</span>
+        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${statut.classe}`}>{tr(statut.texte)}</span>
       </div>
       {compte.statut === "a_reconnecter" && compte.erreur && <p className="text-xs text-attention-pastel-texte">{compte.erreur}</p>}
       <button type="button" onClick={deconnecter} disabled={envoi} className={boutonSecondaire}>
-        {envoi ? "Déconnexion…" : "Déconnecter"}
+        {envoi ? tr("Déconnexion…") : tr("Déconnecter")}
       </button>
       {message && (
         <p role="alert" className="text-sm text-erreur">
@@ -205,6 +211,7 @@ function LigneCompte({ compte }: { compte: ComptePublicationVue }) {
 
 function ChoixComptes({ selection }: { selection: SelectionVue }) {
   const router = useRouter();
+  const tr = useT();
   const [coches, setCoches] = useState<string[]>([]);
   const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -221,7 +228,7 @@ function ChoixComptes({ selection }: { selection: SelectionVue }) {
 
   return (
     <div className="space-y-3 rounded-xl border border-bordure p-4">
-      <p className="text-sm font-medium text-encre">{TITRES[selection.fournisseur].titre} : choisissez les comptes à relier à AkilAI</p>
+      <p className="text-sm font-medium text-encre">{tr("{reseau} : choisissez les comptes à relier à AkilAI", { reseau: tr(TITRES[selection.fournisseur].titre) })}</p>
       <ul className="space-y-2">
         {selection.comptes.map((c) => (
           <li key={c.compteExterneId}>
@@ -244,10 +251,10 @@ function ChoixComptes({ selection }: { selection: SelectionVue }) {
       )}
       <div className="flex flex-col gap-2 sm:flex-row">
         <button type="button" onClick={valider} disabled={envoi || coches.length === 0} className={bouton}>
-          {envoi ? "Connexion…" : "Connecter"}
+          {envoi ? tr("Connexion…") : tr("Connecter")}
         </button>
         <a href="/dashboard/parametres#publication" className={`text-center ${boutonSecondaire}`}>
-          Annuler
+          {tr("Annuler")}
         </a>
       </div>
     </div>

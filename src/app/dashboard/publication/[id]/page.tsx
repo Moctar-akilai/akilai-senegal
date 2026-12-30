@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
+import { localeDe, traduire } from "@/lib/i18n/langue";
 import { formaterDateHeure, utcVersLocal } from "@/lib/fuseau";
 import { COLONNES_PUBLICATION, COLONNES_VERSION, enCoursReprenable, titrePublication, videoYoutubeEnvoyee, type Publication, type Version } from "@/lib/publication/publications";
 import { RESEAUX } from "@/lib/canaux/publication/types";
@@ -65,10 +66,10 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
     <div className="space-y-4">
       <div>
         <Link href="/dashboard/publication" className="text-sm text-texte-secondaire underline">
-          ← Calendrier
+          ← {traduire(user.langue, "Calendrier")}
         </Link>
         <h1 className="mt-1 break-words font-display text-2xl font-semibold text-encre">{titrePublication(publication)}</h1>
-        {publication.prevue_le && <p className="text-sm text-texte-secondaire">Prévue le {formaterDateHeure(publication.prevue_le, reglages.fuseau)}</p>}
+        {publication.prevue_le && <p className="text-sm text-texte-secondaire">{traduire(user.langue, "Prévue le {date}", { date: formaterDateHeure(publication.prevue_le, reglages.fuseau, localeDe(user.langue)) })}</p>}
       </div>
       <Editeur
         key={publication.updated_at}
