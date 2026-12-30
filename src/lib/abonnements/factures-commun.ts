@@ -62,6 +62,29 @@ export function libelleMois(periode: string): string {
   return `${MOIS[m - 1]} ${a}`;
 }
 
+// Prorata du premier mois : la facturation du compte est activée pendant le
+// mois facturé (après le 1er) → abonnement compté des jours restants
+// (jour d'activation compris). null = mois plein.
+export type Prorata = { du: number; au: number; fraction: number };
+export function prorataPremierMois(periode: string, activationLe: string | null, fuseau: string): Prorata | null {
+  if (!activationLe) return null;
+  const { date } = utcVersLocal(new Date(activationLe), fuseau);
+  if (date.slice(0, 7) !== periode.slice(0, 7)) return null;
+  const jour = Number(date.slice(8, 10));
+  if (jour <= 1) return null;
+  const [a, m] = periode.split("-").map(Number);
+  const jours = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return { du: jour, au: jours, fraction: (jours - jour + 1) / jours };
+}
+
+// Début du comptage des commandes : jamais avant l'activation de la
+// facturation du compte.
+export function debutCommandes(debut: Date, activationLe: string | null): Date {
+  if (!activationLe) return debut;
+  const a = new Date(activationLe);
+  return a > debut ? a : debut;
+}
+
 // --- Montants --------------------------------------------------------------------
 
 export const decimalesDevise = (d: DeviseFacturation) => (d === "EUR" ? 2 : 0);
@@ -78,6 +101,7 @@ export function formaterMontant(v: number, d: DeviseFacturation): string {
 
 // Raisons d'un brouillon : la facture n'est numérotée que sans aucune.
 export const MOTIF_FACTURATION_INACTIVE = "Facturation non activée pour ce compte (fiche client)";
+export const MOTIF_TEST = "Brouillon de TEST : jamais émis";
 
 export function motifsEmetteur(e: Emetteur | null): string[] {
   if (!e) return ["Émetteur des factures non renseigné"];
@@ -98,6 +122,8 @@ export function construireFacture(entree: {
   emetteur: Emetteur | null;
   client: ClientFacture;
   facturationActive: boolean;
+  prorata?: Prorata | null;
+  test?: boolean;
 }): ContenuFacture {
   const { offre, devise, periode } = entree;
   const motifs: string[] = [];
@@ -106,7 +132,13 @@ export function construireFacture(entree: {
   const mensuel = offre ? prixMensuel(offre, devise) : null;
   if (offre && mensuel === null) motifs.push(`La formule ${offre.nom} n'a pas de prix en ${devise === "EUR" ? "euros" : "F CFA"}`);
   if (offre && mensuel !== null) {
-    lignes.push({ libelle: `Abonnement ${offre.nom} – ${libelleMois(periode)}`, quantite: 1, prix_unitaire: mensuel, montant: arrondir(mensuel, devise) });
+    const p = entree.prorata;
+    if (p && p.fraction < 1) {
+      const montant = arrondir(mensuel * p.fraction, devise);
+      lignes.push({ libelle: `Abonnement ${offre.nom} du ${p.du} au ${p.au} ${libelleMois(periode)} (prorata)`, quantite: 1, prix_unitaire: montant, montant });
+    } else {
+      lignes.push({ libelle: `Abonnement ${offre.nom} – ${libelleMois(periode)}`, quantite: 1, prix_unitaire: mensuel, montant: arrondir(mensuel, devise) });
+    }
   }
   const parCommande = offre?.famille === "restaurant" ? prixCommande(offre, devise) : 0;
   if (parCommande > 0) {
@@ -123,6 +155,7 @@ export function construireFacture(entree: {
   const regle = regleTvaApplicable(entree.regles, entree.client.pays, entree.client.type_client, entree.client.numero_tva);
   if (!regle) motifs.push("Aucune règle de TVA ne s'applique à ce client (Mentions légales et TVA)");
   if (!entree.facturationActive) motifs.push(MOTIF_FACTURATION_INACTIVE);
+  if (entree.test) motifs.unshift(MOTIF_TEST);
 
   const montant_tva = regle ? arrondir((total_ht * regle.taux) / 100, devise) : 0;
   return { devise, offre_code: offre?.code ?? null, lignes, total_ht, montant_tva, total_ttc: arrondir(total_ht + montant_tva, devise), regle_tva: regle, motifs };

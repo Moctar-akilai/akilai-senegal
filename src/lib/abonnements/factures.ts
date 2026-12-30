@@ -5,6 +5,8 @@ import type { DeviseFacturation, Offre } from "./offres-commun";
 import type { Emetteur, RegleTva, TypeClient } from "./fiscalite-commun";
 import {
   alerteSuspensionDue,
+  debutCommandes,
+  prorataPremierMois,
   bornesMois,
   construireFacture,
   decalerPeriode,
@@ -31,11 +33,16 @@ import { genererPdfFacture } from "./pdf-facture";
 // horaire /api/abonnements/taches et par les actions du backoffice.
 // ============================================================================
 
-export type ParametresAbonnements = { generation_auto: boolean; relances_actives: boolean; delai_paiement_jours: number };
+export type ParametresAbonnements = { generation_auto: boolean; relances_actives: boolean; delai_paiement_jours: number; prorata_premier_mois: boolean };
 
 export async function lireParametresAbonnements(supabase: SupabaseClient): Promise<ParametresAbonnements> {
-  const { data } = await supabase.from("parametres_abonnements").select("generation_auto, relances_actives, delai_paiement_jours").maybeSingle();
-  return { generation_auto: data?.generation_auto ?? true, relances_actives: data?.relances_actives ?? false, delai_paiement_jours: data?.delai_paiement_jours ?? 0 };
+  const { data } = await supabase.from("parametres_abonnements").select("generation_auto, relances_actives, delai_paiement_jours, prorata_premier_mois").maybeSingle();
+  return {
+    generation_auto: data?.generation_auto ?? true,
+    relances_actives: data?.relances_actives ?? false,
+    delai_paiement_jours: data?.delai_paiement_jours ?? 0,
+    prorata_premier_mois: data?.prorata_premier_mois ?? true,
+  };
 }
 
 export type CompteFacture = {
@@ -44,6 +51,7 @@ export type CompteFacture = {
   devise: DeviseFacturation;
   fuseau: string;
   facturationActive: boolean;
+  facturationActiveLe: string | null;
   restriction: Restriction;
   client: ClientFacture;
 };
@@ -52,7 +60,7 @@ export async function lireCompteFacture(supabase: SupabaseClient, gestionnaireId
   const [{ data: pc }, { data: profil }, { data: entreprise }, utilisateur] = await Promise.all([
     supabase
       .from("parametres_compte")
-      .select("plan, devise_facturation, fuseau_horaire, facturation_active, restriction_abonnement, type_client_facturation, numero_tva, adresse_facturation")
+      .select("plan, devise_facturation, fuseau_horaire, facturation_active, facturation_active_le, restriction_abonnement, type_client_facturation, numero_tva, adresse_facturation")
       .eq("gestionnaire_id", gestionnaireId)
       .maybeSingle(),
     supabase.from("profils").select("nom").eq("id", gestionnaireId).maybeSingle(),
@@ -66,6 +74,7 @@ export async function lireCompteFacture(supabase: SupabaseClient, gestionnaireId
     devise: pc.devise_facturation === "EUR" ? "EUR" : "XOF",
     fuseau: pc.fuseau_horaire || "Africa/Dakar",
     facturationActive: !!pc.facturation_active,
+    facturationActiveLe: pc.facturation_active ? (pc.facturation_active_le ?? null) : null,
     restriction: (pc.restriction_abonnement as Restriction) ?? "aucune",
     client: {
       nom: (entreprise?.nom_entreprise as string | null)?.trim() || profil?.nom || "—",
@@ -78,10 +87,21 @@ export async function lireCompteFacture(supabase: SupabaseClient, gestionnaireId
   };
 }
 
-type Referentiel = { offres: Offre[]; regles: RegleTva[]; emetteur: Emetteur | null };
+type Referentiel = { offres: Offre[]; regles: RegleTva[]; emetteur: Emetteur | null; params: ParametresAbonnements };
 async function lireReferentiel(supabase: SupabaseClient): Promise<Referentiel> {
-  const [offres, regles, emetteur] = await Promise.all([lireOffres(supabase), lireReglesTva(supabase), lireEmetteur(supabase)]);
-  return { offres, regles, emetteur };
+  const [offres, regles, emetteur, params] = await Promise.all([lireOffres(supabase), lireReglesTva(supabase), lireEmetteur(supabase), lireParametresAbonnements(supabase)]);
+  return { offres, regles, emetteur, params };
+}
+
+// Options d'un brouillon de TEST (backoffice) : formule et devise imposées,
+// établissements choisis ; jamais émis.
+export type OptionsTest = { offreCode: string; devise: DeviseFacturation; etablissements: string[] | null };
+
+// Période des commandes d'une facture : mois écoulé, jamais avant l'activation
+// de la facturation du compte (prorata activé).
+function periodeCommandes(compte: CompteFacture, ref: Referentiel, periode: string) {
+  const { debut, fin } = bornesMois(decalerPeriode(periode, -1), compte.fuseau);
+  return { debut: ref.params.prorata_premier_mois ? debutCommandes(debut, compte.facturationActiveLe) : debut, fin };
 }
 
 async function nomsEtablissements(supabase: SupabaseClient, gestionnaireId: string): Promise<Map<string, string>> {
@@ -99,17 +119,22 @@ function regrouper(lignes: { etablissement_id: string | null; nombre: number }[]
 }
 
 // Commandes facturables (non encore facturées) d'une période.
-export async function compterCommandesFacturables(supabase: SupabaseClient, gestionnaireId: string, debut: Date, fin: Date) {
+export async function compterCommandesFacturables(supabase: SupabaseClient, gestionnaireId: string, debut: Date, fin: Date, etablissements: string[] | null = null) {
+  if (debut >= fin) return [];
   const { data, error } = await supabase.rpc("commandes_facturables", { p_gestionnaire: gestionnaireId, p_debut: debut.toISOString(), p_fin: fin.toISOString() });
   if (error) throw new Error(`commandes_facturables : ${error.code}`);
-  const lignes = (data ?? []).map((r: { etablissement_id: string | null }) => ({ etablissement_id: r.etablissement_id, nombre: 1 }));
+  const lignes = (data ?? [])
+    .filter((r: { etablissement_id: string | null }) => !etablissements || (r.etablissement_id && etablissements.includes(r.etablissement_id)))
+    .map((r: { etablissement_id: string | null }) => ({ etablissement_id: r.etablissement_id, nombre: 1 }));
   return regrouper(lignes, await nomsEtablissements(supabase, gestionnaireId));
 }
 
-function contenu(compte: CompteFacture, ref: Referentiel, periode: string, commandes: { etablissement: string; nombre: number }[]): ContenuFacture {
+function contenu(compte: CompteFacture, ref: Referentiel, periode: string, commandes: { etablissement: string; nombre: number }[], test?: OptionsTest): ContenuFacture {
   return construireFacture({
-    offre: ref.offres.find((o) => o.code === compte.plan) ?? null,
-    devise: compte.devise,
+    offre: ref.offres.find((o) => o.code === (test?.offreCode ?? compte.plan)) ?? null,
+    devise: test?.devise ?? compte.devise,
+    prorata: ref.params.prorata_premier_mois ? prorataPremierMois(periode, compte.facturationActiveLe, compte.fuseau) : null,
+    test: !!test,
     periode,
     commandes,
     regles: ref.regles,
@@ -159,10 +184,11 @@ export type FactureLigne = {
   facture_origine_id: string | null;
   avoir_id: string | null;
   motif_avoir: string | null;
+  test: boolean;
 };
 
 const COLONNES =
-  "id, gestionnaire_id, type, periode, statut, numero, devise, lignes, total_ht, montant_tva, total_ttc, regle_tva, emetteur, client, motifs_brouillon, emise_le, echeance_le, payee_le, pdf_chemin, relances, alerte_suspension_le, suspension_suspendue_le, facture_origine_id, avoir_id, motif_avoir";
+  "id, gestionnaire_id, type, periode, statut, numero, devise, lignes, total_ht, montant_tva, total_ttc, regle_tva, emetteur, client, motifs_brouillon, emise_le, echeance_le, payee_le, pdf_chemin, relances, alerte_suspension_le, suspension_suspendue_le, facture_origine_id, avoir_id, motif_avoir, test";
 
 function versLigne(f: Record<string, unknown>): FactureLigne {
   return {
@@ -192,12 +218,13 @@ export async function preparerBrouillon(supabase: SupabaseClient, gestionnaireId
     .eq("gestionnaire_id", gestionnaireId)
     .eq("periode", periode)
     .eq("type", "facture")
+    .eq("test", false)
     .neq("statut", "annulee")
     .maybeSingle();
   if (existante && existante.statut !== "brouillon") return versLigne(existante);
   // Commandes rattachées par un essai d'émission interrompu : libérées.
   if (existante) await supabase.from("commandes_facturees").delete().eq("facture_id", existante.id);
-  const { debut, fin } = bornesMois(decalerPeriode(periode, -1), compte.fuseau);
+  const { debut, fin } = periodeCommandes(compte, referentiel, periode);
   const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin);
   const c = contenu(compte, referentiel, periode, commandes);
   const champs = champsContenu(c, compte, referentiel);
@@ -223,11 +250,12 @@ export async function emettreFacture(
 ): Promise<{ ok: true; numero: string } | { ok: false; erreur: string }> {
   const f = await lireFacture(supabase, factureId);
   if (!f || f.type !== "facture") return { ok: false, erreur: "Facture introuvable." };
+  if (f.test) return { ok: false, erreur: "Brouillon de TEST : il ne peut jamais être émis." };
   if (f.statut !== "brouillon") return { ok: false, erreur: "Cette facture est déjà émise." };
   const compte = await lireCompteFacture(supabase, f.gestionnaire_id);
   if (!compte) return { ok: false, erreur: "Compte introuvable." };
   const ref = await lireReferentiel(supabase);
-  const { debut, fin } = bornesMois(decalerPeriode(f.periode, -1), compte.fuseau);
+  const { debut, fin } = periodeCommandes(compte, ref, f.periode);
   // Contrôle sans rien figer, puis commandes figées et contenu final.
   const essai = contenu(compte, ref, f.periode, await compterCommandesFacturables(supabase, f.gestionnaire_id, debut, fin));
   if (!emissionPossible(essai.motifs, options.manuelle)) return { ok: false, erreur: `Facture impossible à émettre : ${essai.motifs.join(" ; ")}.` };
@@ -264,6 +292,27 @@ async function notifierAdmins(supabase: SupabaseClient, titre: string, message: 
   await supabase.from("notifications").insert(admins.map((a) => ({ gestionnaire_id: a.id, type: "abonnement_suspension_imminente", titre, message, lien })));
 }
 
+// Brouillon de TEST (backoffice) : facture du mois d'un compte avec une
+// formule, une devise et des établissements choisis, pour voir l'écran et le
+// PDF. Marqué « TEST », jamais émis, jamais visible par le client ; aucune
+// commande n'est figée. Remplace le brouillon de test précédent du même mois.
+export async function preparerBrouillonTest(supabase: SupabaseClient, gestionnaireId: string, periode: string, test: OptionsTest): Promise<FactureLigne | null> {
+  const compte = await lireCompteFacture(supabase, gestionnaireId);
+  if (!compte) return null;
+  const ref = await lireReferentiel(supabase);
+  const { debut, fin } = bornesMois(decalerPeriode(periode, -1), compte.fuseau);
+  const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, test.etablissements);
+  const c = contenu({ ...compte, devise: test.devise, facturationActiveLe: null }, ref, periode, commandes, test);
+  await supabase.from("factures_abonnement").delete().eq("gestionnaire_id", gestionnaireId).eq("periode", periode).eq("test", true);
+  const { data, error } = await supabase
+    .from("factures_abonnement")
+    .insert({ gestionnaire_id: gestionnaireId, periode, type: "facture", statut: "brouillon", test: true, ...champsContenu(c, compte, ref) })
+    .select(COLONNES)
+    .single();
+  if (error) throw new Error(`Brouillon de test : ${error.code}`);
+  return versLigne(data);
+}
+
 // --- PDF ---------------------------------------------------------------------
 
 export async function pdfFacture(supabase: SupabaseClient, f: FactureLigne): Promise<Uint8Array> {
@@ -274,7 +323,7 @@ export async function pdfFacture(supabase: SupabaseClient, f: FactureLigne): Pro
   let numeroOrigine: string | null = null;
   if (f.facture_origine_id) numeroOrigine = (await lireFacture(supabase, f.facture_origine_id))?.numero ?? null;
   const brouillon = f.statut === "brouillon";
-  return genererPdfFacture({ ...f, numero_origine: numeroOrigine, emetteur: f.emetteur, client: f.client }, { brouillon });
+  return genererPdfFacture({ ...f, numero_origine: numeroOrigine, emetteur: f.emetteur, client: f.client }, { brouillon, test: f.test });
 }
 
 // PDF d'une facture émise : généré une fois et gardé (document définitif).
@@ -422,6 +471,7 @@ export async function traiterTachesAbonnements(supabase: SupabaseClient, mainten
           .eq("gestionnaire_id", gestionnaire_id)
           .eq("periode", periode)
           .eq("type", "facture")
+          .eq("test", false)
           .neq("statut", "annulee")
           .maybeSingle();
         if (existe && existe.statut !== "brouillon") continue;
@@ -429,7 +479,9 @@ export async function traiterTachesAbonnements(supabase: SupabaseClient, mainten
         const brouillon = await preparerBrouillon(supabase, gestionnaire_id, periode, ref);
         if (!brouillon) continue;
         if (nouveau) bilan.brouillons += 1;
-        if (nouveau && emissionPossible(brouillon.motifs_brouillon, false)) {
+        // Émise d'office dès que tout est rempli et la facturation du compte
+        // activée (le 1er, ou au passage qui suit l'activation : prorata).
+        if (emissionPossible(brouillon.motifs_brouillon, false)) {
           const r = await emettreFacture(supabase, brouillon.id, { manuelle: false, params });
           if (r.ok) bilan.emises += 1;
         }

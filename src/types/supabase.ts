@@ -1986,6 +1986,7 @@ export type Database = {
           statut: string
           suspension_suspendue_le: string | null
           suspension_suspendue_par: string | null
+          test: boolean
           total_ht: number
           total_ttc: number
           type: string
@@ -2019,6 +2020,7 @@ export type Database = {
           statut?: string
           suspension_suspendue_le?: string | null
           suspension_suspendue_par?: string | null
+          test?: boolean
           total_ht?: number
           total_ttc?: number
           type?: string
@@ -2051,6 +2053,7 @@ export type Database = {
           statut?: string
           suspension_suspendue_le?: string | null
           suspension_suspendue_par?: string | null
+          test?: boolean
           total_ht?: number
           total_ttc?: number
           type?: string
@@ -3111,6 +3114,7 @@ export type Database = {
           delai_paiement_jours: number
           generation_auto: boolean
           id: boolean
+          prorata_premier_mois: boolean
           relances_actives: boolean
           updated_at: string
           updated_by: string | null
@@ -3120,6 +3124,7 @@ export type Database = {
           delai_paiement_jours?: number
           generation_auto?: boolean
           id?: boolean
+          prorata_premier_mois?: boolean
           relances_actives?: boolean
           updated_at?: string
           updated_by?: string | null
@@ -3128,6 +3133,7 @@ export type Database = {
           delai_paiement_jours?: number
           generation_auto?: boolean
           id?: boolean
+          prorata_premier_mois?: boolean
           relances_actives?: boolean
           updated_at?: string
           updated_by?: string | null
@@ -3154,6 +3160,7 @@ export type Database = {
           crm_actif: string
           devise_facturation: string
           facturation_active: boolean
+          facturation_active_le: string | null
           fuseau_confirme_le: string | null
           fuseau_horaire: string
           gestionnaire_id: string
@@ -3188,6 +3195,7 @@ export type Database = {
           crm_actif?: string
           devise_facturation?: string
           facturation_active?: boolean
+          facturation_active_le?: string | null
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id: string
@@ -3221,6 +3229,7 @@ export type Database = {
           crm_actif?: string
           devise_facturation?: string
           facturation_active?: boolean
+          facturation_active_le?: string | null
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id?: string

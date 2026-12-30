@@ -8,6 +8,7 @@ import {
   lireCompteFacture,
   lireFacture,
   preparerBrouillon,
+  preparerBrouillonTest,
   recalculerRestriction,
   traiterTachesAbonnements,
 } from "@/lib/abonnements/factures";
@@ -32,7 +33,7 @@ export async function traiterActionFactures(action: string, body: Record<string,
       if (!Number.isInteger(delai) || delai < 0 || delai > 60) return erreur("Délai de paiement invalide (0 à 60 jours).");
       const { error } = await supabase
         .from("parametres_abonnements")
-        .update({ generation_auto: body.generationAuto !== false, relances_actives: body.relancesActives === true, delai_paiement_jours: delai, updated_at: new Date().toISOString(), updated_by: adminId })
+        .update({ generation_auto: body.generationAuto !== false, relances_actives: body.relancesActives === true, delai_paiement_jours: delai, prorata_premier_mois: body.prorataPremierMois !== false, updated_at: new Date().toISOString(), updated_by: adminId })
         .eq("id", true);
       if (error) return erreur("Enregistrement impossible.", 500);
       // Activer ou couper les relances change aussitôt les restrictions.
@@ -58,9 +59,24 @@ export async function traiterActionFactures(action: string, body: Record<string,
       return ok({ id: f.id, statut: f.statut });
     }
 
+    // Brouillon de TEST : formule, devise et établissements choisis, jamais émis.
+    case "factures.test": {
+      const gestionnaireId = texte(body.gestionnaireId);
+      if (!gestionnaireId) return erreur("Compte requis.");
+      const compte = await lireCompteFacture(supabase, gestionnaireId);
+      if (!compte) return erreur("Compte introuvable.", 404);
+      const devise = body.devise === "EUR" ? "EUR" : "XOF";
+      const etablissements = Array.isArray(body.etablissements) ? body.etablissements.filter((e): e is string => typeof e === "string").slice(0, 50) : null;
+      const periode = /^\d{4}-\d{2}-01$/.test(texte(body.periode)) ? texte(body.periode) : periodeCourante(new Date(), compte.fuseau);
+      const f = await preparerBrouillonTest(supabase, gestionnaireId, periode, { offreCode: texte(body.offreCode) || compte.plan, devise, etablissements: etablissements?.length ? etablissements : null });
+      if (!f) return erreur("Brouillon de test impossible.", 500);
+      return ok({ id: f.id });
+    }
+
     case "facture.recalculer": {
       const f = await lireFacture(supabase, texte(body.id));
       if (!f || f.statut !== "brouillon") return erreur("Seul un brouillon se recalcule.");
+      if (f.test) return erreur("Brouillon de TEST : refaites-le depuis le formulaire de test.");
       await preparerBrouillon(supabase, f.gestionnaire_id, f.periode);
       return ok(undefined);
     }
@@ -105,9 +121,14 @@ export async function traiterActionFactures(action: string, body: Record<string,
       const adresse = texte(body.adresseFacturation).trim();
       if (!gestionnaireId) return erreur("Compte requis.");
       if (adresse.length > 300) return erreur("Adresse trop longue (300 caractères).");
+      const active = body.facturationActive === true;
+      const { data: avant } = await supabase.from("parametres_compte").select("facturation_active, facturation_active_le").eq("gestionnaire_id", gestionnaireId).maybeSingle();
+      // Date d'activation (prorata du premier mois) : posée à la première
+      // activation, gardée si la facturation reste active.
+      const activeLe = active ? (avant?.facturation_active && avant.facturation_active_le ? avant.facturation_active_le : new Date().toISOString()) : null;
       const { data, error } = await supabase
         .from("parametres_compte")
-        .update({ facturation_active: body.facturationActive === true, adresse_facturation: adresse || null })
+        .update({ facturation_active: active, facturation_active_le: activeLe, adresse_facturation: adresse || null })
         .eq("gestionnaire_id", gestionnaireId)
         .select("gestionnaire_id");
       if (error) return erreur("Enregistrement impossible.", 500);

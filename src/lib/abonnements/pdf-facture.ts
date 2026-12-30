@@ -58,7 +58,7 @@ function couper(texte: string, police: PDFFont, taille: number, largeur: number)
   return lignes;
 }
 
-export async function genererPdfFacture(d: DonneesPdfFacture, options: { brouillon: boolean }): Promise<Uint8Array> {
+export async function genererPdfFacture(d: DonneesPdfFacture, options: { brouillon: boolean; test?: boolean }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const gras = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -82,7 +82,9 @@ export async function genererPdfFacture(d: DonneesPdfFacture, options: { brouill
     }
   };
 
-  if (options.brouillon) {
+  if (options.test) {
+    page.drawText("TEST - document sans valeur", { x: 95, y: 250, size: 36, font: gras, color: rgb(0.85, 0.2, 0.2), opacity: 0.18, rotate: degrees(35) });
+  } else if (options.brouillon) {
     page.drawText("BROUILLON - document sans valeur", { x: 90, y: 300, size: 36, font: gras, color: rgb(0.85, 0.2, 0.2), opacity: 0.18, rotate: degrees(35) });
   }
 
@@ -99,7 +101,7 @@ export async function genererPdfFacture(d: DonneesPdfFacture, options: { brouill
   }
 
   // Titre
-  const titre = options.brouillon ? "BROUILLON" : d.type === "avoir" ? "AVOIR" : "FACTURE";
+  const titre = options.test ? "FACTURE DE TEST" : options.brouillon ? "BROUILLON" : d.type === "avoir" ? "AVOIR" : "FACTURE";
   let yd = 841.89 - marge;
   aDroite(titre, marge + largeur, yd, 18, gras);
   yd -= 18;
@@ -169,7 +171,7 @@ export async function genererPdfFacture(d: DonneesPdfFacture, options: { brouill
   nouvellePageSiBesoin(70);
   const totaux: [string, number, boolean][] = [
     ["Total HT", d.total_ht, false],
-    [d.regle_tva ? `${d.regle_tva.libelle} (${String(d.regle_tva.taux).replace(".", ",")} %)` : "TVA", d.montant_tva, false],
+    [d.regle_tva ? `${d.regle_tva.libelle} (${String(d.regle_tva.taux).replace(".", ",")} %)` : "TVA (règle à définir)", d.montant_tva, false],
     ["Total TTC", d.total_ttc, true],
   ];
   for (const [libelle, montant, fort] of totaux) {

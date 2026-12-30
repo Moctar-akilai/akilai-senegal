@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { lireParametresAbonnements } from "@/lib/abonnements/factures";
 import { formaterMontant, joursRetard, libelleMois, LIBELLE_STATUT_FACTURE } from "@/lib/abonnements/factures-commun";
-import { ActionsFacture, ParametresFactures } from "./ActionsFactures";
+import { ActionsFacture, BrouillonTest, ParametresFactures } from "./ActionsFactures";
 
 // Backoffice : factures d'abonnement (migration 079). Brouillons visibles ici
 // seulement ; émission numérotée, paiement, avoir, « Suspendre la suspension ».
@@ -12,11 +12,17 @@ export default async function FacturesAbonnementPage({ searchParams }: { searchP
   const supabase = createServiceClient();
   let requete = supabase
     .from("factures_abonnement")
-    .select("id, gestionnaire_id, type, numero, periode, statut, devise, total_ttc, motifs_brouillon, emise_le, echeance_le, payee_le, relances, alerte_suspension_le, suspension_suspendue_le, avoir_id, client")
+    .select("id, gestionnaire_id, type, numero, periode, statut, devise, total_ttc, motifs_brouillon, emise_le, echeance_le, payee_le, relances, alerte_suspension_le, suspension_suspendue_le, avoir_id, client, test")
     .order("created_at", { ascending: false })
     .limit(300);
   if (filtre) requete = requete.eq("statut", filtre);
-  const [{ data: factures }, params, { data: profils }] = await Promise.all([requete, lireParametresAbonnements(supabase), supabase.from("profils").select("id, nom")]);
+  const [{ data: factures }, params, { data: profils }, { data: offres }, { data: etablissements }] = await Promise.all([
+    requete,
+    lireParametresAbonnements(supabase),
+    supabase.from("profils").select("id, nom").order("nom"),
+    supabase.from("offres_abonnement").select("code, nom").order("ordre"),
+    supabase.from("restaurant_etablissements").select("id, nom, gestionnaire_id").order("nom"),
+  ]);
   const nom = new Map((profils ?? []).map((p) => [p.id, p.nom as string]));
   const maintenant = new Date();
   const date = (v: string | null) => (v ? new Date(v).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—");
@@ -39,6 +45,12 @@ export default async function FacturesAbonnementPage({ searchParams }: { searchP
       </div>
 
       <ParametresFactures initial={params} />
+
+      <BrouillonTest
+        comptes={(profils ?? []).map((p) => ({ id: p.id, nom: (p.nom as string) || p.id.slice(0, 8) }))}
+        offres={offres ?? []}
+        etablissements={(etablissements ?? []) as { id: string; nom: string; gestionnaire_id: string }[]}
+      />
 
       <div className="flex flex-wrap gap-2">
         {filtres.map((f) => (
@@ -64,7 +76,8 @@ export default async function FacturesAbonnementPage({ searchParams }: { searchP
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-encre">
-                      {f.type === "avoir" ? "Avoir" : "Facture"} {f.numero ?? "(brouillon)"} · {client}
+                      {f.test && <span className="mr-2 rounded bg-erreur-pastel px-1.5 py-0.5 text-xs font-bold text-erreur-pastel-texte">TEST</span>}
+                      {f.type === "avoir" ? "Avoir" : "Facture"} {f.numero ?? (f.test ? "de test (jamais émise)" : "(brouillon)")} · {client}
                     </p>
                     <p className="text-xs text-texte-secondaire">
                       {libelleMois(f.periode)} · {LIBELLE_STATUT_FACTURE[f.statut] ?? f.statut}
@@ -88,6 +101,7 @@ export default async function FacturesAbonnementPage({ searchParams }: { searchP
                   </ul>
                 )}
                 <ActionsFacture
+                  test={!!f.test}
                   id={f.id}
                   type={f.type as "facture" | "avoir"}
                   statut={f.statut}

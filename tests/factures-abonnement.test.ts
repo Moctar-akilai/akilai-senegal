@@ -12,7 +12,10 @@ import {
   lignesAvoir,
   MESSAGE_COMMANDES_SUSPENDUES,
   MOTIF_FACTURATION_INACTIVE,
+  MOTIF_TEST,
+  debutCommandes,
   periodeCourante,
+  prorataPremierMois,
   restrictionCompte,
   texteBandeau,
   texteRelance,
@@ -102,6 +105,39 @@ describe("facture du mois", () => {
 
   it("estimation de la prochaine facture", () => {
     expect(estimationProchaineFacture(RESTAURANT, "EUR", 10)).toEqual({ abonnement: 49.99, commandes: 8.3, total: 58.29 });
+  });
+});
+
+describe("prorata du premier mois et brouillon de test", () => {
+  it("activation le 25 janvier (Paris) : abonnement du 25 au 31 janvier au prorata, puis mois plein", () => {
+    const p = prorataPremierMois("2027-01-01", "2027-01-25T09:00:00Z", "Europe/Paris");
+    expect(p).toEqual({ du: 25, au: 31, fraction: 7 / 31 });
+    const f = construireFacture({ offre: RESTAURANT, devise: "EUR", periode: "2027-01-01", commandes: [], regles: [REGLE_TEST], emetteur: EMETTEUR, client: CLIENT, facturationActive: true, prorata: p });
+    expect(f.lignes[0].libelle).toBe("Abonnement Restaurant du 25 au 31 janvier 2027 (prorata)");
+    expect(f.lignes[0].montant).toBe(Math.round(49.99 * 7 / 31 * 100) / 100);
+    expect(prorataPremierMois("2027-02-01", "2027-01-25T09:00:00Z", "Europe/Paris")).toBeNull();
+    expect(prorataPremierMois("2027-01-01", "2027-01-01T08:00:00Z", "Europe/Paris")).toBeNull();
+    expect(prorataPremierMois("2027-01-01", null, "Europe/Paris")).toBeNull();
+    // Activée le 31 décembre à 23 h 30 UTC = 1er janvier à Paris : mois plein.
+    expect(prorataPremierMois("2027-01-01", "2026-12-31T23:30:00Z", "Europe/Paris")).toBeNull();
+  });
+
+  it("F CFA : prorata arrondi au franc ; commandes comptées depuis l'activation", () => {
+    const f = construireFacture({ offre: RESTAURANT, devise: "XOF", periode: "2027-01-01", commandes: [], regles: [{ ...REGLE_TEST, pays: "SN" }], emetteur: EMETTEUR, client: { ...CLIENT, pays: "SN" }, facturationActive: true, prorata: prorataPremierMois("2027-01-01", "2027-01-25T09:00:00Z", "Africa/Dakar") });
+    expect(f.lignes[0].montant).toBe(Math.round(25000 * 7 / 31));
+    const debut = new Date("2026-12-01T00:00:00Z");
+    expect(debutCommandes(debut, "2026-12-10T00:00:00Z").toISOString()).toBe("2026-12-10T00:00:00.000Z");
+    expect(debutCommandes(debut, "2026-11-10T00:00:00Z")).toBe(debut);
+  });
+
+  it("brouillon de test : marqué TEST, jamais émissible, jamais visible par le client", () => {
+    const f = construireFacture({ offre: RESTAURANT, devise: "EUR", periode: "2027-01-01", commandes: [], regles: [REGLE_TEST], emetteur: EMETTEUR, client: CLIENT, facturationActive: true, test: true });
+    expect(f.motifs[0]).toBe(MOTIF_TEST);
+    expect(emissionPossible(f.motifs, true)).toBe(false);
+    const sql = readFileSync("supabase/migration_080_factures_test_prorata.sql", "utf8");
+    expect(sql).toMatch(/statut = 'brouillon' and not test for update/);
+    expect(sql).toMatch(/statut <> 'brouillon' and not test\)/);
+    expect(sql).toMatch(/prorata_premier_mois boolean not null default true/);
   });
 });
 
