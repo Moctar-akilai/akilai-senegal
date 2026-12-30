@@ -6,9 +6,9 @@ import type { IdFournisseur } from "./fournisseurs";
 // validations chez chaque réseau, signalé par des variables d'environnement
 // serveur (« 1 » quand la validation est obtenue) :
 // - TIKTOK_DIRECT_POST_AUDITE : audit « Direct Post » de la Content Posting API passé ;
-// - YOUTUBE_OAUTH_VERIFIE : écran de consentement du projet « AkilAI
-//   YouTube » publié et vérifié par Google ;
 // - LINKEDIN_NIVEAU_STANDARD : Community Management API au niveau Standard.
+// Le projet Google « AkilAI YouTube » est en production (« In production ») :
+// plus de mention de mode test ni de testeurs sur la carte YouTube.
 // ============================================================================
 
 const vrai = (v: string | undefined) => v === "1" || v === "true";
@@ -20,7 +20,6 @@ export const tiktokAudite = () => vrai(process.env.TIKTOK_DIRECT_POST_AUDITE);
 export const MESSAGE_TIKTOK_NON_AUDITE =
   "Tant que l'audit TikTok n'est pas validé, la publication directe n'est possible qu'en « Moi uniquement » (compte TikTok privé). Choisissez cette option ou le mode brouillon (envoi dans l'application TikTok).";
 
-export const youtubeVerifie = () => vrai(process.env.YOUTUBE_OAUTH_VERIFIE);
 export const linkedinStandard = () => vrai(process.env.LINKEDIN_NIVEAU_STANDARD);
 
 export function limitesActuelles(fournisseur: IdFournisseur): string[] {
@@ -40,11 +39,6 @@ export function limitesActuelles(fournisseur: IdFournisseur): string[] {
             "Publication directe : visible par vous seul (« Moi uniquement ») et compte TikTok privé, tant que l'audit TikTok n'est pas validé.",
           ];
     case "youtube":
-      return youtubeVerifie()
-        ? ["Quota YouTube partagé : 100 envois de vidéos par jour pour tous les comptes AkilAI."]
-        : [
-            "Application YouTube en mode test : reconnexion nécessaire tous les 7 jours, et seuls les comptes Google ajoutés comme testeurs peuvent se connecter.",
-            "Quota YouTube partagé : 100 envois de vidéos par jour pour tous les comptes AkilAI.",
-          ];
+      return ["Quota YouTube partagé : 100 envois de vidéos par jour pour tous les comptes AkilAI."];
   }
 }

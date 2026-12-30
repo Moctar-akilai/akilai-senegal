@@ -399,7 +399,6 @@ export const EN: Record<string, string> = {
   "LinkedIn ne donne pas les statistiques des publications d'un profil personnel.": "LinkedIn does not provide statistics for posts on a personal profile.",
   "Accès LinkedIn en cours de validation : seuls les comptes de test d'AkilAI peuvent publier sur une page pour l'instant.": "LinkedIn access under review: only AkilAI test accounts can publish to a page for now.",
   "Quota YouTube partagé : 100 envois de vidéos par jour pour tous les comptes AkilAI.": "Shared YouTube quota: 100 video uploads per day across all AkilAI accounts.",
-  "Application YouTube en mode test : reconnexion nécessaire tous les 7 jours, et seuls les comptes Google ajoutés comme testeurs peuvent se connecter.": "YouTube app in testing mode: you need to reconnect every 7 days, and only Google accounts added as testers can connect.",
   "Préparez vos publications pour Facebook, Instagram, TikTok, LinkedIn et YouTube, faites-les valider, et AkilAI les publie à l'heure prévue.": "Prepare your posts for Facebook, Instagram, TikTok, LinkedIn and YouTube, get them approved, and AkilAI publishes them at the scheduled time.",
   "Nouvelle publication": "New post",
   "{n} publications attendent votre validation.": "{n} posts are waiting for your approval.",
