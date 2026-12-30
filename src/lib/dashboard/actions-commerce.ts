@@ -1,0 +1,78 @@
+import { NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { modulesActifs } from "@/lib/publication/modules";
+import {
+  ajouterPhoto,
+  ajusterStock,
+  apercuImport,
+  changerStatut,
+  enregistrerBoutique,
+  enregistrerPhotos,
+  enregistrerProduit,
+  enregistrerRayon,
+  ErreurCatalogue,
+  exporterCatalogue,
+  ordonnerRayons,
+  preparerPhotos,
+  supprimerBoutique,
+  supprimerProduit,
+  supprimerRayon,
+  validerImport,
+} from "@/lib/commerce/catalogue";
+
+// ============================================================================
+// Module Commerce, étape C1 (migration 083) : actions du catalogue et du
+// stock. Refusées si le module « commerce » n'est pas actif pour le compte et
+// pour les comptes d'examen (liste blanche de parcours-examen.ts).
+// ============================================================================
+
+export const estActionCommerce = (action: string) => action.startsWith("commerce.");
+
+export async function traiterActionCommerce(action: string, body: Record<string, unknown>, g: string, auteur: string, supabase: SupabaseClient) {
+  if (!(await modulesActifs(supabase, g)).includes("commerce")) return NextResponse.json({ ok: false, error: "Le module Commerce n'est pas actif pour votre compte." }, { status: 403 });
+  try {
+    const data = await executer(action, body, g, auteur, supabase);
+    return NextResponse.json({ ok: true, data });
+  } catch (e) {
+    if (e instanceof ErreurCatalogue) return NextResponse.json({ ok: false, error: e.message, details: e.champ ? { champ: e.champ } : undefined }, { status: e.statut });
+    console.error("[commerce] Action en erreur", { action, erreur: (e as Error)?.message });
+    return NextResponse.json({ ok: false, error: "Une erreur est survenue. Réessayez." }, { status: 500 });
+  }
+}
+
+function executer(action: string, body: Record<string, unknown>, g: string, auteur: string, s: SupabaseClient): Promise<unknown> {
+  switch (action) {
+    case "commerce.boutique.enregistrer":
+      return enregistrerBoutique(s, g, body);
+    case "commerce.boutique.supprimer":
+      return supprimerBoutique(s, g, body.id);
+    case "commerce.rayon.enregistrer":
+      return enregistrerRayon(s, g, body);
+    case "commerce.rayon.supprimer":
+      return supprimerRayon(s, g, body.id);
+    case "commerce.rayons.ordonner":
+      return ordonnerRayons(s, g, body);
+    case "commerce.produit.enregistrer":
+      return enregistrerProduit(s, g, auteur, body);
+    case "commerce.produit.statut":
+      return changerStatut(s, g, body);
+    case "commerce.produit.supprimer":
+      return supprimerProduit(s, g, auteur, body.id);
+    case "commerce.stock.ajuster":
+      return ajusterStock(s, g, auteur, body);
+    case "commerce.photos.preparer":
+      return preparerPhotos(s, g, body);
+    case "commerce.photo.ajouter":
+      return ajouterPhoto(s, g, body);
+    case "commerce.photos.enregistrer":
+      return enregistrerPhotos(s, g, body);
+    case "commerce.import.apercu":
+      return apercuImport(s, g, body);
+    case "commerce.import.valider":
+      return validerImport(s, g, auteur, body);
+    case "commerce.exporter":
+      return exporterCatalogue(s, g, body.boutiqueId);
+    default:
+      throw new ErreurCatalogue("Action inconnue.");
+  }
+}

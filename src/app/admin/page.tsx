@@ -1,5 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/service";
-import { lireOffres } from "@/lib/abonnements/offres";
+import { lireFormulesSupplementaires, lireOffres } from "@/lib/abonnements/offres";
 import { mrrXof } from "@/lib/abonnements/offres-commun";
 import { MessagesBarChart, RepartitionPlansChart } from "./AdminCharts";
 import { StatutsAutomatisationsChart } from "@/app/dashboard/ApercuCharts";
@@ -106,7 +106,10 @@ export default async function AdminVueEnsemblePage() {
 
   // ---- MRR estimé ----
   // Part fixe des formules (migration 078), comptes en euros convertis en F CFA.
-  const mrrEstime = mrrXof(parametresComptes ?? [], await lireOffres(supabase));
+  // Une ligne par formule : la principale, puis celles des autres métiers.
+  const devises = new Map((parametresComptes ?? []).map((c) => [c.gestionnaire_id, c.devise_facturation]));
+  const comptesFactures = [...(parametresComptes ?? []), ...(await lireFormulesSupplementaires(supabase)).filter((f) => devises.has(f.gestionnaire_id)).map((f) => ({ plan: f.offre_code, devise_facturation: devises.get(f.gestionnaire_id) }))];
+  const mrrEstime = mrrXof(comptesFactures, await lireOffres(supabase));
 
   // ---- Nouveaux clients ce mois ----
   const nbNouveauxClients = (profilsClients ?? []).filter((p) => p.created_at >= debutMois).length;

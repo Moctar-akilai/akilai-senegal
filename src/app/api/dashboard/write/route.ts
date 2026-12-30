@@ -40,6 +40,7 @@ import { estActionModule, traiterActionModule } from "@/lib/dashboard/actions-mo
 import { MESSAGE_ROLE_REQUIS, roleSensible, type RoleSensible } from "@/lib/auth/roles";
 import { restrictionAbonnement } from "@/lib/abonnements/factures";
 import { ACTIONS_BLOQUEES_RESTRICTION, MESSAGE_PUBLICATIONS_SUSPENDUES, rangRestriction } from "@/lib/abonnements/factures-commun";
+import { estActionCommerce, traiterActionCommerce } from "@/lib/dashboard/actions-commerce";
 import { estActionRestaurant, traiterActionRestaurant } from "@/lib/dashboard/actions-restaurant";
 
 // Indexation de la base de connaissances lancée après la réponse (after()).
@@ -194,6 +195,8 @@ export async function POST(request: Request) {
   if (estActionModule(action)) return traiterActionModule(action, body, gestionnaire.id, supabase);
   // Module Restaurant : menu, options, formules, imports (migration 044).
   if (estActionRestaurant(action)) return traiterActionRestaurant(action, body, gestionnaire.id, supabase);
+  // Module Commerce : catalogue, stock, imports (migration 083).
+  if (estActionCommerce(action)) return traiterActionCommerce(action, body, gestionnaire.id, gestionnaire.utilisateurId, supabase);
 
   switch (action) {
     case "compte.update": {

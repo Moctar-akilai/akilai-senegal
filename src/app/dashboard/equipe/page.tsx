@@ -25,6 +25,8 @@ function libelleAction(action: string) {
   if (base === "metier.ajouter") return `Métier ouvert par AkilAI : ${metier}`;
   if (base === "metier.retirer") return `Métier retiré par AkilAI : ${metier}`;
   if (base === "assistant.changer_metier") return `Métier d'un assistant changé par AkilAI : ${metier}`;
+  if (base === "abonnement.ajouter_formule") return `Formule ajoutée par AkilAI : ${code ?? ""}`;
+  if (base === "abonnement.retirer_formule") return `Formule retirée par AkilAI : ${code ?? ""}`;
   if (base === "abonnement.changer_offre") return `Formule d'abonnement changée par AkilAI : ${code ?? ""}${action.split(":")[2] === "EUR" ? " (euros)" : action.split(":")[2] === "XOF" ? " (F CFA)" : ""}`;
   return action;
 }

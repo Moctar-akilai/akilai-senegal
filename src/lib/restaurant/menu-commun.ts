@@ -2,9 +2,9 @@ import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { estFuseauIana } from "@/lib/fuseaux-iana";
 import { etatOuverture, fermetureDuJour, JOURS, type Fermeture, type Horaires } from "@/lib/horaires/horaires-commun";
 import { decouperCsv } from "@/lib/crm/import";
-import { couper, formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
+import { couper, formaterPrix, lirePrix, type Devise } from "@/lib/commandes/prix-commun";
 
-export { couper, formaterPrix, type Devise };
+export { couper, formaterPrix, lirePrix, type Devise };
 
 // ============================================================================
 // Module Restaurant, étape R1-a : le menu (migration 044). Logique sans
@@ -163,20 +163,6 @@ export const libelleStatut = (c: string) => STATUTS_VENTE.find((s) => s.code ===
 
 export function devisePourFuseau(fuseau: string | null | undefined): Devise {
   return fuseau === "Europe/Paris" ? "EUR" : "XOF";
-}
-
-// Saisie libre (« 2 500 », « 12,5 », « 12.50 € ») → nombre, arrondi à la
-// devise (XOF sans centimes). null si illisible.
-export function lirePrix(v: unknown, devise: Devise): number | null {
-  let n: number;
-  if (typeof v === "number") n = v;
-  else if (typeof v === "string") {
-    const nettoye = v.replace(/[\s\u00a0\u202f]/g, "").replace(/(fcfa|cfa|xof|f|eur|€)$/i, "").replace(",", ".");
-    if (!/^\d+(\.\d{1,2})?$/.test(nettoye)) return null;
-    n = Number(nettoye);
-  } else return null;
-  if (!Number.isFinite(n) || n < 0 || n > 100_000_000) return null;
-  return devise === "XOF" ? Math.round(n) : Math.round(n * 100) / 100;
 }
 
 // --- Validations (serveur ET écran) ---------------------------------------------

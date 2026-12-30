@@ -6,6 +6,7 @@ import { formaterPrix, metierFacture, prixCommande, prixMensuel } from "@/lib/ab
 import { compterCommandesFacturables, lireCompteFacture } from "@/lib/abonnements/factures";
 import {
   bornesMois,
+  debutCommandes,
   decalerPeriode,
   estimationProchaineFacture,
   formaterMontant,
@@ -42,18 +43,26 @@ export default async function AbonnementPage() {
   const d = compte.devise;
   const periode = periodeCourante(maintenant, compte.fuseau);
   const { debut, fin } = bornesMois(periode, compte.fuseau);
-  // Métier facturé à la commande par la formule (Restaurant, Commerce).
-  const metier = metierFacture(offre);
-  const commandes = metier ? await compterCommandesFacturables(supabase, user.id, debut, fin, metier).catch(() => []) : [];
+  // Une formule par métier, sur la même facture (migration 084).
+  const formules = await Promise.all(
+    [offre, ...compte.supplementaires.map((s) => offres.find((o) => o.code === s.code) ?? null)].map(async (o, i) => {
+      const m = metierFacture(o);
+      const du = i === 0 ? debut : debutCommandes(debut, compte.supplementaires[i - 1].ajouteeLe);
+      const commandes = m ? await compterCommandesFacturables(supabase, user.id, du, fin, m).catch(() => []) : [];
+      return { offre: o, metier: m, commandes, estimation: estimationProchaineFacture(o, d, commandes.reduce((t, c) => t + c.nombre, 0)) };
+    })
+  );
+  const metier = formules.some((f) => f.metier);
+  const commandes = formules.flatMap((f) => f.commandes);
   const nbCommandes = commandes.reduce((t, c) => t + c.nombre, 0);
-  const estimation = estimationProchaineFacture(offre, d, nbCommandes);
+  const somme = (v: (number | null)[]) => (v.some((x) => x === null) ? null : v.reduce<number>((t, x) => t + (x ?? 0), 0));
+  const estimation = { abonnement: somme(formules.map((f) => f.estimation.abonnement)), commandes: somme(formules.map((f) => f.estimation.commandes)) ?? 0, total: somme(formules.map((f) => f.estimation.total)) };
   const prochainePeriode = decalerPeriode(periode, 1);
   const impayees = (factures ?? []).filter((f) => f.type === "facture" && f.statut === "emise");
   const plusAncienne = impayees.reduce<string | null>((a, f) => (f.echeance_le && (!a || f.echeance_le < a) ? f.echeance_le : a), null);
   const retard = plusAncienne ? joursRetard(plusAncienne, maintenant) : -1;
   const bandeau = texteBandeau(compte.restriction);
   const date = (v: string | null) => (v ? new Date(v).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: compte.fuseau }) : "—");
-  const mensuel = offre ? prixMensuel(offre, d) : null;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -68,15 +77,22 @@ export default async function AbonnementPage() {
       <Carte>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-sm text-texte-secondaire">Formule</p>
-            <p className="font-display text-xl font-semibold text-encre">{offre?.nom ?? compte.plan}</p>
-            {offre && (
-              <p className="mt-1 text-sm text-texte-secondaire">
-                {mensuel === null ? "Prix à confirmer avec AkilAI" : `${formaterPrix(mensuel, d)} par mois`}
-                {metier && prixCommande(offre, d) > 0 ? ` + ${formaterPrix(prixCommande(offre, d), d)} par commande` : ""}
-              </p>
-            )}
-            {offre?.description && <p className="mt-1 text-xs text-texte-secondaire">{offre.description}</p>}
+            <p className="text-sm text-texte-secondaire">{formules.length > 1 ? "Formules" : "Formule"}</p>
+            {formules.map((f, i) => {
+              const mensuel = f.offre ? prixMensuel(f.offre, d) : null;
+              return (
+                <div key={f.offre?.code ?? i} className={i ? "mt-3" : ""}>
+                  <p className="font-display text-xl font-semibold text-encre">{f.offre?.nom ?? compte.plan}</p>
+                  {f.offre && (
+                    <p className="mt-1 text-sm text-texte-secondaire">
+                      {mensuel === null ? "Prix à confirmer avec AkilAI" : `${formaterPrix(mensuel, d)} par mois`}
+                      {f.metier && prixCommande(f.offre, d) > 0 ? ` + ${formaterPrix(prixCommande(f.offre, d), d)} par commande` : ""}
+                    </p>
+                  )}
+                  {f.offre?.description && <p className="mt-1 text-xs text-texte-secondaire">{f.offre.description}</p>}
+                </div>
+              );
+            })}
           </div>
           {impayees.length === 0 ? (
             <Pastille ton="succes" point>

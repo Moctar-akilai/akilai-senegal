@@ -88,9 +88,9 @@ describe("restaurant et boutique isolés", () => {
     ).rejects.toThrow(MESSAGE_NUMERO_AUTRE_METIER);
   });
 
-  it("module Commerce reconnu, sans aucune rubrique pour le client", () => {
+  it("module Commerce reconnu : seule sa rubrique (C1) s'ajoute au menu", () => {
     expect(estModule("commerce")).toBe(true);
-    expect(rubriquesVisibles(["commerce"], null)).toEqual(rubriquesVisibles([], null));
+    expect(rubriquesVisibles(["commerce"], null).filter((r) => r.id !== "commerce")).toEqual(rubriquesVisibles([], null));
   });
 });
 

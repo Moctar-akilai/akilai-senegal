@@ -58,6 +58,20 @@ export function mrrXof(comptes: { plan: string; devise_facturation?: string | nu
   return Math.round(comptes.reduce((t, c) => t + mensuelEnXof(parCode.get(c.plan), c.devise_facturation === "EUR" ? "EUR" : "XOF"), 0));
 }
 
+// Un compte a une formule principale (parametres_compte.plan) et, au plus, une
+// formule par autre métier facturé à la commande (migration 084).
+export type FormuleEnPlus = { gestionnaire_id: string; offre_code: string; famille: string; ajoutee_le: string };
+
+// Raison de refus d'une formule en plus, ou null.
+export function refusFormuleEnPlus(offre: Offre | undefined, principale: Offre | undefined, devise: DeviseFacturation, dejaPresente: string | null): string | null {
+  if (!offre) return "Formule introuvable.";
+  if (!metierFacture(offre)) return "Seule une formule Restaurant ou Commerce peut s'ajouter à la formule principale.";
+  if (principale && principale.famille === offre.famille) return "Ce métier est déjà couvert par la formule principale.";
+  if (!offre.actif && dejaPresente !== offre.code) return "Formule désactivée : activez-la dans Formules et prix.";
+  if (prixMensuel(offre, devise) === null) return `Cette formule n'a pas de prix en ${devise === "EUR" ? "euros" : "F CFA"}.`;
+  return null;
+}
+
 export function formaterPrix(v: number | null, devise: DeviseFacturation): string {
   if (v === null) return "—";
   return devise === "EUR"

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { envoyerEmailAbonnement } from "@/lib/email/resend";
-import { lireEmetteur, lireOffres, lireReglesTva } from "./offres";
+import { lireEmetteur, lireFormulesSupplementaires, lireOffres, lireReglesTva } from "./offres";
 import type { MetierCommande } from "@/lib/commandes/metiers-commun";
 import { metierFacture, type DeviseFacturation, type Offre } from "./offres-commun";
 import type { Emetteur, RegleTva, TypeClient } from "./fiscalite-commun";
@@ -23,6 +23,7 @@ import {
   type ClientFacture,
   type ContenuFacture,
   type FactureSuivie,
+  type FormuleSupplementaire,
   type LigneFacture,
   type Restriction,
 } from "./factures-commun";
@@ -49,6 +50,8 @@ export async function lireParametresAbonnements(supabase: SupabaseClient): Promi
 export type CompteFacture = {
   gestionnaireId: string;
   plan: string;
+  // Formules des autres métiers (migration 084), avec leur date d'ajout.
+  supplementaires: { code: string; ajouteeLe: string }[];
   devise: DeviseFacturation;
   fuseau: string;
   facturationActive: boolean;
@@ -58,7 +61,7 @@ export type CompteFacture = {
 };
 
 export async function lireCompteFacture(supabase: SupabaseClient, gestionnaireId: string): Promise<CompteFacture | null> {
-  const [{ data: pc }, { data: profil }, { data: entreprise }, utilisateur] = await Promise.all([
+  const [{ data: pc }, { data: profil }, { data: entreprise }, utilisateur, supplementaires] = await Promise.all([
     supabase
       .from("parametres_compte")
       .select("plan, devise_facturation, fuseau_horaire, facturation_active, facturation_active_le, restriction_abonnement, type_client_facturation, numero_tva, adresse_facturation")
@@ -67,11 +70,13 @@ export async function lireCompteFacture(supabase: SupabaseClient, gestionnaireId
     supabase.from("profils").select("nom").eq("id", gestionnaireId).maybeSingle(),
     supabase.from("profils_entreprise").select("nom_entreprise, pays").eq("gestionnaire_id", gestionnaireId).maybeSingle(),
     supabase.auth.admin.getUserById(gestionnaireId).catch(() => null),
+    lireFormulesSupplementaires(supabase, gestionnaireId),
   ]);
   if (!pc) return null;
   return {
     gestionnaireId,
     plan: pc.plan,
+    supplementaires: supplementaires.map((s) => ({ code: s.offre_code, ajouteeLe: s.ajoutee_le })),
     devise: pc.devise_facturation === "EUR" ? "EUR" : "XOF",
     fuseau: pc.fuseau_horaire || "Africa/Dakar",
     facturationActive: !!pc.facturation_active,
@@ -105,6 +110,47 @@ function periodeCommandes(compte: CompteFacture, ref: Referentiel, periode: stri
   return { debut: ref.params.prorata_premier_mois ? debutCommandes(debut, compte.facturationActiveLe) : debut, fin };
 }
 
+// La plus tardive de deux dates (activation de la facturation, ajout de la formule).
+const plusTard = (a: string | null, b: string) => (a && new Date(a) > new Date(b) ? a : b);
+
+type LireCommandes = (metier: MetierCommande, debut: Date, fin: Date) => Promise<{ etablissement: string; nombre: number }[]>;
+
+// Formules des autres métiers pour la facture d'un mois : abonnement (au
+// prorata le mois de l'ajout), jours du mois précédent si sa facture était
+// déjà partie sans cette formule, et commandes de leur métier depuis l'ajout.
+async function formulesSupplementaires(supabase: SupabaseClient, compte: CompteFacture, ref: Referentiel, periode: string, lire: LireCommandes): Promise<FormuleSupplementaire[]> {
+  if (!compte.supplementaires.length) return [];
+  const { debut, fin } = periodeCommandes(compte, ref, periode);
+  const precedente = decalerPeriode(periode, -1);
+  const { data } = await supabase
+    .from("factures_abonnement")
+    .select("offres_codes")
+    .eq("gestionnaire_id", compte.gestionnaireId)
+    .eq("periode", precedente)
+    .eq("type", "facture")
+    .in("statut", ["emise", "payee"])
+    .maybeSingle();
+  const dejaFacturees = data ? ((data.offres_codes as string[] | null) ?? []) : null;
+  const resultat: FormuleSupplementaire[] = [];
+  for (const s of compte.supplementaires) {
+    const offre = ref.offres.find((o) => o.code === s.code);
+    if (!offre) continue;
+    const depuis = plusTard(compte.facturationActiveLe, s.ajouteeLe);
+    const metier = metierFacture(offre);
+    const ajouteeAvant = new Date(depuis) < bornesMois(precedente, compte.fuseau).fin;
+    const debutFormule = debutCommandes(debut, depuis);
+    resultat.push({
+      offre,
+      prorata: ref.params.prorata_premier_mois ? prorataPremierMois(periode, depuis, compte.fuseau) : null,
+      // Mois précédent déjà facturé sans cette formule : jours dus rattrapés
+      // (jamais un mois antérieur à l'ajout).
+      rattrapage: ref.params.prorata_premier_mois && dejaFacturees && ajouteeAvant && !dejaFacturees.includes(offre.code) ? { periode: precedente, prorata: prorataPremierMois(precedente, depuis, compte.fuseau) } : null,
+      commandes: metier && debutFormule < fin ? await lire(metier, debutFormule, fin) : [],
+    });
+  }
+  return resultat;
+}
+
 async function nomsEtablissements(supabase: SupabaseClient, gestionnaireId: string): Promise<Map<string, string>> {
   const { data } = await supabase.from("restaurant_etablissements").select("id, nom").eq("gestionnaire_id", gestionnaireId);
   return new Map((data ?? []).map((e) => [e.id as string, e.nom as string]));
@@ -133,7 +179,7 @@ export async function compterCommandesFacturables(supabase: SupabaseClient, gest
 
 const metierCompte = (compte: CompteFacture, ref: Referentiel) => metierFacture(ref.offres.find((o) => o.code === compte.plan));
 
-function contenu(compte: CompteFacture, ref: Referentiel, periode: string, commandes: { etablissement: string; nombre: number }[], test?: OptionsTest): ContenuFacture {
+function contenu(compte: CompteFacture, ref: Referentiel, periode: string, commandes: { etablissement: string; nombre: number }[], supplementaires: FormuleSupplementaire[] = [], test?: OptionsTest): ContenuFacture {
   return construireFacture({
     offre: ref.offres.find((o) => o.code === (test?.offreCode ?? compte.plan)) ?? null,
     devise: test?.devise ?? compte.devise,
@@ -141,6 +187,7 @@ function contenu(compte: CompteFacture, ref: Referentiel, periode: string, comma
     test: !!test,
     periode,
     commandes,
+    supplementaires,
     regles: ref.regles,
     emetteur: ref.emetteur,
     client: compte.client,
@@ -151,6 +198,7 @@ function contenu(compte: CompteFacture, ref: Referentiel, periode: string, comma
 const champsContenu = (c: ContenuFacture, compte: CompteFacture, ref: Referentiel) => ({
   devise: c.devise,
   offre_code: c.offre_code,
+  offres_codes: c.offres_codes,
   lignes: c.lignes,
   total_ht: c.total_ht,
   montant_tva: c.montant_tva,
@@ -230,7 +278,8 @@ export async function preparerBrouillon(supabase: SupabaseClient, gestionnaireId
   if (existante) await supabase.from("commandes_facturees").delete().eq("facture_id", existante.id);
   const { debut, fin } = periodeCommandes(compte, referentiel, periode);
   const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, metierCompte(compte, referentiel));
-  const c = contenu(compte, referentiel, periode, commandes);
+  const supplementaires = await formulesSupplementaires(supabase, compte, referentiel, periode, (m, d, f) => compterCommandesFacturables(supabase, gestionnaireId, d, f, m));
+  const c = contenu(compte, referentiel, periode, commandes, supplementaires);
   const champs = champsContenu(c, compte, referentiel);
   const requete = existante
     ? supabase.from("factures_abonnement").update(champs).eq("id", existante.id).eq("statut", "brouillon")
@@ -261,13 +310,32 @@ export async function emettreFacture(
   const ref = await lireReferentiel(supabase);
   const { debut, fin } = periodeCommandes(compte, ref, f.periode);
   // Contrôle sans rien figer, puis commandes figées et contenu final.
-  const essai = contenu(compte, ref, f.periode, await compterCommandesFacturables(supabase, f.gestionnaire_id, debut, fin, metierCompte(compte, ref)));
+  const essai = contenu(
+    compte,
+    ref,
+    f.periode,
+    await compterCommandesFacturables(supabase, f.gestionnaire_id, debut, fin, metierCompte(compte, ref)),
+    await formulesSupplementaires(supabase, compte, ref, f.periode, (m, d, x) => compterCommandesFacturables(supabase, f.gestionnaire_id, d, x, m))
+  );
   if (!emissionPossible(essai.motifs, options.manuelle)) return { ok: false, erreur: `Facture impossible à émettre : ${essai.motifs.join(" ; ")}.` };
   await supabase.from("commandes_facturees").delete().eq("facture_id", f.id);
-  const { data: figees, error: erreurFige } = await supabase.rpc("figer_commandes_facturees", { p_facture: f.id, p_debut: debut.toISOString(), p_fin: fin.toISOString(), p_metier: metierCompte(compte, ref) });
-  if (erreurFige) return { ok: false, erreur: "Commandes impossibles à figer." };
   const noms = await nomsEtablissements(supabase, f.gestionnaire_id);
-  const final = contenu(compte, ref, f.periode, regrouper((figees ?? []).map((r: { etablissement_id: string | null; nombre: number }) => ({ etablissement_id: r.etablissement_id, nombre: Number(r.nombre) })), noms));
+  const figer = async (metier: MetierCommande | null, du: Date, au: Date) => {
+    const { data, error } = await supabase.rpc("figer_commandes_facturees", { p_facture: f.id, p_debut: du.toISOString(), p_fin: au.toISOString(), p_metier: metier });
+    if (error) throw new Error(`figer_commandes_facturees : ${error.code}`);
+    return regrouper((data ?? []).map((r: { etablissement_id: string | null; nombre: number }) => ({ etablissement_id: r.etablissement_id, nombre: Number(r.nombre) })), noms);
+  };
+  let final: ContenuFacture;
+  try {
+    // Formule principale sans part par commande : les commandes d'un autre
+    // métier facturé à côté ne doivent pas être figées avec elle.
+    const metier = metierCompte(compte, ref);
+    const principales = metier || !compte.supplementaires.length ? await figer(metier, debut, fin) : [];
+    final = contenu(compte, ref, f.periode, principales, await formulesSupplementaires(supabase, compte, ref, f.periode, figer));
+  } catch (e) {
+    console.error("[abonnements] Commandes non figées", { facture: f.id, erreur: (e as Error)?.message });
+    return { ok: false, erreur: "Commandes impossibles à figer." };
+  }
   const { error: erreurMaj } = await supabase.from("factures_abonnement").update(champsContenu(final, compte, ref)).eq("id", f.id).eq("statut", "brouillon");
   if (erreurMaj) return { ok: false, erreur: "Enregistrement impossible." };
   const params = options.params ?? (await lireParametresAbonnements(supabase));
@@ -306,7 +374,7 @@ export async function preparerBrouillonTest(supabase: SupabaseClient, gestionnai
   const ref = await lireReferentiel(supabase);
   const { debut, fin } = bornesMois(decalerPeriode(periode, -1), compte.fuseau);
   const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, metierFacture(ref.offres.find((o) => o.code === test.offreCode)), test.etablissements);
-  const c = contenu({ ...compte, devise: test.devise, facturationActiveLe: null }, ref, periode, commandes, test);
+  const c = contenu({ ...compte, devise: test.devise, facturationActiveLe: null }, ref, periode, commandes, [], test);
   await supabase.from("factures_abonnement").delete().eq("gestionnaire_id", gestionnaireId).eq("periode", periode).eq("test", true);
   const { data, error } = await supabase
     .from("factures_abonnement")

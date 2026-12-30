@@ -7,7 +7,7 @@ import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
 import { ChangerSecteurAdmin } from "./ChangerSecteurAdmin";
 import { MetiersCompteAdmin } from "./MetiersCompteAdmin";
 import { FormuleCompteAdmin } from "./FormuleCompteAdmin";
-import { lireOffres } from "@/lib/abonnements/offres";
+import { lireFormulesSupplementaires, lireOffres } from "@/lib/abonnements/offres";
 import { libelleSecteurCompte } from "@/lib/entreprise/secteur";
 import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
 import { MESSAGES_ALERTE_SOCIAL } from "@/lib/meta-social/surveillance";
@@ -176,7 +176,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
         </div>
         <p className="mt-1 text-xs text-texte-secondaire">Client depuis le {formatDate(profil.created_at)}</p>
         <div className="mt-3 border-t border-bordure pt-3">
-          <FormuleCompteAdmin gestionnaireId={id} plan={plan} devise={parametresCompte?.devise_facturation === "EUR" ? "EUR" : "XOF"} offres={await lireOffres(supabase)}
+          <FormuleCompteAdmin gestionnaireId={id} plan={plan} devise={parametresCompte?.devise_facturation === "EUR" ? "EUR" : "XOF"} offres={await lireOffres(supabase)} supplementaires={(await lireFormulesSupplementaires(supabase, id)).map((f) => f.offre_code)}
             typeClient={(parametresCompte?.type_client_facturation as string | null) ?? null}
             numeroTva={(parametresCompte?.numero_tva as string | null) ?? null}
             facturationActive={!!parametresCompte?.facturation_active}

@@ -24,6 +24,8 @@ export type ClientFacture = {
 export type ContenuFacture = {
   devise: DeviseFacturation;
   offre_code: string | null;
+  // Toutes les formules facturées (principale comprise).
+  offres_codes: string[];
   lignes: LigneFacture[];
   total_ht: number;
   montant_tva: number;
@@ -113,6 +115,16 @@ export function motifsEmetteur(e: Emetteur | null): string[] {
   return m;
 }
 
+// Formule d'un métier en plus de la formule principale (migration 084).
+// `rattrapage` : jours du mois précédent, quand elle a été ajoutée après
+// l'émission de la facture de ce mois-là.
+export type FormuleSupplementaire = {
+  offre: Offre;
+  prorata: Prorata | null;
+  rattrapage: { periode: string; prorata: Prorata | null } | null;
+  commandes: { etablissement: string; nombre: number }[];
+};
+
 export function construireFacture(entree: {
   offre: Offre | null;
   devise: DeviseFacturation;
@@ -123,29 +135,44 @@ export function construireFacture(entree: {
   client: ClientFacture;
   facturationActive: boolean;
   prorata?: Prorata | null;
+  supplementaires?: FormuleSupplementaire[];
   test?: boolean;
 }): ContenuFacture {
   const { offre, devise, periode } = entree;
   const motifs: string[] = [];
   const lignes: LigneFacture[] = [];
   if (!offre) motifs.push("Formule du compte introuvable");
-  const mensuel = offre ? prixMensuel(offre, devise) : null;
-  if (offre && mensuel === null) motifs.push(`La formule ${offre.nom} n'a pas de prix en ${devise === "EUR" ? "euros" : "F CFA"}`);
-  if (offre && mensuel !== null) {
-    const p = entree.prorata;
-    if (p && p.fraction < 1) {
+  // Abonnement d'une formule pour un mois (plein, ou au prorata).
+  const abonnement = (o: Offre, mois: string, p: Prorata | null | undefined) => {
+    const mensuel = prixMensuel(o, devise);
+    if (mensuel === null) {
+      const motif = `La formule ${o.nom} n'a pas de prix en ${devise === "EUR" ? "euros" : "F CFA"}`;
+      if (!motifs.includes(motif)) motifs.push(motif);
+    } else if (p && p.fraction < 1) {
       const montant = arrondir(mensuel * p.fraction, devise);
-      lignes.push({ libelle: `Abonnement ${offre.nom} du ${p.du} au ${p.au} ${libelleMois(periode)} (prorata)`, quantite: 1, prix_unitaire: montant, montant });
+      lignes.push({ libelle: `Abonnement ${o.nom} du ${p.du} au ${p.au} ${libelleMois(mois)} (prorata)`, quantite: 1, prix_unitaire: montant, montant });
     } else {
-      lignes.push({ libelle: `Abonnement ${offre.nom} – ${libelleMois(periode)}`, quantite: 1, prix_unitaire: mensuel, montant: arrondir(mensuel, devise) });
+      lignes.push({ libelle: `Abonnement ${o.nom} – ${libelleMois(mois)}`, quantite: 1, prix_unitaire: mensuel, montant: arrondir(mensuel, devise) });
     }
-  }
-  const parCommande = offre && metierFacture(offre) ? prixCommande(offre, devise) : 0;
-  if (parCommande > 0) {
+  };
+  // Commandes du mois écoulé, au prix de la formule de leur métier.
+  const partCommandes = (o: Offre, commandes: { etablissement: string; nombre: number }[]) => {
+    const parCommande = metierFacture(o) ? prixCommande(o, devise) : 0;
+    if (parCommande <= 0) return;
     const mois = libelleMois(decalerPeriode(periode, -1));
-    for (const c of entree.commandes.filter((x) => x.nombre > 0)) {
+    for (const c of commandes.filter((x) => x.nombre > 0)) {
       lignes.push({ libelle: `Commandes prises via AkilAI – ${c.etablissement} – ${mois}`, quantite: c.nombre, prix_unitaire: parCommande, montant: arrondir(c.nombre * parCommande, devise) });
     }
+  };
+  if (offre) {
+    abonnement(offre, periode, entree.prorata);
+    partCommandes(offre, entree.commandes);
+  }
+  const supplementaires = entree.supplementaires ?? [];
+  for (const s of supplementaires) {
+    if (s.rattrapage) abonnement(s.offre, s.rattrapage.periode, s.rattrapage.prorata);
+    abonnement(s.offre, periode, s.prorata);
+    partCommandes(s.offre, s.commandes);
   }
   const total_ht = arrondir(lignes.reduce((t, l) => t + l.montant, 0), devise);
 
@@ -158,7 +185,8 @@ export function construireFacture(entree: {
   if (entree.test) motifs.unshift(MOTIF_TEST);
 
   const montant_tva = regle ? arrondir((total_ht * regle.taux) / 100, devise) : 0;
-  return { devise, offre_code: offre?.code ?? null, lignes, total_ht, montant_tva, total_ttc: arrondir(total_ht + montant_tva, devise), regle_tva: regle, motifs };
+  const offres_codes = [offre, ...supplementaires.map((s) => s.offre)].flatMap((o) => (o ? [o.code] : []));
+  return { devise, offre_code: offre?.code ?? null, offres_codes, lignes, total_ht, montant_tva, total_ttc: arrondir(total_ht + montant_tva, devise), regle_tva: regle, motifs };
 }
 
 // Lignes d'un avoir : celles de la facture, en négatif.

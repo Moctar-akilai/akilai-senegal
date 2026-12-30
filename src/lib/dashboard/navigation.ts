@@ -116,6 +116,18 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/restaurant/reglages", label: "Réglages" },
     ],
   },
+  // Module Commerce (migration 083) : catalogue et stock ; commandes à l'étape C2.
+  {
+    id: "commerce",
+    label: "Commerce",
+    icone: "ShoppingBag",
+    module: "commerce",
+    liens: [
+      { href: "/dashboard/commerce/catalogue", label: "Catalogue" },
+      { href: "/dashboard/commerce/stock", label: "Stock" },
+      { href: "/dashboard/commerce/boutiques", label: "Boutiques" },
+    ],
+  },
   { id: "agenda", label: "Agenda", icone: "Calendar", liens: [{ href: "/dashboard/agenda", label: "Agenda" }] },
   { id: "statistiques", label: "Statistiques", icone: "ChartColumn", liens: [{ href: "/dashboard/statistiques", label: "Statistiques" }] },
   // Rubrique gardée au premier niveau : l'examen Google suit le chemin

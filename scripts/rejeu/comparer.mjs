@@ -62,6 +62,8 @@ try {
   }
   const [a, b] = [lire(path.join(tmp, "avant")), lire(path.join(tmp, "apres"))];
   const bilan = { fichiers: 0, tests: 0, valeurs: 0, reponses: 0, bases: 0, ecarts: 0 };
+  // Tous les écarts comptés par test, même au-delà des 15 affichés.
+  const parTest = new Map();
   for (const f of new Set([...Object.keys(a), ...Object.keys(b)])) {
     bilan.fichiers++;
     for (const t of new Set([...Object.keys(a[f] ?? {}), ...Object.keys(b[f] ?? {})])) {
@@ -74,6 +76,8 @@ try {
         const [u, v] = [normaliser(x[i] ?? "(absent)"), normaliser(y[i] ?? "(absent)")];
         if (u === v) continue;
         echec = true;
+        const cle = `${f} > ${t} : ${/^(réponse|base) /.exec(x[i] ?? y[i] ?? "")?.[1] ?? "valeur"}`;
+        parTest.set(cle, (parTest.get(cle) ?? 0) + 1);
         if (++bilan.ecarts > 15) continue;
         let k = 0;
         while (u[k] === v[k]) k++;
@@ -81,6 +85,7 @@ try {
       }
     }
   }
+  for (const [t, n] of parTest) console.log(`${n} écart(s) : ${t}`);
   console.log(`\nRéférence ${git("rev-parse", "--short", ref)} : ${bilan.fichiers} fichiers, ${bilan.tests} tests, ${bilan.valeurs} valeurs comparées (dont ${bilan.reponses} réponses complètes de l'assistant et ${bilan.bases} états de base), ${bilan.ecarts} écart(s).`);
 } finally {
   git("worktree", "remove", "--force", racine);

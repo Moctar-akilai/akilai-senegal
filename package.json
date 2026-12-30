@@ -20,6 +20,7 @@
     "qrcode": "^1.5.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "read-excel-file": "^9.3.34",
     "recharts": "^3.10.1",
     "sharp": "^0.35.6",
     "twilio": "^6.1.0",

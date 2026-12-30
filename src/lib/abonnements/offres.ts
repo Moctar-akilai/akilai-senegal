@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { estMetierCommande } from "@/lib/commandes/metiers-commun";
-import type { Offre } from "./offres-commun";
+import type { FormuleEnPlus, Offre } from "./offres-commun";
 import type { Emetteur, RegleTva } from "./fiscalite-commun";
 
 // Formules d'abonnement (migration 078), lues côté serveur seulement.
@@ -29,6 +29,15 @@ export async function lireOffres(supabase: SupabaseClient): Promise<Offre[]> {
   }));
 }
 
+
+// Formules des autres métiers (migration 084) : d'un compte, ou de tous.
+export async function lireFormulesSupplementaires(supabase: SupabaseClient, gestionnaireId?: string): Promise<FormuleEnPlus[]> {
+  let q = supabase.from("formules_supplementaires").select("gestionnaire_id, offre_code, famille, ajoutee_le");
+  if (gestionnaireId) q = q.eq("gestionnaire_id", gestionnaireId);
+  const { data, error } = await q.order("ajoutee_le");
+  if (error) throw new Error(`formules_supplementaires : ${error.code}`);
+  return (data ?? []) as FormuleEnPlus[];
+}
 
 export async function lireEmetteur(supabase: SupabaseClient): Promise<Emetteur | null> {
   const { data } = await supabase

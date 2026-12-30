@@ -734,6 +734,363 @@ export type Database = {
           },
         ]
       }
+      commerce_mouvements_stock: {
+        Row: {
+          auteur_id: string | null
+          created_at: string
+          delta: number
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          libelle: string
+          motif: string | null
+          produit_id: string | null
+          reference: string | null
+          stock_apres: number
+          type: string
+          variante_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          auteur_id?: string | null
+          created_at?: string
+          delta: number
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          libelle: string
+          motif?: string | null
+          produit_id?: string | null
+          reference?: string | null
+          stock_apres: number
+          type: string
+          variante_id?: string | null
+        }
+        Update: {
+          auteur_id?: string | null
+          created_at?: string
+          delta?: number
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          libelle?: string
+          motif?: string | null
+          produit_id?: string | null
+          reference?: string | null
+          stock_apres?: number
+          type?: string
+          variante_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_mouvements_stock_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_mouvements_stock_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_mouvements_stock_produit_id_fkey"
+            columns: ["produit_id"]
+            isOneToOne: false
+            referencedRelation: "commerce_produits"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_mouvements_stock_variante_id_fkey"
+            columns: ["variante_id"]
+            isOneToOne: false
+            referencedRelation: "commerce_variantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commerce_produits: {
+        Row: {
+          axes: NonNullable<Json>
+          created_at: string
+          description: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          guide_tailles: string | null
+          id: string
+          marque: string | null
+          matiere: string | null
+          nom: string
+          photos: NonNullable<Json>
+          position: number
+          prix: number
+          prix_barre: number | null
+          promotion: Json | null
+          rayon_id: string | null
+          recherche: string
+          seuil_stock_bas: number
+          statut: string
+          suivi_stock: boolean
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          axes?: NonNullable<Json>
+          created_at?: string
+          description?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          guide_tailles?: string | null
+          id?: string
+          marque?: string | null
+          matiere?: string | null
+          nom: string
+          photos?: NonNullable<Json>
+          position?: number
+          prix: number
+          prix_barre?: number | null
+          promotion?: Json | null
+          rayon_id?: string | null
+          recherche?: string
+          seuil_stock_bas?: number
+          statut?: string
+          suivi_stock?: boolean
+          updated_at?: string
+        }
+        Update: {
+          axes?: NonNullable<Json>
+          created_at?: string
+          description?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          guide_tailles?: string | null
+          id?: string
+          marque?: string | null
+          matiere?: string | null
+          nom?: string
+          photos?: NonNullable<Json>
+          position?: number
+          prix?: number
+          prix_barre?: number | null
+          promotion?: Json | null
+          rayon_id?: string | null
+          recherche?: string
+          seuil_stock_bas?: number
+          statut?: string
+          suivi_stock?: boolean
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_produits_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_produits_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_produits_rayon_id_fkey"
+            columns: ["rayon_id"]
+            isOneToOne: false
+            referencedRelation: "commerce_rayons"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commerce_rayons: {
+        Row: {
+          created_at: string
+          description: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          nom: string
+          position: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          description?: string | null
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          nom: string
+          position?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          description?: string | null
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          nom?: string
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_rayons_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_rayons_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commerce_reservations: {
+        Row: {
+          created_at: string
+          expire_le: string | null
+          gestionnaire_id: string
+          id: string
+          origine: string
+          quantite: number
+          reference: string
+          statut: string
+          suivi: boolean
+          updated_at: string
+          variante_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          expire_le?: string | null
+          gestionnaire_id: string
+          id?: string
+          origine: string
+          quantite: number
+          reference: string
+          statut?: string
+          suivi?: boolean
+          updated_at?: string
+          variante_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          expire_le?: string | null
+          gestionnaire_id?: string
+          id?: string
+          origine?: string
+          quantite?: number
+          reference?: string
+          statut?: string
+          suivi?: boolean
+          updated_at?: string
+          variante_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_reservations_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_reservations_variante_id_fkey"
+            columns: ["variante_id"]
+            isOneToOne: false
+            referencedRelation: "commerce_variantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commerce_variantes: {
+        Row: {
+          actif: boolean
+          cle: string
+          code_barres: string | null
+          created_at: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id: string
+          position: number
+          prix: number | null
+          produit_id: string
+          reserve: number
+          sku: string | null
+          stock: number
+          updated_at: string
+          valeurs: string[]
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          cle?: string
+          code_barres?: string | null
+          created_at?: string
+          etablissement_id: string
+          gestionnaire_id: string
+          id?: string
+          position?: number
+          prix?: number | null
+          produit_id: string
+          reserve?: number
+          sku?: string | null
+          stock?: number
+          updated_at?: string
+          valeurs?: string[]
+        }
+        Update: {
+          actif?: boolean
+          cle?: string
+          code_barres?: string | null
+          created_at?: string
+          etablissement_id?: string
+          gestionnaire_id?: string
+          id?: string
+          position?: number
+          prix?: number | null
+          produit_id?: string
+          reserve?: number
+          sku?: string | null
+          stock?: number
+          updated_at?: string
+          valeurs?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_variantes_etablissement_id_fkey"
+            columns: ["etablissement_id"]
+            isOneToOne: false
+            referencedRelation: "restaurant_etablissements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_variantes_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_variantes_produit_id_fkey"
+            columns: ["produit_id"]
+            isOneToOne: false
+            referencedRelation: "commerce_produits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       comptes_credits: {
         Row: {
           alerte_le: string | null
@@ -2082,6 +2439,7 @@ export type Database = {
           motifs_brouillon: string[]
           numero: string | null
           offre_code: string | null
+          offres_codes: string[]
           payee_le: string | null
           pdf_chemin: string | null
           periode: string
@@ -2116,6 +2474,7 @@ export type Database = {
           motifs_brouillon?: string[]
           numero?: string | null
           offre_code?: string | null
+          offres_codes?: string[]
           payee_le?: string | null
           pdf_chemin?: string | null
           periode: string
@@ -2149,6 +2508,7 @@ export type Database = {
           motifs_brouillon?: string[]
           numero?: string | null
           offre_code?: string | null
+          offres_codes?: string[]
           payee_le?: string | null
           pdf_chemin?: string | null
           periode?: string
@@ -2275,6 +2635,46 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "profils"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      formules_supplementaires: {
+        Row: {
+          ajoutee_le: string
+          ajoutee_par: string | null
+          famille: string
+          gestionnaire_id: string
+          offre_code: string
+        }
+        ComputedFields: never
+        Insert: {
+          ajoutee_le?: string
+          ajoutee_par?: string | null
+          famille: string
+          gestionnaire_id: string
+          offre_code: string
+        }
+        Update: {
+          ajoutee_le?: string
+          ajoutee_par?: string | null
+          famille?: string
+          gestionnaire_id?: string
+          offre_code?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "formules_supplementaires_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "formules_supplementaires_offre_code_fkey"
+            columns: ["offre_code"]
+            isOneToOne: false
+            referencedRelation: "offres_abonnement"
+            referencedColumns: ["code"]
           },
         ]
       }
@@ -6580,7 +6980,84 @@ export type Database = {
           commande_id: string
           compte_le: string
           etablissement_id: string
+          metier: string
         }[]
+      }
+      commerce_ajuster_stock: {
+        Args: {
+          p_auteur: string
+          p_gestionnaire: string
+          p_motif: string
+          p_quantite: number
+          p_type: string
+          p_variante: string
+        }
+        Returns: {
+          reserve: number
+          stock: number
+        }[]
+      }
+      commerce_cloturer_reservation: {
+        Args: {
+          p_gestionnaire: string
+          p_origine: string
+          p_reference: string
+          p_statut: string
+        }
+        Returns: number
+      }
+      commerce_enregistrer_produits: {
+        Args: {
+          p_auteur: string
+          p_etablissement: string
+          p_gestionnaire: string
+          p_produits: Json
+          p_remplacer: boolean
+          p_type: string
+        }
+        Returns: {
+          cree: boolean
+          produit_id: string
+          stock_limite: boolean
+        }[]
+      }
+      commerce_expirer_reservations: {
+        Args: { p_limite?: number }
+        Returns: {
+          gestionnaire_id: string
+          origine: string
+          reference: string
+        }[]
+      }
+      commerce_lister_produits: {
+        Args: {
+          p_decalage: number
+          p_etablissement: string
+          p_filtre: string
+          p_gestionnaire: string
+          p_limite: number
+          p_mots: string[]
+          p_rayon: string
+          p_sans_rayon: boolean
+        }
+        Returns: {
+          produit_id: string
+          total: number
+        }[]
+      }
+      commerce_reserver: {
+        Args: {
+          p_articles: Json
+          p_expire_le: string
+          p_gestionnaire: string
+          p_origine: string
+          p_reference: string
+        }
+        Returns: Json
+      }
+      commerce_supprimer_produit: {
+        Args: { p_auteur: string; p_gestionnaire: string; p_produit: string }
+        Returns: boolean
       }
       comptes_a_facturer: {
         Args: Record<PropertyKey, never>
@@ -6643,6 +7120,7 @@ export type Database = {
         }
         Returns: {
           etablissement_id: string
+          metier: string
           nombre: number
         }[]
       }
