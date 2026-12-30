@@ -15,6 +15,7 @@ export async function lireStatistiquesRestaurant(
   let q = supabase
     .from("restaurant_commandes")
     .select(`${COLONNES_STAT}, demonstration`)
+    .eq("metier", "restaurant")
     .eq("gestionnaire_id", gestionnaireId)
     .gte("created_at", periodes.precedente.debut.toISOString())
     .lt("created_at", periodes.courante.fin.toISOString())
@@ -43,6 +44,7 @@ export async function lireStatistiquesFidelisation(
   let q = supabase
     .from("restaurant_commandes")
     .select("contact_id, etablissement_id, statut, total, created_at, campagne_id, remises, demonstration")
+    .eq("metier", "restaurant")
     .eq("gestionnaire_id", gestionnaireId)
     .lt("created_at", periode.fin.toISOString())
     .order("created_at", { ascending: false })

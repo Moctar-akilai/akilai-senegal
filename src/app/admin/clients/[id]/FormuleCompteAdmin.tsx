@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { afficherMessage } from "@/components/ui";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
-import { formaterPrix, prixCommande, prixMensuel, type DeviseFacturation, type Offre } from "@/lib/abonnements/offres-commun";
+import { formaterPrix, metierFacture, prixCommande, prixMensuel, type DeviseFacturation, type Offre } from "@/lib/abonnements/offres-commun";
 
 const champ = "rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 
@@ -50,7 +50,7 @@ export function FormuleCompteAdmin({
   const choisies = offres.filter((o) => o.actif || o.code === plan);
   const offre = offres.find((o) => o.code === p);
   const mensuel = offre ? prixMensuel(offre, d) : null;
-  const parCommande = offre?.famille === "restaurant" ? prixCommande(offre, d) : 0;
+  const parCommande = offre && metierFacture(offre) ? prixCommande(offre, d) : 0;
 
   async function enregistrer() {
     setEnCours(true);

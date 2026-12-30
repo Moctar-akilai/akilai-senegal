@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { MetierCommande } from "@/lib/commandes/metiers-commun";
 import { lireConsommation, type LigneCoutCommande, type TarifsCoutsReels } from "./couts-commandes-commun";
 
 // ============================================================================
@@ -33,13 +34,14 @@ export async function lireTarifsCoutsReels(supabase: SupabaseClient): Promise<Ta
 
 export type CommandeAvecCout = LigneCoutCommande & { id: string; gestionnaireId: string; statut: string; createdAt: string; figee: boolean };
 
-export async function lireCoutsCommandes(supabase: SupabaseClient, depuis: Date, jusqua: Date): Promise<{ lignes: CommandeAvecCout[]; nonCalculees: number; tronque: boolean }> {
+export async function lireCoutsCommandes(supabase: SupabaseClient, depuis: Date, jusqua: Date, metier: MetierCommande = "restaurant"): Promise<{ lignes: CommandeAvecCout[]; nonCalculees: number; tronque: boolean }> {
   const lignes: CommandeAvecCout[] = [];
   const brutes: { id: string; gestionnaire_id: string; etablissement_id: string; devise: string; statut: string; created_at: string; consommation: unknown; conversation_id: string | null }[] = [];
   for (let debut = 0; debut < MAX_COMMANDES; debut += 1000) {
     const { data, error } = await supabase
       .from("restaurant_commandes")
       .select("id, gestionnaire_id, etablissement_id, devise, statut, created_at, consommation, conversation_id, demonstration")
+      .eq("metier", metier)
       .gte("created_at", depuis.toISOString())
       .lt("created_at", jusqua.toISOString())
       .not("statut", "in", `(${STATUTS_EXCLUS.join(",")})`)

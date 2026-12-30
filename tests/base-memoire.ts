@@ -103,6 +103,12 @@ function filtreOu(expr: string): Filtre {
   return (l) => filtres.some((f) => f(l));
 }
 
+// Valeurs par défaut des colonnes sur lesquelles le code filtre.
+const DEFAUTS: Record<string, Ligne> = {
+  restaurant_etablissements: { metier: "restaurant" },
+  restaurant_commandes: { metier: "restaurant" },
+};
+
 export class BaseMemoire {
   tables: Record<string, Ligne[]> = {};
   appelsRpc: { nom: string; args: Record<string, unknown> }[] = [];
@@ -122,7 +128,7 @@ export class BaseMemoire {
 
   inserer(nom: string, ligne: Ligne) {
     this.horloge++;
-    const complete = { id: nouvelId(), created_at: new Date(this.origineDates + this.horloge).toISOString(), ...ligne };
+    const complete = { id: nouvelId(), created_at: new Date(this.origineDates + this.horloge).toISOString(), ...DEFAUTS[nom], ...ligne };
     this.table(nom).push(complete);
     return complete;
   }

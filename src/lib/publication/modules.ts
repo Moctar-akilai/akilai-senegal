@@ -12,13 +12,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // chez un client.
 // ============================================================================
 
-export const MODULES = ["publication", "restaurant"] as const;
+export const MODULES = ["publication", "restaurant", "commerce"] as const;
 export type Module = (typeof MODULES)[number];
 
 export const LIBELLE_MODULE: Record<Module, string> = {
   publication: "Publication et calendrier",
   // Module Restaurant (migration 044) : menu, puis commandes en R1-b.
   restaurant: "Restaurant",
+  // Module Commerce (migration 082) : aucun écran avant l'étape C1.
+  commerce: "Commerce et e-commerce (en préparation)",
 };
 
 export function estModule(v: unknown): v is Module {

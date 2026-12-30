@@ -15,7 +15,7 @@ export default async function DemonstrationPage() {
   const [reglages, tarifs, { data: etabs }, { data: profils }, { data: compteurs }, { data: purges }] = await Promise.all([
     lireReglagesDemoServeur(supabase),
     lireTarifsCoutsReels(supabase),
-    supabase.from("restaurant_etablissements").select("id, nom, gestionnaire_id, demonstration, commandes_actives, channel_account_id").order("created_at"),
+    supabase.from("restaurant_etablissements").select("id, nom, gestionnaire_id, demonstration, commandes_actives, channel_account_id").eq("metier", "restaurant").order("created_at"),
     supabase.from("profils").select("id, nom"),
     supabase.from("demo_compteurs").select("messages, commandes, limite_annoncee_le").eq("jour", jour).limit(100000),
     supabase.from("demo_purges").select("a_blanc, avant, bilan, erreur, created_at").order("created_at", { ascending: false }).limit(5),

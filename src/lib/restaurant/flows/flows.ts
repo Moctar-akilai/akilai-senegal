@@ -73,6 +73,7 @@ export async function accueilActuel(supabase: SupabaseClient, gestionnaireId: st
     .from("restaurant_etablissements")
     .select("id, experience")
     .eq("gestionnaire_id", gestionnaireId)
+    .eq("metier", "restaurant")
     .eq("channel_account_id", channelAccountId)
     .limit(2);
   const liste = (etabs ?? []) as { id: string; experience: unknown }[];
@@ -470,6 +471,7 @@ async function sessionApercu(supabase: SupabaseClient, jeton: string, channelAcc
     .from("restaurant_etablissements")
     .select("id")
     .eq("gestionnaire_id", gestionnaireId)
+    .eq("metier", "restaurant")
     .eq("channel_account_id", channelAccountId)
     .order("created_at", { ascending: true })
     .limit(1)

@@ -26,8 +26,8 @@ export default async function RestaurantApercu() {
     lireStatistiquesRestaurant(supabase, user.id, periodes, fuseau),
     etablissementsCommande(supabase, user.id),
     comptesPaiement(supabase, user.id),
-    supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("statut", "nouvelle"),
-    supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("paiement_statut", "a_rembourser"),
+    supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("metier", "restaurant").eq("statut", "nouvelle"),
+    supabase.from("restaurant_commandes").select("id", { count: "exact", head: true }).eq("gestionnaire_id", user.id).eq("metier", "restaurant").eq("paiement_statut", "a_rembourser"),
     lireStatistiquesFidelisation(supabase, user.id, periodes.courante),
   ]);
   const a = stats.actuelles;

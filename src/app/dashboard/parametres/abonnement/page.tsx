@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { lireOffres } from "@/lib/abonnements/offres";
-import { formaterPrix, prixCommande, prixMensuel } from "@/lib/abonnements/offres-commun";
+import { formaterPrix, metierFacture, prixCommande, prixMensuel } from "@/lib/abonnements/offres-commun";
 import { compterCommandesFacturables, lireCompteFacture } from "@/lib/abonnements/factures";
 import {
   bornesMois,
@@ -42,8 +42,9 @@ export default async function AbonnementPage() {
   const d = compte.devise;
   const periode = periodeCourante(maintenant, compte.fuseau);
   const { debut, fin } = bornesMois(periode, compte.fuseau);
-  const restaurant = offre?.famille === "restaurant";
-  const commandes = restaurant ? await compterCommandesFacturables(supabase, user.id, debut, fin).catch(() => []) : [];
+  // Métier facturé à la commande par la formule (Restaurant, Commerce).
+  const metier = metierFacture(offre);
+  const commandes = metier ? await compterCommandesFacturables(supabase, user.id, debut, fin, metier).catch(() => []) : [];
   const nbCommandes = commandes.reduce((t, c) => t + c.nombre, 0);
   const estimation = estimationProchaineFacture(offre, d, nbCommandes);
   const prochainePeriode = decalerPeriode(periode, 1);
@@ -72,7 +73,7 @@ export default async function AbonnementPage() {
             {offre && (
               <p className="mt-1 text-sm text-texte-secondaire">
                 {mensuel === null ? "Prix à confirmer avec AkilAI" : `${formaterPrix(mensuel, d)} par mois`}
-                {restaurant && prixCommande(offre, d) > 0 ? ` + ${formaterPrix(prixCommande(offre, d), d)} par commande` : ""}
+                {metier && prixCommande(offre, d) > 0 ? ` + ${formaterPrix(prixCommande(offre, d), d)} par commande` : ""}
               </p>
             )}
             {offre?.description && <p className="mt-1 text-xs text-texte-secondaire">{offre.description}</p>}
@@ -99,7 +100,7 @@ export default async function AbonnementPage() {
           <div>
             <dt className="text-xs text-texte-secondaire">Estimation de la prochaine facture (HT)</dt>
             <dd className="text-sm font-medium text-encre">{estimation.total === null ? "—" : formaterMontant(estimation.total, d)}</dd>
-            {estimation.total !== null && restaurant && (
+            {estimation.total !== null && metier && (
               <dd className="text-xs text-texte-secondaire">
                 Abonnement {libelleMois(prochainePeriode)} {formaterMontant(estimation.abonnement ?? 0, d)} + commandes de {libelleMois(periode)} {formaterMontant(estimation.commandes, d)}
               </dd>
@@ -116,7 +117,7 @@ export default async function AbonnementPage() {
         </div>
       </Carte>
 
-      {restaurant && (
+      {metier && (
         <Carte>
           <h2 className="text-base font-semibold text-encre">Commandes facturables en {libelleMois(periode)}</h2>
           <p className="mt-1 text-xs text-texte-secondaire">

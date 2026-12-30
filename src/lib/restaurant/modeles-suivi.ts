@@ -93,6 +93,7 @@ export async function assurerModelesSuiviTous(supabase: SupabaseClient, deps: De
   const { data } = await supabase
     .from("restaurant_etablissements")
     .select("gestionnaire_id, channel_account_id, experience, fidelisation")
+    .eq("metier", "restaurant")
     .eq("commandes_actives", true)
     .not("channel_account_id", "is", null)
     .limit(50);

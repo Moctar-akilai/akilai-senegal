@@ -140,6 +140,7 @@ export async function lireEtablissements(supabase: SupabaseClient, gestionnaireI
     .from("restaurant_etablissements")
     .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, demonstration")
     .eq("gestionnaire_id", gestionnaireId)
+    .eq("metier", "restaurant")
     .order("position")
     .order("created_at")
     .limit(LIMITES_MENU.etablissements);

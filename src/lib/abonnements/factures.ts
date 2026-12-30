@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { envoyerEmailAbonnement } from "@/lib/email/resend";
 import { lireEmetteur, lireOffres, lireReglesTva } from "./offres";
-import type { DeviseFacturation, Offre } from "./offres-commun";
+import type { MetierCommande } from "@/lib/commandes/metiers-commun";
+import { metierFacture, type DeviseFacturation, type Offre } from "./offres-commun";
 import type { Emetteur, RegleTva, TypeClient } from "./fiscalite-commun";
 import {
   alerteSuspensionDue,
@@ -118,16 +119,19 @@ function regrouper(lignes: { etablissement_id: string | null; nombre: number }[]
   return [...parEtab.entries()].map(([etablissement, nombre]) => ({ etablissement, nombre })).sort((a, b) => a.etablissement.localeCompare(b.etablissement));
 }
 
-// Commandes facturables (non encore facturées) d'une période.
-export async function compterCommandesFacturables(supabase: SupabaseClient, gestionnaireId: string, debut: Date, fin: Date, etablissements: string[] | null = null) {
+// Commandes facturables (non encore facturées) d'une période, du métier de la
+// formule seulement (null : tous les métiers, formule sans part par commande).
+export async function compterCommandesFacturables(supabase: SupabaseClient, gestionnaireId: string, debut: Date, fin: Date, metier: MetierCommande | null, etablissements: string[] | null = null) {
   if (debut >= fin) return [];
-  const { data, error } = await supabase.rpc("commandes_facturables", { p_gestionnaire: gestionnaireId, p_debut: debut.toISOString(), p_fin: fin.toISOString() });
+  const { data, error } = await supabase.rpc("commandes_facturables", { p_gestionnaire: gestionnaireId, p_debut: debut.toISOString(), p_fin: fin.toISOString(), p_metier: metier });
   if (error) throw new Error(`commandes_facturables : ${error.code}`);
   const lignes = (data ?? [])
     .filter((r: { etablissement_id: string | null }) => !etablissements || (r.etablissement_id && etablissements.includes(r.etablissement_id)))
     .map((r: { etablissement_id: string | null }) => ({ etablissement_id: r.etablissement_id, nombre: 1 }));
   return regrouper(lignes, await nomsEtablissements(supabase, gestionnaireId));
 }
+
+const metierCompte = (compte: CompteFacture, ref: Referentiel) => metierFacture(ref.offres.find((o) => o.code === compte.plan));
 
 function contenu(compte: CompteFacture, ref: Referentiel, periode: string, commandes: { etablissement: string; nombre: number }[], test?: OptionsTest): ContenuFacture {
   return construireFacture({
@@ -225,7 +229,7 @@ export async function preparerBrouillon(supabase: SupabaseClient, gestionnaireId
   // Commandes rattachées par un essai d'émission interrompu : libérées.
   if (existante) await supabase.from("commandes_facturees").delete().eq("facture_id", existante.id);
   const { debut, fin } = periodeCommandes(compte, referentiel, periode);
-  const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin);
+  const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, metierCompte(compte, referentiel));
   const c = contenu(compte, referentiel, periode, commandes);
   const champs = champsContenu(c, compte, referentiel);
   const requete = existante
@@ -257,10 +261,10 @@ export async function emettreFacture(
   const ref = await lireReferentiel(supabase);
   const { debut, fin } = periodeCommandes(compte, ref, f.periode);
   // Contrôle sans rien figer, puis commandes figées et contenu final.
-  const essai = contenu(compte, ref, f.periode, await compterCommandesFacturables(supabase, f.gestionnaire_id, debut, fin));
+  const essai = contenu(compte, ref, f.periode, await compterCommandesFacturables(supabase, f.gestionnaire_id, debut, fin, metierCompte(compte, ref)));
   if (!emissionPossible(essai.motifs, options.manuelle)) return { ok: false, erreur: `Facture impossible à émettre : ${essai.motifs.join(" ; ")}.` };
   await supabase.from("commandes_facturees").delete().eq("facture_id", f.id);
-  const { data: figees, error: erreurFige } = await supabase.rpc("figer_commandes_facturees", { p_facture: f.id, p_debut: debut.toISOString(), p_fin: fin.toISOString() });
+  const { data: figees, error: erreurFige } = await supabase.rpc("figer_commandes_facturees", { p_facture: f.id, p_debut: debut.toISOString(), p_fin: fin.toISOString(), p_metier: metierCompte(compte, ref) });
   if (erreurFige) return { ok: false, erreur: "Commandes impossibles à figer." };
   const noms = await nomsEtablissements(supabase, f.gestionnaire_id);
   const final = contenu(compte, ref, f.periode, regrouper((figees ?? []).map((r: { etablissement_id: string | null; nombre: number }) => ({ etablissement_id: r.etablissement_id, nombre: Number(r.nombre) })), noms));
@@ -301,7 +305,7 @@ export async function preparerBrouillonTest(supabase: SupabaseClient, gestionnai
   if (!compte) return null;
   const ref = await lireReferentiel(supabase);
   const { debut, fin } = bornesMois(decalerPeriode(periode, -1), compte.fuseau);
-  const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, test.etablissements);
+  const commandes = await compterCommandesFacturables(supabase, gestionnaireId, debut, fin, metierFacture(ref.offres.find((o) => o.code === test.offreCode)), test.etablissements);
   const c = contenu({ ...compte, devise: test.devise, facturationActiveLe: null }, ref, periode, commandes, test);
   await supabase.from("factures_abonnement").delete().eq("gestionnaire_id", gestionnaireId).eq("periode", periode).eq("test", true);
   const { data, error } = await supabase

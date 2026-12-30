@@ -91,7 +91,7 @@ export async function enregistrerFidelisation(supabase: SupabaseClient, gestionn
 // chaque envoi) : il est donc toujours à jour.
 export async function assurerSegmentsRestaurant(supabase: SupabaseClient, gestionnaireId: string): Promise<Record<string, Record<CritereRestaurant, string>>> {
   const [{ data: etabs }, { data: existants }] = await Promise.all([
-    supabase.from("restaurant_etablissements").select("id, nom, devise, fidelisation").eq("gestionnaire_id", gestionnaireId).order("position").limit(10),
+    supabase.from("restaurant_etablissements").select("id, nom, devise, fidelisation").eq("gestionnaire_id", gestionnaireId).eq("metier", "restaurant").order("position").limit(10),
     supabase.from("segments_contacts").select("id, automatique, nom, filtres, description").eq("gestionnaire_id", gestionnaireId).not("automatique", "is", null).limit(200),
   ]);
   const parCode = new Map(((existants ?? []) as { id: string; automatique: string; nom: string; filtres: unknown; description: string | null }[]).map((s) => [s.automatique, s]));

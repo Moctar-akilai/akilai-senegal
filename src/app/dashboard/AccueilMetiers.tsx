@@ -54,10 +54,11 @@ async function donneesRestaurant(supabase: SupabaseClient, g: string, fuseauComp
       .from("restaurant_commandes")
       .select("id, numero, total, devise, mode, created_at, contacts(nom, telephone)", { count: "exact" })
       .eq("gestionnaire_id", g)
+      .eq("metier", "restaurant")
       .eq("statut", "nouvelle")
       .order("created_at", { ascending: true })
       .limit(NB_LIGNES),
-    supabase.from("restaurant_commandes").select("total, devise, demonstration").eq("gestionnaire_id", g).in("statut", STATUTS_CHIFFRE).gte("created_at", debut).lt("created_at", fin).limit(2000),
+    supabase.from("restaurant_commandes").select("total, devise, demonstration").eq("gestionnaire_id", g).eq("metier", "restaurant").in("statut", STATUTS_CHIFFRE).gte("created_at", debut).lt("created_at", fin).limit(2000),
     supabase
       .from("restaurant_reclamations")
       .select("id, statut, geste, motif_transfert, created_at")

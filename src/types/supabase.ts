@@ -4362,6 +4362,7 @@ export type Database = {
           livreur_nom: string | null
           livreur_telephone: string | null
           livreurs_prevenus_le: string | null
+          metier: string
           mode: string
           motif_annulation: string | null
           motif_refus: string | null
@@ -4476,6 +4477,7 @@ export type Database = {
           livreur_nom?: string | null
           livreur_telephone?: string | null
           livreurs_prevenus_le?: string | null
+          metier?: string
           mode: string
           motif_annulation?: string | null
           motif_refus?: string | null
@@ -4589,6 +4591,7 @@ export type Database = {
           livreur_nom?: string | null
           livreur_telephone?: string | null
           livreurs_prevenus_le?: string | null
+          metier?: string
           mode?: string
           motif_annulation?: string | null
           motif_refus?: string | null
@@ -4795,6 +4798,7 @@ export type Database = {
           intervalle_retrait_minutes: number
           livraison: NonNullable<Json>
           menu_source: string
+          metier: string
           modes: string[]
           nom: string
           paiement: NonNullable<Json>
@@ -4827,6 +4831,7 @@ export type Database = {
           intervalle_retrait_minutes?: number
           livraison?: NonNullable<Json>
           menu_source?: string
+          metier?: string
           modes?: string[]
           nom: string
           paiement?: NonNullable<Json>
@@ -4858,6 +4863,7 @@ export type Database = {
           intervalle_retrait_minutes?: number
           livraison?: NonNullable<Json>
           menu_source?: string
+          metier?: string
           modes?: string[]
           nom?: string
           paiement?: NonNullable<Json>
@@ -6564,7 +6570,12 @@ export type Database = {
         Returns: undefined
       }
       commandes_facturables: {
-        Args: { p_debut: string; p_fin: string; p_gestionnaire: string }
+        Args: {
+          p_debut: string
+          p_fin: string
+          p_gestionnaire: string
+          p_metier?: string
+        }
         Returns: {
           commande_id: string
           compte_le: string
@@ -6624,7 +6635,12 @@ export type Database = {
         Returns: string[]
       }
       figer_commandes_facturees: {
-        Args: { p_debut: string; p_facture: string; p_fin: string }
+        Args: {
+          p_debut: string
+          p_facture: string
+          p_fin: string
+          p_metier?: string
+        }
         Returns: {
           etablissement_id: string
           nombre: number

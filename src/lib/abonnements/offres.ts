@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { estMetierCommande } from "@/lib/commandes/metiers-commun";
 import type { Offre } from "./offres-commun";
 import type { Emetteur, RegleTva } from "./fiscalite-commun";
 
@@ -17,7 +18,7 @@ export async function lireOffres(supabase: SupabaseClient): Promise<Offre[]> {
   return (data ?? []).map((o) => ({
     code: o.code,
     nom: o.nom,
-    famille: o.famille === "restaurant" ? "restaurant" : "assistant",
+    famille: estMetierCommande(o.famille) ? o.famille : "assistant",
     description: o.description,
     prix_mensuel_xof: n(o.prix_mensuel_xof),
     prix_mensuel_eur: n(o.prix_mensuel_eur),

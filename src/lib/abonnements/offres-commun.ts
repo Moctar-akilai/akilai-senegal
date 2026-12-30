@@ -4,9 +4,11 @@
 // aucun prix dans le code.
 // ============================================================================
 
+import { estMetierCommande, type MetierCommande } from "@/lib/commandes/metiers-commun";
+
 export type DeviseFacturation = "XOF" | "EUR";
 export const DEVISES_FACTURATION: DeviseFacturation[] = ["XOF", "EUR"];
-export type FamilleOffre = "assistant" | "restaurant";
+export type FamilleOffre = "assistant" | MetierCommande;
 
 export type Offre = {
   code: string;
@@ -24,7 +26,11 @@ export type Offre = {
 // Parité fixe du franc CFA (UEMOA) avec l'euro.
 export const XOF_PAR_EUR = 655.957;
 
-export const LIBELLE_FAMILLE: Record<FamilleOffre, string> = { assistant: "Assistant WhatsApp", restaurant: "Module Restaurant" };
+export const LIBELLE_FAMILLE: Record<FamilleOffre, string> = { assistant: "Assistant WhatsApp", restaurant: "Module Restaurant", commerce: "Module Commerce" };
+
+// Métier dont les commandes sont facturées par la formule (null : formule sans
+// part par commande). Une commande n'est jamais facturée au prix d'un autre métier.
+export const metierFacture = (o: Pick<Offre, "famille"> | null | undefined): MetierCommande | null => (o && estMetierCommande(o.famille) ? o.famille : null);
 
 export function prixMensuel(o: Offre, devise: DeviseFacturation): number | null {
   return devise === "EUR" ? o.prix_mensuel_eur : o.prix_mensuel_xof;
@@ -74,7 +80,7 @@ export function validerOffre(v: Record<string, unknown>): { ok: Offre } | { erre
   if (!/^[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9 _-]{1,39}$/.test(code)) return { erreur: "Code invalide (2 à 40 lettres, chiffres, espaces, tirets)." };
   const nom = texte("nom");
   if (nom.length < 2 || nom.length > 60) return { erreur: "Nom invalide (2 à 60 caractères)." };
-  const famille = v.famille === "restaurant" ? "restaurant" : v.famille === "assistant" ? "assistant" : null;
+  const famille = estMetierCommande(v.famille) || v.famille === "assistant" ? v.famille : null;
   if (!famille) return { erreur: "Famille invalide." };
   const description = texte("description");
   if (description.length > 300) return { erreur: "Description trop longue (300 caractères)." };

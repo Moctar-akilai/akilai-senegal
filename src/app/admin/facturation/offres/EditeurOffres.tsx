@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { afficherMessage } from "@/components/ui";
 import { ecrireAdmin } from "@/lib/admin/ecrire";
-import { LIBELLE_FAMILLE, type FamilleOffre, type Offre } from "@/lib/abonnements/offres-commun";
+import { LIBELLE_FAMILLE, metierFacture, type FamilleOffre, type Offre } from "@/lib/abonnements/offres-commun";
 
 const champ = "w-full rounded-lg border border-bordure bg-carte px-3 py-2 text-sm outline-none focus:border-bleu";
 
@@ -106,11 +106,11 @@ function FicheOffre({ initial, nouvelle, utilisation, onFini }: { initial: Broui
         </label>
         <label className="text-xs text-texte-secondaire">
           Par commande, F CFA HT
-          <input value={b.prix_commande_xof} onChange={maj("prix_commande_xof")} inputMode="decimal" disabled={b.famille !== "restaurant"} className={`${champ} mt-1 disabled:opacity-60`} />
+          <input value={b.prix_commande_xof} onChange={maj("prix_commande_xof")} inputMode="decimal" disabled={!metierFacture(b)} className={`${champ} mt-1 disabled:opacity-60`} />
         </label>
         <label className="text-xs text-texte-secondaire">
           Par commande, € HT
-          <input value={b.prix_commande_eur} onChange={maj("prix_commande_eur")} inputMode="decimal" disabled={b.famille !== "restaurant"} className={`${champ} mt-1 disabled:opacity-60`} />
+          <input value={b.prix_commande_eur} onChange={maj("prix_commande_eur")} inputMode="decimal" disabled={!metierFacture(b)} className={`${champ} mt-1 disabled:opacity-60`} />
         </label>
       </div>
       <div className="flex flex-wrap items-end gap-3">

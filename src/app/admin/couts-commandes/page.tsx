@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { lireCoutsCommandes, lireTarifsCoutsReels } from "@/lib/couts/couts-commandes";
 import { lireOffres } from "@/lib/abonnements/offres";
 import { synthetiser, eurVersDevise, type SyntheseCouts } from "@/lib/couts/couts-commandes-commun";
+import { estMetierCommande, LIBELLE_METIER_COMMANDE, METIERS_COMMANDE, type MetierCommande } from "@/lib/commandes/metiers-commun";
 import { FormulaireTarifs } from "./FormulaireTarifs";
 
 const PERIODES = [
@@ -21,8 +22,9 @@ const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)} 
 // Backoffice : coût réel moyen d'une commande prise par AkilAI (messages
 // WhatsApp, jetons OpenAI, modèles), par établissement, comparé au prix de
 // comparaison par commande. Sert à fixer les prix définitifs.
-export default async function CoutsCommandesPage({ searchParams }: { searchParams: Promise<{ periode?: string }> }) {
-  const { periode } = await searchParams;
+export default async function CoutsCommandesPage({ searchParams }: { searchParams: Promise<{ periode?: string; metier?: string }> }) {
+  const { periode, metier: metierDemande } = await searchParams;
+  const metier: MetierCommande = estMetierCommande(metierDemande) ? metierDemande : "restaurant";
   const p = PERIODES.find((x) => x.id === periode) ?? PERIODES[1];
   const supabase = createServiceClient();
   const jusqua = new Date();
@@ -30,15 +32,16 @@ export default async function CoutsCommandesPage({ searchParams }: { searchParam
 
   const [tarifsBase, { lignes, nonCalculees, tronque }, { data: etabs }, { data: profils }, offres] = await Promise.all([
     lireTarifsCoutsReels(supabase),
-    lireCoutsCommandes(supabase, depuis, jusqua),
+    lireCoutsCommandes(supabase, depuis, jusqua, metier),
     supabase.from("restaurant_etablissements").select("id, nom, gestionnaire_id"),
     supabase.from("profils").select("id, nom"),
     lireOffres(supabase),
   ]);
-  // Prix de comparaison = prix par commande de la formule Restaurant (migration 078).
-  const offreRestaurant = offres.find((o) => o.famille === "restaurant" && o.actif) ?? offres.find((o) => o.famille === "restaurant");
-  const tarifs = offreRestaurant
-    ? { ...tarifsBase, reference_commande_eur: offreRestaurant.prix_commande_eur, reference_commande_xof: offreRestaurant.prix_commande_xof }
+  // Prix de comparaison = prix par commande de la formule du métier affiché
+  // (Restaurant ou Commerce, migrations 078 et 082).
+  const offreMetier = offres.find((o) => o.famille === metier && o.actif) ?? offres.find((o) => o.famille === metier);
+  const tarifs = offreMetier
+    ? { ...tarifsBase, reference_commande_eur: offreMetier.prix_commande_eur, reference_commande_xof: offreMetier.prix_commande_xof }
     : tarifsBase;
   const nomEtab = new Map((etabs ?? []).map((e) => [e.id, e]));
   const nomCompte = new Map((profils ?? []).map((x) => [x.id, x.nom]));
@@ -56,11 +59,24 @@ export default async function CoutsCommandesPage({ searchParams }: { searchParam
         </p>
       </div>
 
+      <nav className="flex gap-1 rounded-lg border border-bordure bg-carte p-1" aria-label="Métier">
+        {METIERS_COMMANDE.map((m) => (
+          <a
+            key={m}
+            href={`/admin/couts-commandes?periode=${p.id}&metier=${m}`}
+            aria-current={m === metier ? "page" : undefined}
+            className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium ${m === metier ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"}`}
+          >
+            {LIBELLE_METIER_COMMANDE[m]}
+          </a>
+        ))}
+      </nav>
+
       <nav className="flex gap-1 rounded-lg border border-bordure bg-carte p-1" aria-label="Période">
         {PERIODES.map((x) => (
           <a
             key={x.id}
-            href={`/admin/couts-commandes?periode=${x.id}`}
+            href={`/admin/couts-commandes?periode=${x.id}&metier=${metier}`}
             aria-current={x.id === p.id ? "page" : undefined}
             className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium ${x.id === p.id ? "bg-encre text-white" : "text-texte-secondaire hover:bg-bordure/60"}`}
           >

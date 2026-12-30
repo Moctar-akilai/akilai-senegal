@@ -4,6 +4,7 @@ import { texteLienAbandon, texteLienCree, texteMessageSuivi } from "./suivi-mess
 import { envoyerInteractifWhatsApp, libelleBoutonPayer, type Interactif } from "./interactifs";
 import { totalCommande, type Remise } from "./experience-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { MESSAGE_NUMERO_AUTRE_METIER, type MetierCommande } from "@/lib/commandes/metiers-commun";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { estFuseauIana } from "@/lib/fuseaux-iana";
@@ -114,11 +115,12 @@ export async function lireEtablissementCommande(supabase: SupabaseClient, gestio
   return { ...e, reglages: lireReglages((data ?? {}) as Record<string, unknown>) };
 }
 
-export async function etablissementsCommande(supabase: SupabaseClient, gestionnaireId: string): Promise<EtablissementCommande[]> {
+export async function etablissementsCommande(supabase: SupabaseClient, gestionnaireId: string, metier: MetierCommande = "restaurant"): Promise<EtablissementCommande[]> {
   const { data } = await supabase
     .from("restaurant_etablissements")
     .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, demonstration, ${COLONNES_REGLAGES}`)
     .eq("gestionnaire_id", gestionnaireId)
+    .eq("metier", metier)
     .order("position")
     .order("created_at")
     .limit(10);
@@ -217,6 +219,8 @@ export async function enregistrerReglagesCommande(supabase: SupabaseClient, gest
     .update({ ...maj, updated_at: new Date().toISOString() })
     .eq("id", e.id)
     .eq("gestionnaire_id", gestionnaireId);
+  // Déclencheur « un numéro = un métier » (migration 082).
+  if (error?.code === "23514" && section === "commande") throw new ErreurCommande(MESSAGE_NUMERO_AUTRE_METIER, 409);
   if (error) throw new ErreurCommande("Enregistrement impossible.", 500);
 }
 

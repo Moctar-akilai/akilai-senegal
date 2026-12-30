@@ -7,7 +7,7 @@
 // ============================================================================
 
 import { localVersUtc, utcVersLocal } from "@/lib/fuseau";
-import { formaterPrix, prixCommande, prixMensuel, type DeviseFacturation, type Offre } from "./offres-commun";
+import { formaterPrix, metierFacture, prixCommande, prixMensuel, type DeviseFacturation, type Offre } from "./offres-commun";
 import { regleTvaApplicable, type Emetteur, type RegleTva, type TypeClient } from "./fiscalite-commun";
 
 export type LigneFacture = { libelle: string; quantite: number; prix_unitaire: number; montant: number };
@@ -140,7 +140,7 @@ export function construireFacture(entree: {
       lignes.push({ libelle: `Abonnement ${offre.nom} – ${libelleMois(periode)}`, quantite: 1, prix_unitaire: mensuel, montant: arrondir(mensuel, devise) });
     }
   }
-  const parCommande = offre?.famille === "restaurant" ? prixCommande(offre, devise) : 0;
+  const parCommande = offre && metierFacture(offre) ? prixCommande(offre, devise) : 0;
   if (parCommande > 0) {
     const mois = libelleMois(decalerPeriode(periode, -1));
     for (const c of entree.commandes.filter((x) => x.nombre > 0)) {
@@ -294,7 +294,7 @@ export function texteBandeau(r: Restriction): string | null {
 export function estimationProchaineFacture(offre: Offre | null, devise: DeviseFacturation, commandes: number): { abonnement: number | null; commandes: number; total: number | null } {
   if (!offre) return { abonnement: null, commandes: 0, total: null };
   const m = prixMensuel(offre, devise);
-  const c = offre.famille === "restaurant" ? arrondir(commandes * prixCommande(offre, devise), devise) : 0;
+  const c = metierFacture(offre) ? arrondir(commandes * prixCommande(offre, devise), devise) : 0;
   return { abonnement: m, commandes: c, total: m === null ? null : arrondir(m + c, devise) };
 }
 
