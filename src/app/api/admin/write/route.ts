@@ -8,6 +8,7 @@ import { STATUTS_LEAD } from "@/lib/admin/leads";
 import { POSTES_INFRA } from "@/lib/admin/finances";
 import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-credits";
 import { estActionModules, traiterActionModules } from "@/lib/admin/actions-modules";
+import { estActionCouts, traiterActionCouts } from "@/lib/admin/actions-couts";
 import { changerMetierAssistantParAdmin, changerSecteurParAdmin, modifierMetiersParAdmin } from "@/lib/entreprise/secteur";
 
 // ============================================================================
@@ -76,6 +77,8 @@ export async function POST(request: Request) {
   if (estActionCredits(action)) return traiterActionCredits(action, body, admin.id, supabase);
   // Modules à la carte, compte de test, simulation de publication (phase 2a).
   if (estActionModules(action)) return traiterActionModules(action, body, admin.id, supabase);
+  // Tarifs du coût réel par commande (migration 077).
+  if (estActionCouts(action)) return traiterActionCouts(action, body, admin.id, supabase);
 
   switch (action) {
     case "automatisation.setStatut": {

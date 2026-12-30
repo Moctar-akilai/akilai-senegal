@@ -24,13 +24,17 @@ export type ResumeMesures = {
   attente_ms: number | null;
   premier_envoi_ms: number | null;
   supabase: { requetes: number; total_ms: number };
-  openai: { appels: number; total_ms: number; modeles: string[] };
+  // jetons : par modèle (entrée, sortie, appels), pour le coût réel par commande (migration 077).
+  openai: { appels: number; total_ms: number; modeles: string[]; jetons?: Record<string, JetonsModele> };
   outils: { nom: string; duree: number }[];
   twilio: { appels: number; total_ms: number };
   etapes: EtapeMesuree[];
 };
 
+export type JetonsModele = { entree: number; sortie: number; appels: number };
+
 export class Chrono {
+  readonly jetons: Record<string, JetonsModele> = {};
   readonly origine: number;
   readonly debutTraitement: number;
   readonly etapes: EtapeMesuree[] = [];
@@ -59,6 +63,13 @@ export class Chrono {
     }
   }
 
+  noterJetons(modele: string, entree: number, sortie: number) {
+    const j = (this.jetons[modele] ??= { entree: 0, sortie: 0, appels: 0 });
+    j.entree += Math.max(0, Math.round(entree) || 0);
+    j.sortie += Math.max(0, Math.round(sortie) || 0);
+    j.appels += 1;
+  }
+
   envoiFait() {
     if (this.premierEnvoi == null) this.premierEnvoi = Date.now() - this.origine;
   }
@@ -74,7 +85,7 @@ export class Chrono {
       attente_ms: this.debutTraitement > this.origine ? this.debutTraitement - this.origine : this.debutTraitement === this.origine ? 0 : null,
       premier_envoi_ms: this.premierEnvoi,
       supabase: { requetes: sb.length, total_ms: total(sb) },
-      openai: { appels: oa.length, total_ms: total(oa), modeles: [...new Set(oa.map((e) => e.etape.slice(7)))] },
+      openai: { appels: oa.length, total_ms: total(oa), modeles: [...new Set(oa.map((e) => e.etape.slice(7)))], ...(Object.keys(this.jetons).length ? { jetons: { ...this.jetons } } : {}) },
       outils: somme("outil:").map((e) => ({ nom: e.etape.slice(6), duree: e.duree })),
       twilio: { appels: tw.length, total_ms: total(tw) },
       // Étapes significatives (> 40 ms) ou non Supabase, pour garder la trace courte.
@@ -97,6 +108,13 @@ export function avecChrono<T>(chrono: Chrono, f: () => Promise<T>): Promise<T> {
 export function mesurer<T>(etape: string, f: () => Promise<T>): Promise<T> {
   const c = stockage.getStore();
   return c ? c.mesurer(etape, f) : f();
+}
+
+// Jetons d'une réponse OpenAI (champ usage), notés si un chrono est actif.
+export function noterJetonsOpenAI(modele: string | null | undefined, usage: { prompt_tokens?: number | null; completion_tokens?: number | null } | null | undefined) {
+  const c = stockage.getStore();
+  if (!c || !modele || !usage) return;
+  c.noterJetons(modele, usage.prompt_tokens ?? 0, usage.completion_tokens ?? 0);
 }
 
 // Nom court d'une requête Supabase : table, rpc ou stockage.

@@ -2,7 +2,7 @@ import { prenomPlausible, textePromptMemoire, type MemoireContact } from "@/lib/
 import { consignesCollaboration, NOM_OUTIL_RECOMMANDER, OUTIL_RECOMMANDER } from "./collaboration-commun";
 import { executerRecommandation, type ContexteCollaboration } from "./collaboration";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
-import { chronoActuel, mesurer } from "@/lib/mesures/chrono";
+import { chronoActuel, mesurer, noterJetonsOpenAI } from "@/lib/mesures/chrono";
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
@@ -495,7 +495,13 @@ async function genererReponseInterne(
     const dernier = [...historique].reverse().find((m) => m.direction === "entrant");
     if (!rendezVousPendantCommande(contexte.restaurant, dernier?.contenu)) parametres = { ...parametres, outil_prise_rdv_actif: false };
   }
-  const creerCompletion = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
+  const creerBrut = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
+  // Jetons de chaque réponse gardés dans les mesures du message reçu (coût réel par commande).
+  const creerCompletion: typeof creerBrut = async (r) => {
+    const c = await creerBrut(r);
+    noterJetonsOpenAI(r.model, c?.usage);
+    return c;
+  };
   const executerOutil = deps.executerOutil ?? executerOutilRendezVous;
   const traces: TraceOutil[] = [];
   const echecs: Record<string, number> = { ...(contexte.echecsOutils ?? {}) };

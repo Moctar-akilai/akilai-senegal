@@ -1004,6 +1004,7 @@ export type Database = {
           resume_echecs: number
           resume_le: string | null
           statut: string
+          transfert_relance_le: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -1030,6 +1031,7 @@ export type Database = {
           resume_echecs?: number
           resume_le?: string | null
           statut?: string
+          transfert_relance_le?: string | null
           updated_at?: string
         }
         Update: {
@@ -1055,6 +1057,7 @@ export type Database = {
           resume_echecs?: number
           resume_le?: string | null
           statut?: string
+          transfert_relance_le?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -3768,8 +3771,11 @@ export type Database = {
       }
       restaurant_commandes: {
         Row: {
+          acceptee_auto: boolean
           acceptee_le: string | null
           adresse: Json | null
+          alerte_acceptation_le: string | null
+          alerte_finale_le: string | null
           alertes_allergie: NonNullable<Json>
           allergie_signalee_le: string | null
           annulee_le: string | null
@@ -3777,6 +3783,7 @@ export type Database = {
           caisse_modifications: Json | null
           campagne_id: string | null
           canal: string
+          consommation: Json | null
           contact_id: string | null
           conversation_id: string | null
           course_commandee_le: string | null
@@ -3801,6 +3808,11 @@ export type Database = {
           hubrise_tentatives: number
           id: string
           intervention_humaine: boolean | null
+          lien_echec_le: string | null
+          lien_erreur: string | null
+          lien_essais: number
+          lien_relance_fin: string | null
+          lien_relance_le: string | null
           livraison_annulee_par_restaurant: boolean
           livraison_arrivee_eta: string | null
           livraison_bascule_de: string | null
@@ -3872,8 +3884,11 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          acceptee_auto?: boolean
           acceptee_le?: string | null
           adresse?: Json | null
+          alerte_acceptation_le?: string | null
+          alerte_finale_le?: string | null
           alertes_allergie?: NonNullable<Json>
           allergie_signalee_le?: string | null
           annulee_le?: string | null
@@ -3881,6 +3896,7 @@ export type Database = {
           caisse_modifications?: Json | null
           campagne_id?: string | null
           canal: string
+          consommation?: Json | null
           contact_id?: string | null
           conversation_id?: string | null
           course_commandee_le?: string | null
@@ -3905,6 +3921,11 @@ export type Database = {
           hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
+          lien_echec_le?: string | null
+          lien_erreur?: string | null
+          lien_essais?: number
+          lien_relance_fin?: string | null
+          lien_relance_le?: string | null
           livraison_annulee_par_restaurant?: boolean
           livraison_arrivee_eta?: string | null
           livraison_bascule_de?: string | null
@@ -3975,8 +3996,11 @@ export type Database = {
           vente_additionnelle?: Json | null
         }
         Update: {
+          acceptee_auto?: boolean
           acceptee_le?: string | null
           adresse?: Json | null
+          alerte_acceptation_le?: string | null
+          alerte_finale_le?: string | null
           alertes_allergie?: NonNullable<Json>
           allergie_signalee_le?: string | null
           annulee_le?: string | null
@@ -3984,6 +4008,7 @@ export type Database = {
           caisse_modifications?: Json | null
           campagne_id?: string | null
           canal?: string
+          consommation?: Json | null
           contact_id?: string | null
           conversation_id?: string | null
           course_commandee_le?: string | null
@@ -4008,6 +4033,11 @@ export type Database = {
           hubrise_tentatives?: number
           id?: string
           intervention_humaine?: boolean | null
+          lien_echec_le?: string | null
+          lien_erreur?: string | null
+          lien_essais?: number
+          lien_relance_fin?: string | null
+          lien_relance_le?: string | null
           livraison_annulee_par_restaurant?: boolean
           livraison_arrivee_eta?: string | null
           livraison_bascule_de?: string | null
@@ -4223,6 +4253,7 @@ export type Database = {
       }
       restaurant_etablissements: {
         Row: {
+          acceptation_auto_payees: boolean
           adresse_id: string | null
           cadence_max_par_creneau: number | null
           channel_account_id: string | null
@@ -4253,6 +4284,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          acceptation_auto_payees?: boolean
           adresse_id?: string | null
           cadence_max_par_creneau?: number | null
           channel_account_id?: string | null
@@ -4282,6 +4314,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          acceptation_auto_payees?: boolean
           adresse_id?: string | null
           cadence_max_par_creneau?: number | null
           channel_account_id?: string | null
@@ -5038,6 +5071,7 @@ export type Database = {
           table_nom: string | null
           telephone_client: string | null
           updated_at: string
+          validation_demandee: string | null
           vente_additionnelle: string | null
           vente_detail: Json | null
         }
@@ -5071,6 +5105,7 @@ export type Database = {
           table_nom?: string | null
           telephone_client?: string | null
           updated_at?: string
+          validation_demandee?: string | null
           vente_additionnelle?: string | null
           vente_detail?: Json | null
         }
@@ -5103,6 +5138,7 @@ export type Database = {
           table_nom?: string | null
           telephone_client?: string | null
           updated_at?: string
+          validation_demandee?: string | null
           vente_additionnelle?: string | null
           vente_detail?: Json | null
         }
@@ -5724,6 +5760,51 @@ export type Database = {
           },
         ]
       }
+      tarifs_couts_reels: {
+        Row: {
+          id: boolean
+          openai_usd_par_million: NonNullable<Json>
+          reference_commande_eur: number
+          reference_commande_xof: number
+          taux_usd_eur: number
+          twilio_entrant_usd: number
+          twilio_sortant_usd: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          openai_usd_par_million?: NonNullable<Json>
+          reference_commande_eur?: number
+          reference_commande_xof?: number
+          taux_usd_eur?: number
+          twilio_entrant_usd?: number
+          twilio_sortant_usd?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          id?: boolean
+          openai_usd_par_million?: NonNullable<Json>
+          reference_commande_eur?: number
+          reference_commande_xof?: number
+          taux_usd_eur?: number
+          twilio_entrant_usd?: number
+          twilio_sortant_usd?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tarifs_couts_reels_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tarifs_credits: {
         Row: {
           actif: boolean
@@ -5937,6 +6018,10 @@ export type Database = {
           solde: number
         }[]
       }
+      calculer_consommation_commande: {
+        Args: { p_commande: string }
+        Returns: Json
+      }
       campagnes_a_traiter: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -5981,6 +6066,10 @@ export type Database = {
       evenements_webhook_a_reprendre: {
         Args: { p_limite?: number; p_max_tentatives?: number }
         Returns: string[]
+      }
+      figer_consommation_commandes: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
       migrer_conversations_whatsapp: {
         Args: Record<PropertyKey, never>
