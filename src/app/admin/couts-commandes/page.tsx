@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { lireCoutsCommandes, lireTarifsCoutsReels } from "@/lib/couts/couts-commandes";
+import { lireOffres } from "@/lib/abonnements/offres";
 import { synthetiser, eurVersDevise, type SyntheseCouts } from "@/lib/couts/couts-commandes-commun";
 import { FormulaireTarifs } from "./FormulaireTarifs";
 
@@ -27,12 +28,18 @@ export default async function CoutsCommandesPage({ searchParams }: { searchParam
   const jusqua = new Date();
   const depuis = new Date(jusqua.getTime() - p.jours * 24 * 3600 * 1000);
 
-  const [tarifs, { lignes, nonCalculees, tronque }, { data: etabs }, { data: profils }] = await Promise.all([
+  const [tarifsBase, { lignes, nonCalculees, tronque }, { data: etabs }, { data: profils }, offres] = await Promise.all([
     lireTarifsCoutsReels(supabase),
     lireCoutsCommandes(supabase, depuis, jusqua),
     supabase.from("restaurant_etablissements").select("id, nom, gestionnaire_id"),
     supabase.from("profils").select("id, nom"),
+    lireOffres(supabase),
   ]);
+  // Prix de comparaison = prix par commande de la formule Restaurant (migration 078).
+  const offreRestaurant = offres.find((o) => o.famille === "restaurant" && o.actif) ?? offres.find((o) => o.famille === "restaurant");
+  const tarifs = offreRestaurant
+    ? { ...tarifsBase, reference_commande_eur: offreRestaurant.prix_commande_eur, reference_commande_xof: offreRestaurant.prix_commande_xof }
+    : tarifsBase;
   const nomEtab = new Map((etabs ?? []).map((e) => [e.id, e]));
   const nomCompte = new Map((profils ?? []).map((x) => [x.id, x.nom]));
   const synthese = synthetiser(lignes, tarifs);

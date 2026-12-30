@@ -1486,6 +1486,60 @@ export type Database = {
         }
         Relationships: []
       }
+      emetteur_facturation: {
+        Row: {
+          adresse: string
+          conditions_paiement: string
+          email: string
+          forme_juridique: string
+          id: boolean
+          identifiants: NonNullable<Json>
+          mentions_pied: string
+          pays: string
+          raison_sociale: string
+          telephone: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          adresse?: string
+          conditions_paiement?: string
+          email?: string
+          forme_juridique?: string
+          id?: boolean
+          identifiants?: NonNullable<Json>
+          mentions_pied?: string
+          pays?: string
+          raison_sociale?: string
+          telephone?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          adresse?: string
+          conditions_paiement?: string
+          email?: string
+          forme_juridique?: string
+          id?: boolean
+          identifiants?: NonNullable<Json>
+          mentions_pied?: string
+          pays?: string
+          raison_sociale?: string
+          telephone?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "emetteur_facturation_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       envois_automatiques: {
         Row: {
           contact_id: string | null
@@ -2816,6 +2870,63 @@ export type Database = {
           },
         ]
       }
+      offres_abonnement: {
+        Row: {
+          actif: boolean
+          code: string
+          created_at: string
+          description: string | null
+          famille: string
+          nom: string
+          ordre: number
+          prix_commande_eur: number
+          prix_commande_xof: number
+          prix_mensuel_eur: number | null
+          prix_mensuel_xof: number | null
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          code: string
+          created_at?: string
+          description?: string | null
+          famille: string
+          nom: string
+          ordre?: number
+          prix_commande_eur?: number
+          prix_commande_xof?: number
+          prix_mensuel_eur?: number | null
+          prix_mensuel_xof?: number | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          actif?: boolean
+          code?: string
+          created_at?: string
+          description?: string | null
+          famille?: string
+          nom?: string
+          ordre?: number
+          prix_commande_eur?: number
+          prix_commande_xof?: number
+          prix_mensuel_eur?: number | null
+          prix_mensuel_xof?: number | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "offres_abonnement_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       parametres_compte: {
         Row: {
           assistant_nom: string
@@ -2825,6 +2936,7 @@ export type Database = {
           collaboration_assistants: boolean
           created_at: string
           crm_actif: string
+          devise_facturation: string
           fuseau_confirme_le: string | null
           fuseau_horaire: string
           gestionnaire_id: string
@@ -2832,12 +2944,14 @@ export type Database = {
           langue: string
           limite_assistants: number
           modules_actifs: string[]
+          numero_tva: string | null
           outil_faq_actif: boolean
           outil_infos_pratiques_actif: boolean
           outil_prise_rdv_actif: boolean
           outil_transfert_humain_actif: boolean
           plan: string
           publication_simulation: boolean
+          type_client_facturation: string | null
           updated_at: string
           validation_publication: boolean
           whatsapp_mode_connexion: string
@@ -2853,6 +2967,7 @@ export type Database = {
           collaboration_assistants?: boolean
           created_at?: string
           crm_actif?: string
+          devise_facturation?: string
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id: string
@@ -2860,12 +2975,14 @@ export type Database = {
           langue?: string
           limite_assistants?: number
           modules_actifs?: string[]
+          numero_tva?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
           publication_simulation?: boolean
+          type_client_facturation?: string | null
           updated_at?: string
           validation_publication?: boolean
           whatsapp_mode_connexion?: string
@@ -2880,6 +2997,7 @@ export type Database = {
           collaboration_assistants?: boolean
           created_at?: string
           crm_actif?: string
+          devise_facturation?: string
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id?: string
@@ -2887,12 +3005,14 @@ export type Database = {
           langue?: string
           limite_assistants?: number
           modules_actifs?: string[]
+          numero_tva?: string | null
           outil_faq_actif?: boolean
           outil_infos_pratiques_actif?: boolean
           outil_prise_rdv_actif?: boolean
           outil_transfert_humain_actif?: boolean
           plan?: string
           publication_simulation?: boolean
+          type_client_facturation?: string | null
           updated_at?: string
           validation_publication?: boolean
           whatsapp_mode_connexion?: string
@@ -2906,6 +3026,13 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "profils"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "parametres_compte_plan_fkey"
+            columns: ["plan"]
+            isOneToOne: false
+            referencedRelation: "offres_abonnement"
+            referencedColumns: ["code"]
           },
         ]
       }
@@ -3495,6 +3622,60 @@ export type Database = {
           {
             foreignKeyName: "recommandations_assistants_gestionnaire_id_fkey"
             columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      regles_tva: {
+        Row: {
+          actif: boolean
+          autoliquidation: boolean
+          created_at: string
+          exige_numero_tva: boolean
+          id: string
+          libelle: string
+          mention: string
+          pays: string
+          taux: number
+          type_client: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actif?: boolean
+          autoliquidation?: boolean
+          created_at?: string
+          exige_numero_tva?: boolean
+          id?: string
+          libelle: string
+          mention?: string
+          pays: string
+          taux: number
+          type_client: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          actif?: boolean
+          autoliquidation?: boolean
+          created_at?: string
+          exige_numero_tva?: boolean
+          id?: string
+          libelle?: string
+          mention?: string
+          pays?: string
+          taux?: number
+          type_client?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "regles_tva_updated_by_fkey"
+            columns: ["updated_by"]
             isOneToOne: false
             referencedRelation: "profils"
             referencedColumns: ["id"]

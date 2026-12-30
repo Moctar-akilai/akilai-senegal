@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/service";
-import { PRIX_PLANS } from "@/lib/admin/plans";
+import { lireOffres } from "@/lib/abonnements/offres";
+import { mrrXof } from "@/lib/abonnements/offres-commun";
 import { MessagesBarChart, RepartitionPlansChart } from "./AdminCharts";
 import { StatutsAutomatisationsChart } from "@/app/dashboard/ApercuCharts";
 import { AlertesAdmin, type Alerte } from "./AlertesAdmin";
@@ -63,7 +64,7 @@ export default async function AdminVueEnsemblePage() {
     { data: ticketsAnciensOuverts },
     { data: automatisationsErreur },
   ] = await Promise.all([
-    supabase.from("parametres_compte").select("gestionnaire_id, plan").in("gestionnaire_id", idsClients),
+    supabase.from("parametres_compte").select("gestionnaire_id, plan, devise_facturation").in("gestionnaire_id", idsClients),
     supabase.from("automatisations").select("gestionnaire_id, statut").in("gestionnaire_id", idsClients),
     supabase
       .from("tickets")
@@ -104,7 +105,8 @@ export default async function AdminVueEnsemblePage() {
   const nbClientsTotal = idsClients.length;
 
   // ---- MRR estimé ----
-  const mrrEstime = (parametresComptes ?? []).reduce((total, pc) => total + (PRIX_PLANS[pc.plan] ?? 0), 0);
+  // Part fixe des formules (migration 078), comptes en euros convertis en F CFA.
+  const mrrEstime = mrrXof(parametresComptes ?? [], await lireOffres(supabase));
 
   // ---- Nouveaux clients ce mois ----
   const nbNouveauxClients = (profilsClients ?? []).filter((p) => p.created_at >= debutMois).length;
@@ -220,8 +222,8 @@ export default async function AdminVueEnsemblePage() {
         ))}
       </div>
       <p className="-mt-4 text-xs text-texte-secondaire">
-        MRR estimé à partir du plan déclaré de chaque client (parametres_compte.plan) — aucun suivi de
-        paiement réel n&apos;existe encore en base, ce chiffre est indicatif.
+        MRR estimé à partir de la formule de chaque client (part fixe, prix réglés dans Facturation → Formules ;
+        comptes facturés en euros convertis en F CFA) — aucun suivi de paiement réel n&apos;existe encore, ce chiffre est indicatif.
       </p>
 
       <div className="grid gap-4 lg:grid-cols-3">

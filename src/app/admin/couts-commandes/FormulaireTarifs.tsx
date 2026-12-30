@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { afficherMessage } from "@/components/ui";
@@ -70,16 +71,10 @@ export function FormulaireTarifs({ tarifs }: { tarifs: TarifsCoutsReels }) {
         </button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs text-texte-secondaire">
-          Prix de comparaison par commande (€ HT)
-          <input value={v.reference_commande_eur} onChange={maj("reference_commande_eur")} inputMode="decimal" className={`${champ} mt-1`} />
-        </label>
-        <label className="text-xs text-texte-secondaire">
-          Prix de comparaison par commande (F CFA)
-          <input value={v.reference_commande_xof} onChange={maj("reference_commande_xof")} inputMode="decimal" className={`${champ} mt-1`} />
-        </label>
-      </div>
+      <p className="text-xs text-texte-secondaire">
+        Prix de comparaison : prix par commande de la formule Restaurant, réglé dans{" "}
+        <Link href="/admin/facturation/offres" className="font-medium text-bleu-texte">Facturation → Formules et prix</Link>.
+      </p>
 
       <button type="button" onClick={enregistrer} disabled={enCours} className="rounded-lg bg-encre px-4 py-2 text-sm font-medium text-white hover:bg-encre-survol disabled:opacity-50">
         {enCours ? "Enregistrement…" : "Enregistrer les tarifs"}

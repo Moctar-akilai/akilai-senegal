@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
-import { PRIX_PLANS } from "@/lib/admin/plans";
-
-const PLANS = Object.keys(PRIX_PLANS);
+import { lireOffres } from "@/lib/abonnements/offres";
 
 function debutMoisISO() {
   const maintenant = new Date();
@@ -33,10 +31,12 @@ export default async function AdminClientsPage({
 }) {
   const { q, plan: filtrePlanParam, statut: filtreStatutParam } = await searchParams;
   const recherche = (q ?? "").trim().toLowerCase();
-  const filtrePlan = PLANS.includes(filtrePlanParam ?? "") ? filtrePlanParam! : "";
   const filtreStatut = filtreStatutParam === "actif" || filtreStatutParam === "inactif" ? filtreStatutParam : "";
 
   const supabase = createServiceClient();
+  // Formules réglées dans le backoffice (migration 078).
+  const PLANS = (await lireOffres(supabase)).map((o) => o.code);
+  const filtrePlan = PLANS.includes(filtrePlanParam ?? "") ? filtrePlanParam! : "";
 
   const { data: profilsClients } = await supabase
     .from("profils")

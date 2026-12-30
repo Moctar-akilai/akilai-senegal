@@ -6,6 +6,8 @@ import { ClientTabs } from "./ClientTabs";
 import { LimiteAssistantsForm } from "./LimiteAssistantsForm";
 import { ChangerSecteurAdmin } from "./ChangerSecteurAdmin";
 import { MetiersCompteAdmin } from "./MetiersCompteAdmin";
+import { FormuleCompteAdmin } from "./FormuleCompteAdmin";
+import { lireOffres } from "@/lib/abonnements/offres";
 import { libelleSecteurCompte } from "@/lib/entreprise/secteur";
 import { MESSAGES_ALERTE } from "@/lib/whatsapp/surveillance";
 import { MESSAGES_ALERTE_SOCIAL } from "@/lib/meta-social/surveillance";
@@ -63,7 +65,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: profilEntreprise },
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
-    supabase.from("parametres_compte").select("plan, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("parametres_compte").select("plan, devise_facturation, type_client_facturation, numero_tva, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
     supabase.from("automatisations").select("id, nom, type, statut, description, metier_code").eq("gestionnaire_id", id),
     supabase
       .from("tickets")
@@ -173,6 +175,12 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
           </div>
         </div>
         <p className="mt-1 text-xs text-texte-secondaire">Client depuis le {formatDate(profil.created_at)}</p>
+        <div className="mt-3 border-t border-bordure pt-3">
+          <FormuleCompteAdmin gestionnaireId={id} plan={plan} devise={parametresCompte?.devise_facturation === "EUR" ? "EUR" : "XOF"} offres={await lireOffres(supabase)}
+            typeClient={(parametresCompte?.type_client_facturation as string | null) ?? null}
+            numeroTva={(parametresCompte?.numero_tva as string | null) ?? null}
+          />
+        </div>
         <div className="mt-3 border-t border-bordure pt-3">
           <LimiteAssistantsForm gestionnaireId={id} limiteInitiale={parametresCompte?.limite_assistants ?? 1} />
         </div>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
-import { PRIX_PLANS } from "@/lib/admin/plans";
+import { lireOffres } from "@/lib/abonnements/offres";
 import { calculerStatutPaiement, type StatutPaiement, type SantePaiement } from "@/lib/admin/facturation";
 import { AbonnementLigne, type AbonnementAffiche } from "./AbonnementLigne";
 import { BoutonAjouterAbonnement } from "./BoutonAjouterAbonnement";
@@ -22,6 +22,8 @@ export default async function AdminFacturationPage({
   const ongletActif = ONGLETS.find((o) => o.id === ongletParam) ?? ONGLETS[0];
 
   const supabase = createServiceClient();
+  // Prix mensuels en F CFA des formules (migration 078), pour pré-remplir un abonnement.
+  const prixPlans = Object.fromEntries((await lireOffres(supabase)).filter((o) => o.prix_mensuel_xof !== null).map((o) => [o.code, o.prix_mensuel_xof as number]));
 
   const [{ data: abonnementsBruts }, { data: profilsClients }, { data: parametresComptes }] = await Promise.all([
     supabase.from("abonnements").select("*, profils(nom)"),
@@ -80,8 +82,14 @@ export default async function AdminFacturationPage({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-semibold text-encre">Facturation &amp; Paiements</h1>
-        <BoutonAjouterAbonnement clients={clientsSansAbonnement} prixPlans={PRIX_PLANS} />
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-encre">Facturation &amp; Paiements</h1>
+          <div className="flex flex-wrap gap-x-4 text-sm font-medium text-bleu-texte">
+            <Link href="/admin/facturation/offres">Formules et prix →</Link>
+            <Link href="/admin/facturation/mentions">Mentions légales et TVA →</Link>
+          </div>
+        </div>
+        <BoutonAjouterAbonnement clients={clientsSansAbonnement} prixPlans={prixPlans} />
       </div>
 
       <ExportCsvForm />

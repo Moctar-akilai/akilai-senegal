@@ -1,11 +1,13 @@
 import { createServiceClient } from "@/lib/supabase/service";
-import { PRIX_PLANS } from "@/lib/admin/plans";
+import { lireOffres } from "@/lib/abonnements/offres";
 import type { Lead, StatutLead } from "@/lib/admin/leads";
 import { LeadsKanban } from "./LeadsKanban";
 import { BoutonNouveauLead } from "./BoutonNouveauLead";
 
 export default async function AdminCrmPage() {
   const supabase = createServiceClient();
+  // Prix mensuels en F CFA des formules (migration 078).
+  const prixXof = new Map((await lireOffres(supabase)).map((o) => [o.code, o.prix_mensuel_xof ?? 0]));
   const { data: leadsBruts } = await supabase.from("leads").select("*").order("created_at", { ascending: false });
 
   const leads: Lead[] = (leadsBruts ?? []).map((l) => ({
@@ -30,7 +32,7 @@ export default async function AdminCrmPage() {
   const tauxConversion = nbNonProspect > 0 ? Math.round((nbGagnes / nbNonProspect) * 100) : 0;
   const caPipelineEstime = leads
     .filter((l) => l.statut !== "gagne" && l.statut !== "perdu" && l.planEstime)
-    .reduce((total, l) => total + (PRIX_PLANS[l.planEstime as string] ?? 0), 0);
+    .reduce((total, l) => total + (prixXof.get(l.planEstime as string) ?? 0), 0);
 
   const kpis = [
     { label: "Total leads", valeur: totalLeads },
