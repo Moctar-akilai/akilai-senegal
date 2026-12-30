@@ -87,6 +87,7 @@ export default async function AdminFacturationPage({
           <div className="flex flex-wrap gap-x-4 text-sm font-medium text-bleu-texte">
             <Link href="/admin/facturation/offres">Formules et prix →</Link>
             <Link href="/admin/facturation/mentions">Mentions légales et TVA →</Link>
+            <Link href="/admin/facturation/factures">Factures d&apos;abonnement →</Link>
           </div>
         </div>
         <BoutonAjouterAbonnement clients={clientsSansAbonnement} prixPlans={prixPlans} />

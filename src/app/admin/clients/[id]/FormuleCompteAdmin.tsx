@@ -16,6 +16,8 @@ export function FormuleCompteAdmin({
   offres,
   typeClient,
   numeroTva,
+  facturationActive,
+  adresseFacturation,
 }: {
   gestionnaireId: string;
   plan: string;
@@ -23,6 +25,8 @@ export function FormuleCompteAdmin({
   offres: Offre[];
   typeClient: string | null;
   numeroTva: string | null;
+  facturationActive: boolean;
+  adresseFacturation: string | null;
 }) {
   const router = useRouter();
   const [p, setP] = useState(plan);
@@ -31,6 +35,18 @@ export function FormuleCompteAdmin({
   const [type, setType] = useState(typeClient ?? "");
   const [tva, setTva] = useState(numeroTva ?? "");
   const [enCoursFiscal, setEnCoursFiscal] = useState(false);
+  const [active, setActive] = useState(facturationActive);
+  const [adresse, setAdresse] = useState(adresseFacturation ?? "");
+  const [enCoursActive, setEnCoursActive] = useState(false);
+
+  async function enregistrerActive() {
+    if (active && !facturationActive && !window.confirm("Activer la facturation de ce compte ? Le 1er du mois, sa facture sera émise et numérotée si les mentions légales et la TVA sont remplies.")) return;
+    setEnCoursActive(true);
+    const r = await ecrireAdmin("client.facturationActive", { gestionnaireId, facturationActive: active, adresseFacturation: adresse });
+    setEnCoursActive(false);
+    afficherMessage(r.ok ? { ok: true, texte: "Facturation enregistrée" } : { ok: false, texte: r.error });
+    if (r.ok) router.refresh();
+  }
   const choisies = offres.filter((o) => o.actif || o.code === plan);
   const offre = offres.find((o) => o.code === p);
   const mensuel = offre ? prixMensuel(offre, d) : null;
@@ -53,7 +69,7 @@ export function FormuleCompteAdmin({
   }
 
   return (
-    <div className="space-y-2">
+    <div id="facturation" className="space-y-2">
       <p className="text-sm font-medium text-encre">Formule d&apos;abonnement</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <select aria-label="Formule" value={p} onChange={(e) => setP(e.target.value)} className={champ}>
@@ -89,6 +105,22 @@ export function FormuleCompteAdmin({
         </button>
       </div>
       <p className="text-xs text-texte-secondaire">Le pays du client vient de son profil d&apos;entreprise ; type et numéro de TVA choisissent la règle de TVA de ses factures.</p>
+      <div className="space-y-2 border-t border-bordure pt-3">
+        <label className="block text-xs text-texte-secondaire">
+          Adresse de facturation (imprimée sur les factures)
+          <textarea value={adresse} onChange={(e) => setAdresse(e.target.value)} rows={2} maxLength={300} className={`${champ} mt-1 w-full`} />
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-encre">
+            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+            Facturation active (factures émises et numérotées automatiquement)
+          </label>
+          <button type="button" onClick={enregistrerActive} disabled={enCoursActive || (active === facturationActive && adresse === (adresseFacturation ?? ""))} className="rounded-lg border border-bordure px-3 py-2 text-sm text-encre hover:bg-bordure/60 disabled:opacity-50">
+            {enCoursActive ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </div>
+        <p className="text-xs text-texte-secondaire">Sans cela, la facture du mois reste un brouillon visible seulement dans Facturation → Factures d&apos;abonnement.</p>
+      </div>
     </div>
   );
 }

@@ -38,6 +38,8 @@ import { estActionReponseRapide, traiterActionReponseRapide } from "@/lib/dashbo
 import { estActionContacts, traiterActionContacts } from "@/lib/dashboard/actions-contacts";
 import { estActionModule, traiterActionModule } from "@/lib/dashboard/actions-module";
 import { MESSAGE_ROLE_REQUIS, roleSensible, type RoleSensible } from "@/lib/auth/roles";
+import { restrictionAbonnement } from "@/lib/abonnements/factures";
+import { ACTIONS_BLOQUEES_RESTRICTION, MESSAGE_PUBLICATIONS_SUSPENDUES, rangRestriction } from "@/lib/abonnements/factures-commun";
 import { estActionRestaurant, traiterActionRestaurant } from "@/lib/dashboard/actions-restaurant";
 
 // Indexation de la base de connaissances lancée après la réponse (after()).
@@ -154,6 +156,13 @@ export async function POST(request: Request) {
   // Compte d'examen : seulement les actions du parcours examiné.
   if (gestionnaire.parcoursExamen && (!actionAutorisee(gestionnaire.parcoursExamen, action) || (action === "publication.enregistrer" && !versionsAutorisees(gestionnaire.parcoursExamen, body.versions)))) {
     return NextResponse.json({ ok: false, error: "Action non disponible sur ce compte de démonstration." }, { status: 403 });
+  }
+
+  // Facture impayée depuis 15 jours (relances actives, migration 079) :
+  // nouvelles campagnes et publications refusées (pause, annulation et
+  // modification restent possibles).
+  if (ACTIONS_BLOQUEES_RESTRICTION.has(action) && rangRestriction(await restrictionAbonnement(supabase, gestionnaire.id)) >= rangRestriction("publications")) {
+    return erreur(MESSAGE_PUBLICATIONS_SUSPENDUES, 402);
   }
 
   // Campagnes, segments, rappels, fuseau, crédits (étape B).

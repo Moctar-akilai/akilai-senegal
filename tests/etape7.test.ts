@@ -178,6 +178,7 @@ describe("paramètres et intégrations : chemins des examinateurs", () => {
       "Mon compte",
       "Canaux et réseaux",
       "Équipe",
+      "Abonnement",
       "Crédits et facturation",
       "Notifications",
       "Support",

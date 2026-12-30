@@ -8,6 +8,8 @@ import { reclamationTransferee, traiterReclamation } from "@/lib/restaurant/recl
 import { messageLieReclamation, texteReclamationEnAttente } from "@/lib/restaurant/reclamations-commun";
 import { lireExperience } from "@/lib/restaurant/experience-commun";
 import { urlApplication } from "@/lib/url-application";
+import { commandesSuspendues } from "@/lib/abonnements/factures";
+import { MESSAGE_COMMANDES_SUSPENDUES } from "@/lib/abonnements/factures-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lireQuestionsFrequentes } from "@/lib/metiers/metiers";
 import { etatOuverture, libelleProchaineOuverture, MESSAGE_HORS_HORAIRES_DEFAUT, phraseTransfertFerme } from "@/lib/horaires/horaires-commun";
@@ -115,6 +117,7 @@ export type DemandeReponse = {
   // Texte du message reçu (repérage du message pré-rempli d'une
   // recommandation venue d'un autre canal).
   dernierTexte?: string | null;
+  commandesSuspendues?: (s: SupabaseClient, g: string) => Promise<boolean>;
   maintenant?: Date;
   // Réponse publique à un commentaire : pas de message d'absence public, pas
   // de phrase de transfert publique, rien sur un commentaire à ignorer.
@@ -437,6 +440,12 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     });
   };
   const [contexteModule, contexteRestaurant, contexteCollaboration] = await Promise.all([chargementModule(), chargementRestaurant(), chargementCollaboration()]);
+  // Prise de commande suspendue (facture impayée depuis 30 jours, migration
+  // 079) : le client qui veut commander reçoit un message clair, sans IA.
+  if (!contexteRestaurant && !demande.commentairePublic && conversation.canal === "whatsapp" && intentionCommande(dernierEntrant?.contenu) && (await (demande.commandesSuspendues ?? commandesSuspendues)(supabase, automatisation.gestionnaire_id).catch(() => false))) {
+    await demande.envoyer(MESSAGE_COMMANDES_SUSPENDUES, "ia", { commandes_suspendues: true });
+    return "reponse";
+  }
   // « En train d'écrire » : envoyé dès la réception par le connecteur
   // WhatsApp ; ici seulement pour un canal qui le fournit autrement.
   if (contexteRestaurant && demande.indiquerSaisie) void demande.indiquerSaisie().catch(() => undefined);

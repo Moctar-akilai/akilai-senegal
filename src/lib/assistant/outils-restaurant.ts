@@ -1,4 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import { commandesSuspendues } from "@/lib/abonnements/factures";
 import { nombreEt } from "@/lib/pluriel";
 import { texteMessageSuivi, type MessagesSuiviPerso } from "@/lib/restaurant/suivi-messages-commun";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -317,7 +318,7 @@ export async function chargerContexteRestaurant(
     historique: MessageHisto[];
     maintenant: Date;
   },
-  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean } = {}
+  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean; commandesSuspendues?: (s: SupabaseClient, g: string) => Promise<boolean> } = {}
 ): Promise<ContexteRestaurant | null> {
   // Seules les conversations WhatsApp reçues sur le numéro choisi pour un
   // établissement reçoivent les outils de commande (jamais Facebook,
@@ -377,6 +378,9 @@ export async function chargerContexteRestaurant(
     flowActif(supabase, entree.gestionnaireId, entree.conversation.channel_account_id).catch(() => null),
   ]);
   let existant = ligne as (Panier & { id: string; derniere_activite_le: string }) | null;
+  // Facture impayée depuis 30 jours (migration 079) : aucune nouvelle prise de
+  // commande ; un panier déjà ouvert peut aller jusqu'au bout.
+  if (!existant && (await (options.commandesSuspendues ?? commandesSuspendues)(supabase, entree.gestionnaireId).catch(() => false))) return null;
   const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
   const inactif = existant ? maintenant.getTime() - new Date(existant.derniere_activite_le).getTime() : 0;
   // Panier expiré (2 h), ou laissé de côté depuis 20 min et le client

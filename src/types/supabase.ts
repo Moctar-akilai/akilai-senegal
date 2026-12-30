@@ -610,6 +610,40 @@ export type Database = {
           },
         ]
       }
+      commandes_facturees: {
+        Row: {
+          commande_id: string
+          created_at: string
+          facture_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          commande_id: string
+          created_at?: string
+          facture_id: string
+        }
+        Update: {
+          commande_id?: string
+          created_at?: string
+          facture_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commandes_facturees_commande_id_fkey"
+            columns: ["commande_id"]
+            isOneToOne: true
+            referencedRelation: "restaurant_commandes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commandes_facturees_facture_id_fkey"
+            columns: ["facture_id"]
+            isOneToOne: false
+            referencedRelation: "factures_abonnement"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       comments: {
         Row: {
           canal: string
@@ -732,6 +766,22 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      compteurs_factures: {
+        Row: {
+          annee: number
+          dernier: number
+        }
+        ComputedFields: never
+        Insert: {
+          annee: number
+          dernier?: number
+        }
+        Update: {
+          annee?: number
+          dernier?: number
+        }
+        Relationships: []
       }
       connaissances_morceaux: {
         Row: {
@@ -1908,6 +1958,135 @@ export type Database = {
           },
         ]
       }
+      factures_abonnement: {
+        Row: {
+          alerte_suspension_le: string | null
+          avoir_id: string | null
+          calcule_le: string
+          client: Json | null
+          created_at: string
+          devise: string
+          echeance_le: string | null
+          emetteur: Json | null
+          emise_le: string | null
+          facture_origine_id: string | null
+          gestionnaire_id: string
+          id: string
+          lignes: NonNullable<Json>
+          montant_tva: number
+          motif_avoir: string | null
+          motifs_brouillon: string[]
+          numero: string | null
+          offre_code: string | null
+          payee_le: string | null
+          pdf_chemin: string | null
+          periode: string
+          regle_tva: Json | null
+          relances: NonNullable<Json>
+          statut: string
+          suspension_suspendue_le: string | null
+          suspension_suspendue_par: string | null
+          total_ht: number
+          total_ttc: number
+          type: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          alerte_suspension_le?: string | null
+          avoir_id?: string | null
+          calcule_le?: string
+          client?: Json | null
+          created_at?: string
+          devise: string
+          echeance_le?: string | null
+          emetteur?: Json | null
+          emise_le?: string | null
+          facture_origine_id?: string | null
+          gestionnaire_id: string
+          id?: string
+          lignes?: NonNullable<Json>
+          montant_tva?: number
+          motif_avoir?: string | null
+          motifs_brouillon?: string[]
+          numero?: string | null
+          offre_code?: string | null
+          payee_le?: string | null
+          pdf_chemin?: string | null
+          periode: string
+          regle_tva?: Json | null
+          relances?: NonNullable<Json>
+          statut?: string
+          suspension_suspendue_le?: string | null
+          suspension_suspendue_par?: string | null
+          total_ht?: number
+          total_ttc?: number
+          type?: string
+          updated_at?: string
+        }
+        Update: {
+          alerte_suspension_le?: string | null
+          avoir_id?: string | null
+          calcule_le?: string
+          client?: Json | null
+          created_at?: string
+          devise?: string
+          echeance_le?: string | null
+          emetteur?: Json | null
+          emise_le?: string | null
+          facture_origine_id?: string | null
+          gestionnaire_id?: string
+          id?: string
+          lignes?: NonNullable<Json>
+          montant_tva?: number
+          motif_avoir?: string | null
+          motifs_brouillon?: string[]
+          numero?: string | null
+          offre_code?: string | null
+          payee_le?: string | null
+          pdf_chemin?: string | null
+          periode?: string
+          regle_tva?: Json | null
+          relances?: NonNullable<Json>
+          statut?: string
+          suspension_suspendue_le?: string | null
+          suspension_suspendue_par?: string | null
+          total_ht?: number
+          total_ttc?: number
+          type?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "factures_abonnement_avoir_id_fkey"
+            columns: ["avoir_id"]
+            isOneToOne: false
+            referencedRelation: "factures_abonnement"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "factures_abonnement_facture_origine_id_fkey"
+            columns: ["facture_origine_id"]
+            isOneToOne: false
+            referencedRelation: "factures_abonnement"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "factures_abonnement_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "factures_abonnement_suspension_suspendue_par_fkey"
+            columns: ["suspension_suspendue_par"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       fermetures_entreprise: {
         Row: {
           created_at: string
@@ -2927,8 +3106,45 @@ export type Database = {
           },
         ]
       }
+      parametres_abonnements: {
+        Row: {
+          delai_paiement_jours: number
+          generation_auto: boolean
+          id: boolean
+          relances_actives: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          delai_paiement_jours?: number
+          generation_auto?: boolean
+          id?: boolean
+          relances_actives?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          delai_paiement_jours?: number
+          generation_auto?: boolean
+          id?: boolean
+          relances_actives?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "parametres_abonnements_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       parametres_compte: {
         Row: {
+          adresse_facturation: string | null
           assistant_nom: string
           assistant_prompt: string
           assistant_ton: string
@@ -2937,6 +3153,7 @@ export type Database = {
           created_at: string
           crm_actif: string
           devise_facturation: string
+          facturation_active: boolean
           fuseau_confirme_le: string | null
           fuseau_horaire: string
           gestionnaire_id: string
@@ -2951,6 +3168,7 @@ export type Database = {
           outil_transfert_humain_actif: boolean
           plan: string
           publication_simulation: boolean
+          restriction_abonnement: string
           type_client_facturation: string | null
           updated_at: string
           validation_publication: boolean
@@ -2960,6 +3178,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          adresse_facturation?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
@@ -2968,6 +3187,7 @@ export type Database = {
           created_at?: string
           crm_actif?: string
           devise_facturation?: string
+          facturation_active?: boolean
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id: string
@@ -2982,6 +3202,7 @@ export type Database = {
           outil_transfert_humain_actif?: boolean
           plan?: string
           publication_simulation?: boolean
+          restriction_abonnement?: string
           type_client_facturation?: string | null
           updated_at?: string
           validation_publication?: boolean
@@ -2990,6 +3211,7 @@ export type Database = {
           whatsapp_waba_id?: string | null
         }
         Update: {
+          adresse_facturation?: string | null
           assistant_nom?: string
           assistant_prompt?: string
           assistant_ton?: string
@@ -2998,6 +3220,7 @@ export type Database = {
           created_at?: string
           crm_actif?: string
           devise_facturation?: string
+          facturation_active?: boolean
           fuseau_confirme_le?: string | null
           fuseau_horaire?: string
           gestionnaire_id?: string
@@ -3012,6 +3235,7 @@ export type Database = {
           outil_transfert_humain_actif?: boolean
           plan?: string
           publication_simulation?: boolean
+          restriction_abonnement?: string
           type_client_facturation?: string | null
           updated_at?: string
           validation_publication?: boolean
@@ -6220,6 +6444,20 @@ export type Database = {
         Args: { p_code: string; p_gestionnaire: string; p_libelle: string }
         Returns: undefined
       }
+      commandes_facturables: {
+        Args: { p_debut: string; p_fin: string; p_gestionnaire: string }
+        Returns: {
+          commande_id: string
+          compte_le: string
+          etablissement_id: string
+        }[]
+      }
+      comptes_a_facturer: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          gestionnaire_id: string
+        }[]
+      }
       consommer_quota_api: {
         Args: {
           p_compteur: string
@@ -6235,6 +6473,10 @@ export type Database = {
         Args: { p_depuis: string; p_gestionnaire: string }
         Returns: number
       }
+      emettre_facture_abonnement: {
+        Args: { p_delai_jours: number; p_facture: string }
+        Returns: string
+      }
       enregistrer_activite_conversation: {
         Args: {
           p_apercu: string
@@ -6247,6 +6489,13 @@ export type Database = {
       evenements_webhook_a_reprendre: {
         Args: { p_limite?: number; p_max_tentatives?: number }
         Returns: string[]
+      }
+      figer_commandes_facturees: {
+        Args: { p_debut: string; p_facture: string; p_fin: string }
+        Returns: {
+          etablissement_id: string
+          nombre: number
+        }[]
       }
       figer_consommation_commandes: {
         Args: Record<PropertyKey, never>

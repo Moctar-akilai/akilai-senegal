@@ -10,6 +10,7 @@ import { estActionCredits, traiterActionCredits } from "@/lib/admin/actions-cred
 import { estActionModules, traiterActionModules } from "@/lib/admin/actions-modules";
 import { estActionCouts, traiterActionCouts } from "@/lib/admin/actions-couts";
 import { estActionOffres, traiterActionOffres } from "@/lib/admin/actions-offres";
+import { estActionFactures, traiterActionFactures } from "@/lib/admin/actions-factures";
 import { changerMetierAssistantParAdmin, changerSecteurParAdmin, modifierMetiersParAdmin } from "@/lib/entreprise/secteur";
 
 // ============================================================================
@@ -82,6 +83,8 @@ export async function POST(request: Request) {
   if (estActionCouts(action)) return traiterActionCouts(action, body, admin.id, supabase);
   // Formules d'abonnement et formule d'un compte (migration 078).
   if (estActionOffres(action)) return traiterActionOffres(action, body, admin.id, supabase);
+  // Factures d'abonnement, relances et restriction (migration 079).
+  if (estActionFactures(action)) return traiterActionFactures(action, body, admin.id, supabase);
 
   switch (action) {
     case "automatisation.setStatut": {

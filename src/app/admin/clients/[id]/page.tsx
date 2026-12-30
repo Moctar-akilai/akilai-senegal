@@ -65,7 +65,7 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
     { data: profilEntreprise },
   ] = await Promise.all([
     supabase.auth.admin.getUserById(id),
-    supabase.from("parametres_compte").select("plan, devise_facturation, type_client_facturation, numero_tva, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
+    supabase.from("parametres_compte").select("plan, devise_facturation, type_client_facturation, numero_tva, facturation_active, adresse_facturation, limite_assistants, modules_actifs").eq("gestionnaire_id", id).maybeSingle(),
     supabase.from("automatisations").select("id, nom, type, statut, description, metier_code").eq("gestionnaire_id", id),
     supabase
       .from("tickets")
@@ -179,6 +179,8 @@ export default async function AdminFicheClientPage({ params }: { params: Promise
           <FormuleCompteAdmin gestionnaireId={id} plan={plan} devise={parametresCompte?.devise_facturation === "EUR" ? "EUR" : "XOF"} offres={await lireOffres(supabase)}
             typeClient={(parametresCompte?.type_client_facturation as string | null) ?? null}
             numeroTva={(parametresCompte?.numero_tva as string | null) ?? null}
+            facturationActive={!!parametresCompte?.facturation_active}
+            adresseFacturation={(parametresCompte?.adresse_facturation as string | null) ?? null}
           />
         </div>
         <div className="mt-3 border-t border-bordure pt-3">

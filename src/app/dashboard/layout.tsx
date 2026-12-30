@@ -1,4 +1,5 @@
 import { FournisseurAncienMenu } from "./cadre/useNavigation";
+import { texteBandeau, type Restriction } from "@/lib/abonnements/factures-commun";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Search } from "lucide-react";
@@ -45,16 +46,19 @@ export default async function DashboardLayout({ children }: { children: React.Re
   let solde = 0;
   let soldeFaible = false;
   let modules: string[] = [];
+  let bandeauFacture: string | null = null;
   const parcours = user.parcoursExamen;
   if (user) {
     const [{ data: profil }, { data: parametresCompte }, { data: compteCredits }] = await Promise.all([
       supabase.from("profils").select("nom").eq("id", user.id).single(),
-      supabase.from("parametres_compte").select("plan, modules_actifs").eq("gestionnaire_id", user.id).maybeSingle(),
+      supabase.from("parametres_compte").select("plan, modules_actifs, restriction_abonnement").eq("gestionnaire_id", user.id).maybeSingle(),
       supabase.from("comptes_credits").select("solde, seuil_alerte").eq("gestionnaire_id", user.id).maybeSingle(),
     ]);
     nom = profil?.nom ?? "";
     plan = parametresCompte?.plan ?? "Essentiel";
     modules = (parametresCompte as { modules_actifs?: string[] | null } | null)?.modules_actifs ?? [];
+    // Facture en retard (relances actives, migration 079) : bandeau dès J+10.
+    bandeauFacture = texteBandeau(((parametresCompte as { restriction_abonnement?: string } | null)?.restriction_abonnement ?? "aucune") as Restriction);
     solde = Number(compteCredits?.solde ?? 0);
     soldeFaible = compteCredits?.seuil_alerte !== null && compteCredits?.seuil_alerte !== undefined && solde <= Number(compteCredits.seuil_alerte);
   }
@@ -133,6 +137,15 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <MenuProfil nom={nom} plan={plan} avecCredits={!parcours} />
           </div>
         </header>
+
+        {bandeauFacture && !user.compteExamen && (
+          <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-bordure bg-erreur-pastel px-4 py-2 text-sm text-erreur-pastel-texte lg:px-8">
+            <span>{bandeauFacture}</span>
+            <Link href="/dashboard/parametres/abonnement" className="font-medium underline">
+              Voir mon abonnement
+            </Link>
+          </div>
+        )}
 
         {/* Seule zone de défilement du contenu ; sur téléphone, elle s'arrête
             au-dessus de la barre de navigation du bas (marge). Une barre

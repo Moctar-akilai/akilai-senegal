@@ -61,3 +61,30 @@ export async function envoyerEmailReponseTicket(
     throw new Error(corps?.message ?? `Resend a répondu ${reponse.status}.`);
   }
 }
+
+// Relances et factures d'abonnement (migration 079). L'adresse d'envoi vient
+// de EMAIL_EXPEDITEUR (domaine vérifié chez Resend) : sans elle ou sans
+// RESEND_API_KEY, rien n'est envoyé (la notification du tableau de bord
+// suffit). Renvoie false si l'e-mail n'est pas parti.
+export async function envoyerEmailAbonnement(destinataire: string, sujet: string, message: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const expediteur = process.env.EMAIL_EXPEDITEUR;
+  if (!apiKey || !expediteur) return false;
+  const lien = `${urlApplication()}/dashboard/parametres/abonnement`;
+  const reponse = await fetch(RESEND_API_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: expediteur,
+      to: destinataire,
+      subject: sujet,
+      html: `<p>Bonjour,</p><p>${echapperHtml(message)}</p><p><a href="${lien}">Voir mon abonnement</a></p><p>— L'équipe AkilAI</p>`,
+    }),
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  if (!reponse?.ok) {
+    console.error("[abonnements] E-mail non envoyé", { statut: reponse?.status ?? null });
+    return false;
+  }
+  return true;
+}

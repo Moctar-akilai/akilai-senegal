@@ -26,7 +26,8 @@ export type RubriqueNavigation = {
   // si `arrivee` en désigne une autre (Paramètres : Canaux et réseaux).
   // `horsParcours` : jamais proposé à un compte d'examen.
   // `aussi` : autres chemins qui allument ce lien (onglets d'une même page).
-  liens: { href: string; label: string; horsParcours?: boolean; aussi?: string[] }[];
+  // `horsExamen` : jamais proposé aux comptes d'examen (ancien affichage).
+  liens: { href: string; label: string; horsParcours?: boolean; horsExamen?: boolean; aussi?: string[] }[];
   arrivee?: string;
   // `ancienMenu` : "seulement" = rubrique gardée pour les comptes d'examen
   // (ancien affichage pendant les examens), "jamais" = leur est cachée.
@@ -133,6 +134,7 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/parametres/compte", label: "Mon compte" },
       { href: "/dashboard/parametres", label: "Canaux et réseaux" },
       { href: "/dashboard/equipe", label: "Équipe" },
+      { href: "/dashboard/parametres/abonnement", label: "Abonnement", horsParcours: true, horsExamen: true },
       { href: "/dashboard/credits", label: "Crédits et facturation", aussi: ["/dashboard/factures"] },
       { href: "/dashboard/parametres/notifications", label: "Notifications", horsParcours: true },
       { href: "/dashboard/tickets", label: "Support" },
@@ -156,7 +158,7 @@ export function rubriquesVisibles(
 ): RubriqueNavigation[] {
   return RUBRIQUES_DASHBOARD.filter((r) => !r.module || modules.includes(r.module))
     .filter((r) => (ancienMenu ? r.ancienMenu !== "jamais" : r.ancienMenu !== "seulement"))
-    .map((r) => ({ ...r, liens: r.liens.filter((l) => !parcours || (!l.horsParcours && pageAutorisee(parcours, cheminDe(l.href)))) }))
+    .map((r) => ({ ...r, liens: r.liens.filter((l) => (!ancienMenu || !l.horsExamen) && (!parcours || (!l.horsParcours && pageAutorisee(parcours, cheminDe(l.href))))) }))
     .filter((r) => r.liens.length > 0);
 }
 
