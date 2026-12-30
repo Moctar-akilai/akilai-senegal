@@ -247,6 +247,11 @@ const PARAMETRES: ParametresAssistant = {
 };
 // Géocodage simulé (aucun appel réseau) : adresses de Paris et de Toulouse.
 const ADRESSES: Record<string, ResultatGeocodage> = {
+  // Test réel du 29/12 à 23:58 : rue sans ville, cherchée autour de chaque établissement.
+  "10 rue alsace lorraine toulouse": { latitude: 43.6047, longitude: 1.4458, adresse: "10 Rue d'Alsace Lorraine 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte", rue: "10 Rue d'Alsace Lorraine", nom_rue: "Rue d'Alsace Lorraine", score: 0.92 },
+  "10 rue alsace lorraine": { latitude: 49.4431, longitude: 1.0993, adresse: "10 Rue d'Alsace Lorraine 76000 Rouen", code_postal: "76000", ville: "Rouen", precision: "exacte", rue: "10 Rue d'Alsace Lorraine", nom_rue: "Rue d'Alsace Lorraine", score: 0.9 },
+  "8 rue de la paix toulouse": { latitude: 43.6052, longitude: 1.4471, adresse: "8 Rue de la Paix 31000 Toulouse", code_postal: "31000", ville: "Toulouse", precision: "exacte", rue: "8 Rue de la Paix", nom_rue: "Rue de la Paix", score: 0.9 },
+  "8 rue de la paix paris": { latitude: 48.8849, longitude: 2.349, adresse: "8 Rue de la Paix 75018 Paris", code_postal: "75018", ville: "Paris", precision: "exacte", rue: "8 Rue de la Paix", nom_rue: "Rue de la Paix", score: 0.9 },
   "12 rue de la goutte d'or, paris": { latitude: 48.8853, longitude: 2.3538, adresse: "12 Rue de la Goutte d'Or 75018 Paris", code_postal: "75018", ville: "Paris", precision: "exacte", rue: "12 Rue de la Goutte d'Or", nom_rue: "Rue de la Goutte d'Or", score: 0.95 },
   "toulouse": { latitude: 43.6045, longitude: 1.444, adresse: "Toulouse", code_postal: null, ville: "Toulouse", precision: "approximative" },
   "saint-denis": { latitude: 48.9362, longitude: 2.3574, adresse: "Saint-Denis", code_postal: "93200", ville: "Saint-Denis", precision: "approximative" },
@@ -434,8 +439,10 @@ describe("rejeu du 29/12 à 23:19 : l'établissement suit l'adresse, géocodage 
   it("adresse sans ville : recherche sans la ville de l'adresse précédente, établissement recalculé, carte à confirmer", async () => {
     recherches.length = 0;
     const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "6 rue de la pomme" }], { memoire: HABITUELLE_PARIS, avant: { contenu: "Merci", il_y_a_jours: 3 } });
-    expect(recherches.filter((r) => /pomme/i.test(r))).toEqual(["6 rue de la pomme"]);
-    expect(recherches.some((r) => /pomme.*(75018|Paris)/i.test(r))).toBe(false);
+    // Rue sans ville : cherchée dans la ville de chaque établissement, puis seule ;
+    // jamais avec le code postal de l'adresse précédente.
+    expect(recherches.filter((r) => /pomme/i.test(r)).sort()).toEqual(["6 rue de la pomme", "6 rue de la pomme, Paris", "6 rue de la pomme, Toulouse"]);
+    expect(recherches.some((r) => /pomme.*75018/i.test(r))).toBe(false);
     expect(sorties[1].texte).toBe("Je te prépare ça depuis mon restaurant de Toulouse Capitole. Voici ton adresse sur la carte : 6 Rue de la Pomme 31000 Toulouse. C'est bien ça ?");
     expect(panierComplet(b)).toMatchObject({ etablissement_id: TOULOUSE, adresse: { confirmee: false } });
   });
@@ -447,6 +454,47 @@ describe("rejeu du 29/12 à 23:19 : l'établissement suit l'adresse, géocodage 
     );
     expect(sorties[1].texte).toMatch(/^Je te prépare ça depuis mon restaurant de Paris Barbès\. Parfait ! [\s\S]*Choisis tes plats/);
     expect(panierComplet(b)).toMatchObject({ etablissement_id: BARBES, mode: "livraison", adresse: { latitude: 48.8853, confirmee: true } });
+  });
+
+  it("23:58 : « 10 rue alsace lorraine » sans ville après Paris Barbès → trouvée seulement à Toulouse, Toulouse Capitole proposé avec la carte", async () => {
+    recherches.length = 0;
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "10 rue alsace lorraine" }, OK_CARTE], { memoire: HABITUELLE_PARIS, avant: { contenu: "Merci", il_y_a_jours: 3 } });
+    expect(sorties[0].texte).toMatch(/Paris Barbès/);
+    // Avant : recherche seule (Rouen), puis « Je ne livre pas encore à cette adresse ».
+    expect(sorties[1].texte).toBe("Je te prépare ça depuis mon restaurant de Toulouse Capitole. Voici ton adresse sur la carte : 10 Rue d'Alsace Lorraine 31000 Toulouse. C'est bien ça ?");
+    expect(recherches).toEqual(expect.arrayContaining(["10 rue alsace lorraine, Toulouse", "10 rue alsace lorraine, Paris"]));
+    expect(sorties[2].texte).toMatch(/^Parfait ! [\s\S]*Choisis tes plats/);
+    const p = panierComplet(b);
+    expect(p).toMatchObject({ etablissement_id: TOULOUSE, mode: "livraison", adresse: { texte: "10 Rue d'Alsace Lorraine", code_postal: "31000", ville: "Toulouse", confirmee: true } });
+    expect(adresseComplete(p.adresse!)).toBe("10 Rue d'Alsace Lorraine, 31000 Toulouse");
+  });
+
+  it("rue présente dans les deux villes : « Dans quelle ville ? » avec un bouton par ville, puis le restaurant de la ville choisie", async () => {
+    const { b, sorties } = await converser(
+      [{ client: "Je veux commander" }, { client: "8 rue de la paix" }, { client: "Toulouse", metadonnees: { interactif_choix: "Toulouse (VILLE:Toulouse)" } }],
+      { memoire: HABITUELLE_PARIS, avant: { contenu: "Merci", il_y_a_jours: 3 } }
+    );
+    expect(sorties[1].texte).toMatch(/^Dans quelle ville \? Je trouve « 8 rue de la paix » à (Toulouse et Paris|Paris et Toulouse)\.$/);
+    expect(sorties[1].texte).not.toMatch(/ne livre pas/);
+    expect(sorties[1].interactif).toMatchObject({ type: "boutons" });
+    expect((sorties[1].interactif as { boutons: { id: string }[] }).boutons.map((x) => x.id).sort()).toEqual(["VILLE:Paris", "VILLE:Toulouse"]);
+    expect(sorties[2].texte).toBe("Je te prépare ça depuis mon restaurant de Toulouse Capitole. Voici ton adresse sur la carte : 8 Rue de la Paix 31000 Toulouse. C'est bien ça ?");
+    expect(panierComplet(b)).toMatchObject({ etablissement_id: TOULOUSE, adresse: { ville: "Toulouse", confirmee: false } });
+  });
+
+  it("rue présente dans les deux villes, ville écrite « Paris » : même restaurant, carte sans nouvelle annonce", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "8 rue de la paix" }, { client: "Paris" }], { memoire: HABITUELLE_PARIS, avant: { contenu: "Merci", il_y_a_jours: 3 } });
+    expect(sorties[2].texte).toBe("Voici ton adresse sur la carte : 8 Rue de la Paix 75018 Paris. C'est bien ça ?");
+    expect(panierComplet(b)).toMatchObject({ etablissement_id: BARBES, adresse: { ville: "Paris", confirmee: false } });
+  });
+
+  it("restaurant pas encore choisi, rue présente dans les deux villes : « Dans quelle ville ? » puis le restaurant de la ville choisie", async () => {
+    const { b, sorties } = await converser([{ client: "Je veux commander" }, { client: "8 rue de la paix" }, { client: "Paris", metadonnees: { interactif_choix: "Paris (VILLE:Paris)" } }]);
+    expect(sorties[0].texte).toMatch(/Partage ta position ou écris-moi ta ville/);
+    expect(sorties[1].texte).toMatch(/^Dans quelle ville \? Je trouve « 8 rue de la paix »/);
+    expect(sorties[2].texte).toMatch(/Je te prépare ça depuis mon restaurant de Paris Barbès\. Voici ton adresse sur la carte : 8 Rue de la Paix 75018 Paris\. C'est bien ça \?$/);
+    expect(b.table("restaurant_paniers")).toHaveLength(1);
+    expect(panierComplet(b)).toMatchObject({ etablissement_id: BARBES, mode: "livraison", adresse: { ville: "Paris", confirmee: false } });
   });
 
   it("aucun établissement ne livre (Lyon) : une seule formulation, bouton « À emporter » au restaurant le plus proche", async () => {

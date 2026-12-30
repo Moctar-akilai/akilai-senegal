@@ -78,7 +78,7 @@ import { devisPourPanier, ErreurCourse } from "@/lib/restaurant/livraison/course
 import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from "@/lib/restaurant/livraison/livraison-commun";
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
-import { geocodageDisponible, geocoderAdresse, geocoderAdresseVerifiee, paysEtablissement, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
+import { geocodageDisponible, geocoderAdresse, geocoderAdresseVerifiee, rueSaisie, paysEtablissement, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
 import { accueilDu, calculerFraisService, calculerOffres, texteAccueil, totalCommande, ventesApresRecap, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 import { gestesValables } from "@/lib/restaurant/reclamations";
 import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
@@ -415,7 +415,7 @@ export async function chargerContexteRestaurant(
   // question au client (questionPositionEtablissement) ou liste ETAB:.
   const candidats = actifs.length > 1 ? await candidatsEtablissements(supabase, entree.gestionnaireId, actifs) : undefined;
   const dejaChoisi = !!existant?.etablissement_choisi && actifs.some((e) => e.id === existant!.etablissement_id);
-  const auto =
+  const autoRes =
     candidats && !choisi && !dejaChoisi
       ? await etablissementAutomatique({
           actifs,
@@ -424,10 +424,16 @@ export async function chargerContexteRestaurant(
           position: positionClient,
           dernierTexte: dernier?.contenu ?? null,
           dernierSortant,
+          rueEnAttente: existant?.adresse?.villes_possibles?.length ? existant.adresse.texte : null,
+          choix: choixInteractif(dernier?.metadonnees),
           geocoder: options.geocoder,
           geocodage: options.geocodage,
         })
       : null;
+  const auto = autoRes && !("villes" in autoRes) ? autoRes : null;
+  // Rue sans ville trouvée près de plusieurs établissements : « Dans quelle
+  // ville ? » avec un bouton par ville, avant tout « je ne livre pas ».
+  let ambigu: { texte: string; villes: string[] } | null = autoRes && "villes" in autoRes ? autoRes : null;
   // Établissement déjà choisi et le client donne ou partage une nouvelle
   // adresse : l'établissement qui la livre est recalculé parmi ceux du
   // numéro (test réel du 29/12 à 23:19 : Toulouse gardé pour une adresse du
@@ -436,20 +442,32 @@ export async function chargerContexteRestaurant(
   let nouvelle: AdresseMessage | null = null;
   let versId: string | null = null;
   let versLivre = false;
-  if (candidats && !choisi && !auto && dejaChoisi && existant && existant.mode !== "a_emporter" && existant.mode !== "sur_place" && !choixInteractif(dernier?.metadonnees)) {
-    nouvelle = await adresseDuMessage(dernier, existant.adresse, candidats, actifs[0]?.devise ?? "EUR", options);
+  // Adresse livrée par l'établissement actuel, trouvée par la recherche
+  // autour des établissements ou complétée par une ville : appliquée telle
+  // quelle (sinon la suite la géocoderait de nouveau sans la ville).
+  let memeEtab = false;
+  const choixMsg = choixInteractif(dernier?.metadonnees);
+  if (candidats && !choisi && !auto && !ambigu && dejaChoisi && existant && existant.mode !== "a_emporter" && existant.mode !== "sur_place" && (!choixMsg || choixMsg.startsWith("VILLE:"))) {
+    const lu = await adresseDuMessage(dernier, existant.adresse, candidats, actifs[0]?.devise ?? "EUR", { ...options, actifs });
+    if (lu && "villes" in lu) ambigu = lu;
+    else nouvelle = lu;
     if (nouvelle) {
       const r = etablissementLePlusProche(actifs, candidats, { latitude: nouvelle.latitude, longitude: nouvelle.longitude, texte: nouvelle.texte, code_postal: nouvelle.code_postal });
       const courantLivre = r?.livre && r.id === existant.etablissement_id;
       if (r && !courantLivre && r.id !== existant.etablissement_id) {
         versId = r.id;
         versLivre = r.livre;
+      } else if (courantLivre && (nouvelle.autour || existant.adresse?.introuvable)) {
+        memeEtab = true;
       }
     }
   }
   const etablissement = choisi ?? actifs.find((e) => e.id === auto?.id) ?? actifs.find((e) => e.id === versId) ?? actifs.find((e) => e.id === existant?.etablissement_id) ?? actifs[0];
-  const bascule = !!versId && etablissement.id === versId && !!existant;
-  const panier: Panier = existant && (existant.etablissement_id === etablissement.id || bascule) ? { ...panierVide(etablissement.id), ...existant, etablissement_id: etablissement.id } : panierVide(etablissement.id);
+  const bascule = (!!versId && etablissement.id === versId && !!existant) || memeEtab;
+  // Panier ouvert avant le choix de l'établissement (« Dans quelle ville ? ») :
+  // repris pour l'établissement choisi (aucun plat ne peut y être avant).
+  const repris = !!existant && !existant.etablissement_choisi && existant.articles.length === 0;
+  const panier: Panier = existant && (existant.etablissement_id === etablissement.id || bascule || repris) ? { ...panierVide(etablissement.id), ...existant, etablissement_id: etablissement.id } : panierVide(etablissement.id);
   if (bascule && nouvelle) {
     // Ce qui dépend de l'établissement est repris de zéro ; les plats sont
     // retrouvés dans son menu une fois lu (plus bas).
@@ -469,6 +487,12 @@ export async function chargerContexteRestaurant(
       etablissement_choisi: true,
       adresse: adresseDepuisMessage(nouvelle),
     } satisfies Partial<Panier>);
+  }
+  if (ambigu) {
+    panier.mode = "livraison";
+    panier.etape_attendue = null;
+    panier.etape_posee_le = null;
+    panier.adresse = { texte: ambigu.texte, quartier: null, code_postal: null, ville: null, latitude: null, longitude: null, zone: null, adresse_geocodee: null, confirmee: null, introuvable: "introuvable", villes_possibles: ambigu.villes };
   }
   if (actifs.length === 1 || choisi || auto) panier.etablissement_choisi = true;
   if (auto && panier.articles.length === 0) {
@@ -571,7 +595,7 @@ export async function chargerContexteRestaurant(
     dernierMessage: dernier?.contenu ?? null,
     dernierSortant,
     etablissementAuto: auto,
-    bascule: bascule ? { vers: etablissement.nom, livre: versLivre, absents: absentsBascule } : null,
+    bascule: bascule ? { vers: etablissement.nom, livre: versLivre && !memeEtab, absents: absentsBascule } : ambigu ? { vers: etablissement.nom, livre: false, absents: [] } : null,
     accueil: (() => {
       const h = entree.historique;
       const i = dernier ? h.lastIndexOf(dernier) : -1;
@@ -605,7 +629,7 @@ export async function chargerContexteRestaurant(
     boutonAncien,
   };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
-  if (tableDetectee || choixApplique?.succes || choisi || bascule) await sauverPanier(supabase, ctx, maintenant);
+  if (tableDetectee || choixApplique?.succes || choisi || bascule || ambigu) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
 }
 
@@ -2067,6 +2091,18 @@ export function prochaineEtape(ctx: ContexteRestaurant, maintenant: Date, langue
         T("Pour vérifier que je livre chez toi, écris seulement le nom de ton quartier.", "Pour vérifier que je livre chez vous, écrivez seulement le nom de votre quartier.", "To check that we deliver to you, just type the name of your area.")
       );
     }
+    if (manque("une adresse localisable") && p.adresse?.villes_possibles?.length) {
+      const ecrite = (p.adresse.texte ?? "").trim();
+      const villes = p.adresse.villes_possibles;
+      const et = villes.length === 2 ? villes.join(en ? " and " : " et ") : villes.join(", ");
+      return q(
+        "adresse",
+        T(`Dans quelle ville ? Je trouve « ${ecrite} » à ${et}.`, `Dans quelle ville ? Je trouve « ${ecrite} » à ${et}.`, `Which town? I can find "${ecrite}" in ${et}.`),
+        T(`Il me manque juste la ville de ton adresse : ${et} ?`, `Il me manque juste la ville de votre adresse : ${et} ?`, `I just need the town of your address: ${et}?`),
+        T(`« ${ecrite} » existe à ${et}. Touche ta ville, ou écris-la avec le code postal.`, `« ${ecrite} » existe à ${et}. Touchez votre ville, ou écrivez-la avec le code postal.`, `"${ecrite}" exists in ${et}. Tap your town, or type it with the postcode.`),
+        boutons(villes.map((v) => ({ id: `VILLE:${v}`, titre: v.slice(0, 20) })))
+      );
+    }
     if (manque("une adresse localisable")) {
       const ecrite = (p.adresse?.texte ?? "").trim();
       return q(
@@ -2470,6 +2506,8 @@ export type AdresseMessage = {
   latitude: number;
   longitude: number;
   geocodee: string | null;
+  // Trouvée par la recherche autour des établissements (rue sans ville).
+  autour?: boolean;
 };
 
 export async function adresseDuMessage(
@@ -2477,26 +2515,78 @@ export async function adresseDuMessage(
   actuelle: AdresseLivraison | null | undefined,
   candidats: CandidatEtablissement[],
   devise: string,
-  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean }
-): Promise<AdresseMessage | null> {
+  options: { geocoder?: typeof geocoderAdresse; geocodage?: boolean; actifs?: EtablissementCommande[] }
+): Promise<AdresseMessage | { texte: string; villes: string[] } | null> {
   if (!dernier) return null;
   const loc = dernier.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined;
   if (loc && typeof loc.latitude === "number" && typeof loc.longitude === "number") {
     return { source: "position", texte: loc.adresse ?? null, code_postal: null, ville: null, latitude: loc.latitude, longitude: loc.longitude, geocodee: null };
   }
-  const t = dernier.contenu?.trim() ?? "";
+  // Bouton « Dans quelle ville ? » : la ville choisie complète la rue.
+  const choix = choixInteractif(dernier.metadonnees);
+  const t = (choix?.startsWith("VILLE:") ? choix.slice(6) : dernier.contenu)?.trim() ?? "";
   if (!t || t.length > 200 || t.includes("?") || !(options.geocodage ?? geocodageDisponible())) return null;
   let recherche: string | null = null;
-  if (actuelle?.introuvable && actuelle.texte && estComplementAdresse(t)) recherche = `${actuelle.texte} ${t}`;
+  // Virgule entre la rue et son complément : la rue écrite reste comparée
+  // seule à la rue trouvée (rueSaisie s'arrête à la virgule).
+  if (actuelle?.introuvable && actuelle.texte && estComplementAdresse(t)) recherche = `${actuelle.texte}, ${t}`;
   else if (ressembleAdresse(t)) recherche = t.slice(Math.max(0, t.search(/\d/))).trim();
   if (!recherche) return null;
   const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
-  const v = await geocoderAdresseVerifiee(recherche, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise), geocoder: options.geocoder });
-  if (!("ok" in v)) return null;
-  const g = v.ok;
+  const pays = paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise);
+  const autour = options.actifs ? await chercherAutourEtablissements(recherche, options.actifs, candidats, pays, options.geocoder) : null;
+  if (autour && "villes" in autour) return { texte: recherche, villes: autour.villes };
+  let g: ResultatGeocodage;
+  if (autour) {
+    g = autour.ok;
+  } else {
+    const v = await geocoderAdresseVerifiee(recherche, { pays, geocoder: options.geocoder });
+    if (!("ok" in v)) return null;
+    g = v.ok;
+  }
   const lue = separerAdresse(recherche);
   const n = numeroRue(g, lue.texte);
-  return { source: "texte", texte: n.rue ?? lue.texte, code_postal: g.code_postal ?? lue.code_postal, ville: g.ville ?? lue.ville, latitude: g.latitude, longitude: g.longitude, geocodee: n.libelle };
+  return { source: "texte", texte: n.rue ?? lue.texte, code_postal: g.code_postal ?? lue.code_postal, ville: g.ville ?? lue.ville, latitude: g.latitude, longitude: g.longitude, geocodee: n.libelle, autour: !!autour };
+}
+
+// Villes des établissements du numéro, d'après leur adresse (« …, 31000 Toulouse »).
+export function villesEtablissements(candidats: CandidatEtablissement[]): string[] {
+  const vues = new Map<string, string>();
+  for (const c of candidats) {
+    const v = c.adresse ? separerAdresse(c.adresse).ville : null;
+    if (v && !vues.has(normaliser(v))) vues.set(normaliser(v), v);
+  }
+  return [...vues.values()];
+}
+
+// Rue écrite sans ville ni code postal (test réel du 29/12 à 23:58 :
+// « 10 rue alsace lorraine » cherchée près de Paris Barbès seulement) :
+// cherchée dans la ville de CHAQUE établissement du numéro. Livrée dans une
+// seule ville → ce résultat ; dans plusieurs → les villes à proposer ; dans
+// aucune → null (recherche ordinaire, puis « je ne livre pas »).
+export async function chercherAutourEtablissements(
+  recherche: string,
+  actifs: EtablissementCommande[],
+  candidats: CandidatEtablissement[],
+  pays: ReturnType<typeof paysEtablissement>,
+  geocoder?: typeof geocoderAdresse
+): Promise<{ ok: ResultatGeocodage } | { villes: string[] } | null> {
+  const villes = villesEtablissements(candidats);
+  if (villes.length < 2 || /\b\d{5}\b/.test(recherche) || !rueSaisie(recherche)) return null;
+  const ecrit = ` ${normaliser(recherche)} `;
+  if (villes.some((v) => ecrit.includes(` ${normaliser(v)} `))) return null;
+  const essais = await Promise.all(
+    villes.map(async (ville) => {
+      const v = await geocoderAdresseVerifiee(`${recherche}, ${ville}`, { pays, geocoder });
+      if (!("ok" in v) || normaliser(v.ok.ville ?? "") !== normaliser(ville)) return null;
+      const r = etablissementLePlusProche(actifs, candidats, { latitude: v.ok.latitude, longitude: v.ok.longitude, texte: v.ok.adresse, code_postal: v.ok.code_postal });
+      return r?.livre ? { ville, g: v.ok } : null;
+    })
+  );
+  const livres = essais.filter((x): x is { ville: string; g: ResultatGeocodage } => !!x);
+  if (livres.length === 1) return { ok: livres[0].g };
+  if (livres.length > 1) return { villes: livres.map((x) => x.ville) };
+  return null;
 }
 
 // Adresse du panier depuis une adresse du message : position partagée
@@ -2539,6 +2629,7 @@ export function adresseGeocodee(base: AdresseLivraison, g: ResultatGeocodage): A
     adresse_geocodee: n.libelle,
     confirmee: false,
     introuvable: null,
+    villes_possibles: null,
   };
 }
 
@@ -2638,9 +2729,12 @@ export async function etablissementAutomatique(args: {
   position: { latitude: number; longitude: number; adresse: string | null } | null;
   dernierTexte: string | null;
   dernierSortant: string | null;
+  // Rue en attente de sa ville (« Dans quelle ville ? ») et choix du bouton.
+  rueEnAttente?: string | null;
+  choix?: string | null;
   geocoder?: typeof geocoderAdresse;
   geocodage?: boolean;
-}): Promise<ChoixEtablissementAuto | null> {
+}): Promise<ChoixEtablissementAuto | { texte: string; villes: string[] } | null> {
   const { actifs, candidats } = args;
   const h = args.memoire.adresse;
   if (h?.latitude != null && h.longitude != null) {
@@ -2651,11 +2745,16 @@ export async function etablissementAutomatique(args: {
     const r = etablissementLePlusProche(actifs, candidats, args.position);
     if (r) return { ...r, source: "position", adresse: { texte: args.position.adresse, code_postal: null, ville: null, latitude: args.position.latitude, longitude: args.position.longitude } };
   }
-  const t = args.dernierTexte?.trim() ?? "";
-  if (t.length >= 2 && t.length <= 200 && questionPositionPosee(args.dernierSortant) && (args.geocodage ?? geocodageDisponible())) {
+  const lu = (args.choix?.startsWith("VILLE:") ? args.choix.slice(6) : args.dernierTexte)?.trim() ?? "";
+  const enAttente = !!args.rueEnAttente && estComplementAdresse(lu);
+  const t = enAttente ? `${args.rueEnAttente}, ${lu}` : lu;
+  if (t.length >= 2 && t.length <= 200 && (enAttente || questionPositionPosee(args.dernierSortant)) && (args.geocodage ?? geocodageDisponible())) {
     const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
     const devise = actifs[0]?.devise ?? "EUR";
-    const v = await geocoderAdresseVerifiee(t, { pays: paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise), geocoder: args.geocoder });
+    const pays = paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise);
+    const autour = await chercherAutourEtablissements(t, actifs, candidats, pays, args.geocoder);
+    if (autour && "villes" in autour) return { texte: t, villes: autour.villes };
+    const v = autour ?? (await geocoderAdresseVerifiee(t, { pays, geocoder: args.geocoder }));
     if ("ok" in v) {
       const g = v.ok;
       const r = etablissementLePlusProche(actifs, candidats, { latitude: g.latitude, longitude: g.longitude, texte: g.adresse, code_postal: g.code_postal });

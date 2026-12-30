@@ -547,6 +547,9 @@ export type AdresseLivraison = {
   // celle écrite, résultat peu sûr) : la ville ou le code postal sont
   // demandés, jamais une autre rue acceptée à la place.
   introuvable?: RefusGeocodage | null;
+  // Rue écrite sans ville ni code postal trouvée près de plusieurs
+  // établissements du numéro : villes proposées en boutons (« Dans quelle ville ? »).
+  villes_possibles?: string[] | null;
   latitude: number | null;
   longitude: number | null;
   zone: string | null;
