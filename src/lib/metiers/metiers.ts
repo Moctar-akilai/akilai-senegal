@@ -131,11 +131,18 @@ export function outilsModuleDuMetier(code: string) {
   };
 }
 
+// Contenu du modèle selon les modules actifs du compte.
+export function modeleAvecModules(modele: ModeleMetier, modules: readonly string[] | undefined): ModeleMetier {
+  const a = modele.avecModule;
+  if (!a || !(modules ?? []).includes(a.module)) return modele;
+  return { ...modele, version: a.version, resume: a.resume, capacites: a.capacites, consignes: a.consignes, questions: a.questions, sujets: a.sujets, tonLibre: a.tonLibre };
+}
+
 export function configurationDepuisMetier(
   code: string | null | undefined,
   options: { ton: TonMetier; langues: readonly string[]; googleAgendaConnecte: boolean; modules?: readonly string[] }
 ): ConfigurationMetier {
-  const modele = modeleMetier(code);
+  const modele = modeleAvecModules(modeleMetier(code), options.modules);
   const langues = languesRetenues(options.langues);
   // Questions qui n'ont de sens que sans le module (le module fournit déjà
   // ces informations : menu, livraison, horaires…).

@@ -51,7 +51,7 @@ function BandeauTest() {
   );
 }
 
-export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotification }: { etablissementId: string; devise: "XOF" | "EUR"; compte: CompteAffiche | null; urlsNotification: Record<Fournisseur, string> }) {
+export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotification, module = "restaurant" }: { module?: "restaurant" | "commerce"; etablissementId: string; devise: "XOF" | "EUR"; compte: CompteAffiche | null; urlsNotification: Record<Fournisseur, string> }) {
   const router = useRouter();
   const possibles = FOURNISSEURS_PAIEMENT.filter((f) => DEFINITIONS_PAIEMENT[f].devises.includes(devise));
   const [choix, setChoix] = useState<Fournisseur>(possibles.includes(devise === "EUR" ? "stripe" : "paydunya") ? (devise === "EUR" ? "stripe" : "paydunya") : possibles[0]);
@@ -65,7 +65,7 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
   async function connecter() {
     setOccupe(true);
     setMessage(null);
-    const r = await ecrireDashboard<{ notification: ModeNotification }>("restaurant.paiement.connecter", { etablissement_id: etablissementId, fournisseur: choix, cles });
+    const r = await ecrireDashboard<{ notification: ModeNotification }>(`${module}.paiement.connecter`, { etablissement_id: etablissementId, fournisseur: choix, cles });
     setOccupe(false);
     if (!r.ok) return setMessage({ ok: false, texte: r.error });
     setCles({});
@@ -75,7 +75,7 @@ export function ConnexionPaiement({ etablissementId, devise, compte, urlsNotific
 
   async function deconnecter() {
     setOccupe(true);
-    const r = await ecrireDashboard("restaurant.paiement.deconnecter", { etablissement_id: etablissementId });
+    const r = await ecrireDashboard(`${module}.paiement.deconnecter`, { etablissement_id: etablissementId });
     setOccupe(false);
     setConfirmer(false);
     setMessage(r.ok ? { ok: true, texte: "Compte déconnecté : les clés ont été effacées." } : { ok: false, texte: r.error });
@@ -269,7 +269,7 @@ function ClePubliable({ etablissementId, apercu, test }: { etablissementId: stri
 
   async function enregistrer(publiable: string) {
     setOccupe(true);
-    const r = await ecrireDashboard<{ wallets: "ok" | "autorisation" | "erreur" | "aucun" }>("restaurant.paiement.clePubliable", { etablissement_id: etablissementId, publiable });
+    const r = await ecrireDashboard<{ wallets: "ok" | "autorisation" | "erreur" | "aucun" }>(`${module}.paiement.clePubliable`, { etablissement_id: etablissementId, publiable });
     setOccupe(false);
     if (!r.ok) return afficherMessage({ ok: false, texte: r.error });
     setValeur("");

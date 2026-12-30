@@ -1,3 +1,5 @@
+import { chargerCommerce } from "./commerce";
+import { preparerPhotoBoutique } from "@/lib/commerce/vitrine";
 import { ajouterPreferencesContact, oublierInformationsContact } from "@/lib/contacts/memoire";
 import { intentionOubli, lireMemoire, texteOubliConfirme } from "@/lib/contacts/memoire-commun";
 import { ajouterLiens } from "./collaboration-commun";
@@ -106,6 +108,8 @@ export type DemandeReponse = {
   // R1-d : carte de localisation (adresse de livraison à confirmer).
   envoyerPosition?: (p: { latitude: number; longitude: number; label: string; adresse: string }) => Promise<unknown>;
   chargerRestaurant?: typeof chargerContexteRestaurant;
+  chargerCommerce?: typeof chargerCommerce;
+  preparerPhotoBoutique?: typeof preparerPhotoBoutique;
   chargerCollaboration?: typeof chargerCollaboration;
   detecterOuverture?: typeof detecterOuvertureRecommandation;
   oublierContact?: typeof oublierInformationsContact;
@@ -461,6 +465,24 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       return undefined;
     }
   };
+  // Module Commerce (C2) : boutique qui vend sur ce numéro.
+  const chargementCommerce = async () => {
+    if (demande.commentairePublic) return undefined;
+    try {
+      return (
+        (await (demande.chargerCommerce ?? chargerCommerce)(supabase, {
+          gestionnaireId: automatisation.gestionnaire_id,
+          conversation,
+          contact: { nom: contactLu?.nom ?? demande.contactNom, telephone: contactLu?.telephone ?? null, memoire: memoireContact },
+          historique: historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null, created_at: m.created_at })),
+          maintenant,
+        }, demande.commandesSuspendues ? { commandesSuspendues: demande.commandesSuspendues } : {})) ?? undefined
+      );
+    } catch (erreur) {
+      console.error("[assistant] Boutique illisible : réponse sans prise de commande", { erreur: (erreur as Error)?.message?.slice(0, 80) });
+      return undefined;
+    }
+  };
   // Collaboration entre assistants (migration 069) : jamais sur un commentaire.
   const chargementCollaboration = async (): Promise<ContexteCollaboration | null> => {
     if (demande.commentairePublic) return null;
@@ -469,10 +491,10 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       return null;
     });
   };
-  const [contexteModule, contexteRestaurant, contexteCollaboration] = await Promise.all([chargementModule(), chargementRestaurant(), chargementCollaboration()]);
+  const [contexteModule, contexteRestaurant, contexteCollaboration, commerce] = await Promise.all([chargementModule(), chargementRestaurant(), chargementCollaboration(), chargementCommerce()]);
   // Prise de commande suspendue (facture impayée depuis 30 jours, migration
   // 079) : le client qui veut commander reçoit un message clair, sans IA.
-  if (!contexteRestaurant && !demande.commentairePublic && conversation.canal === "whatsapp" && intentionCommande(dernierEntrant?.contenu) && (demoCommandesBloquees || (await (demande.commandesSuspendues ?? commandesSuspendues)(supabase, automatisation.gestionnaire_id).catch(() => false)))) {
+  if (!contexteRestaurant && !commerce && !demande.commentairePublic && conversation.canal === "whatsapp" && intentionCommande(dernierEntrant?.contenu) && (demoCommandesBloquees || (await (demande.commandesSuspendues ?? commandesSuspendues)(supabase, automatisation.gestionnaire_id).catch(() => false)))) {
     await demande.envoyer(demoCommandesBloquees ? MESSAGE_LIMITE_DEMO : MESSAGE_COMMANDES_SUSPENDUES, "ia", demoCommandesBloquees ? { demo_limite: true } : { commandes_suspendues: true });
     return "reponse";
   }
@@ -497,6 +519,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       module: contexteModule,
       supabase,
       restaurant: contexteRestaurant,
+      ...(commerce ? { metier: commerce } : {}),
       memoireContact,
       collaboration: contexteCollaboration,
       conversationId: conversation.id,
@@ -516,7 +539,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
     // ancienne adresse de redirection pour un paiement sans code.
     const lien = resto.paiementLien ?? { chemin: resto.paiementId as string, url: `${urlApplication()}/api/restaurant/payer/${resto.paiementId}` };
     ctaPaiement = { type: "cta", bouton: libelleBoutonPayer(resto.commande?.total), chemin: lien.chemin, url: lien.url };
-    reponse.texte = `${reponse.texte.trim()}\n\n${tu ? "Écris-moi pour modifier ta commande." : "Écrivez-moi pour modifier votre commande."}`;
+    if (!commerce) reponse.texte = `${reponse.texte.trim()}\n\n${tu ? "Écris-moi pour modifier ta commande." : "Écrivez-moi pour modifier votre commande."}`;
   } else if (resto?.lienPaiement) reponse.texte = `${reponse.texte.trim()}\n\n${resto.lienPaiement}`;
   const metadonnees =
     reponse.outils?.length || resto?.commande
@@ -530,6 +553,14 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
 
   if (!reponse.transfert) {
     const interactif = resto?.interactif ?? ctaPaiement;
+    if (resto?.photo && demande.envoyerMedia) {
+      try {
+        const media = await (demande.preparerPhotoBoutique ?? preparerPhotoBoutique)(supabase, conversation.gestionnaire_id, conversation.id, resto.photo.chemin);
+        await demande.envoyerMedia(media, resto.photo.legende);
+      } catch (erreur) {
+        console.error("[assistant] Photo du produit non envoyée", { conversation: conversation.id, erreur: (erreur as Error)?.message?.slice(0, 80) });
+      }
+    }
     if (resto?.localisation && demande.envoyerPosition) {
       try {
         await demande.envoyerPosition(resto.localisation);
@@ -596,7 +627,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   // Entreprise fermée : le contact sait quand l'équipe reprendra.
   const envoiClient = demande.commentairePublic
     ? Promise.resolve()
-    : demande.envoyer(ouverture.ouvert ? reponse.texte : `${reponse.texte} ${phraseTransfertFerme(prochaine)}`, "ia", metadonnees);
+    : demande.envoyer(ouverture.ouvert ? reponse.texte : commerce ? `Je suis fermé en ce moment, je te réponds ${prochaine ? `à la réouverture, ${prochaine}` : "dès la réouverture"}.` : `${reponse.texte} ${phraseTransfertFerme(prochaine)}`, "ia", metadonnees);
   const [n, e] = await Promise.allSettled([notifications, envoiClient]);
   if (n.status === "rejected") throw n.reason;
   if (e.status === "rejected") throw e.reason;

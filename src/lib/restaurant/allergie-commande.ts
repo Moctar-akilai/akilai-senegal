@@ -46,6 +46,7 @@ export async function signalerAllergieCommandes(
     .select("id, numero, etablissement_id, statut, articles, remarque, alertes_allergie, hubrise_statut, created_at")
     .eq("gestionnaire_id", gestionnaireId)
     .eq("contact_id", contactId)
+    .eq("metier", "restaurant")
     .in("statut", STATUTS_ALERTE_ALLERGIE)
     .gte("created_at", new Date(maintenant.getTime() - FENETRE_ALERTE_ALLERGIE_MS).toISOString())
     .order("created_at", { ascending: false })

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { modulesActifs } from "@/lib/publication/modules";
 import {
@@ -19,10 +19,15 @@ import {
   supprimerRayon,
   validerImport,
 } from "@/lib/commerce/catalogue";
+import { enregistrerReglagesBoutique, soumettreModelesBoutique } from "@/lib/commerce/reglages";
+import { accepterCommande, changerStatutCommande, enregistrerLivreur, ErreurCommande, marquerPayee, marquerRemboursee, refuserCommande, renvoyerCourse } from "@/lib/restaurant/commandes";
+import { ErreurMenu } from "@/lib/restaurant/menu";
+import { connecterComptePaiement, deconnecterComptePaiement, enregistrerClePubliable, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
+import { exigerBoutique } from "@/lib/commerce/catalogue";
 
 // ============================================================================
-// Module Commerce, étape C1 (migration 083) : actions du catalogue et du
-// stock. Refusées si le module « commerce » n'est pas actif pour le compte et
+// Module Commerce (migrations 083 et 085) : actions du catalogue, du stock,
+// des commandes et de leurs réglages. Refusées si le module « commerce » n'est pas actif pour le compte et
 // pour les comptes d'examen (liste blanche de parcours-examen.ts).
 // ============================================================================
 
@@ -35,13 +40,48 @@ export async function traiterActionCommerce(action: string, body: Record<string,
     return NextResponse.json({ ok: true, data });
   } catch (e) {
     if (e instanceof ErreurCatalogue) return NextResponse.json({ ok: false, error: e.message, details: e.champ ? { champ: e.champ } : undefined }, { status: e.statut });
+    if (e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurMenu) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     console.error("[commerce] Action en erreur", { action, erreur: (e as Error)?.message });
     return NextResponse.json({ ok: false, error: "Une erreur est survenue. Réessayez." }, { status: 500 });
   }
 }
 
-function executer(action: string, body: Record<string, unknown>, g: string, auteur: string, s: SupabaseClient): Promise<unknown> {
+// Une commande du Restaurant ne se traite pas depuis la boutique.
+async function exigerCommandeBoutique(s: SupabaseClient, g: string, id: unknown) {
+  const { data } = typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? await s.from("restaurant_commandes").select("id").eq("id", id).eq("gestionnaire_id", g).eq("metier", "commerce").maybeSingle() : { data: null };
+  if (!data) throw new ErreurCommande("Commande introuvable.", 404);
+}
+
+async function executer(action: string, body: Record<string, unknown>, g: string, auteur: string, s: SupabaseClient): Promise<unknown> {
+  if (action.startsWith("commerce.commande.")) await exigerCommandeBoutique(s, g, body.id);
+  if (action.startsWith("commerce.paiement.")) await exigerBoutique(s, g, body.etablissement_id);
   switch (action) {
+    case "commerce.reglages.enregistrer": {
+      const numero = await enregistrerReglagesBoutique(s, g, body);
+      // Messages envoyés après 24 h de silence : modèles créés et soumis à Meta.
+      if (numero) after(() => soumettreModelesBoutique(s, g, numero));
+      return undefined;
+    }
+    case "commerce.commande.accepter":
+      return accepterCommande(s, g, body);
+    case "commerce.commande.refuser":
+      return refuserCommande(s, g, body);
+    case "commerce.commande.statut":
+      return changerStatutCommande(s, g, body);
+    case "commerce.commande.payee":
+      return marquerPayee(s, g, body.id);
+    case "commerce.commande.remboursee":
+      return marquerRemboursee(s, g, body.id);
+    case "commerce.commande.livreur":
+      return enregistrerLivreur(s, g, body);
+    case "commerce.commande.envoyerLivreurs":
+      return { envoyes: await renvoyerCourse(s, g, body.id) };
+    case "commerce.paiement.connecter":
+      return connecterComptePaiement(s, g, body);
+    case "commerce.paiement.clePubliable":
+      return enregistrerClePubliable(s, g, body);
+    case "commerce.paiement.deconnecter":
+      return deconnecterComptePaiement(s, g, body);
     case "commerce.boutique.enregistrer":
       return enregistrerBoutique(s, g, body);
     case "commerce.boutique.supprimer":

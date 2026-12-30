@@ -166,6 +166,7 @@ export async function traiterAvis(supabase: SupabaseClient, deps: DependancesSui
     supabase
       .from("restaurant_commandes")
       .select(COLONNES_COMMANDE_AVIS)
+      .eq("metier", "restaurant")
       .eq("statut", "terminee")
       .gte("terminee_le", depuis)
       .lte("terminee_le", new Date(maintenant.getTime() - 10 * 60_000).toISOString())
@@ -176,6 +177,7 @@ export async function traiterAvis(supabase: SupabaseClient, deps: DependancesSui
     supabase
       .from("restaurant_commandes")
       .select(COLONNES_COMMANDE_AVIS)
+      .eq("metier", "restaurant")
       .in("statut", STATUTS_RECEPTION_SANS_TERMINEE)
       .gte("created_at", depuis)
       .order("created_at")

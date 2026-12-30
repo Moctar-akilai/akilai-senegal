@@ -64,18 +64,18 @@ export function BarreEnregistrer({ etat, onClick, modifie }: { etat: EtatBouton;
 
 // Établissement en cours de réglage, en haut de chaque onglet (évite de
 // connecter un compte au mauvais établissement) ; liste pour en changer.
-export function ChoixEtablissement({ etablissements, courant, vue }: { etablissements: { id: string; nom: string }[]; courant: string; vue: string }) {
+export function ChoixEtablissement({ etablissements, courant, vue, module = "restaurant" }: { module?: "restaurant" | "commerce"; etablissements: { id: string; nom: string }[]; courant: string; vue: string }) {
   const router = useRouter();
   const nom = etablissements.find((e) => e.id === courant)?.nom ?? "";
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-bordure bg-carte px-4 py-3">
       <div className="min-w-0">
-        <p className="text-xs text-texte-secondaire">Vous réglez l&apos;établissement</p>
+        <p className="text-xs text-texte-secondaire">{module === "commerce" ? "Vous réglez la boutique" : "Vous réglez l'établissement"}</p>
         <p className="truncate font-display text-lg font-semibold text-encre">{nom}</p>
       </div>
       {etablissements.length > 1 && (
         <div className="w-full sm:w-64">
-          <ListeDeroulante label="Changer d'établissement" value={courant} onChange={(e) => router.push(`/dashboard/restaurant/reglages?vue=${vue}&e=${e.target.value}`)}>
+          <ListeDeroulante label={module === "commerce" ? "Changer de boutique" : "Changer d'établissement"} value={courant} onChange={(e) => router.push(`/dashboard/${module}/reglages?vue=${vue}&e=${e.target.value}`)}>
             {etablissements.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.nom}

@@ -99,6 +99,7 @@ export function recapCheckout(
     mode: string;
     table_nom: string | null;
     adresse: AdresseLivraison | null;
+    commerce?: boolean;
   },
   tu: boolean
 ): RecapCheckout {
@@ -119,7 +120,7 @@ export function recapCheckout(
   if ((c.frais_service ?? 0) > 0) frais.push({ libelle: "Frais de service", montant: prix(c.frais_service ?? 0) });
   if ((c.remise ?? 0) > 0) frais.push({ libelle: "Remise", montant: `− ${prix(c.remise ?? 0)}` });
   const mode =
-    c.mode === "livraison" ? "Livraison" : c.mode === "sur_place" ? (c.table_nom ? `Sur place · ${c.table_nom}` : "Sur place") : tu ? "À emporter (tu passes la récupérer)" : "À emporter (vous passez la récupérer)";
+    c.mode === "livraison" ? "Livraison" : c.commerce ? "Retrait en boutique" : c.mode === "sur_place" ? (c.table_nom ? `Sur place · ${c.table_nom}` : "Sur place") : tu ? "À emporter (tu passes la récupérer)" : "À emporter (vous passez la récupérer)";
   return {
     numero: numeroCourt(c.numero),
     lignes,
@@ -136,10 +137,10 @@ export function lienRetourWhatsapp(numero: string | null | undefined): string | 
   return chiffres.length >= 8 ? `https://wa.me/${chiffres}` : null;
 }
 
-export function textesCheckout(tu: boolean) {
+export function textesCheckout(tu: boolean, commerce = false) {
   return {
     payee: "Merci, c'est payé ✓",
-    payeeDetail: tu ? "Ta commande part en cuisine. Je te confirme tout sur WhatsApp." : "Votre commande part en cuisine. Je vous confirme tout sur WhatsApp.",
+    payeeDetail: commerce ? "J'ai bien reçu ton paiement. Je te confirme ta commande sur WhatsApp." : tu ? "Ta commande part en cuisine. Je te confirme tout sur WhatsApp." : "Votre commande part en cuisine. Je vous confirme tout sur WhatsApp.",
     attente: "Paiement en cours de confirmation…",
     attenteLongue: tu ? "Je te confirme le paiement sur WhatsApp dans un instant." : "Je vous confirme le paiement sur WhatsApp dans un instant.",
     expiree: "Ce lien de paiement a expiré",

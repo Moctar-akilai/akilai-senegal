@@ -116,6 +116,7 @@ async function commandePourPlainte(supabase: SupabaseClient, gestionnaireId: str
       .select("id, statut, terminee_le, reclamation_le, created_at")
       .eq("gestionnaire_id", gestionnaireId)
       .eq("conversation_id", conversationId)
+      .eq("metier", "restaurant")
       .gte("created_at", new Date(maintenant.getTime() - 24 * 3600_000).toISOString())
       .order("created_at", { ascending: false })
       .limit(1)

@@ -8,7 +8,7 @@ import { verifierSurveillance } from "@/lib/whatsapp/surveillance";
 import { verifierSurveillanceInstagram } from "@/lib/meta-social/surveillance";
 import { verifierAbonnementsPages } from "@/lib/meta-social/abonnement";
 import { assurerModeleInterne, MODELES_INTERNES, suivreModeles } from "@/lib/whatsapp/modeles";
-import { assurerModelesSuiviTous } from "@/lib/restaurant/modeles-suivi";
+import { assurerModelesBoutiqueTous, assurerModelesSuiviTous } from "@/lib/restaurant/modeles-suivi";
 import { assurerSegmentsTous } from "@/lib/restaurant/fidelisation";
 import { releverCouts } from "@/lib/whatsapp/couts";
 import { surveillerComptesPublication } from "@/lib/publication/comptes/comptes";
@@ -158,6 +158,7 @@ async function reprendre(request: NextRequest) {
   // Restaurant (R4).
   try {
     await assurerModelesSuiviTous(supabase);
+    await assurerModelesBoutiqueTous(supabase);
     await assurerSegmentsTous(supabase);
   } catch (erreur) {
     console.error("[reprise] Modèles de suivi de commande impossibles", { erreur: (erreur as Error).name });

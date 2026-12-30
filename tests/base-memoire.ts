@@ -107,6 +107,7 @@ function filtreOu(expr: string): Filtre {
 const DEFAUTS: Record<string, Ligne> = {
   restaurant_etablissements: { metier: "restaurant" },
   restaurant_commandes: { metier: "restaurant" },
+  restaurant_paniers: { metier: "restaurant" },
 };
 
 export class BaseMemoire {

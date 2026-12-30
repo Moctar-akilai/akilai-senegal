@@ -1,0 +1,1221 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import { commandesSuspendues } from "@/lib/abonnements/factures";
+import { jourBoutique } from "@/lib/commerce/catalogue";
+import { exigerProduits, produitsDisponibles, rayonsDisponibles, type RayonDisponible } from "@/lib/commerce/vitrine";
+import {
+  aReglerALaRemise,
+  articlePour,
+  completerChoix,
+  demandeCatalogue,
+  demandePanier,
+  demandeValidation,
+  estArticleBoutique,
+  etatCommandeBoutique,
+  EXPIRATION_PANIER_BOUTIQUE_MS,
+  libelleArticle,
+  ligneBoutique,
+  lireReglagesCommerce,
+  messageEnregistree,
+  messageStockInsuffisant,
+  recapitulatifBoutique,
+  texteLienBoutique,
+  titreLigne,
+  valeursCitees,
+  valeursPossibles,
+  varianteChoisie,
+  vendable,
+  type ArticleBoutique,
+  type ReglagesCommerce,
+} from "@/lib/commerce/commande-commun";
+import { disponible, fourchettePrix, prixVariante, type Produit } from "@/lib/commerce/catalogue-commun";
+import type { Interactif } from "@/lib/commandes/interactifs";
+import { geocoderAdresseVerifiee, paysEtablissement, type geocoderAdresse } from "@/lib/commandes/geocodage";
+import { couper, formaterPrix } from "@/lib/commandes/prix-commun";
+import { enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
+import { lireMemoire, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { modulesActifs } from "@/lib/publication/modules";
+import { adresseEtablissement, alerterLienPaiementImpossible, creerCommande, etablissementsCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
+import {
+  adresseComplete,
+  COLONNES_COMMANDE,
+  empreintePanier,
+  fraisLivraison,
+  idCourt,
+  LIMITES_COMMANDE,
+  modesProposes,
+  normaliser,
+  numeroCourt,
+  paiementsPossibles,
+  panierVide,
+  separerAdresse,
+  sousTotal,
+  zonePour,
+  type AdresseLivraison,
+  type Commande,
+  type ModeCommande,
+  type ModePaiement,
+  type Panier,
+  type ZoneLivraison,
+} from "@/lib/restaurant/commandes-commun";
+import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
+import {
+  adresseGeocodee,
+  choixInteractif,
+  estComplementAdresse,
+  ETAPE_VALIDITE_MS,
+  incomprehension,
+  intentionAnnulation,
+  piecesRestaurantVides,
+  remerciement,
+  reponseModeLibre,
+  reponseNon,
+  reponseOui,
+  type EtapeAttendue,
+} from "./outils-restaurant";
+import type { ExtensionMetier, ReponseMetier } from "./metier";
+
+// ============================================================================
+// Module Commerce, étape C2 : commande sur WhatsApp. Le serveur mène la
+// commande (rayons, produits, taille et couleur, panier, livraison ou
+// retrait, paiement, récapitulatif, confirmation) et écrit tous les
+// messages ; l'IA répond aux questions libres et appelle des outils. Prix et
+// disponibilités sont relus en base à chaque message ; le stock est réservé
+// à la confirmation, tout ou rien, puis suit le statut de la commande
+// (déclencheur, migration 085).
+// ============================================================================
+
+type MessageHisto = { direction: string; contenu: string | null; metadonnees?: Record<string, unknown> | null; created_at?: string | null };
+type PanierBoutique = Omit<Panier, "articles"> & { articles: ArticleBoutique[]; produit_en_cours?: { produit_id: string; choix: number[] } | null };
+type Etape = Extract<EtapeAttendue, "articles" | "mode" | "adresse_habituelle" | "adresse" | "code_postal" | "quartier" | "hors_zone" | "position" | "confirmation_adresse" | "minimum" | "paiement" | "nom" | "confirmation"> | "variante";
+
+export type DependancesCommerce = {
+  geocoder?: typeof geocoderAdresse;
+  creer?: typeof creerCommande;
+  annulerNonPayee?: typeof annulerCommandeNonPayee;
+  commandesSuspendues?: (s: SupabaseClient, g: string) => Promise<boolean>;
+};
+
+export type EntreeCommerce = {
+  gestionnaireId: string;
+  conversation: { id: string; canal: string; contact_id: string; channel_account_id: string | null };
+  contact: { nom: string | null; telephone: string | null; memoire?: MemoireContact };
+  historique: MessageHisto[];
+  maintenant: Date;
+};
+
+const PAR_LISTE = 9;
+const VALIDITE_RESERVATION_MS = 10 * 60_000;
+const BOUTON_CATALOGUE = { id: "CATALOGUE:1", titre: "Voir les produits" };
+const BOUTON_PANIER = { id: "PANIER", titre: "Mon panier" };
+const BOUTON_COMMANDER = { id: "VALIDER", titre: "Commander" };
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+const PHRASE_TRANSFERT = "Je regarde ça et je te réponds ici très vite.";
+
+// null : pas de boutique sur ce numéro (ou module inactif, prise de commande
+// désactivée ou suspendue).
+export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCommerce, deps: DependancesCommerce = {}): Promise<ExtensionMetier | null> {
+  const { gestionnaireId: g, conversation, maintenant } = entree;
+  if (conversation.canal !== "whatsapp" || !conversation.channel_account_id) return null;
+  const [modules, toutes] = await Promise.all([modulesActifs(supabase, g), etablissementsCommande(supabase, g, "commerce")]);
+  if (!modules.includes("commerce")) return null;
+  const boutiques = toutes
+    .filter((e) => e.reglages.commandes_actives && e.reglages.channel_account_id === conversation.channel_account_id && !(e.reglages.pause_jusqu_au && Date.parse(e.reglages.pause_jusqu_au) > maintenant.getTime()))
+    .map((e) => ({ ...e, reglages: { ...e.reglages, modes: modesProposes(e.reglages).filter((m) => m !== "sur_place" && paiementsPossibles(m, e.reglages.paiement, !!e.reglages.paiement_connecte).length > 0) } }))
+    .filter((e) => e.reglages.modes.length > 0);
+  if (!boutiques.length) return null;
+
+  const [{ data: lignePanier }, { data: derniere }] = await Promise.all([
+    supabase.from("restaurant_paniers").select("*").eq("conversation_id", conversation.id).eq("gestionnaire_id", g).eq("statut", "actif").maybeSingle(),
+    supabase
+      .from("restaurant_commandes")
+      .select(COLONNES_COMMANDE)
+      .eq("gestionnaire_id", g)
+      .eq("contact_id", conversation.contact_id)
+      .eq("metier", "commerce")
+      .gte("created_at", new Date(maintenant.getTime() - 30 * 86_400_000).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  let existant = lignePanier as (PanierBoutique & { id: string; derniere_activite_le: string }) | null;
+  if (existant && (maintenant.getTime() - Date.parse(existant.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS || !boutiques.some((b) => b.id === existant!.etablissement_id))) {
+    await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id).eq("gestionnaire_id", g);
+    existant = null;
+  }
+  if (!existant && (await (deps.commandesSuspendues ?? commandesSuspendues)(supabase, g).catch(() => false))) return null;
+
+  const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
+  const choix = choixInteractif(dernier?.metadonnees);
+  const choisie = new RegExp(`^BOUTIQUE:(${UUID})$`, "i").exec(choix ?? "")?.[1];
+  const boutique = boutiques.find((b) => b.id === (choisie ?? existant?.etablissement_id)) ?? boutiques[0];
+  if (choisie && existant && existant.etablissement_id !== boutique.id) {
+    // Une autre boutique : autre catalogue, panier vide.
+    await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id).eq("gestionnaire_id", g);
+    existant = null;
+  }
+  const [adresse, { data: ligneReglages }] = await Promise.all([
+    adresseEtablissement(supabase, g, boutique),
+    supabase.from("restaurant_etablissements").select("reglages_commerce").eq("id", boutique.id).eq("gestionnaire_id", g).maybeSingle(),
+  ]);
+  const panier: PanierBoutique = existant ?? { ...(panierVide(boutique.id) as PanierBoutique), etablissement_choisi: boutiques.length === 1 || !!choisie };
+  if (choisie) panier.etablissement_choisi = true;
+  const conduite = new Conduite(supabase, entree, deps, {
+    boutique,
+    boutiques,
+    reglages: lireReglagesCommerce((ligneReglages as { reglages_commerce?: unknown } | null)?.reglages_commerce),
+    adresseBoutique: adresse?.adresse ?? null,
+    origine: adresse?.latitude != null && adresse.longitude != null ? { latitude: adresse.latitude, longitude: adresse.longitude } : null,
+    panier,
+    derniereCommande: derniere ? (derniere as unknown as Commande) : null,
+    dernier: dernier ?? null,
+    choix,
+  });
+  await conduite.actualiserPanier();
+  return conduite.extension();
+}
+
+type Etat = {
+  boutique: EtablissementCommande;
+  boutiques: EtablissementCommande[];
+  reglages: ReglagesCommerce;
+  adresseBoutique: string | null;
+  origine: { latitude: number; longitude: number } | null;
+  panier: PanierBoutique;
+  derniereCommande: Commande | null;
+  dernier: MessageHisto | null;
+  choix: string | null;
+};
+
+type Question = { etape: Etape; texte: string; explication?: string; interactif?: Interactif | null; localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null };
+
+class Conduite {
+  private pieces = piecesRestaurantVides();
+  private etapePosee: Etape | null = null;
+  private etapeEnCours: Etape | null;
+  // Produits lus dans ce tour ; références courtes données à l'IA.
+  private produits = new Map<string, Produit>();
+  private refs = new Map<string, string>();
+  private reponse: string | null = null;
+  // Changement du panier fait sans le client (rupture, quantité réduite) : dit
+  // avant la suite.
+  private avis: string[] = [];
+  private jour: string;
+  private agi = false;
+
+  constructor(private supabase: SupabaseClient, private entree: EntreeCommerce, private deps: DependancesCommerce, private e: Etat) {
+    this.jour = jourBoutique(e.boutique, entree.maintenant);
+    const p = e.panier;
+    const posee = p.etape_posee_le ? entree.maintenant.getTime() - Date.parse(p.etape_posee_le) <= ETAPE_VALIDITE_MS : false;
+    this.etapeEnCours = posee ? ((p.etape_attendue as Etape | null | undefined) ?? null) : null;
+  }
+
+  private get p() {
+    return this.e.panier;
+  }
+  private get devise() {
+    return this.e.boutique.devise;
+  }
+  private get r() {
+    return this.e.boutique.reglages;
+  }
+  private prix = (n: number) => formaterPrix(n, this.devise);
+  private get prenom() {
+    return prenomPlausible(this.entree.contact.nom?.split(/\s+/)[0]);
+  }
+  private get modes(): ModeCommande[] {
+    return (["livraison", "a_emporter"] as const).filter((m) => this.r.modes.includes(m));
+  }
+  private delai(mode: ModeCommande | null) {
+    return mode === "livraison" ? this.e.reglages.delai_livraison : mode === "a_emporter" ? this.e.reglages.delai_retrait : null;
+  }
+
+  // --- Panier -----------------------------------------------------------------
+
+  private async lireProduits(ids: string[]) {
+    const manquants = [...new Set(ids)].filter((id) => !this.produits.has(id));
+    for (const p of await exigerProduits(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, manquants)) this.produits.set(p.id, p);
+    return ids.map((id) => this.produits.get(id)).filter((p): p is Produit => !!p);
+  }
+
+  // Prix, nom et disponibilité relus en base : un article épuisé est retiré,
+  // une quantité trop grande est ramenée à ce qui reste, et le client le sait.
+  async actualiserPanier() {
+    const p = this.p;
+    if (!p.articles?.length) {
+      p.articles = [];
+      return;
+    }
+    await this.lireProduits(p.articles.map((a) => a.ref_id));
+    const avant = JSON.stringify(p.articles);
+    p.articles = p.articles.filter(estArticleBoutique).flatMap((a) => {
+      const produit = this.produits.get(a.ref_id);
+      const v = produit?.statut === "en_vente" ? produit.variantes.find((x) => x.id === a.variante_id && vendable(produit, x)) : undefined;
+      if (!produit || !v) {
+        this.avis.push(`Je n'ai plus de ${libelleArticle(a)}, je l'ai retiré de ton panier.`);
+        return [];
+      }
+      const max = produit.suivi_stock ? disponible(v) : LIMITES_COMMANDE.quantite;
+      if (a.quantite > max) this.avis.push(`Il ne me reste que ${max} × ${libelleArticle(a)}, j'ai ajusté ton panier.`);
+      return [articlePour(produit, v, Math.min(a.quantite, max), this.jour, this.devise, a.id)];
+    });
+    if (JSON.stringify(p.articles) !== avant) await this.sauver();
+  }
+
+  private async sauver(statut: "actif" | "valide" | "expire" = "actif") {
+    const p = this.p;
+    const ligne = {
+      gestionnaire_id: this.entree.gestionnaireId,
+      etablissement_id: this.e.boutique.id,
+      conversation_id: this.entree.conversation.id,
+      contact_id: this.entree.conversation.contact_id,
+      metier: "commerce",
+      statut,
+      articles: p.articles,
+      mode: p.mode,
+      adresse: p.adresse,
+      paiement: p.paiement,
+      nom_client: p.nom_client,
+      recap_empreinte: p.recap_empreinte,
+      recap_le: p.recap_le,
+      etablissement_choisi: p.etablissement_choisi ?? false,
+      etape_attendue: p.etape_attendue ?? null,
+      etape_posee_le: p.etape_posee_le ?? null,
+      nom_demande_le: p.nom_demande_le ?? null,
+      adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
+      produit_en_cours: p.produit_en_cours ?? null,
+      derniere_activite_le: this.entree.maintenant.toISOString(),
+      updated_at: this.entree.maintenant.toISOString(),
+    };
+    if (p.id) {
+      // Jamais un panier déjà confirmé par un autre message.
+      const { error } = await this.supabase.from("restaurant_paniers").update(ligne).eq("id", p.id).eq("gestionnaire_id", this.entree.gestionnaireId).eq("statut", "actif");
+      if (error) throw new Error(`panier ${error.code}`);
+      return;
+    }
+    const { data, error } = await this.supabase.from("restaurant_paniers").insert(ligne).select("id").single();
+    if (error || !data) throw new Error(`panier ${error?.code}`);
+    p.id = (data as { id: string }).id;
+  }
+
+  private viderChoix() {
+    this.p.produit_en_cours = null;
+  }
+
+  // Avis en attente placés avant le texte (une seule fois).
+  private dire(texte: string): string {
+    const debut = this.avis.splice(0).join(" ");
+    return debut ? `${debut}\n\n${texte}` : texte;
+  }
+
+  private boutons(...b: { id: string; titre: string }[]) {
+    this.pieces.interactif = b.length ? { type: "boutons", boutons: b.slice(0, 3) } : null;
+  }
+
+  // --- Vitrine ------------------------------------------------------------------
+
+  private async vitrine(page = 1, debut?: string): Promise<string> {
+    if (this.e.boutiques.length > 1 && !this.p.etablissement_choisi) {
+      this.pieces.interactif = { type: "liste", bouton: "Choisir", items: this.e.boutiques.slice(0, 10).map((b) => ({ id: `BOUTIQUE:${b.id}`, titre: titreLigne(b.nom) })) };
+      return this.dire(`${debut ?? "Avec plaisir ! 😊"} Dans quelle boutique veux-tu commander ?`);
+    }
+    const rayons = await rayonsDisponibles(this.supabase, this.entree.gestionnaireId, this.e.boutique.id);
+    if (!rayons.length) return this.dire("Je n'ai rien de disponible à la vente en ce moment 😔 Dis-moi ce que tu cherches si tu as une question.");
+    this.etapePosee = "articles";
+    if (rayons.length === 1) return this.rayon(rayons[0], 1, debut);
+    const items = this.paginer(rayons, page, (n) => `CATALOGUE:${n}`, (x) => ({ id: `RAYON:${x.id ?? "aucun"}:1`, titre: titreLigne(x.nom), description: `${x.nombre} article${x.nombre > 1 ? "s" : ""}` }));
+    this.pieces.interactif = { type: "liste", bouton: "Voir les rayons", items };
+    return this.dire(`${debut ?? `Avec plaisir${this.prenom ? ` ${this.prenom}` : ""} ! 😊`} Choisis un rayon, ou écris-moi ce que tu cherches 👇`);
+  }
+
+  // 10 lignes au plus dans une liste WhatsApp : 9 et « Voir la suite ».
+  private paginer<T>(tout: T[], page: number, suite: (n: number) => string, ligne: (x: T) => { id: string; titre: string; description?: string | null }) {
+    if (tout.length <= 10) return tout.map(ligne);
+    const n = Math.min(Math.max(1, page), Math.ceil(tout.length / PAR_LISTE));
+    const items = tout.slice((n - 1) * PAR_LISTE, n * PAR_LISTE).map(ligne);
+    return n * PAR_LISTE < tout.length ? [...items, { id: suite(n + 1), titre: "Voir la suite" }] : items;
+  }
+
+  private ligneProduit(p: Produit) {
+    const f = fourchettePrix({ ...p, variantes: p.variantes.filter((v) => vendable(p, v)) }, this.jour, this.devise);
+    const prix = f.min === f.max ? this.prix(f.min) : `Dès ${this.prix(f.min)}`;
+    const axe = p.axes[0];
+    const valeurs = axe ? valeursPossibles(p, []).map((i) => axe.valeurs[i]).join(", ") : "";
+    return { id: `PRODUIT:${p.id}`, titre: titreLigne(p.nom), description: couper([prix, f.barre ? `au lieu de ${this.prix(f.barre)}` : "", valeurs].filter(Boolean).join(" · "), 72) };
+  }
+
+  private async rayon(rayon: RayonDisponible, page: number, debut?: string): Promise<string> {
+    // Une page de plus que la liste : dit s'il y a une suite.
+    const { produits, total } = await produitsDisponibles(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, { rayon: rayon.id, sansRayon: !rayon.id, limite: page === 1 ? 10 : PAR_LISTE, decalage: (page - 1) * PAR_LISTE });
+    if (!produits.length) return this.vitrine(1);
+    for (const p of produits) this.produits.set(p.id, p);
+    this.etapePosee = "articles";
+    const seule = page === 1 && total <= 10;
+    const items = (seule ? produits : produits.slice(0, PAR_LISTE)).map((p) => this.ligneProduit(p));
+    if (!seule && page * PAR_LISTE < total) items.push({ id: `RAYON:${rayon.id ?? "aucun"}:${page + 1}`, titre: "Voir la suite", description: `${total - page * PAR_LISTE} autres articles` });
+    this.pieces.interactif = { type: "liste", bouton: "Voir les articles", items };
+    return this.dire(`${debut ? `${debut} ` : ""}Voici ce que j'ai${rayon.id ? ` en *${rayon.nom}*` : ""} 👇`);
+  }
+
+  private montrer(produits: Produit[]): string {
+    if (produits.length === 1) return this.fiche(produits[0], []);
+    this.etapePosee = "articles";
+    this.pieces.interactif = { type: "liste", bouton: "Voir les articles", items: produits.slice(0, 10).map((p) => this.ligneProduit(p)) };
+    return this.dire("Voici ce que j'ai pour toi 👇");
+  }
+
+  // Produit : photo, prix, puis la prochaine caractéristique à choisir.
+  private fiche(p: Produit, choix: number[], recherche: "presentation" | "suite" = "presentation"): string {
+    const fait = completerChoix(p, choix);
+    const v = varianteChoisie(p, fait);
+    this.p.produit_en_cours = { produit_id: p.id, choix: fait };
+    const presente = recherche === "presentation";
+    const photo = presente ? (p.photos.find((f) => fait.some((i, a) => p.axes[a].valeurs[i] === f.valeur)) ?? p.photos[0]) : p.photos.find((f) => f.valeur && fait.slice(choix.length - 1).some((i, k) => p.axes[choix.length - 1 + k]?.valeurs[i] === f.valeur));
+    if (photo) this.pieces.photo = { chemin: photo.chemin, legende: p.nom };
+    const f = fourchettePrix({ ...p, variantes: v ? [v] : p.variantes.filter((x) => vendable(p, x)) }, this.jour, this.devise);
+    const prix = `${f.min === f.max ? this.prix(f.min) : `de ${this.prix(f.min)} à ${this.prix(f.max)}`}${f.barre ? ` (au lieu de ${this.prix(f.barre)})` : ""}`;
+    const entete = presente ? [`*${p.nom}* : ${prix}`, p.description ? couper(p.description, 300) : ""].filter(Boolean).join("\n") : "";
+    this.etapePosee = "variante";
+    if (v) {
+      const precision = p.axes.length ? `Il me reste ${p.axes.map((a, i) => `${a.nom.toLowerCase()} ${v.valeurs[i]}`).join(", ")}.` : "";
+      this.boutons({ id: `VARIANTE:${p.id}:${fait.join(".")}`, titre: "Ajouter au panier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
+      return this.dire([entete, precision].filter(Boolean).join("\n\n") || `Je te mets ${p.nom} ?`);
+    }
+    const possibles = valeursPossibles(p, fait);
+    if (!possibles.length) {
+      this.viderChoix();
+      this.etapePosee = null;
+      this.boutons(BOUTON_CATALOGUE);
+      return this.dire(`Je n'ai plus de ${p.nom} en ce moment 😔`);
+    }
+    const axe = p.axes[fait.length];
+    const id = (i: number) => `VARIANTE:${p.id}:${[...fait, i].join(".")}`;
+    if (possibles.length <= 3 && possibles.every((i) => axe.valeurs[i].length <= 20)) this.boutons(...possibles.map((i) => ({ id: id(i), titre: axe.valeurs[i] })));
+    else this.pieces.interactif = { type: "liste", bouton: "Choisir", items: this.paginer(possibles, 1, () => `PRODUIT:${p.id}:2`, (i) => ({ id: id(i), titre: titreLigne(axe.valeurs[i]) })) };
+    const deja = fait.length ? `${p.nom} (${fait.map((i, a) => p.axes[a].valeurs[i]).join(", ")}) : ` : "";
+    return this.dire(presente ? `${entete}\n\n${questionAxe(axe.nom)}` : `${deja}${deja ? questionAxe(axe.nom).toLowerCase() : questionAxe(axe.nom)}`);
+  }
+
+  private async choisirVariante(produitId: string, choix: number[]): Promise<string> {
+    const [p] = await this.lireProduits([produitId]);
+    if (!p || p.statut !== "en_vente") {
+      this.viderChoix();
+      return this.vitrine(1, "Cet article n'est plus disponible.");
+    }
+    if (choix.some((i, a) => !p.axes[a]?.valeurs[i])) return this.fiche(p, []);
+    const v = varianteChoisie(p, choix.length < p.axes.length ? completerChoix(p, choix) : choix);
+    if (v) return this.ajouter(p, v.id, 1);
+    if (choix.length < p.axes.length) return this.fiche(p, choix, "suite");
+    const reste = valeursPossibles(p, choix.slice(0, -1)).length;
+    this.avis.push(`Je n'ai plus de ${p.nom} en ${choix.map((i, a) => p.axes[a].valeurs[i]).join(", ")} 😔`);
+    return this.fiche(p, reste ? choix.slice(0, -1) : [], "suite");
+  }
+
+  private async ajouter(p: Produit, varianteId: string, quantite: number): Promise<string> {
+    const v = p.variantes.find((x) => x.id === varianteId)!;
+    this.viderChoix();
+    const deja = this.p.articles.find((a) => a.variante_id === v.id);
+    const max = Math.min(LIMITES_COMMANDE.quantite, p.suivi_stock ? disponible(v) : LIMITES_COMMANDE.quantite);
+    const voulu = (deja?.quantite ?? 0) + quantite;
+    const article = articlePour(p, v, Math.min(voulu, max), this.jour, this.devise, deja?.id ?? idCourt());
+    if (!deja && this.p.articles.length >= LIMITES_COMMANDE.articles) {
+      this.boutons(BOUTON_COMMANDER, BOUTON_PANIER);
+      return `Ton panier est plein (${LIMITES_COMMANDE.articles} articles différents). Tu veux commander ?`;
+    }
+    this.p.articles = deja ? this.p.articles.map((a) => (a === deja ? article : a)) : [...this.p.articles, article];
+    this.p.recap_empreinte = null;
+    this.agi = true;
+    await this.sauver();
+    this.boutons(BOUTON_COMMANDER, { ...BOUTON_CATALOGUE, titre: "Autres articles" }, BOUTON_PANIER);
+    const limite = voulu > max ? ` Je n'en ai que ${max}, je les ai tous mis.` : article.quantite > 1 ? ` Tu en as ${article.quantite}.` : "";
+    const n = this.p.articles.length;
+    return this.dire(`${libelleArticle(article)} ajouté à ton panier ✓${limite}\n${n > 1 ? "Total des articles" : "Total"} : ${this.prix(sousTotal(this.p.articles))}`);
+  }
+
+  private async voirPanier(debut?: string): Promise<string> {
+    if (!this.p.articles.length) return this.vitrine(1, debut ?? "Ton panier est vide.");
+    this.boutons(BOUTON_COMMANDER, { id: "MODIFIER", titre: "Modifier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
+    return this.dire(`${debut ? `${debut}\n\n` : ""}*Ton panier*\n${this.p.articles.map((a) => ligneBoutique(a, this.devise)).join("\n")}\n\n*Total des articles : ${this.prix(sousTotal(this.p.articles))}*`);
+  }
+
+  private modifier(): string {
+    const articles = this.p.articles;
+    const autres = [
+      ...(this.p.mode ? [{ id: "CHANGER:mode", titre: "Livraison ou retrait", description: this.p.mode === "livraison" ? couper(adresseComplete(this.p.adresse) || "Livraison", 72) : "Retrait en boutique" }] : []),
+      ...(this.p.paiement && paiementsPossibles(this.p.mode, this.r.paiement, !!this.r.paiement_connecte).length > 1 ? [{ id: "CHANGER:paiement", titre: "Paiement" }] : []),
+    ];
+    this.pieces.interactif = {
+      type: "liste",
+      bouton: "Choisir",
+      items: [...articles.slice(0, 10 - autres.length).map((a) => ({ id: `ARTICLE:${a.id}`, titre: titreLigne(`${a.quantite} × ${a.nom}`), description: couper(a.options.map((o) => o.nom).join(", ") || "Changer la quantité", 72) })), ...autres],
+    };
+    return this.dire("Qu'est-ce que tu veux changer ?");
+  }
+
+  private async quantiteArticle(id: string): Promise<string> {
+    const a = this.p.articles.find((x) => x.id === id);
+    if (!a) return this.voirPanier();
+    const p = this.produits.get(a.ref_id);
+    const v = p?.variantes.find((x) => x.id === a.variante_id);
+    const max = Math.min(9, p?.suivi_stock && v ? disponible(v) : 9);
+    this.pieces.interactif = { type: "liste", bouton: "Choisir", items: [{ id: `QUANTITE:${a.id}:0`, titre: "Retirer du panier" }, ...Array.from({ length: max }, (_, i) => ({ id: `QUANTITE:${a.id}:${i + 1}`, titre: `${i + 1}` }))] };
+    return `Combien de ${libelleArticle(a)} veux-tu ?`;
+  }
+
+  private async changerQuantite(id: string, quantite: number): Promise<string> {
+    const a = this.p.articles.find((x) => x.id === id);
+    if (!a) return this.voirPanier();
+    if (quantite > 0) {
+      const p = this.produits.get(a.ref_id);
+      const v = p?.variantes.find((x) => x.id === a.variante_id);
+      const max = Math.min(LIMITES_COMMANDE.quantite, p?.suivi_stock && v ? disponible(v) : LIMITES_COMMANDE.quantite);
+      if (quantite > max) this.avis.push(`Je n'en ai que ${max}.`);
+      a.quantite = Math.min(quantite, max);
+    } else this.p.articles = this.p.articles.filter((x) => x !== a);
+    this.p.recap_empreinte = null;
+    this.agi = true;
+    await this.sauver();
+    return this.voirPanier("C'est changé ✓");
+  }
+
+  // --- Livraison, paiement, récapitulatif -----------------------------------------------
+
+  private zone(): { zone: ZoneLivraison } | { manque: "quartier" | "code_postal" | "position" | "hors_zone" } {
+    const a = this.p.adresse!;
+    const zones = this.r.livraison.zones;
+    const z = zonePour(a, zones, this.e.origine);
+    if ("zone" in z) return z;
+    if (z.erreur === "position_requise") return { manque: "position" };
+    const types = new Set(zones.map((x) => x.type));
+    if (types.has("codes_postaux") && !a.code_postal && !/\b\d{5}\b/.test(a.texte ?? "")) return { manque: "code_postal" };
+    if (types.has("quartiers") && !a.quartier) return { manque: "quartier" };
+    return { manque: "hors_zone" };
+  }
+
+  private frais(): number {
+    if (this.p.mode !== "livraison" || !this.p.adresse) return 0;
+    const z = this.zone();
+    return "zone" in z ? fraisLivraison(z.zone, sousTotal(this.p.articles), this.r.livraison) : 0;
+  }
+
+  // Prochaine question ; null : tout est connu, récapitulatif.
+  private question(): Question | null {
+    const p = this.p;
+    if (!p.articles.length) return null;
+    const retrait = this.modes.includes("a_emporter");
+    const boutonRetrait = retrait ? [{ id: "MODE:a_emporter", titre: "Retrait en boutique" }] : [];
+    const choixBoutons = (b: { id: string; titre: string }[]): Interactif | null => (b.length ? { type: "boutons", boutons: b } : null);
+    if (!p.mode && this.modes.length === 1) p.mode = this.modes[0];
+    if (!p.mode) return { etape: "mode", texte: "Tu veux te faire livrer, ou venir récupérer ta commande en boutique ?", explication: "Dis-moi comment tu veux recevoir ta commande : touche « Livraison » ou « Retrait en boutique ».", interactif: choixBoutons([{ id: "MODE:livraison", titre: "Livraison" }, ...boutonRetrait]) };
+    if (p.mode === "livraison") {
+      const habituelle = lireMemoire(this.entree.contact.memoire).adresse;
+      if (!p.adresse?.texte && !p.adresse?.latitude) {
+        if (habituelle?.texte && !p.adresse_habituelle_refusee) return { etape: "adresse_habituelle", texte: `Je te livre à cette adresse : ${adresseComplete(habituelle)} ?`, interactif: choixBoutons([{ id: "ADRESSE_HABITUELLE", titre: "Oui" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }, ...boutonRetrait]) };
+        const types = new Set(this.r.livraison.zones.map((z) => z.type));
+        const quoi = types.has("codes_postaux") ? "ton adresse complète avec le code postal" : types.has("quartiers") ? "ton adresse et ton quartier" : "ton adresse complète, ou partage ta position";
+        return { etape: "adresse", texte: `Je te livre où ? Écris-moi ${quoi}.`, explication: `J'ai besoin de savoir où te livrer : écris-moi ${quoi}.` };
+      }
+      if (p.adresse.introuvable) {
+        return this.devise === "EUR"
+          ? { etape: "adresse", texte: `Je ne trouve pas « ${p.adresse.texte} » 🤔 Tu peux me donner la ville ou le code postal ?` }
+          : { etape: "position", texte: "Partage-moi ta position pour que je vérifie si je livre chez toi : touche le trombone (ou le +), puis « Localisation »." };
+      }
+      const z = this.zone();
+      if ("manque" in z) {
+        if (z.manque === "quartier") return { etape: "quartier", texte: "C'est dans quel quartier ?", explication: "Écris-moi seulement le nom de ton quartier, pour que je vérifie si je livre chez toi." };
+        if (z.manque === "code_postal") return { etape: "code_postal", texte: "Quel est le code postal ?", explication: "Écris-moi seulement ton code postal, pour que je vérifie si je livre chez toi." };
+        if (z.manque === "position") return { etape: "position", texte: "Partage-moi ta position pour que je vérifie si je livre chez toi : touche le trombone (ou le +), puis « Localisation »." };
+        return { etape: "hors_zone", texte: `Je ne livre pas encore à cette adresse 😔 Tu peux m'en donner une autre${retrait ? ", ou venir récupérer ta commande en boutique" : ""}.`, interactif: choixBoutons(boutonRetrait) };
+      }
+      if (p.adresse.confirmee === false) {
+        const adr = p.adresse.adresse_geocodee ?? adresseComplete(p.adresse);
+        return {
+          etape: "confirmation_adresse",
+          texte: `Voici ton adresse sur la carte : ${adr}. C'est bien ça ?`,
+          interactif: choixBoutons([{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }]),
+          localisation: p.adresse.latitude != null && p.adresse.longitude != null ? { latitude: p.adresse.latitude, longitude: p.adresse.longitude, label: "Adresse de livraison", adresse: adr } : null,
+        };
+      }
+      p.adresse.zone = z.zone.nom;
+      const st = sousTotal(p.articles);
+      const min = this.r.livraison.minimum;
+      if (st < min) return { etape: "minimum", texte: `La livraison est possible à partir de ${this.prix(min)} : il te manque ${this.prix(min - st)}. Tu veux ajouter un article${retrait ? ", ou venir récupérer ta commande en boutique" : ""} ?`, interactif: choixBoutons([{ ...BOUTON_CATALOGUE, titre: "Autres articles" }, ...boutonRetrait]) };
+    }
+    const paiements = paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte);
+    if (p.paiement && !paiements.includes(p.paiement)) p.paiement = null;
+    if (!p.paiement && paiements.length === 1) p.paiement = paiements[0];
+    if (!p.paiement) return { etape: "paiement", texte: "Comment veux-tu payer ?", interactif: choixBoutons(paiements.slice(0, 3).map((m) => ({ id: `PAIEMENT:${m}`, titre: TITRES_PAIEMENT[m] }))) };
+    if (!p.nom_client && !this.entree.contact.nom && !p.nom_demande_le) return { etape: "nom", texte: "C'est à quel nom ?" };
+    return null;
+  }
+
+  private poser(q: Question, texte = q.texte): string {
+    this.etapePosee = q.etape;
+    this.pieces.interactif = q.interactif ?? null;
+    this.pieces.localisation = q.localisation ?? null;
+    if (q.etape === "nom") this.p.nom_demande_le = this.entree.maintenant.toISOString();
+    return this.dire(texte);
+  }
+
+  // Suite de la commande : question manquante, sinon récapitulatif.
+  private async suite(): Promise<string> {
+    if (!this.p.articles.length) return this.vitrine(1);
+    const q = this.question();
+    if (q) {
+      const t = this.poser(q);
+      await this.sauver();
+      return t;
+    }
+    const t = this.recapitulatif();
+    await this.sauver();
+    return t;
+  }
+
+  private empreinte() {
+    return `${empreintePanier(this.p as Panier)}:${sousTotal(this.p.articles)}:${this.frais()}`;
+  }
+
+  private recapitulatif(): string {
+    const p = this.p;
+    const frais = this.frais();
+    const st = sousTotal(p.articles);
+    p.recap_empreinte = this.empreinte();
+    p.recap_le = this.entree.maintenant.toISOString();
+    this.etapePosee = "confirmation";
+    this.boutons({ id: "CONFIRMER", titre: "Je confirme" }, { id: "MODIFIER", titre: "Modifier" });
+    const nom = p.nom_client && p.nom_client !== this.entree.contact.nom ? p.nom_client : null;
+    return this.dire(
+      `${recapitulatifBoutique({ articles: p.articles, devise: this.devise, mode: p.mode!, adresse: p.adresse, adresseBoutique: this.e.adresseBoutique, frais, sousTotal: st, total: st + frais, paiement: p.paiement!, lienTexte: this.r.paiement.lien_texte, delai: this.delai(p.mode), nom })}\n\nJe lance ta commande ?`
+    );
+  }
+
+  // Confirmation du client : réservation du stock, puis commande.
+  private async confirmer(): Promise<string> {
+    const p = this.p;
+    if (!p.articles.length || !p.id) return this.apresCommande() ?? this.vitrine(1);
+    if (this.question() || p.recap_empreinte !== this.empreinte() || this.avis.length) return this.suite();
+    const g = this.entree.gestionnaireId;
+    // Un seul message confirme ce panier (double appui, deux messages ensemble).
+    const { data: pris } = await this.supabase.from("restaurant_paniers").update({ statut: "valide", updated_at: this.entree.maintenant.toISOString() }).eq("id", p.id).eq("gestionnaire_id", g).eq("statut", "actif").select("id");
+    if (!pris?.length) return "Ta commande est déjà partie, je m'en occupe 😊";
+    const rouvrir = () => this.supabase.from("restaurant_paniers").update({ statut: "actif" }).eq("id", p.id!).eq("gestionnaire_id", g);
+    const id = crypto.randomUUID();
+    const { data: reservation, error } = await this.supabase.rpc("commerce_reserver", {
+      p_gestionnaire: g,
+      p_origine: "commande",
+      p_reference: id,
+      p_articles: p.articles.map((a) => ({ variante_id: a.variante_id, quantite: a.quantite })),
+      p_expire_le: new Date(this.entree.maintenant.getTime() + VALIDITE_RESERVATION_MS).toISOString(),
+    });
+    const res = reservation as { ok: boolean; manquants?: { variante_id: string; disponible: number }[] } | null;
+    if (error || !res) {
+      console.error("[commerce] Réservation impossible", { conversation: this.entree.conversation.id, code: error?.code });
+      await rouvrir();
+      return this.panne();
+    }
+    if (!res.ok) {
+      await rouvrir();
+      const manquants = (res.manquants ?? []).flatMap((m) => {
+        const a = p.articles.find((x) => x.variante_id === m.variante_id);
+        return a ? [{ nom: libelleArticle(a), disponible: Number(m.disponible), id: a.variante_id }] : [];
+      });
+      if (!manquants.length) return this.panne();
+      p.articles = p.articles.flatMap((a) => {
+        const m = manquants.find((x) => x.id === a.variante_id);
+        return !m ? [a] : m.disponible > 0 ? [{ ...a, quantite: Math.min(a.quantite, m.disponible) }] : [];
+      });
+      p.recap_empreinte = null;
+      const texte = messageStockInsuffisant(manquants);
+      if (!p.articles.length) {
+        await this.sauver();
+        return this.vitrine(1, texte);
+      }
+      this.avis.push(`${texte} J'ai mis ta commande à jour.`);
+      return this.suite();
+    }
+    let commande: Awaited<ReturnType<typeof creerCommande>>;
+    try {
+      const { data: contact } = await this.supabase.from("contacts").select("email").eq("id", this.entree.conversation.contact_id).eq("gestionnaire_id", g).maybeSingle();
+      const email = (contact as { email: string | null } | null)?.email ?? null;
+      commande = await (this.deps.creer ?? creerCommande)(
+        this.supabase,
+        {
+          id,
+          gestionnaireId: g,
+          etablissement: this.e.boutique,
+          conversation: this.entree.conversation as never,
+          contact: this.entree.contact,
+          articles: p.articles,
+          mode: p.mode!,
+          table_nom: null,
+          creneau: null,
+          adresse: p.adresse,
+          paiement: p.paiement!,
+          nom_client: p.nom_client,
+          remarque: null,
+          frais: this.frais(),
+          email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+        },
+        { maintenant: () => this.entree.maintenant }
+      );
+    } catch (erreur) {
+      console.error("[commerce] Commande non enregistrée", { conversation: this.entree.conversation.id, erreur: (erreur as Error)?.name });
+      // Enregistrée malgré l'erreur (notification en panne) : elle garde son stock.
+      const { data: existe } = await this.supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", id).maybeSingle();
+      if (!existe) {
+        await this.supabase.rpc("commerce_cloturer_reservation", { p_gestionnaire: g, p_origine: "commande", p_reference: id, p_statut: "liberee" });
+        await rouvrir();
+        return this.panne();
+      }
+      commande = existe as unknown as Commande;
+    }
+    if (p.mode === "livraison" && p.adresse?.texte) await enregistrerAdresseHabituelle(this.supabase, g, this.entree.conversation.contact_id, p.adresse, this.entree.maintenant).catch(() => undefined);
+    const numero = numeroCourt(commande.numero);
+    const total = this.prix(Number(commande.total));
+    this.pieces.validee = true;
+    this.pieces.commande = { numero, total };
+    this.pieces.interactif = null;
+    this.etapePosee = null;
+    const lp = commande.lien_paiement;
+    if (commande.lien_en_attente) {
+      await alerterLienPaiementImpossible(this.supabase, { gestionnaireId: g, etablissementId: this.e.boutique.id, etablissementNom: this.e.boutique.nom, conversationId: this.entree.conversation.id, raison: commande.lien_en_attente.raison, metier: "commerce" }, this.entree.maintenant).catch(() => undefined);
+      return `Ta commande ${numero} est bien enregistrée, mais le paiement en ligne a un petit souci 😕 Je réessaie dans une minute et je t'envoie le lien de paiement ici dès qu'il est prêt.`;
+    }
+    if (lp) {
+      this.pieces.paiementId = lp.id ?? null;
+      this.pieces.paiementLien = lp.code && lp.url.endsWith(`/${lp.code}`) ? { url: lp.url, chemin: lp.code } : null;
+      this.pieces.lienPaiement = texteLienBoutique(lp.url, total);
+    }
+    return messageEnregistree(numero, lp ? { minutes: lp.minutes } : null, p.paiement === "lien" ? this.r.paiement.lien_texte : null, total);
+  }
+
+  private panne(): string {
+    this.boutons({ id: "CONFIRMER", titre: "Réessayer" });
+    this.etapePosee = "confirmation";
+    return "Désolé, un problème technique m'empêche d'enregistrer ta commande 😕 Ton panier est gardé : réessaie dans quelques minutes.";
+  }
+
+  // Bouton d'un ancien message alors que la commande est déjà passée.
+  private apresCommande(): string | null {
+    const c = this.e.derniereCommande;
+    return c && this.entree.maintenant.getTime() - Date.parse(c.created_at) < 86_400_000 ? etatCommandeBoutique(c, this.e.adresseBoutique) : null;
+  }
+
+  // --- Adresse -------------------------------------------------------------------------
+
+  private async noterAdresse(texte: string, position?: { latitude: number; longitude: number }): Promise<void> {
+    const p = this.p;
+    if (position) {
+      p.adresse = { texte: p.adresse?.texte ?? (texte || "Position partagée"), quartier: p.adresse?.quartier ?? null, code_postal: p.adresse?.code_postal ?? null, ville: p.adresse?.ville ?? null, ...position, zone: null, confirmee: true };
+    } else {
+      const complement = p.adresse?.introuvable && estComplementAdresse(texte) ? `${p.adresse.texte}, ${texte}` : texte;
+      const s = separerAdresse(complement);
+      p.adresse = { texte: s.texte, quartier: null, code_postal: s.code_postal, ville: s.ville, latitude: null, longitude: null, zone: null, confirmee: true };
+      await this.situer();
+    }
+    p.adresse_habituelle_refusee = true;
+    p.recap_empreinte = null;
+  }
+
+  // Zone par distance : l'adresse est cherchée sur la carte, puis confirmée.
+  private async situer() {
+    const a = this.p.adresse!;
+    if (!this.r.livraison.zones.some((z) => z.type === "rayon") || "zone" in zonePour(a, this.r.livraison.zones, this.e.origine)) return;
+    const v = await geocoderAdresseVerifiee(adresseComplete(a), { pays: paysEtablissement(this.e.origine, this.devise), geocoder: this.deps.geocoder });
+    this.p.adresse = "ok" in v ? adresseGeocodee(a, v.ok) : { ...a, introuvable: v.refus };
+  }
+
+  // --- Choix de liste ou de bouton ------------------------------------------------------
+
+  private async appliquerChoix(id: string): Promise<string | null> {
+    const [type, a = "", b = ""] = id.split(":");
+    const p = this.p;
+    switch (type.toUpperCase()) {
+      case "BOUTIQUE":
+        await this.sauver();
+        return this.vitrine(1);
+      case "MENU":
+      case "CATALOGUE":
+        return this.vitrine(Number(a) || 1);
+      case "RAYON": {
+        const rayons = await rayonsDisponibles(this.supabase, this.entree.gestionnaireId, this.e.boutique.id);
+        const r = rayons.find((x) => (x.id ?? "aucun") === a);
+        return r ? this.rayon(r, Math.max(1, Number(b) || 1)) : this.vitrine(1);
+      }
+      case "PRODUIT": {
+        const [x] = await this.lireProduits([a]);
+        if (!x || x.statut !== "en_vente") return this.vitrine(1, "Cet article n'est plus disponible.");
+        const t = Number(b) > 1 ? this.suiteValeurs(x) : this.fiche(x, []);
+        await this.sauver();
+        return t;
+      }
+      case "VARIANTE": {
+        const t = await this.choisirVariante(a, b ? b.split(".").map(Number) : []);
+        if (p.produit_en_cours) await this.sauver();
+        return t;
+      }
+      case "PANIER":
+        return this.voirPanier();
+      case "MODIFIER":
+        return p.articles.length ? this.modifier() : (this.apresCommande() ?? this.vitrine(1));
+      case "ARTICLE":
+        return this.quantiteArticle(a);
+      case "QUANTITE":
+        return this.changerQuantite(a, Math.max(0, Number(b) || 0));
+      case "CHANGER":
+        if (a === "paiement") p.paiement = null;
+        else {
+          p.mode = null;
+          p.adresse = null;
+          p.paiement = null;
+        }
+        return this.suite();
+      case "VALIDER":
+        return p.articles.length ? this.suite() : (this.apresCommande() ?? this.vitrine(1));
+      case "RETRAIT_SUR_PLACE":
+        // Lien de paiement impossible : retrait payé en boutique.
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        p.mode = "a_emporter";
+        p.paiement = "sur_place";
+        return this.suite();
+      case "CONFIRMER":
+        return this.confirmer();
+      case "MODE":
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        if (!this.modes.includes(a as ModeCommande)) return this.suite();
+        if (p.mode !== a) p.paiement = null;
+        p.mode = a as ModeCommande;
+        if (p.mode === "a_emporter") p.adresse = null;
+        return this.suite();
+      case "PAIEMENT":
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        if (paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte).includes(a as ModePaiement)) p.paiement = a as ModePaiement;
+        return this.suite();
+      case "ADRESSE_HABITUELLE": {
+        const h = lireMemoire(this.entree.contact.memoire).adresse;
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        if (h) {
+          p.mode = "livraison";
+          p.adresse = { texte: h.texte ?? null, quartier: h.quartier ?? null, code_postal: h.code_postal ?? null, ville: h.ville ?? null, latitude: h.latitude ?? null, longitude: h.longitude ?? null, zone: null, confirmee: true } as AdresseLivraison;
+        }
+        return this.suite();
+      }
+      case "ADRESSE_AUTRE":
+      case "ADRESSE_KO":
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        p.adresse = null;
+        p.adresse_habituelle_refusee = true;
+        return this.suite();
+      case "ADRESSE_OK":
+        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
+        if (p.adresse) p.adresse.confirmee = true;
+        return this.suite();
+      default:
+        return null;
+    }
+  }
+
+  // Plus de 10 valeurs (pointures) : seconde liste.
+  private suiteValeurs(p: Produit): string {
+    const fait = this.p.produit_en_cours?.produit_id === p.id ? this.p.produit_en_cours.choix : [];
+    const possibles = valeursPossibles(p, fait).slice(PAR_LISTE, PAR_LISTE + 10);
+    if (!possibles.length) return this.fiche(p, fait, "suite");
+    const axe = p.axes[fait.length];
+    this.etapePosee = "variante";
+    this.pieces.interactif = { type: "liste", bouton: "Choisir", items: possibles.map((i) => ({ id: `VARIANTE:${p.id}:${[...fait, i].join(".")}`, titre: titreLigne(axe.valeurs[i]) })) };
+    return questionAxe(axe.nom);
+  }
+
+  // --- Message écrit pendant une étape ------------------------------------------------------
+
+  private async repondreEtape(etape: Etape, t: string): Promise<string | null> {
+    const p = this.p;
+    if (incomprehension(t)) {
+      const q = p.articles.length ? this.question() : null;
+      if (q && q.etape === etape) return this.poser(q, q.explication ?? q.texte);
+      return null;
+    }
+    if (etape === "variante" && p.produit_en_cours) {
+      const [x] = await this.lireProduits([p.produit_en_cours.produit_id]);
+      if (!x || x.statut !== "en_vente") return null;
+      const deja = p.produit_en_cours.choix;
+      if (reponseNon(t)) {
+        this.viderChoix();
+        return this.vitrine(1, "Pas de souci !");
+      }
+      if (varianteChoisie(x, deja)) return reponseOui(t) ? this.choisirVariante(x.id, deja) : null;
+      if (t.includes("?")) return null;
+      const citees = valeursCitees(x, t);
+      if (!citees.some((c) => c !== null) || normaliser(t).split(" ").length > 8) return null;
+      // Dans l'ordre des caractéristiques, jusqu'à la première inconnue.
+      const choix: number[] = [];
+      for (let i = 0; i < x.axes.length; i++) {
+        const v = citees[i] ?? deja[i];
+        if (v === undefined || v === null) break;
+        choix.push(v);
+      }
+      if (choix.length <= deja.length && !citees.slice(0, choix.length).some((c) => c !== null)) return null;
+      const r = await this.choisirVariante(x.id, choix);
+      if (p.produit_en_cours) await this.sauver();
+      return r;
+    }
+    if (!p.articles.length || horsSujet(t)) return null;
+    switch (etape) {
+      case "mode":
+      case "adresse_habituelle": {
+        const m = reponseModeLibre(t, etape === "adresse_habituelle");
+        if (m === "a_emporter") return this.appliquerChoix("MODE:a_emporter");
+        if (m === "livraison_habituelle") return this.appliquerChoix("ADRESSE_HABITUELLE");
+        if (m === "livraison") return this.appliquerChoix("MODE:livraison");
+        if (m === "autre_adresse") {
+          if (!this.modes.includes("livraison")) return null;
+          p.mode = "livraison";
+          p.adresse_habituelle_refusee = true;
+          if (/\d/.test(t) || normaliser(t).split(" ").length > 3) await this.noterAdresse(t);
+          return this.suite();
+        }
+        if (etape === "adresse_habituelle" && reponseNon(t)) return this.appliquerChoix("ADRESSE_AUTRE");
+        return null;
+      }
+      case "adresse":
+      case "hors_zone":
+      case "position":
+        if (reponseModeLibre(t, false) === "a_emporter" && this.modes.includes("a_emporter")) return this.appliquerChoix("MODE:a_emporter");
+        if (normaliser(t).length < 4) return null;
+        await this.noterAdresse(t);
+        return this.suite();
+      case "quartier":
+        if (p.adresse) p.adresse.quartier = t.trim().slice(0, 60);
+        return this.suite();
+      case "code_postal": {
+        const code = /\b\d{5}\b/.exec(t)?.[0];
+        if (!code) return null;
+        if (p.adresse) p.adresse.code_postal = code;
+        return this.suite();
+      }
+      case "confirmation_adresse":
+        if (reponseOui(t)) return this.appliquerChoix("ADRESSE_OK");
+        if (reponseNon(t)) return this.appliquerChoix("ADRESSE_KO");
+        if (/\d/.test(t)) {
+          await this.noterAdresse(t);
+          return this.suite();
+        }
+        return null;
+      case "paiement": {
+        const m = paiementEcrit(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
+        return m ? this.appliquerChoix(`PAIEMENT:${m}`) : null;
+      }
+      case "nom": {
+        const nom = nomDepuisReponse(t);
+        if (nom) {
+          p.nom_client = nom;
+          await nommerContact(this.supabase, this.entree.gestionnaireId, this.entree.conversation.contact_id, nom, "client").catch(() => null);
+        }
+        return this.suite();
+      }
+      case "confirmation":
+        if (reponseOui(t) || demandeValidation(t)) return this.confirmer();
+        if (reponseNon(t)) return this.modifier();
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  // --- Avant l'IA -------------------------------------------------------------------------------
+
+  private async avantIA(): Promise<ReponseMetier | null> {
+    const t = this.e.dernier?.contenu?.trim() ?? "";
+    const c = this.e.derniereCommande;
+    const heures = c ? (this.entree.maintenant.getTime() - Date.parse(c.created_at)) / 3600_000 : Infinity;
+    const texte = (r: string | null) => (r ? { texte: r } : null);
+    if (this.e.choix) {
+      const r = await this.appliquerChoix(this.e.choix);
+      if (r) return { texte: r };
+    }
+    const position = this.e.dernier?.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined;
+    if (position && typeof position.latitude === "number" && typeof position.longitude === "number" && this.p.articles.length && this.modes.includes("livraison")) {
+      this.p.mode = "livraison";
+      await this.noterAdresse(position.adresse ?? "", { latitude: position.latitude, longitude: position.longitude });
+      return texte(await this.suite());
+    }
+    if (!t) return null;
+    if (intentionAnnulation(t) && !t.includes("?")) {
+      if (this.p.articles.length) {
+        await this.sauver("expire");
+        this.p.articles = [];
+        return { texte: "Pas de souci, j'ai vidé ton panier. Écris-moi quand tu veux 😊" };
+      }
+      if (c?.statut === "attente_paiement" && (await (this.deps.annulerNonPayee ?? annulerCommandeNonPayee)(this.supabase, this.entree.gestionnaireId, c.id)) !== null) return { texte: `Pas de souci, j'ai annulé ta commande ${numeroCourt(c.numero)}. Rien ne t'a été débité.` };
+      // Déjà transmise : c'est l'équipe qui décide.
+      if (c && !["refusee", "annulee", "terminee"].includes(c.statut)) return { texte: PHRASE_TRANSFERT, transfert: { raison: "demande_client", resume: `Le client demande l'annulation de la commande ${numeroCourt(c.numero)}.` } };
+    }
+    if (c && !this.p.articles.length && heures < 48 && remerciement(t)) return { texte: ["refusee", "annulee", "terminee"].includes(c.statut) ? "Avec plaisir ! 😊" : `Avec plaisir ! 😊 ${etatCommandeBoutique(c, this.e.adresseBoutique)}` };
+    if (c && demandeSuivi(t)) return { texte: etatCommandeBoutique(c, this.e.adresseBoutique) };
+    if (demandePanier(t)) return texte(await this.voirPanier());
+    if (this.etapeEnCours) {
+      const r = await this.repondreEtape(this.etapeEnCours, t);
+      if (r) return { texte: r };
+    }
+    if (this.p.articles.length && demandeValidation(t)) return texte(await this.suite());
+    if (demandeCatalogue(t)) return texte(await this.vitrine(1));
+    return null;
+  }
+
+  // --- Outils de l'IA ----------------------------------------------------------------------------
+
+  private ref(p: Produit) {
+    for (const [r, id] of this.refs) if (id === p.id) return r;
+    const r = `P${this.refs.size + 1}`;
+    this.refs.set(r, p.id);
+    return r;
+  }
+
+  private pourIA(p: Produit) {
+    const f = fourchettePrix({ ...p, variantes: p.variantes.filter((v) => vendable(p, v)) }, this.jour, this.devise);
+    return {
+      ref: this.ref(p),
+      nom: p.nom,
+      prix: f.min === f.max ? this.prix(f.min) : `de ${this.prix(f.min)} à ${this.prix(f.max)}`,
+      ...(f.barre ? { prix_avant_promotion: this.prix(f.barre) } : {}),
+      ...(p.marque ? { marque: p.marque } : {}),
+      ...(p.matiere ? { matiere: p.matiere } : {}),
+      ...(p.description ? { description: couper(p.description, 400) } : {}),
+      ...(p.guide_tailles ? { guide_des_tailles: couper(p.guide_tailles, 600) } : {}),
+      disponible: p.axes.length
+        ? p.variantes.filter((v) => vendable(p, v)).slice(0, 40).map((v) => `${v.valeurs.join(" / ")}${v.prix !== null ? ` (${this.prix(prixVariante(p, v, this.jour, this.devise).prix)})` : ""}`)
+        : "oui",
+    };
+  }
+
+  private async executer(nom: string, brut: string): Promise<string> {
+    const sortie = (o: Record<string, unknown>) => JSON.stringify(o);
+    let a: Record<string, unknown>;
+    try {
+      a = JSON.parse(brut || "{}") as Record<string, unknown>;
+    } catch {
+      return sortie({ succes: false, erreur: "Arguments illisibles." });
+    }
+    const produit = async (ref: unknown) => {
+      const id = this.refs.get(String(ref ?? "").trim().toUpperCase());
+      return id ? ((await this.lireProduits([id]))[0] ?? null) : null;
+    };
+    const quantite = Math.min(LIMITES_COMMANDE.quantite, Math.max(1, Math.round(Number(a.quantite)) || 1));
+    switch (nom) {
+      case "chercher_produits": {
+        const mots = motsRecherche(String(a.recherche ?? ""));
+        const lire = async (m: string[]) => (await produitsDisponibles(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, { mots: m, limite: 8 })).produits;
+        let trouves = await lire(mots);
+        // Tous les mots d'abord ; sinon chacun, du plus précis au plus court.
+        let approche = false;
+        for (const m of trouves.length || mots.length < 2 ? [] : [...mots].sort((x, y) => y.length - x.length)) {
+          trouves = await lire([m]);
+          if (trouves.length) {
+            approche = true;
+            break;
+          }
+        }
+        for (const p of trouves) this.produits.set(p.id, p);
+        if (!trouves.length) return sortie({ succes: true, produits: [], consigne: "Rien de tel dans le catalogue. Dis-le simplement et propose de voir les produits. N'invente aucun article." });
+        return sortie({ succes: true, ...(approche ? { attention: "Aucun article ne correspond exactement : voici les plus proches, dis-le." } : {}), produits: trouves.map((p) => this.pourIA(p)), consigne: "Pour présenter ces articles, appelle montrer_produits (photos, prix et boutons envoyés par le serveur). Pour une question précise, réponds avec ces informations seulement." });
+      }
+      case "montrer_produits": {
+        const refs = (Array.isArray(a.refs) ? a.refs : [a.refs]).slice(0, 10);
+        const liste = (await Promise.all(refs.map(produit))).filter((p): p is Produit => !!p);
+        if (!liste.length) return sortie({ succes: false, erreur: "Référence inconnue : appelle d'abord chercher_produits." });
+        this.reponse = this.montrer(liste);
+        if (liste.length === 1) await this.sauver();
+        return sortie({ succes: true });
+      }
+      case "ajouter_au_panier": {
+        const p = await produit(a.ref);
+        if (!p) return sortie({ succes: false, erreur: "Référence inconnue : appelle d'abord chercher_produits." });
+        const citees = valeursCitees(p, (Array.isArray(a.valeurs) ? a.valeurs : []).map(String).join(" "));
+        const choix: number[] = [];
+        for (const c of citees) {
+          if (c === null) break;
+          choix.push(c);
+        }
+        const v = varianteChoisie(p, completerChoix(p, choix));
+        if (v && (choix.length === p.axes.length || completerChoix(p, []).length === p.axes.length)) this.reponse = await this.ajouter(p, v.id, quantite);
+        else if (choix.length === p.axes.length) this.reponse = await this.choisirVariante(p.id, choix);
+        else this.reponse = this.fiche(p, choix, choix.length ? "suite" : "presentation");
+        if (this.p.produit_en_cours) await this.sauver();
+        return sortie({ succes: true });
+      }
+      case "modifier_panier": {
+        const cible = normaliser(String(a.article ?? ""));
+        const trouves = this.p.articles.filter((x) => cible && (normaliser(libelleArticle(x)).includes(cible) || cible.includes(normaliser(x.nom))));
+        const n = Math.max(0, Math.round(Number(a.quantite)) || 0);
+        this.reponse = trouves.length === 1 ? await this.changerQuantite(trouves[0].id, n) : this.p.articles.length ? this.modifier() : await this.voirPanier();
+        return sortie({ succes: true });
+      }
+      case "continuer_commande": {
+        if (this.p.articles.length) {
+          if ((a.mode === "livraison" || a.mode === "a_emporter") && this.modes.includes(a.mode)) {
+            if (this.p.mode !== a.mode) this.p.paiement = null;
+            this.p.mode = a.mode;
+            if (a.mode === "a_emporter") this.p.adresse = null;
+          }
+          if (typeof a.adresse === "string" && a.adresse.trim().length > 3 && this.modes.includes("livraison")) {
+            this.p.mode = "livraison";
+            await this.noterAdresse(a.adresse);
+          }
+        }
+        this.reponse = await this.suite();
+        return sortie({ succes: true });
+      }
+      default:
+        return sortie({ succes: false, erreur: "Outil inconnu." });
+    }
+  }
+
+  // --- Garde-fous --------------------------------------------------------------------------------
+
+  private async verifier(contenu: string, sources: string[], dejaRelance: boolean): Promise<{ relance: string } | { texte: string } | null> {
+    const n = normaliser(contenu);
+    const annonce = !this.agi && (/\b(ajoute|mis|retire|enleve|mets)\b.*\bpanier\b/.test(n) || /\bcommande\b.{0,20}\b(enregistree|confirmee|validee|passee|prise en compte)\b/.test(n));
+    if (annonce) {
+      if (!dejaRelance) return { relance: "Rien n'a été enregistré : tu ne changes le panier ou la commande qu'avec un outil. Appelle maintenant chercher_produits puis ajouter_au_panier (ou modifier_panier, continuer_commande), sans rien annoncer toi-même." };
+      return { texte: this.p.articles.length ? await this.voirPanier("Voici où nous en sommes :") : await this.vitrine(1, "Je te montre ce que j'ai :") };
+    }
+    const connus = new Set(sources.flatMap((s) => nombres(s)));
+    const inconnu = montantsEcrits(contenu).find((m) => !connus.has(m));
+    if (inconnu !== undefined) {
+      console.warn("[commerce] Prix écrit par l'IA absent des sources", { conversation: this.entree.conversation.id, relance: !dejaRelance });
+      if (!dejaRelance) return { relance: "Ta réponse donne un montant qui ne vient d'aucun outil ni des instructions. Appelle chercher_produits et réponds avec les prix exacts, sans calcul." };
+      return { texte: await this.vitrine(1, "Le plus simple est de regarder directement, avec les prix à jour.") };
+    }
+    return null;
+  }
+
+  private completer(contenu: string): string {
+    if (this.etapePosee || this.pieces.interactif) return contenu;
+    const etape = this.etapeEnCours;
+    if (etape === "variante" && this.p.produit_en_cours) {
+      this.etapePosee = "variante";
+      return contenu;
+    }
+    if (!this.p.articles.length || contenu.trim().endsWith("?")) {
+      this.etapePosee = etape;
+      return contenu;
+    }
+    if (etape && etape !== "articles") {
+      const q = this.question();
+      if (q) return `${contenu}\n\n${this.poser(q)}`;
+      this.etapePosee = "confirmation";
+      this.boutons({ id: "CONFIRMER", titre: "Je confirme" }, { id: "MODIFIER", titre: "Modifier" });
+      return this.p.recap_empreinte === this.empreinte() ? `${contenu}\n\nJe lance ta commande ?` : contenu;
+    }
+    this.boutons(BOUTON_COMMANDER, BOUTON_PANIER);
+    return contenu;
+  }
+
+  // --- Prompt --------------------------------------------------------------------------------------
+
+  private regles(): string[] {
+    const r = this.r;
+    const p = this.p;
+    const c = this.e.derniereCommande;
+    const zones = r.livraison.zones.map((z) => `${z.nom} (${z.type === "rayon" ? `${z.rayon_km} km` : z.valeurs.slice(0, 15).join(", ")}) : ${z.frais ? this.prix(z.frais) : "offerte"}`).join(" ; ");
+    const paiements = [...new Set(this.modes.flatMap((m) => paiementsPossibles(m, r.paiement, !!r.paiement_connecte).map((x) => `${m === "livraison" ? "livraison" : "retrait"} : ${TITRES_PAIEMENT[x].toLowerCase()}`)))].join(" ; ");
+    return [
+      "- Parle toujours à la première personne (« je »), comme la personne qui tient la boutique. Ne parle jamais d'équipe, de système, de stock réservé, de validation, d'outil ni de tableau de bord. N'écris jamais « on » ni « nous ».",
+      "- Tu ne connais les articles, prix, tailles, couleurs et disponibilités que par chercher_produits : appelle-le AVANT de parler d'un article, à chaque message. N'invente jamais un article, un prix, une remise, une matière ou une disponibilité.",
+      "- Pour présenter des articles : montrer_produits (le serveur envoie photos, prix et boutons). Ne recopie jamais une liste d'articles.",
+      "- Le client veut un article : ajouter_au_panier avec la référence et les valeurs qu'il a données (taille, couleur…). S'il en manque, le serveur les demande lui-même.",
+      "- Changer une quantité ou retirer : modifier_panier. Il a fini ou donne son mode de livraison ou son adresse : continuer_commande. Le serveur pose toutes les questions de la commande et écrit le récapitulatif : ne les écris jamais.",
+      "- Conseil de taille : d'après le guide des tailles de l'article seulement ; sans guide, demande sa taille habituelle et ne garantis rien.",
+      "- Réclamation, échange, retour, remboursement, prix à négocier, article introuvable que le client veut absolument : passe la main avec l'outil de transfert s'il existe ; ne promets jamais un remboursement, une remise ni un retour de ta part.",
+      `- Livraison : ${this.modes.includes("livraison") ? `${zones || "aucune zone"}${r.livraison.minimum ? ` ; à partir de ${this.prix(r.livraison.minimum)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${this.prix(r.livraison.seuil_gratuit)}` : ""}${this.e.reglages.delai_livraison ? ` ; délai : ${this.e.reglages.delai_livraison}` : ""}` : "je ne livre pas"}.`,
+      `- Retrait : ${this.modes.includes("a_emporter") ? `en boutique${this.e.adresseBoutique ? `, ${this.e.adresseBoutique}` : ""}${this.e.reglages.delai_retrait ? ` ; délai : ${this.e.reglages.delai_retrait}` : ""}` : "pas de retrait en boutique"}.`,
+      `- Paiement : ${paiements}.`,
+      `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
+      ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${etatCommandeBoutique(c, this.e.adresseBoutique)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
+    ];
+  }
+
+  extension(): ExtensionMetier {
+    return {
+      pieces: this.pieces,
+      identite: (assistant, canal) => [
+        `Tu es ${assistant}, l'assistant ${canal} de la boutique ${this.e.boutique.nom}. Reste chaleureux, simple et bref.`,
+        "TUTOIEMENT OBLIGATOIRE : tutoie toujours le client (« tu », « ton », « ta », « tes »), même s'il te vouvoie ou si les instructions ci-dessous disent autre chose.",
+      ],
+      regles: () => this.regles(),
+      phraseTransfert: PHRASE_TRANSFERT,
+      commandeEnCours: () => this.p.articles.length > 0,
+      avantIA: () => this.avantIA(),
+      outils: OUTILS_COMMERCE,
+      executer: (nom, args) => this.executer(nom, args),
+      apresOutils: () => this.reponse,
+      verifier: (contenu, sources, relance) => this.verifier(contenu, sources, relance),
+      completer: (contenu) => this.completer(contenu),
+      enregistrer: () => this.memoriser(),
+    };
+  }
+
+  // Étape posée dans ce tour : le prochain message libre y répond.
+  private async memoriser() {
+    const p = this.p;
+    if (!p.id || this.pieces.validee || (!this.etapePosee && !p.etape_attendue)) return;
+    const { error } = await this.supabase
+      .from("restaurant_paniers")
+      .update({ etape_attendue: this.etapePosee, etape_posee_le: this.etapePosee ? this.entree.maintenant.toISOString() : null })
+      .eq("id", p.id)
+      .eq("gestionnaire_id", this.entree.gestionnaireId)
+      .eq("statut", "actif");
+    if (error) console.error("[commerce] Étape non enregistrée", { code: error.code });
+  }
+}
+
+const TITRES_PAIEMENT: Record<ModePaiement, string> = { sur_place: "En boutique", livraison: "À la livraison", lien: "Lien ou numéro", en_ligne: "En ligne" };
+
+const questionAxe = (nom: string) => {
+  const n = nom.trim().toLowerCase();
+  return /^(taille|pointure|couleur|matiere|matière|longueur|largeur|capacite|capacité|version|finition|coupe|forme|contenance|senteur)$/.test(n) ? `Quelle ${n} ?` : `Quel choix pour « ${nom} » ?`;
+};
+
+// Question ou demande sans rapport avec l'étape : l'IA répond.
+function horsSujet(t: string): boolean {
+  return t.includes("?") || /\b(combien|prix|coute|autre article|autres articles|catalogue|produits?|ajoute\w*|rajoute\w*|retire\w*|enleve\w*|echange\w*|rembours\w*|humain|conseiller|quelqu un|taille|couleur|promo\w*|remise)\b/.test(normaliser(t));
+}
+
+export function demandeSuivi(t: string): boolean {
+  const n = normaliser(t);
+  return n.length <= 90 && /\b(ou en est|suivi|des nouvelles|statut|etat|elle arrive quand|arrive quand|pas (encore )?(recu|arrivee?)|quand (est ce que )?(je recois|elle arrive|tu livres|vous livrez))\b/.test(n) && /\b(commande|colis|livraison|elle|recois|recu)\b/.test(n);
+}
+
+function paiementEcrit(t: string, possibles: ModePaiement[]): ModePaiement | null {
+  const n = normaliser(t);
+  const oui = possibles.filter((m) =>
+    m === "en_ligne" ? /\b(en ligne|carte|cb|maintenant)\b/.test(n) : m === "livraison" ? /\b(livraison|livreur|especes|cash|liquide)\b/.test(n) : m === "sur_place" ? /\b(boutique|sur place|retrait|especes|cash|liquide)\b/.test(n) : /\b(lien|numero|wave|orange money|virement)\b/.test(n)
+  );
+  return oui.length === 1 ? oui[0] : null;
+}
+
+const MOTS_VIDES = new Set("je tu il un une des le la les du de d l en et ou pour avec est ce que qu as avez vous ai cherche cherches veux voudrais aimerais svp stp bonjour salut c a au aux mon ma mes ton ta tes quel quelle quels quelles y sur il n pas plus me te".split(" "));
+export function motsRecherche(t: string): string[] {
+  // Pluriel retiré : la recherche compare des morceaux de mots.
+  return normaliser(t).split(" ").filter((m) => m && !MOTS_VIDES.has(m)).map((m) => (m.length > 3 ? m.replace(/[sx]$/, "") : m)).slice(0, 6);
+}
+
+// Nombres d'un texte (« 15 000 », « 21,70 » → 15000, 21.7).
+const REGEX_NOMBRE = /\d{1,3}(?:[\s\u00a0\u202f.]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/g;
+const versNombre = (s: string) => Number(s.replace(/[\s\u00a0\u202f]/g, "").replace(/\.(?=\d{3}(?:\D|$))/g, "").replace(",", "."));
+export const nombres = (t: string) => (t.match(REGEX_NOMBRE) ?? []).map(versNombre);
+export function montantsEcrits(t: string): number[] {
+  const re = new RegExp(`(${REGEX_NOMBRE.source})[\\s\\u00a0\\u202f]*(?:€|euros?\\b|f[\\s\\u00a0\\u202f]?cfa\\b|fcfa\\b|francs?\\b|xof\\b|f\\b)`, "gi");
+  return [...t.matchAll(re)].map((m) => versNombre(m[1]));
+}
+
+const outil = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): ChatCompletionTool => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
+
+export const OUTILS_COMMERCE: ChatCompletionTool[] = [
+  outil("chercher_produits", "Cherche dans le catalogue les articles disponibles (prix, tailles, couleurs, description à jour). À appeler avant de parler d'un article.", { recherche: { type: "string", description: "Mots simples : type d'article, marque, couleur, taille. Vide = tout." } }, ["recherche"]),
+  outil("montrer_produits", "Envoie au client un ou plusieurs articles trouvés (photo, prix, boutons).", { refs: { type: "array", items: { type: "string" }, description: "Références P1, P2… données par chercher_produits." } }, ["refs"]),
+  outil("ajouter_au_panier", "Ajoute un article au panier. Le serveur demande lui-même la taille ou la couleur manquante.", { ref: { type: "string" }, valeurs: { type: "array", items: { type: "string" }, description: "Taille, couleur… données par le client, jamais devinées." }, quantite: { type: "integer" } }, ["ref"]),
+  outil("modifier_panier", "Change la quantité d'un article du panier (0 = retirer).", { article: { type: "string", description: "Nom de l'article tel que dans le panier." }, quantite: { type: "integer" } }, ["article", "quantite"]),
+  outil("continuer_commande", "Le client a fini de choisir, ou précise livraison, retrait ou adresse : le serveur pose la question suivante ou envoie le récapitulatif.", { mode: { type: "string", enum: ["livraison", "a_emporter"] }, adresse: { type: "string", description: "Adresse écrite par le client, telle quelle." } }),
+];

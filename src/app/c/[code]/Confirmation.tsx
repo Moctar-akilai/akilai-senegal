@@ -29,8 +29,8 @@ export function EcranFin({ icone, titre, detail, whatsapp, libelleRetour }: { ic
   );
 }
 
-export function Confirmation({ code, tu, whatsapp, redirection }: { code: string; tu: boolean; whatsapp: string | null; redirection?: string | null }) {
-  const t = textesCheckout(tu);
+export function Confirmation({ code, tu, commerce, whatsapp, redirection }: { code: string; tu: boolean; commerce?: boolean; whatsapp: string | null; redirection?: string | null }) {
+  const t = textesCheckout(tu, commerce);
   const [etat, setEtat] = useState<EtatCheckout | "attente">("attente");
   const [long, setLong] = useState(false);
 

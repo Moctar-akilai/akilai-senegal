@@ -43,6 +43,9 @@ export type ModeleMetier = {
   // Questions ajoutées seulement quand ce module n'est pas actif (il fournit
   // déjà ces informations).
   questionsSansModule?: { module: string; questions: QuestionFrequente[] };
+  // Contenu utilisé à la place quand ce module est actif (il fournit déjà
+  // les produits, les prix, la livraison et le paiement).
+  avecModule?: { module: string } & Pick<ModeleMetier, "version" | "resume" | "capacites" | "consignes" | "questions" | "sujets" | "tonLibre">;
 };
 
 // Modèle WhatsApp : variables dans l'ordre du texte, avec leurs exemples ;
@@ -109,9 +112,35 @@ function consignes(parties: { role: string; infos: string[]; faire: string[]; ne
 
 const INFOS_BASE = ["Nom : [nom de l'entreprise]", "Adresse : [adresse]", "Horaires : [horaires]", "Téléphone ou contact de l'équipe : [contact]"];
 
+// Boutique avec le module Commerce : articles, prix, tailles, stock, livraison
+// et paiement viennent du catalogue et des réglages (pas de champ à remplir).
+const AVEC_COMMERCE: NonNullable<ModeleMetier["avecModule"]> = {
+  module: "commerce",
+  version: 2,
+  resume: "Présente vos articles avec photos, conseille, prend les commandes (taille, couleur, livraison ou retrait) et suit leur avancement. Les prix et le stock viennent de votre catalogue.",
+  capacites: ["Articles, prix et disponibilités du catalogue", "Conseil de taille", "Commandes livrées ou retirées en boutique", "Suivi de commande", "Transfert des réclamations, échanges et retours"],
+  tonLibre: true,
+  consignes: consignes({
+    role: "répondre aux clients de [nom de l'entreprise], une boutique de [type de produits].",
+    infos: ["Nom : [nom de l'entreprise]", "Adresse : [adresse]", "Horaires : [horaires]", "Échanges et retours : [conditions d'échange et de retour]"],
+    faire: [
+      "Aider à choisir : poser une seule question à la fois (occasion, taille habituelle, couleur, budget), puis montrer un ou deux articles.",
+      "Échange, retour ou article abîmé : rappeler les conditions ci-dessus, noter le numéro de commande et le problème, puis passer la main.",
+    ],
+    nePasFaire: ["Négocier un prix ou accorder une remise.", "Accepter un remboursement, un échange ou un retour.", "Garantir qu'une taille ira."],
+  }),
+  questions: [
+    { question: "Quels sont tes horaires ?", reponse: "La boutique est ouverte [horaires]." },
+    { question: "Où se trouve la boutique ?", reponse: "La boutique est au [adresse]." },
+    { question: "Je peux échanger ou retourner un article ?", reponse: "[conditions d'échange et de retour]" },
+  ],
+  sujets: ["Réclamation", "Remboursement", "Échange ou retour", "Produit défectueux", "Grosse commande ou prix de gros"],
+};
+
 export const MODELES_METIERS: ModeleMetier[] = [
   {
     code: "commerce",
+    avecModule: AVEC_COMMERCE,
     version: 1,
     resume: "Renseigne sur les produits, les prix et la disponibilité, et prend les commandes à retirer ou à livrer.",
     capacites: ["Informations produits et prix", "Disponibilité en stock", "Horaires et adresse", "Commandes à retirer ou à livrer", "Transfert des réclamations"],
@@ -143,6 +172,7 @@ export const MODELES_METIERS: ModeleMetier[] = [
   },
   {
     code: "ecommerce",
+    avecModule: AVEC_COMMERCE,
     version: 1,
     resume: "Suit les commandes, renseigne sur la livraison et les retours, et aide à choisir.",
     capacites: ["Suivi de commande", "Livraison et délais", "Retours et échanges", "Aide au choix", "Transfert des litiges"],

@@ -22,6 +22,7 @@ import {
   type Rayon,
   type Variante,
 } from "./catalogue-commun";
+import { DELAI_ACCEPTATION_BOUTIQUE } from "./commande-commun";
 import { analyserImport, csvCatalogue, lireCorrespondance, lireTableau } from "./import-commun";
 
 // ============================================================================
@@ -80,6 +81,7 @@ export async function boutiqueParDefaut(supabase: SupabaseClient, gestionnaireId
   await supabase.from("restaurant_etablissements").insert({
     gestionnaire_id: gestionnaireId,
     metier: "commerce",
+    delai_acceptation_minutes: DELAI_ACCEPTATION_BOUTIQUE,
     nom,
     adresse_id: adresse?.id ?? null,
     devise,
@@ -104,7 +106,7 @@ export async function enregistrerBoutique(supabase: SupabaseClient, gestionnaire
   }
   const existantes = await lireBoutiques(supabase, gestionnaireId);
   if (existantes.length >= LIMITES_CATALOGUE.boutiques) throw new ErreurCatalogue(`${LIMITES_CATALOGUE.boutiques} boutiques au plus.`);
-  const { data, error } = await supabase.from("restaurant_etablissements").insert({ ...v.ok, gestionnaire_id: gestionnaireId, metier: "commerce", position: existantes.length }).select("id").single();
+  const { data, error } = await supabase.from("restaurant_etablissements").insert({ ...v.ok, gestionnaire_id: gestionnaireId, metier: "commerce", delai_acceptation_minutes: DELAI_ACCEPTATION_BOUTIQUE, position: existantes.length }).select("id").single();
   if (error || !data) throw new ErreurCatalogue("Création impossible.", 500);
   return { id: data.id as string };
 }

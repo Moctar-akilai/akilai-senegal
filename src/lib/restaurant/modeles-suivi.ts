@@ -12,6 +12,7 @@ import { creerEtSoumettreModele, ErreurModele, type DependancesContent } from "@
 import { variablesDuCorps } from "@/lib/whatsapp/modeles-commun";
 import { lireExperience } from "./experience-commun";
 import { CLES_MODELES_SUIVI, CORPS_MODELES_SUIVI, nomModeleSuivi, type CleModeleSuivi } from "./suivi-messages-commun";
+import { MODELES_BOUTIQUE, nomModeleBoutique, type CleModeleBoutique } from "@/lib/commerce/commande-commun";
 import { lireFidelisation, modeleAvis, type DefinitionFidelisation } from "./fidelisation-commun";
 
 type DefinitionCree = ReturnType<typeof definitionModeleSuivi>;
@@ -106,5 +107,22 @@ export async function assurerModelesSuiviTous(supabase: SupabaseClient, deps: De
     vus.add(cle);
     crees += (await assurerModelesSuivi(supabase, { gestionnaireId: e.gestionnaire_id, channelAccountId: e.channel_account_id, tutoiement, avis: lireFidelisation(e.fidelisation).avis.actif }, deps)).crees;
   }
+  return { crees };
+}
+
+// Boutiques (module Commerce) : modèles « boutique_commande_* », pour les
+// messages envoyés plus de 24 h après le dernier message du client.
+export async function assurerModelesBoutique(supabase: SupabaseClient, entree: { gestionnaireId: string; channelAccountId: string }, deps: DependancesContent = {}) {
+  const definitions = (Object.keys(MODELES_BOUTIQUE) as CleModeleBoutique[]).map((cle) => {
+    const { corps, exemples } = MODELES_BOUTIQUE[cle];
+    return { nom: nomModeleBoutique(cle), langue: "fr", categorie: "utilitaire", corps, variables: variablesDuCorps(corps).map((n) => ({ nom: n, exemple: exemples[n] ?? "" })), entete: null, pied: null, boutons: [] };
+  });
+  return assurerModeles(supabase, entree, definitions, deps);
+}
+
+export async function assurerModelesBoutiqueTous(supabase: SupabaseClient, deps: DependancesContent = {}) {
+  const { data } = await supabase.from("restaurant_etablissements").select("gestionnaire_id, channel_account_id").eq("metier", "commerce").eq("commandes_actives", true).not("channel_account_id", "is", null).limit(50);
+  let crees = 0;
+  for (const [numero, g] of new Map(((data ?? []) as { gestionnaire_id: string; channel_account_id: string }[]).map((e) => [e.channel_account_id, e.gestionnaire_id]))) crees += (await assurerModelesBoutique(supabase, { gestionnaireId: g, channelAccountId: numero }, deps)).crees;
   return { crees };
 }

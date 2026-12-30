@@ -29,6 +29,7 @@ import { nomFournisseur } from "./paiements/paiements-commun";
 import { genererCodePaiement, urlCheckout } from "./paiements/checkout-commun";
 import { MESSAGE_LIMITE_DEMO } from "./demo-commun";
 import type { Planificateur } from "./demo";
+import { dureeCourte, EXPIRATION_PANIER_BOUTIQUE_MS, messageSuiviBoutique, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
 import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
@@ -59,6 +60,7 @@ import {
   type OptionsSuivi,
   modelesPourSuivi,
   type TypeSuiviCommande,
+  cheminCommandes,
   montantAEncaisser,
   numeroCourt,
   PAUSE_MANUELLE_JOURS,
@@ -453,6 +455,8 @@ export async function listerCommandes(supabase: SupabaseClient, gestionnaireId: 
 // --- Création (assistant) -------------------------------------------------------------
 
 export type EntreeCreation = {
+  // Boutique : identifiant déjà utilisé pour réserver le stock.
+  id?: string;
   gestionnaireId: string;
   etablissement: EtablissementCommande;
   conversation: Pick<Conversation, "id" | "canal" | "contact_id">;
@@ -503,10 +507,11 @@ export class ErreurLienPaiement extends ErreurCommande {
 // conversation et par 10 minutes), le client attend une réponse.
 export async function alerterLienPaiementImpossible(
   supabase: SupabaseClient,
-  x: { gestionnaireId: string; etablissementId: string; etablissementNom: string; conversationId: string | null; raison: string | null; numero?: string; final?: boolean },
+  x: { gestionnaireId: string; etablissementId: string; etablissementNom: string; conversationId: string | null; raison: string | null; numero?: string; final?: boolean; metier?: string | null },
   maintenant = new Date()
 ) {
-  const lien = x.conversationId ? `/dashboard/messages?c=${x.conversationId}` : `/dashboard/restaurant/reglages?vue=paiement&e=${x.etablissementId}`;
+  const lien = x.conversationId ? `/dashboard/messages?c=${x.conversationId}` : `/dashboard/${x.metier === "commerce" ? "commerce" : "restaurant"}/reglages?vue=paiement&e=${x.etablissementId}`;
+  const ecran = x.metier === "commerce" ? "Commerce" : "Restaurant";
   const { data } = await supabase
     .from("notifications")
     .select("id")
@@ -524,8 +529,8 @@ export async function alerterLienPaiementImpossible(
     type: "paiement_lien_erreur",
     titre: x.final ? `Paiement en ligne toujours impossible : ${x.etablissementNom}` : `Paiement en ligne impossible : ${x.etablissementNom}`,
     message: x.final
-      ? `Le lien de paiement ${commande}n'a toujours pas pu être créé après 4 essais${raison}. La commande est annulée ; votre client a été prévenu et son panier est gardé. Vérifiez Restaurant → Réglages → Paiement.`
-      : `Le lien de paiement ${commande}n'a pas pu être créé${raison}. AkilAI réessaie automatiquement dans 1, 5 et 15 minutes et prévient votre client du résultat ; si vous lui répondez vous-même, les essais s'arrêtent. Vérifiez Restaurant → Réglages → Paiement.`,
+      ? `Le lien de paiement ${commande}n'a toujours pas pu être créé après 4 essais${raison}. La commande est annulée ; votre client a été prévenu et son panier est gardé. Vérifiez ${ecran} → Réglages → Paiement.`
+      : `Le lien de paiement ${commande}n'a pas pu être créé${raison}. AkilAI réessaie automatiquement dans 1, 5 et 15 minutes et prévient votre client du résultat ; si vous lui répondez vous-même, les essais s'arrêtent. Vérifiez ${ecran} → Réglages → Paiement.`,
     lien,
   });
   if (error) console.error("[restaurant] Alerte de lien de paiement non enregistrée", { code: error.code });
@@ -554,7 +559,7 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   const articles: ArticlePanier[] = e.produitOffert
     ? [...e.articles, { id: idCourt(), type: "produit", ref_id: e.produitOffert.id, nom: `${e.produitOffert.nom} (offert)`, quantite: 1, prix_unitaire: 0, options: [], choix: [], remarque: null }]
     : e.articles;
-  const id = crypto.randomUUID();
+  const id = e.id ?? crypto.randomUUID();
   // Établissement de démonstration (migration 081, relu en base) : plafond
   // de commandes, paiement simulé (aucun fournisseur), acceptation seule.
   const demo = e.etablissement.demonstration === true || (await import("./demo").then((m) => m.etablissementEnDemonstration(supabase, e.etablissement.id)));
@@ -751,13 +756,13 @@ export async function annoncerCommande(
   e: Pick<Etablissement, "id" | "nom">,
   deps: { notifierEquipe?: typeof notifierEquipeCommande; caisse?: DependancesCaisse } = {}
 ) {
-  const lien = `${urlApplication()}/dashboard/restaurant/commandes?e=${e.id}`;
+  const lien = `${urlApplication()}${cheminCommandes(commande.metier, e.id)}`;
   const { error: erreurNotif } = await supabase.from("notifications").insert({
     gestionnaire_id: gestionnaireId,
     type: "nouvelle_commande",
     titre: `Nouvelle commande ${numeroCourt(commande.numero)}${commande.paiement_statut === "payee" ? " (payée)" : ""}`,
     message: `${e.nom} : ${resumeArticles(commande.articles, 200)} — ${formaterPrix(commande.total, commande.devise)}.`,
-    lien: `/dashboard/restaurant/commandes?e=${e.id}`,
+    lien: cheminCommandes(commande.metier, e.id),
   });
   if (erreurNotif) console.error("[restaurant] Notification de commande non créée", { commande: commande.id, code: erreurNotif.code });
   // Démonstration : ni WhatsApp à l'équipe, ni caisse (aucun appel externe).
@@ -806,6 +811,7 @@ async function majCommande(supabase: SupabaseClient, gestionnaireId: string, id:
 
 export async function accepterCommande(supabase: SupabaseClient, gestionnaireId: string, body: Record<string, unknown>, deps: DependancesSuivi = {}) {
   const c = await exigerCommande(supabase, gestionnaireId, body.id);
+  if (c.metier === "commerce") return accepterCommandeBoutique(supabase, gestionnaireId, c, body, deps);
   const minutes = Number(body.minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 600) throw new ErreurCommande("Temps estimé invalide (0 à 600 minutes).");
   const maintenant = deps.maintenant?.() ?? new Date();
@@ -818,6 +824,16 @@ export async function accepterCommande(supabase: SupabaseClient, gestionnaireId:
   await envoyerSuiviClient(supabase, maj, "acceptee", deps);
   await relayer(supabase, maj, deps);
   await planifierCourseLivraison(supabase, gestionnaireId, maj, maintenant);
+  return maj;
+}
+
+// Boutique : pas d'heure à la minute, un délai annoncé en texte libre
+// (facultatif, prérempli avec celui des réglages).
+async function accepterCommandeBoutique(supabase: SupabaseClient, gestionnaireId: string, c: Commande, body: Record<string, unknown>, deps: DependancesSuivi) {
+  const delai = typeof body.delai === "string" ? body.delai.replace(/\s+/g, " ").trim() : "";
+  if (delai.length > 80) throw new ErreurCommande("Délai annoncé : 80 caractères au plus.");
+  const maj = await majCommande(supabase, gestionnaireId, c.id, ["nouvelle"], { statut: "acceptee", acceptee_le: (deps.maintenant?.() ?? new Date()).toISOString(), delai_annonce: delai || null });
+  await envoyerSuiviClient(supabase, maj, "acceptee", deps);
   return maj;
 }
 
@@ -896,6 +912,8 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
     if (parPrestataire(e.reglages.livraison)) await lancerCourse(supabase, gestionnaireId, maj, deps);
   }
   if (statut === "en_livraison") await envoyerSuiviClient(supabase, maj, "en_livraison", deps);
+  // Boutique : remise au client par votre livreur (le Restaurant ne l'annonce qu'avec un prestataire).
+  if (statut === "terminee" && maj.metier === "commerce" && maj.mode === "livraison") await envoyerSuiviClient(supabase, maj, "livree", deps);
   await relayer(supabase, maj, deps);
   return maj;
 }
@@ -1231,7 +1249,7 @@ export async function signalerARembourser(supabase: SupabaseClient, c: Commande,
     type: "commande_a_rembourser",
     titre: `Commande ${numeroCourt(c.numero)} à rembourser`,
     message: `${formaterPrix(c.total, c.devise)} payés en ligne (${nomFournisseur(c.paiement_fournisseur)})${raison ? ` : ${raison.replace(/[.\s]+$/, "")}` : ""}. Remboursez le client depuis votre compte, puis cliquez « Remboursée ».`,
-    lien: `/dashboard/restaurant/commandes?e=${c.etablissement_id}&vue=historique&q=${c.numero}`,
+    lien: `${cheminCommandes(c.metier, c.etablissement_id)}&vue=historique&q=${c.numero}`,
   });
 }
 
@@ -1374,6 +1392,7 @@ export async function envoyerModeleRestaurant(
     motifRemboursement: string;
     metadonnees: Record<string, unknown>;
     referenceType?: string;
+    module?: "restaurant" | "commerce";
   },
   deps: DependancesSuivi = {}
 ): Promise<{ ok: true; modele: string } | { ok: false; raison: string }> {
@@ -1398,7 +1417,7 @@ export async function envoyerModeleRestaurant(
   if (!compte || !(compte as { numero_e164: string | null }).numero_e164) return { ok: false, raison: "Numéro WhatsApp hors ligne" };
   const estimation = estimerModeles(await lireTarifs(supabase, ACTION_MESSAGE_MODELE), "utilitaire", [tel]);
   const referenceType = e.referenceType ?? "commande_restaurant";
-  const debit = await debiterCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, montant: estimation.credits, motif: e.motif, module: "restaurant", action: ACTION_MESSAGE_MODELE, referenceType, referenceId: e.reference });
+  const debit = await debiterCredits(supabase, { gestionnaireId: conversation.gestionnaire_id, montant: estimation.credits, motif: e.motif, module: e.module ?? "restaurant", action: ACTION_MESSAGE_MODELE, referenceType, referenceId: e.reference });
   if (!debit.autorise) return { ok: false, raison: "Solde de crédits insuffisant" };
   const compteTwilio = compteTwilioDuNumero(compte as Parameters<typeof compteTwilioDuNumero>[0]);
   try {
@@ -1499,32 +1518,34 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const conversation = await lireConversation(supabase, c.conversation_id);
     const maintenant = deps.maintenant?.() ?? new Date();
     const [{ data: etab }, fuseauCompte, { data: contact }] = await Promise.all([
-      supabase.from("restaurant_etablissements").select("nom, experience, livraison, fuseau_horaire").eq("id", c.etablissement_id).maybeSingle(),
+      supabase.from("restaurant_etablissements").select("nom, experience, livraison, fuseau_horaire, adresse_id").eq("id", c.etablissement_id).maybeSingle(),
       lireFuseau(supabase, conversation.gestionnaire_id),
       supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle(),
     ]);
-    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown; fuseau_horaire?: unknown } | null;
+    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown; fuseau_horaire?: unknown; adresse_id?: string | null } | null;
+    const boutique = c.metier === "commerce";
     const fuseau = fuseauDe(ligneEtab, fuseauCompte);
     const nomEtab = ligneEtab?.nom ?? "Le restaurant";
     const options = optionsSuivi(ligneEtab);
     const refus = type === "refusee";
-    const horaires = refus && c.motif_refus_type === "fermeture" ? await reouvertureEtablissement(supabase, conversation.gestionnaire_id, c.etablissement_id, maintenant).catch(() => null) : null;
+    const horaires = !boutique && refus && c.motif_refus_type === "fermeture" ? await reouvertureEtablissement(supabase, conversation.gestionnaire_id, c.etablissement_id, maintenant).catch(() => null) : null;
     const prenom = prenomPlausible((contact as { nom: string | null } | null)?.nom?.trim().split(/\s+/)[0] ?? null);
-    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, { ...options, prenom, horaires });
+    const adresseBoutique = boutique && type === "prete" ? ((await adresseEtablissement(supabase, conversation.gestionnaire_id, { adresse_id: ligneEtab?.adresse_id ?? null }))?.adresse ?? null) : null;
+    const texte = boutique ? messageSuiviBoutique(type, c, { prenom, adresseBoutique }) : messageSuivi(type, c, nomEtab, maintenant, fuseau, { ...options, prenom, horaires });
     const metadonnees = { restaurant: { commande_id: c.id, suivi: type } };
     if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
       // Rupture : « Tu veux que je te propose autre chose ? » + bouton du menu.
       const interactif: Interactif | null =
         refus && c.motif_refus_type === "rupture" && c.motif_refus_produit && conversation.canal === "whatsapp"
-          ? { type: "boutons", boutons: [{ id: "MENU", titre: options.tutoiement ? "Voir le menu" : "Voir le menu" }] }
+          ? { type: "boutons", boutons: [boutique ? { id: "CATALOGUE:1", titre: "Voir les produits" } : { id: "MENU", titre: options.tutoiement ? "Voir le menu" : "Voir le menu" }] }
           : null;
       await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps, interactif);
       return await enregistrer("session", null);
     }
     if (conversation.canal !== "whatsapp") return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
-    if (!MODELES_SUIVI[type].length && !modelesPourSuivi(type, c, options.tutoiement).length) return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
+    const noms = boutique ? modelesSuiviBoutique(type, c) : modelesPourSuivi(type, c, options.tutoiement);
+    if (boutique ? !noms.length : !MODELES_SUIVI[type].length && !noms.length) return await enregistrer("aucun", "Le client n'a pas écrit depuis plus de 24 h");
     const tel = (contact as { nom: string | null; telephone: string | null } | null)?.telephone ?? null;
-    const noms = modelesPourSuivi(type, c, options.tutoiement);
     const r = await envoyerModeleRestaurant(
       supabase,
       {
@@ -1534,6 +1555,7 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
         valeurs: (modele) => valeursSuivi(modele.corps, c, nomEtab, (contact as { nom: string | null } | null)?.nom ?? null, maintenant, fuseau, instantSuivi(type, c, maintenant, options.delaiLivraisonMinutes) ?? (c.pret_estime_le ? new Date(c.pret_estime_le) : null)),
         reference: `${c.id}:${type}`,
         motif: `Suivi de commande ${numeroCourt(c.numero)}`,
+        ...(boutique ? { module: "commerce" as const } : {}),
         motifRemboursement: "Suivi de commande non envoyé : crédits rendus",
         metadonnees,
       },
@@ -1568,6 +1590,7 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     .from("restaurant_commandes")
     .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le, hubrise_statut, hubrise_alerte_le, paiement_statut, alerte_acceptation_le, alerte_finale_le, demonstration")
     .eq("statut", "nouvelle")
+    .eq("metier", "restaurant")
     .lt("created_at", new Date(maintenant.getTime() - 30_000).toISOString())
     .order("created_at")
     .limit(50);
@@ -1664,6 +1687,17 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   // attend l'ouverture.
   bilan.alertesCaisse = await alerterCommandesCaisseNonRecues(supabase, maintenant);
 
+  // Boutiques (module Commerce) : refus après le délai réglé, rappels,
+  // réservations oubliées.
+  const boutiques = await traiterTachesBoutiques(supabase, deps).catch((erreur) => {
+    console.error("[commerce] Tâches impossibles", { erreur: (erreur as Error)?.name });
+    return null;
+  });
+  if (boutiques) {
+    bilan.refusees += boutiques.refusees;
+    bilan.alertesAcceptation += boutiques.rappels;
+  }
+
   // 1 ter. Liens de paiement à recréer (migration 076).
   const liens = await relancerLiensPaiement(supabase, deps).catch((erreur) => {
     console.error("[restaurant] Relance des liens de paiement impossible", { erreur: (erreur as Error)?.name });
@@ -1676,6 +1710,7 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     .from("restaurant_paniers")
     .select("id, conversation_id, etablissement_id, articles, derniere_activite_le, rappel_envoye_le")
     .eq("statut", "actif")
+    .eq("metier", "restaurant")
     .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
     .limit(100);
   const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<OptionsSuivi> }>();
@@ -1733,6 +1768,65 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     console.error("[restaurant] Tâches de livraison", { erreur: (erreur as Error)?.name });
   }
   return { ...bilan, caisse, livraison };
+}
+
+// Boutiques : une commande attend jusqu'à 48 h (24 h par défaut). Rappels à
+// mi-délai puis à 90 % du délai, refus automatique ensuite (client prévenu,
+// remboursé s'il a payé, stock rendu par le déclencheur de la commande).
+export async function traiterTachesBoutiques(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
+  const maintenant = deps.maintenant?.() ?? new Date();
+  const bilan = { refusees: 0, rappels: 0 };
+  const { data: etabs } = await supabase.from("restaurant_etablissements").select("id, nom, delai_acceptation_minutes").eq("metier", "commerce");
+  const boutiques = new Map(((etabs ?? []) as { id: string; nom: string; delai_acceptation_minutes: number }[]).map((e) => [e.id, e]));
+  if (!boutiques.size) return bilan;
+  // Réservation posée sans commande enregistrée (panne entre les deux).
+  const { error } = await supabase.rpc("commerce_expirer_reservations", {});
+  if (error) console.error("[commerce] Réservations oubliées non rendues", { code: error.code });
+  await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("metier", "commerce").eq("statut", "actif").lt("derniere_activite_le", new Date(maintenant.getTime() - EXPIRATION_PANIER_BOUTIQUE_MS).toISOString());
+  const { data } = await supabase
+    .from("restaurant_commandes")
+    .select("id, gestionnaire_id, etablissement_id, numero, metier, created_at, recue_le, paiement_statut, alerte_acceptation_le, alerte_finale_le")
+    .eq("metier", "commerce")
+    .eq("statut", "nouvelle")
+    .order("created_at")
+    .limit(500);
+  type Ligne = { id: string; gestionnaire_id: string; etablissement_id: string; numero: number; created_at: string; recue_le: string | null; paiement_statut: string | null; alerte_acceptation_le: string | null; alerte_finale_le: string | null };
+  for (const c of (data ?? []) as Ligne[]) {
+    const e = boutiques.get(c.etablissement_id);
+    if (!e) continue;
+    const delaiMs = e.delai_acceptation_minutes * 60_000;
+    const age = maintenant.getTime() - Date.parse(c.recue_le ?? c.created_at);
+    if (age >= delaiMs) {
+      try {
+        await refuserCommande(supabase, c.gestionnaire_id, { id: c.id, motif: MOTIF_REFUS_AUTO }, deps, true);
+        bilan.refusees++;
+        await supabase.from("notifications").insert({
+          gestionnaire_id: c.gestionnaire_id,
+          type: "commande_refusee_auto",
+          titre: `Commande ${numeroCourt(c.numero)} refusée automatiquement`,
+          message: "Elle n'a pas été acceptée dans le délai réglé : votre client a été prévenu et les articles sont de nouveau en vente.",
+          lien: `${cheminCommandes("commerce", c.etablissement_id)}&vue=historique`,
+        });
+      } catch (erreur) {
+        if (!(erreur instanceof ErreurCommande && erreur.status === 409)) console.error("[commerce] Refus automatique impossible", { commande: c.id, erreur: (erreur as Error)?.name });
+      }
+      continue;
+    }
+    const finale = age >= delaiMs * 0.9;
+    const colonne = finale ? "alerte_finale_le" : age >= delaiMs / 2 ? "alerte_acceptation_le" : null;
+    if (!colonne || c[colonne]) continue;
+    const { data: marque } = await supabase.from("restaurant_commandes").update({ [colonne]: maintenant.toISOString(), ...(finale ? { alerte_acceptation_le: c.alerte_acceptation_le ?? maintenant.toISOString() } : {}) }).eq("id", c.id).is(colonne, null).select("id");
+    if (!marque?.length) continue;
+    await supabase.from("notifications").insert({
+      gestionnaire_id: c.gestionnaire_id,
+      type: "commande_a_accepter",
+      titre: finale ? `Dernier rappel : commande ${numeroCourt(c.numero)} à accepter` : `Commande ${numeroCourt(c.numero)} toujours à accepter`,
+      message: `${e.nom} : sans action de votre part, elle sera refusée automatiquement dans ${dureeCourte((delaiMs - age) / 60_000)}${c.paiement_statut === "payee" ? " et votre client remboursé" : ""}.`,
+      lien: cheminCommandes("commerce", c.etablissement_id),
+    });
+    bilan.rappels++;
+  }
+  return bilan;
 }
 
 // Adresse de l'établissement (pour la course et le rayon de livraison).
@@ -1945,7 +2039,7 @@ async function relancerUnLien(supabase: SupabaseClient, c: CommandeRelance, deps
       conversation.canal === "whatsapp" ? { type: "boutons", boutons } : null
     ).catch((erreur) => console.error("[restaurant] Message d'échec du lien non envoyé", { commande: c.id, erreur: (erreur as Error)?.name }));
   }
-  await alerterLienPaiementImpossible(supabase, { gestionnaireId: c.gestionnaire_id, etablissementId: e.id, etablissementNom: e.nom, conversationId: c.conversation_id, raison, numero, final: true }, maintenant);
+  await alerterLienPaiementImpossible(supabase, { gestionnaireId: c.gestionnaire_id, etablissementId: e.id, etablissementNom: e.nom, conversationId: c.conversation_id, raison, numero, final: true, metier: c.metier }, maintenant);
 }
 
 // Panier rendu au client après l'abandon (sauf s'il en a déjà commencé un
@@ -1960,6 +2054,7 @@ async function rendrePanier(supabase: SupabaseClient, c: CommandeRelance, mainte
     etablissement_id: c.etablissement_id,
     conversation_id: c.conversation_id,
     contact_id: c.contact_id,
+    ...(c.metier === "commerce" ? { metier: "commerce" } : {}),
     statut: "actif",
     articles,
     mode: c.mode,

@@ -31,6 +31,8 @@ export type PageCheckout = {
   redirection: string | null;
   // Paiement simulé du restaurant de démonstration (migration 081).
   demo: boolean;
+  // Boutique (module Commerce) : textes sans cuisine.
+  commerce?: boolean;
 };
 
 type LignePaiement = {
@@ -67,7 +69,7 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
   const [{ data: commande }, { data: etab }] = await Promise.all([
     supabase
       .from("restaurant_commandes")
-      .select("numero, articles, devise, sous_total, frais_livraison, frais_service, remise, total, mode, table_nom, adresse, statut, paiement_statut")
+      .select("numero, articles, devise, sous_total, frais_livraison, frais_service, remise, total, mode, table_nom, adresse, statut, paiement_statut, metier")
       .eq("id", p.commande_id)
       .eq("gestionnaire_id", p.gestionnaire_id)
       .maybeSingle(),
@@ -101,6 +103,7 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
             mode: String(c.mode),
             table_nom: (c.table_nom as string | null) ?? null,
             adresse: (c.adresse as AdresseLivraison | null) ?? null,
+            ...(c.metier === "commerce" ? { commerce: true } : {}),
           },
           tu
         )
@@ -112,6 +115,7 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
     integre: null,
     redirection: null,
     demo: (p.fournisseur as string) === "demo",
+    ...(c?.metier === "commerce" ? { commerce: true } : {}),
   };
   if (etat !== "a_payer") return page;
   if (p.interface === "integre" && p.client_secret_chiffre && p.compte_id) {

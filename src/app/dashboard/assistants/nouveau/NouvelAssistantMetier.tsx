@@ -10,6 +10,7 @@ import {
   champsACompleter,
   configurationDepuisMetier,
   libelleMetier,
+  modeleAvecModules,
   modeleMetier,
   TONS_METIER,
   type ConfigurationMetier,
@@ -69,7 +70,7 @@ export function NouvelAssistantMetier({ ouverts, secteurChoisi, langues, agendaC
   const etatEnvoi = useEtatAction(envoi);
   const setErreur = afficherErreur;
 
-  const modele = modeleMetier(metier);
+  const modele = modeleAvecModules(modeleMetier(metier), modules);
   const restants = champsACompleter([champs.prompt, ...champs.questions.flatMap((q) => [q.question, q.reponse])]);
 
   function maj(partiel: Partial<Champs>) {

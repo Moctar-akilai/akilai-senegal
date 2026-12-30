@@ -66,6 +66,7 @@ import {
   type ContexteRestaurant,
   type PiecesRestaurant,
 } from "./outils-restaurant";
+import type { ExtensionMetier } from "./metier";
 
 // ============================================================================
 // Assistant IA, indépendant du canal : il reçoit l'historique d'une
@@ -281,6 +282,8 @@ export type ContexteAssistant = {
   // Module Restaurant (R1-b) : présent seulement si le module est actif et
   // qu'un établissement prend les commandes par l'assistant.
   restaurant?: ContexteRestaurant;
+  // Module Commerce (C2) : présent seulement sur le numéro d'une boutique.
+  metier?: ExtensionMetier;
   annulerNonPayee?: (supabase: SupabaseClient, gestionnaireId: string, commandeId: string) => Promise<number | null>;
   // Mémoire client (migration 057) : préférences et allergies dites lors
   // d'échanges précédents, rappelées au modèle (tous modules).
@@ -377,7 +380,8 @@ export function construireSystemPrompt(
   maintenant: Date = new Date(),
   fuseau: string = FUSEAU_PAR_DEFAUT,
   module?: ContexteModule,
-  restaurant?: ContexteRestaurant
+  restaurant?: ContexteRestaurant,
+  metier?: ExtensionMetier
 ) {
   const outils: string[] = [];
   const questions = parametres.outil_faq_actif ? questionsPourAssistant(parametres.questions_frequentes ?? []) : [];
@@ -418,9 +422,9 @@ export function construireSystemPrompt(
   // (seule source), puis règles du restaurant AVANT les instructions de
   // l'entreprise, qui ne les remplacent jamais pour une commande.
   return [
-    restaurant
+    ...(metier ? metier.identite(parametres.assistant_nom, capacites.libelle) : [restaurant
       ? `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'un restaurant. Reste chaleureux et simple en toute circonstance.`
-      : `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`,
+      : `Tu es ${parametres.assistant_nom}, l'assistant ${capacites.libelle} d'une entreprise. Ton ton doit rester ${TON_LABELS[parametres.assistant_ton]} en toute circonstance.`]),
     ...(restaurant
       ? [
           restaurant.tutoiement
@@ -436,6 +440,7 @@ export function construireSystemPrompt(
     ...(restaurant
       ? ["", `${ENTETE_REGLES_RESTAURANT} :`, ...consignesRestaurant(restaurant, maintenant, parametres.outil_transfert_humain_actif)]
       : []),
+    ...(metier ? ["", "Règles de la boutique (pour les articles et les commandes, elles l'emportent sur les instructions ci-dessous) :", ...metier.regles()] : []),
     "",
     "Instructions données par l'entreprise (à suivre en priorité, tant qu'elles restent légales et raisonnables) :",
     parametres.assistant_prompt?.trim() || "(aucune instruction spécifique fournie)",
@@ -477,6 +482,7 @@ export async function genererReponseAssistant(
       console.error("[assistant] Étape de la commande non enregistrée", { erreur: (erreur as Error)?.name });
     }
   }
+  if (contexte.metier && !reponse.transfert) await contexte.metier.enregistrer().catch((erreur) => console.error("[assistant] Étape de la commande non enregistrée", { erreur: (erreur as Error)?.name }));
   return reponse;
 }
 
@@ -495,6 +501,8 @@ async function genererReponseInterne(
     const dernier = [...historique].reverse().find((m) => m.direction === "entrant");
     if (!rendezVousPendantCommande(contexte.restaurant, dernier?.contenu)) parametres = { ...parametres, outil_prise_rdv_actif: false };
   }
+  const metier = contexte.metier && !contexte.commentairePublic ? contexte.metier : null;
+  if (metier?.commandeEnCours()) parametres = { ...parametres, outil_prise_rdv_actif: false };
   const creerBrut = deps.creerCompletion ?? ((r) => getOpenAIClient().chat.completions.create({ ...r, stream: false }));
   // Jetons de chaque réponse gardés dans les mesures du message reçu (coût réel par commande).
   const creerCompletion: typeof creerBrut = async (r) => {
@@ -526,7 +534,8 @@ async function genererReponseInterne(
           maintenant,
           fuseau,
           contexte.commentairePublic ? undefined : contexte.module,
-          contexte.commentairePublic ? undefined : contexte.restaurant
+          contexte.commentairePublic ? undefined : contexte.restaurant,
+          metier ?? undefined
         ) +
         (contexte.commentairePublic ? REGLES_COMMENTAIRE_PUBLIC : textePromptMemoire(contexte.memoireContact ?? contexte.restaurant?.contact.memoire ?? {})) +
         (collaboration ? consignesCollaboration(collaboration.partenaires) : ""),
@@ -539,6 +548,7 @@ async function genererReponseInterne(
     ...(parametres.outil_transfert_humain_actif ? [OUTIL_TRANSFERT] : []),
     ...(contexte.module && !contexte.commentairePublic ? definitionsOutilsModule(contexte.module) : []),
     ...(contexte.restaurant && !contexte.commentairePublic ? definitionsOutilsRestaurant(contexte.restaurant) : []),
+    ...(metier ? metier.outils : []),
     ...(collaboration ? [OUTIL_RECOMMANDER] : []),
   ];
   const restaurant = contexte.restaurant && !contexte.commentairePublic ? contexte.restaurant : null;
@@ -562,7 +572,7 @@ async function genererReponseInterne(
   const avecPieces = (r: ReponseAssistant): ReponseAssistant =>
     pieces.photos.length || pieces.localisation || pieces.demande || pieces.passages.length ? { ...r, pieces } : r;
   const avecResto = (r: ReponseAssistant): ReponseAssistant =>
-    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee || piecesResto.avant?.length) ? { ...r, restaurant: piecesResto } : r;
+    restaurant && (piecesResto.interactif || piecesResto.recap || piecesResto.commande || piecesResto.localisation || piecesResto.etapePosee || piecesResto.avant?.length) ? { ...r, restaurant: piecesResto } : metier ? { ...r, restaurant: metier.pieces } : r;
   // Message d'accueil de l'établissement (premier contact ou longue absence)
   // en tête de la réponse de ce tour.
   const avecAccueil = (r: ReponseAssistant): ReponseAssistant => (restaurant?.accueil && r.texte && !r.texte.startsWith(restaurant.accueil) ? { ...r, texte: `${restaurant.accueil}\n\n${r.texte}` } : r);
@@ -753,10 +763,21 @@ async function genererReponseInterne(
     }
   }
 
+  // Boutique : boutons, listes et étapes de la commande traités par le
+  // serveur, sans OpenAI.
+  if (metier) {
+    const r = await mesurer("serveur:metier", () => metier.avantIA());
+    if (r) {
+      const c = chronoActuel();
+      if (c) c.chemin = "serveur:commerce";
+      return avecTraces(r);
+    }
+  }
+
   // Boucle d'appels d'outils : tant que le modèle demande un outil, on
   // l'exécute et on relance un tour avec le résultat, jusqu'à une réponse
   // texte finale (ou MAX_TOURS_OUTILS atteint, garde-fou contre une boucle).
-  const maxTours = restaurant ? MAX_TOURS_OUTILS + 4 : MAX_TOURS_OUTILS;
+  const maxTours = restaurant || metier ? MAX_TOURS_OUTILS + 4 : MAX_TOURS_OUTILS;
   const chrono = chronoActuel();
   for (let tour = 0; tour < maxTours; tour++) {
     let completion;
@@ -785,6 +806,7 @@ async function genererReponseInterne(
     if (choix?.finish_reason === "content_filter") {
       console.error("[assistant] Réponse OpenAI bloquée par le content filter.");
       if (contexte.commentairePublic) return { texte: REPONSE_IGNORER };
+      if (metier) return avecTraces({ texte: metier.phraseTransfert, transfert: { raison: "hors_competence", resume: "Réponse automatique bloquée : à traiter par l'équipe." } });
       // Le retour annoncé est garanti par un transfert (pause de l'IA,
       // notification et relance de l'équipe).
       return avecTraces({ texte: "Désolé, je ne peux pas répondre à cette demande. Un membre de l'équipe reviendra vers vous rapidement.", transfert: { raison: "hors_competence", resume: "Réponse automatique bloquée : à traiter par l'équipe." } });
@@ -796,7 +818,7 @@ async function genererReponseInterne(
       // au client est fixe.
       const transfert = appelsOutils.find((a) => a.type === "function" && a.function.name === NOM_OUTIL_TRANSFERT);
       if (transfert && transfert.type === "function") {
-        const phrase = restaurant ? (restaurant.tutoiement ? MESSAGE_TRANSFERT_RESTAURANT.tu : MESSAGE_TRANSFERT_RESTAURANT.vous) : MESSAGE_TRANSFERT;
+        const phrase = metier ? metier.phraseTransfert : restaurant ? (restaurant.tutoiement ? MESSAGE_TRANSFERT_RESTAURANT.tu : MESSAGE_TRANSFERT_RESTAURANT.vous) : MESSAGE_TRANSFERT;
         return avecTraces({ texte: phrase, transfert: lireTransfert(transfert.function.arguments) });
       }
       messages.push(choix.message);
@@ -808,6 +830,7 @@ async function genererReponseInterne(
         if (appel.type !== "function") continue;
         const estModule = NOMS_OUTILS_MODULE.has(appel.function.name);
         const estResto = NOMS_OUTILS_RESTAURANT.has(appel.function.name);
+        const estMetier = !!metier?.outils.some((o) => o.type === "function" && o.function.name === appel.function.name);
         const estCollaboration = appel.function.name === NOM_OUTIL_RECOMMANDER;
         const resultat = await mesurer(`outil:${appel.function.name}`, async () =>
           estCollaboration
@@ -821,6 +844,8 @@ async function genererReponseInterne(
                   maintenant,
                 })
               : JSON.stringify({ succes: false, erreur: "Recommandation indisponible." })
+            : estMetier && metier
+            ? await metier.executer(appel.function.name, appel.function.arguments)
             : estResto && restaurant && contexte.supabase
             ? await executerResto(appel.function.name, appel.function.arguments, { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant })
             : estModule && contexte.module && contexte.supabase
@@ -857,6 +882,10 @@ async function genererReponseInterne(
         // Les outils du module (connaissances, photos, localisation,
         // demandes) ne déclenchent pas le transfert pour échecs répétés : une
         // information manquante n'est pas une panne.
+        if (estMetier) {
+          messages.push({ role: "tool", tool_call_id: appel.id, content: resultat });
+          continue;
+        }
         compterTrace(echecs, trace.trace);
         if ((echecs[trace.trace.outil] ?? 0) >= MAX_ECHECS_OUTIL) outilEnEchec = trace.trace.outil;
         messages.push({ role: "tool", tool_call_id: appel.id, content: resultat });
@@ -879,6 +908,11 @@ async function genererReponseInterne(
       // Résultat qui détermine toute la réponse (récapitulatif, commande
       // enregistrée, menu, plats ajoutés) : texte du serveur, sans nouvel
       // appel à OpenAI.
+      const direct = metier?.apresOutils();
+      if (direct) {
+        if (chrono) chrono.chemin = `${chrono.chemin ?? "ia"}+serveur`;
+        return avecTraces({ texte: direct });
+      }
       if (restaurant && !autresOutils && appelsResto.length > 0) {
         const direct = reponseDirecteApresOutils(restaurant, piecesResto, appelsResto, maintenant);
         if (direct) {
@@ -982,6 +1016,17 @@ async function genererReponseInterne(
       });
       return transfertRendezVous("l'assistant allait l'annoncer sans l'avoir enregistré dans l'agenda.");
     }
+    if (metier) {
+      if (!contenu) return repondre("Désolé, je n'ai pas bien compris. Tu peux reformuler ?");
+      const sources = messages.flatMap((m) => (m.role !== "user" && typeof m.content === "string" ? [m.content] : []));
+      const v = await metier.verifier(contenu, sources, relanceFaite);
+      if (v && "relance" in v) {
+        relanceFaite = true;
+        messages.push({ role: "system", content: v.relance });
+        continue;
+      }
+      return v ? avecTraces({ texte: v.texte }) : repondre(metier.completer(contenu));
+    }
     if (restaurant && contenu) {
       // Réponse de l'IA à un message sans rapport avec l'étape en cours :
       // le serveur reprend l'étape juste après.
@@ -991,6 +1036,7 @@ async function genererReponseInterne(
   }
 
   console.error("[assistant] Nombre maximal de tours d'outils atteint sans réponse finale.");
+  if (metier) return avecTraces({ texte: metier.phraseTransfert, transfert: { raison: "hors_competence", resume: "Difficulté technique de l'assistant : à traiter par l'équipe." } });
   // Retour annoncé : garanti par un transfert à l'équipe (pause, notification, relance).
   return avecTraces({
     texte: "Désolé, je rencontre une difficulté technique pour traiter votre demande. Un membre de l'équipe reviendra vers vous rapidement.",

@@ -4707,6 +4707,7 @@ export type Database = {
           course_commandee_le: string | null
           created_at: string
           creneau: string | null
+          delai_annonce: string | null
           demonstration: boolean
           devise: string
           en_livraison_le: string | null
@@ -4822,6 +4823,7 @@ export type Database = {
           course_commandee_le?: string | null
           created_at?: string
           creneau?: string | null
+          delai_annonce?: string | null
           demonstration?: boolean
           devise: string
           en_livraison_le?: string | null
@@ -4936,6 +4938,7 @@ export type Database = {
           course_commandee_le?: string | null
           created_at?: string
           creneau?: string | null
+          delai_annonce?: string | null
           demonstration?: boolean
           devise?: string
           en_livraison_le?: string | null
@@ -5206,6 +5209,7 @@ export type Database = {
           pause_jusqu_au: string | null
           position: number
           preparation_minutes: number
+          reglages_commerce: NonNullable<Json>
           updated_at: string
         }
         ComputedFields: never
@@ -5239,6 +5243,7 @@ export type Database = {
           pause_jusqu_au?: string | null
           position?: number
           preparation_minutes?: number
+          reglages_commerce?: NonNullable<Json>
           updated_at?: string
         }
         Update: {
@@ -5271,6 +5276,7 @@ export type Database = {
           pause_jusqu_au?: string | null
           position?: number
           preparation_minutes?: number
+          reglages_commerce?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: [
@@ -5989,10 +5995,12 @@ export type Database = {
           gestionnaire_id: string
           id: string
           livraison_devis: Json | null
+          metier: string
           mode: string | null
           nom_client: string | null
           nom_demande_le: string | null
           paiement: string | null
+          produit_en_cours: Json | null
           rappel_envoye_le: string | null
           recap_empreinte: string | null
           recap_le: string | null
@@ -6023,10 +6031,12 @@ export type Database = {
           gestionnaire_id: string
           id?: string
           livraison_devis?: Json | null
+          metier?: string
           mode?: string | null
           nom_client?: string | null
           nom_demande_le?: string | null
           paiement?: string | null
+          produit_en_cours?: Json | null
           rappel_envoye_le?: string | null
           recap_empreinte?: string | null
           recap_le?: string | null
@@ -6056,10 +6066,12 @@ export type Database = {
           gestionnaire_id?: string
           id?: string
           livraison_devis?: Json | null
+          metier?: string
           mode?: string | null
           nom_client?: string | null
           nom_demande_le?: string | null
           paiement?: string | null
+          produit_en_cours?: Json | null
           rappel_envoye_le?: string | null
           recap_empreinte?: string | null
           recap_le?: string | null
@@ -6983,6 +6995,7 @@ export type Database = {
           metier: string
         }[]
       }
+      commerce_a_traiter: { Args: Record<PropertyKey, never>; Returns: boolean }
       commerce_ajuster_stock: {
         Args: {
           p_auteur: string
@@ -7043,6 +7056,29 @@ export type Database = {
         Returns: {
           produit_id: string
           total: number
+        }[]
+      }
+      commerce_produits_disponibles: {
+        Args: {
+          p_decalage: number
+          p_etablissement: string
+          p_gestionnaire: string
+          p_limite: number
+          p_mots: string[]
+          p_rayon: string
+          p_sans_rayon: boolean
+        }
+        Returns: {
+          produit_id: string
+          total: number
+        }[]
+      }
+      commerce_rayons_disponibles: {
+        Args: { p_etablissement: string; p_gestionnaire: string }
+        Returns: {
+          nom: string
+          nombre: number
+          rayon_id: string
         }[]
       }
       commerce_reserver: {

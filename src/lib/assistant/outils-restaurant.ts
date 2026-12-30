@@ -300,6 +300,8 @@ export type PiecesRestaurant = {
   // habituelle remise, dernières commandes, récapitulatif suivi de la vente
   // additionnelle…), chacun avec ses boutons ou sa liste.
   avant?: { texte: string; interactif: Interactif | null }[];
+  // Boutique : photo du produit envoyée avant le texte.
+  photo?: { chemin: string; legende: string } | null;
 };
 
 export function piecesRestaurantVides(): PiecesRestaurant {

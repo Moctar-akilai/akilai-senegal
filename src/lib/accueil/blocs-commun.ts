@@ -19,6 +19,8 @@ export type BlocAccueil =
   | "chiffre_du_jour"
   | "reclamations"
   | "raccourcis_restaurant"
+  // Boutique (module « commerce » actif)
+  | "boutique"
   // Général (et métiers dont les blocs ne sont pas encore construits)
   | "demandes"
   | "rdv_du_jour"
@@ -34,24 +36,28 @@ export function familleDuMetier(code: string): FamilleAccueil {
 }
 
 // Familles dont les blocs propres existent ; les autres reçoivent ceux du
-// général en attendant (commerce, immobilier, hôtellerie : proposés, pas
+// général en attendant (immobilier, hôtellerie : proposés, pas
 // encore construits).
-export const FAMILLES_CONSTRUITES: FamilleAccueil[] = ["restaurant", "general"];
+export const FAMILLES_CONSTRUITES: FamilleAccueil[] = ["restaurant", "commerce", "general"];
 
-const BLOCS: Record<"restaurant" | "general", BlocAccueil[]> = {
+const BLOCS: Record<"restaurant" | "commerce" | "general", BlocAccueil[]> = {
   restaurant: ["commandes_a_accepter", "commandes_du_jour", "chiffre_du_jour", "reclamations", "raccourcis_restaurant"],
+  commerce: ["boutique", "attente_humain"],
   general: ["demandes", "rdv_du_jour", "attente_humain"],
 };
 
-export function famillesAccueil(metiers: readonly string[], modules: readonly string[]): ("restaurant" | "general")[] {
-  const familles: ("restaurant" | "general")[] = [];
+export function famillesAccueil(metiers: readonly string[], modules: readonly string[]): ("restaurant" | "commerce" | "general")[] {
+  const familles: ("restaurant" | "commerce" | "general")[] = [];
   for (const m of metiers.length ? metiers : ["autre"]) {
     let f = familleDuMetier(m);
     // Restaurant sans le module : rien à afficher côté commandes.
     if (f === "restaurant" && !modules.includes("restaurant")) f = "general";
-    const construite = f === "restaurant" ? "restaurant" : "general";
+    if (f === "commerce" && !modules.includes("commerce")) f = "general";
+    const construite = f === "restaurant" || f === "commerce" ? f : "general";
     if (!familles.includes(construite)) familles.push(construite);
   }
+  // Module Commerce ouvert à un compte d'un autre métier.
+  if (modules.includes("commerce") && !familles.includes("commerce")) familles.push("commerce");
   return familles;
 }
 

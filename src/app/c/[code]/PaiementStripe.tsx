@@ -42,10 +42,10 @@ function chargerStripe(): Promise<NonNullable<Window["Stripe"]>> {
   });
 }
 
-export function PaiementStripe({ code, publiable, clientSecret, tu, whatsapp }: { code: string; publiable: string; clientSecret: string; tu: boolean; whatsapp: string | null }) {
+export function PaiementStripe({ code, publiable, clientSecret, tu, commerce, whatsapp }: { code: string; publiable: string; clientSecret: string; tu: boolean; commerce?: boolean; whatsapp: string | null }) {
   const zone = useRef<HTMLDivElement>(null);
   const [etat, setEtat] = useState<"chargement" | "pret" | "termine" | "repli">("chargement");
-  const t = textesCheckout(tu);
+  const t = textesCheckout(tu, commerce);
 
   useEffect(() => {
     let checkout: EmbeddedCheckout | null = null;

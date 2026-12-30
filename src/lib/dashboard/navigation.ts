@@ -116,16 +116,18 @@ export const RUBRIQUES_DASHBOARD: RubriqueNavigation[] = [
       { href: "/dashboard/restaurant/reglages", label: "Réglages" },
     ],
   },
-  // Module Commerce (migration 083) : catalogue et stock ; commandes à l'étape C2.
+  // Module Commerce (migrations 083 et 085).
   {
     id: "commerce",
     label: "Commerce",
     icone: "ShoppingBag",
     module: "commerce",
     liens: [
+      { href: "/dashboard/commerce/commandes", label: "Commandes" },
       { href: "/dashboard/commerce/catalogue", label: "Catalogue" },
       { href: "/dashboard/commerce/stock", label: "Stock" },
       { href: "/dashboard/commerce/boutiques", label: "Boutiques" },
+      { href: "/dashboard/commerce/reglages", label: "Réglages" },
     ],
   },
   { id: "agenda", label: "Agenda", icone: "Calendar", liens: [{ href: "/dashboard/agenda", label: "Agenda" }] },

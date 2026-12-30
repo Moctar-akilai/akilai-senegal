@@ -14,6 +14,7 @@ import { gesteEnAttente } from "@/lib/restaurant/reclamations";
 import { BoutonLien, Carte, Compteur, PageVide, Pastille } from "@/components/ui";
 import { CarteDemarrage } from "./CarteDemarrage";
 import { BarrePause } from "./restaurant/BarrePause";
+import { BlocBoutique, donneesBoutique } from "./BlocBoutique";
 import { Chiffre, decalerJour, EnTeteBloc, formater, LIBELLES_CANAL, premierPrenom, quand, un, type Contact } from "./AccueilClassique";
 
 // ============================================================================
@@ -103,10 +104,12 @@ export async function AccueilMetiers({ user }: { user: { id: string; parcoursExa
   const blocs = blocsAccueil(metiers, modules);
   const a = (b: BlocAccueil) => blocs.includes(b);
   const restaurant = a("commandes_a_accepter");
+  const boutique = a("boutique");
+  const attenteHumain = a("attente_humain");
   const general = a("demandes");
   const { debut, fin } = bornesJour(maintenant, fuseau);
 
-  const [demarrage, resto, nonLus, credits, demandes, rdvJour, attente, publicationsSemaine] = await Promise.all([
+  const [demarrage, resto, nonLus, credits, demandes, rdvJour, attente, publicationsSemaine, commerce] = await Promise.all([
     lireEtatDemarrage(supabase, g, modules, { parcoursExamen: !!user.parcoursExamen }),
     restaurant ? donneesRestaurant(supabase, g, fuseau, maintenant) : Promise.resolve(null),
     supabase.from("conversations").select("non_lus").eq("gestionnaire_id", g).gt("non_lus", 0).limit(1000),
@@ -131,7 +134,7 @@ export async function AccueilMetiers({ user }: { user: { id: string; parcoursExa
           .order("debut", { ascending: true })
           .limit(20)
       : Promise.resolve({ data: [] }),
-    general
+    attenteHumain
       ? supabase
           .from("conversations")
           .select("id, canal, dernier_message_apercu, dernier_message_le, non_lus, contacts(nom, telephone)", { count: "exact" })
@@ -153,6 +156,7 @@ export async function AccueilMetiers({ user }: { user: { id: string; parcoursExa
             .lt("prevue_le", new Date(maintenant.getTime() + 7 * 86_400_000).toISOString())
         )
       : Promise.resolve(0),
+    boutique ? donneesBoutique(supabase, g, fuseau, maintenant) : Promise.resolve(null),
   ]);
 
   const prenom = premierPrenom(profil?.nom);
@@ -186,18 +190,27 @@ export async function AccueilMetiers({ user }: { user: { id: string; parcoursExa
               <Chiffre libelle="Gestes à valider" valeur={resto.gestes} icone={icone(ClipboardList)} href="/dashboard/restaurant/commandes" accent={resto.gestes > 0} />
             </>
           )}
+          {commerce && (
+            <>
+              <Chiffre libelle="Commandes à accepter" valeur={commerce.aAccepter} icone={icone(ShoppingBag)} href="/dashboard/commerce/commandes" accent={commerce.aAccepter > 0} />
+              <Chiffre libelle="Commandes à préparer" valeur={commerce.aPreparer} icone={icone(Receipt)} href="/dashboard/commerce/commandes" />
+              <Chiffre libelle="Ventes du jour" valeur={<span className="text-2xl">{commerce.chiffre}</span>} icone={icone(HandCoins)} href="/dashboard/commerce/commandes?vue=historique" />
+            </>
+          )}
           {general && (
             <>
               <Chiffre libelle="Demandes en attente" valeur={demandes.count ?? 0} icone={icone(Inbox)} href="/dashboard/demandes" accent={(demandes.count ?? 0) > 0} />
               <Chiffre libelle="Rendez-vous aujourd'hui" valeur={listeRdv.length} icone={icone(Calendar)} href="/dashboard/agenda" />
-              <Chiffre libelle="En attente d'un humain" valeur={attente.count ?? 0} icone={icone(UserRound)} href="/dashboard/messages?vue=humain" accent={(attente.count ?? 0) > 0} />
             </>
           )}
+          {attenteHumain && <Chiffre libelle="En attente d'un humain" valeur={attente.count ?? 0} icone={icone(UserRound)} href="/dashboard/messages?vue=humain" accent={(attente.count ?? 0) > 0} />}
           <Chiffre libelle="Messages non lus" valeur={totalNonLus} icone={icone(MessageCircle)} href="/dashboard/messages?vue=nonlues" />
           {a("publications") && <Chiffre libelle="Publications cette semaine" valeur={publicationsSemaine} icone={icone(SquarePen)} href="/dashboard/publication" />}
           <Chiffre libelle="Crédits restants" valeur={new Intl.NumberFormat("fr-FR").format(solde)} icone={icone(Coins)} href="/dashboard/credits" />
         </div>
       </section>
+
+      {commerce && <BlocBoutique donnees={commerce} fuseau={fuseau} maintenant={maintenant} />}
 
       {resto && (
         <section aria-labelledby="titre-restaurant" className="space-y-4">

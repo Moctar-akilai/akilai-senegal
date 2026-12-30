@@ -8,13 +8,18 @@ import { formaterPrix } from "@/lib/restaurant/menu-commun";
 import { libelleMode, libellePaiement, MODES, numeroCourt, resumeArticles, STATUTS_COMMANDE, STATUTS_PAIEMENT, type Commande } from "@/lib/restaurant/commandes-commun";
 import { nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 
+const MODES_BOUTIQUE = [
+  { code: "livraison", libelle: "Livraison" },
+  { code: "a_emporter", libelle: "Retrait en boutique" },
+];
+
 type Filtres = { recherche?: string; statut?: string; mode?: string; jour?: string };
 
 const TON: Record<string, "succes" | "attention" | "erreur" | "neutre" | "info"> = { nouvelle: "attention", acceptee: "info", en_preparation: "info", prete: "succes", en_livraison: "succes", terminee: "neutre", refusee: "erreur", annulee: "erreur", attente_paiement: "attention" };
 
 const TON_PAIEMENT: Record<string, "succes" | "attention" | "neutre"> = { a_payer: "neutre", payee: "succes", a_rembourser: "attention", remboursee: "neutre" };
 
-export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementId }: { commandes: Commande[]; filtres: Filtres; fuseau: string; etablissementId: string | null }) {
+export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementId, module = "restaurant" }: { module?: "restaurant" | "commerce"; commandes: Commande[]; filtres: Filtres; fuseau: string; etablissementId: string | null }) {
   const router = useRouter();
   const [f, setF] = useState({ q: filtres.recherche ?? "", statut: filtres.statut ?? "", mode: filtres.mode ?? "", jour: filtres.jour ?? "" });
   const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(iso));
@@ -24,7 +29,7 @@ export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementI
     const p = new URLSearchParams({ vue: "historique" });
     if (etablissementId) p.set("e", etablissementId);
     for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
-    router.push(`/dashboard/restaurant/commandes?${p.toString()}`);
+    router.push(`/dashboard/${module}/commandes?${p.toString()}`);
   }
 
   return (
@@ -41,7 +46,7 @@ export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementI
         </ListeDeroulante>
         <ListeDeroulante label="Mode" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })}>
           <option value="">Tous</option>
-          {MODES.map((m) => (
+          {(module === "commerce" ? MODES_BOUTIQUE : MODES).map((m) => (
             <option key={m.code} value={m.code}>
               {m.libelle}
             </option>
@@ -63,7 +68,7 @@ export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementI
               <div className="min-w-0">
                 <p className="truncate text-sm text-encre">{resumeArticles(c.articles, 120)}</p>
                 <p className="truncate text-xs text-texte-secondaire">
-                  {date(c.created_at)} · {libelleMode(c.mode)}
+                  {date(c.created_at)} · {module === "commerce" && c.mode === "a_emporter" ? "Retrait en boutique" : libelleMode(c.mode)}
                   {c.table_nom ? ` · table ${c.table_nom}` : ""}
                   {c.nom_client ? ` · ${c.nom_client}` : ""}
                   {c.motif_refus ? ` · motif : ${c.motif_refus}${c.refus_automatique ? " (automatique)" : ""}` : ""}

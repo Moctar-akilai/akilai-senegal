@@ -15,6 +15,7 @@ import { lireReglagesPaiement } from "../commandes-commun";
 import { lireExperience } from "../experience-commun";
 import { libelleBoutonPayer, type Interactif } from "../interactifs";
 import { urlApplication } from "@/lib/url-application";
+import { messagePaiementExpireBoutique, messagePaiementRecuBoutique, messageRelancePaiementBoutique } from "@/lib/commerce/commande-commun";
 
 // ============================================================================
 // Module Restaurant, R1-c : suivi des paiements en ligne. Notification du
@@ -172,7 +173,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     if (data) {
       const cm = lireCommande(data as Record<string, unknown>);
       await annoncerCommande(supabase, p.gestionnaire_id, cm, etab, deps);
-      await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, true), deps);
+      await prevenirClient(supabase, cm, "paiement_recu", c.metier === "commerce" ? messagePaiementRecuBoutique(montant, numeroCourt(c.numero)) : messagePaiementRecu(montant, numeroCourt(c.numero), tu, true), deps);
       await accepterSiAutomatique(supabase, p.gestionnaire_id, cm.id, deps);
     }
     return "envoyee_en_cuisine" as const;
@@ -330,7 +331,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           const c = lireCommande(annulee as Record<string, unknown>);
           const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
           const opts = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null);
-          const texte =
+          const texte = c.metier === "commerce" ? messagePaiementExpireBoutique(numeroCourt(c.numero)) :
             messageSuivi("annulee", c, "", maintenant, "UTC", opts) +
             (opts.tutoiement ? " Le délai de paiement est dépassé, rien ne t'a été débité. Écris-moi si tu veux commander à nouveau." : " Le délai de paiement est dépassé, rien ne vous a été débité. Écrivez-moi si vous souhaitez commander à nouveau.");
           await prevenirClient(supabase, c, "paiement_expire", texte, deps);
@@ -356,7 +357,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
         const lien = p.code ? urlCheckout(p.code, p.devise, urlApplication()) : `${urlApplication()}/api/restaurant/payer/${p.id}`;
         const numero = numeroCourt(c.numero);
         const montant = formaterPrix(p.montant, p.devise);
-        const texte = texteMessageSuivi(
+        const texte = c.metier === "commerce" ? messageRelancePaiementBoutique(numero, montant, libelleCreneau(p.expire_le, maintenant, fuseau)) : texteMessageSuivi(
           "relance_paiement",
           { numero, mode: c.mode, heure: null, montant, lienPaiement: lien, obligatoire: p.obligatoire, jusqua: libelleCreneau(p.expire_le, maintenant, fuseau) },
           { tutoiement: reglages.tutoiement, perso: reglages.perso }
