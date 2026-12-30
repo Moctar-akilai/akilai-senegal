@@ -6,6 +6,8 @@ import { Carte, EnTeteCarte, EnTetePage } from "@/components/ui";
 import { CompteForm } from "../CompteForm";
 import { FuseauForm } from "../FuseauForm";
 import { SecuriteForm } from "../SecuriteForm";
+import { ChoixLangue } from "@/components/ChoixLangue";
+import { traduire } from "@/lib/i18n/langue";
 
 // Paramètres → Mon compte (refonte, étape 7) : nom, téléphone, adresse
 // e-mail de connexion (lecture), fuseau horaire et mot de passe. Les
@@ -24,9 +26,15 @@ export default async function MonComptePage() {
   const fuseau = estFuseau(parametres?.fuseau_horaire) ? parametres.fuseau_horaire : FUSEAU_PAR_DEFAUT;
   const email = auth?.user?.email ?? null;
 
+  const t = (x: string) => traduire(user.langue, x);
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <EnTetePage titre="Mon compte" description="Vos informations de connexion et les réglages de votre compte." />
+      <EnTetePage titre={t("Mon compte")} description={t("Vos informations de connexion et les réglages de votre compte.")} />
+
+      <Carte>
+        <EnTeteCarte titre={t("Langue de l'interface")} description={t("Choix personnel : il ne change ni les messages envoyés à vos clients ni la langue de votre assistant.")} />
+        <ChoixLangue enregistrer />
+      </Carte>
 
       <Carte>
         <EnTeteCarte titre="Informations" />

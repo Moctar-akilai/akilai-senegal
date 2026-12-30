@@ -8,6 +8,7 @@ import { RUBRIQUES_BARRE_MOBILE, arriveeRubrique } from "@/lib/dashboard/navigat
 import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { iconeRubrique } from "./icones";
 import { useNavigation } from "./useNavigation";
+import { useT } from "@/lib/i18n/contexte";
 
 // ============================================================================
 // Barre de navigation du bas (téléphone et tablette, sous 1024 px) : Accueil,
@@ -16,6 +17,7 @@ import { useNavigation } from "./useNavigation";
 // ============================================================================
 export function BarreBasMobile({ modules, parcours }: { modules: string[]; parcours: ParcoursExamen | null }) {
   const [plusOuvert, setPlusOuvert] = useState(false);
+  const t = useT();
   const { rubriques, rubrique: active, href: lienActif } = useNavigation(modules, parcours);
 
   const principales = rubriques.filter((r) => RUBRIQUES_BARRE_MOBILE.includes(r.id));
@@ -31,7 +33,7 @@ export function BarreBasMobile({ modules, parcours }: { modules: string[]; parco
     <>
       <nav
         data-barre-basse
-        aria-label="Navigation principale"
+        aria-label={t("Navigation principale")}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-bordure bg-carte pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         <ul className="flex h-16 items-stretch">
@@ -53,14 +55,14 @@ export function BarreBasMobile({ modules, parcours }: { modules: string[]; parco
               <button type="button" onClick={() => setPlusOuvert(true)} aria-haspopup="dialog" className={classeEntree(plusActif)}>
                 {plusActif && <span className="absolute inset-x-5 top-0 h-[3px] rounded-b-full bg-bleu" aria-hidden="true" />}
                 <Ellipsis className="h-5 w-5" strokeWidth={plusActif ? 2 : 1.75} aria-hidden="true" />
-                <span>Plus</span>
+                <span>{t("Plus")}</span>
               </button>
             </li>
           )}
         </ul>
       </nav>
 
-      <Modale ouvert={plusOuvert} titre="Toutes les rubriques" onFermer={() => setPlusOuvert(false)}>
+      <Modale ouvert={plusOuvert} titre={t("Toutes les rubriques")} onFermer={() => setPlusOuvert(false)}>
         {/* Un clic sur un lien ferme la fenêtre. */}
         <div
           className="-mx-2 space-y-2"

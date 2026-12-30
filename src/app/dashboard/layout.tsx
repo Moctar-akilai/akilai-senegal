@@ -18,6 +18,8 @@ import { libelleCredits } from "@/lib/credits/credits-commun";
 import { lireEtatDemarrage } from "@/lib/demarrage/demarrage";
 import { lireIdentite } from "@/lib/entreprise/identite";
 import { IdentiteCadre } from "./cadre/IdentiteCadre";
+import { FournisseurLangue } from "@/lib/i18n/contexte";
+import { traduire } from "@/lib/i18n/langue";
 
 const NB_NOTIFICATIONS_AFFICHEES = 20;
 
@@ -78,11 +80,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   // Démarrage guidé : compteur de la barre du haut, jamais pour un compte
   // d'examen (mêmes écrans qu'avant pour les examinateurs).
+  const t = (texte: string) => traduire(user.langue, texte);
   const demarrage = parcours ? null : await lireEtatDemarrage(supabase, user.id, modules, { parcoursExamen: !!parcours });
 
   return (
     // Cadre en pleine hauteur (100dvh) : aucune barre de défilement de page ;
     // chaque panneau (barre d'icônes, sous-menu, contenu) défile seul.
+    <FournisseurLangue langue={user.langue}>
     <FournisseurAncienMenu actif={user.compteExamen}>
     <div className="relative flex h-dvh overflow-hidden bg-brume">
       <BarreLaterale modules={modules} parcours={parcours} deplieInitial={deplie} identite={identite} />
@@ -95,7 +99,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
               <IdentiteCadre identite={identite} deplie mobile />
             </div>
           ) : (
-            <Link href="/dashboard" className="shrink-0 rounded-md lg:hidden" aria-label="Akilai, accueil">
+            <Link href="/dashboard" className="shrink-0 rounded-md lg:hidden" aria-label={t("Akilai, accueil")}>
               <Logo variante="symbole" hauteur={20} />
             </Link>
           )}
@@ -108,13 +112,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <form action="/dashboard/crm" method="get" role="search" className="relative hidden w-64 md:block xl:w-80">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-texte-secondaire" strokeWidth={1.75} aria-hidden="true" />
               <label htmlFor="recherche-globale" className="sr-only">
-                Rechercher un contact
+                {t("Rechercher un contact")}
               </label>
               <input
                 id="recherche-globale"
                 name="q"
                 type="search"
-                placeholder="Rechercher un contact"
+                placeholder={t("Rechercher un contact")}
                 className="h-9 w-full rounded-lg border border-bordure bg-brume pl-9 pr-3 text-sm text-encre placeholder:text-texte-secondaire outline-none transition-colors focus:border-bleu focus:bg-carte focus:ring-2 focus:ring-bleu/25"
               />
             </form>
@@ -128,9 +132,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
                 className={`hidden h-9 items-center rounded-full px-3 text-xs font-medium transition-colors sm:inline-flex ${
                   soldeFaible ? "bg-attention-pastel text-attention-pastel-texte" : "bg-brume text-encre hover:bg-bordure"
                 }`}
-                title="Solde de crédits"
+                title={t("Solde de crédits")}
               >
-                {libelleCredits(solde)}
+                {user.langue === "en" ? `${solde.toLocaleString("en-GB", { maximumFractionDigits: 1 })} credits` : libelleCredits(solde)}
               </Link>
             )}
             <NotificationBell notificationsInitiales={notifications ?? []} />
@@ -142,7 +146,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-bordure bg-erreur-pastel px-4 py-2 text-sm text-erreur-pastel-texte lg:px-8">
             <span>{bandeauFacture}</span>
             <Link href="/dashboard/parametres/abonnement" className="font-medium underline">
-              Voir mon abonnement
+              {t("Voir mon abonnement")}
             </Link>
           </div>
         )}
@@ -165,5 +169,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <ZoneNotifications />
     </div>
     </FournisseurAncienMenu>
+    </FournisseurLangue>
   );
 }

@@ -1,4 +1,7 @@
+"use client";
+
 import { Pastille, type TonPastille } from "@/components/ui";
+import { useT } from "@/lib/i18n/contexte";
 import { AvatarCompte } from "../AvatarCompte";
 
 // Paramètres → Canaux et réseaux : vue d'ensemble, une carte par canal avec
@@ -24,6 +27,7 @@ const STATUTS: Record<string, { texte: string; ton: TonPastille }> = {
 const PRIORITE = ["erreur", "a_reconnecter", "hors_ligne", "en_cours", "en_attente_verification", "en_ligne"];
 
 export function ResumeCanaux({ canaux }: { canaux: CanalResume[] }) {
+  const t = useT();
   return (
     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {canaux.map((c) => {
@@ -36,15 +40,17 @@ export function ResumeCanaux({ canaux }: { canaux: CanalResume[] }) {
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold text-encre">{c.libelle}</span>
                 <span className="block truncate text-xs text-texte-secondaire">
-                  {principal ? `${principal.nom ?? "Compte connecté"}${c.comptes.length > 1 ? ` et ${c.comptes.length - 1} autre${c.comptes.length > 2 ? "s" : ""}` : ""}` : "Aucun compte connecté"}
+                  {principal
+                    ? `${principal.nom ?? t("Compte connecté")}${c.comptes.length > 1 ? ` ${t(c.comptes.length > 2 ? "et {n} autres" : "et {n} autre", { n: c.comptes.length - 1 })}` : ""}`
+                    : t("Aucun compte connecté")}
                 </span>
               </span>
               {statut ? (
                 <Pastille ton={statut.ton} point className="shrink-0">
-                  {statut.texte}
+                  {t(statut.texte)}
                 </Pastille>
               ) : (
-                <span className="shrink-0 text-xs font-medium text-bleu-texte">Connecter</span>
+                <span className="shrink-0 text-xs font-medium text-bleu-texte">{t("Connecter")}</span>
               )}
             </a>
           </li>

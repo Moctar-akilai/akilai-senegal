@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { redirect } from "next/navigation";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { AutomatisationCard } from "./AutomatisationCard";
+import { traduire } from "@/lib/i18n/langue";
 
 export default async function AutomatisationsPage() {
   // Client service_role : la session est vérifiée par getGestionnaireActuel()
@@ -30,13 +31,14 @@ export default async function AutomatisationsPage() {
   // générique en base, avec "Assistant" en repli si non renseigné.
   const nomAssistant = parametresCompte?.assistant_nom?.trim() || "Assistant";
 
+  const t = (x: string) => traduire(user.langue, x);
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-encre">Automatisations</h1>
+      <h1 className="font-display text-2xl font-semibold text-encre">{t("Automatisations")}</h1>
 
       {(!automatisations || automatisations.length === 0) && (
         <div className="rounded-lg border border-dashed border-bordure p-8 text-center text-sm text-texte-secondaire">
-          Aucune automatisation pour l&apos;instant.
+          {t("Aucune automatisation pour l'instant.")}
         </div>
       )}
 

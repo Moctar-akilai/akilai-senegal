@@ -9,6 +9,7 @@ import { VueConversation } from "./VueConversation";
 import { SousMenuBoite, type CompteursBoite } from "./SousMenuBoite";
 import { ContexteReponsesRapides } from "./contexte";
 import type { ConversationDetail } from "./types";
+import { useT } from "@/lib/i18n/contexte";
 
 // Boîte de réception en pleine largeur :
 // - ordinateur : canaux et vues | liste | conversation (+ panneau du contact) ;
@@ -37,6 +38,7 @@ export function BoiteDeReception({
   detail: ConversationDetail | null;
   idChoisi: string;
 }) {
+  const t = useT();
   const mode = useActualisation(gestionnaireId);
   const conversationOuverte = Boolean(idChoisi);
 
@@ -73,7 +75,7 @@ export function BoiteDeReception({
             <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-brume px-6 text-center">
               <MessagesSquare className="h-10 w-10 text-gris" strokeWidth={1.5} aria-hidden="true" />
               <p className="text-sm text-texte-secondaire">
-                {idChoisi ? "Cette conversation est introuvable." : "Choisissez une conversation pour l'afficher."}
+                {idChoisi ? t("Cette conversation est introuvable.") : t("Choisissez une conversation pour l'afficher.")}
               </p>
             </div>
           )}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
+import { useT } from "@/lib/i18n/contexte";
 
 type Statut = "actif" | "inactif" | "erreur";
 
@@ -26,6 +27,7 @@ export function AutomatisationCard({
   nom: string;
   statutInitial: Statut;
 }) {
+  const t = useT();
   const [statut, setStatut] = useState<Statut>(statutInitial);
   const [chargement, setChargement] = useState(false);
 
@@ -48,12 +50,12 @@ export function AutomatisationCard({
         <div className="flex items-center gap-2">
           <h3 className="font-medium text-encre">{nom}</h3>
           <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[statut]}`}>
-            {BADGE_LABELS[statut]}
+            {t(BADGE_LABELS[statut])}
           </span>
         </div>
 
         <label className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-texte-secondaire">{statut === "actif" ? "Activée" : "Désactivée"}</span>
+          <span className="text-xs text-texte-secondaire">{statut === "actif" ? t("Activée") : t("Désactivée")}</span>
           <button
             type="button"
             role="switch"

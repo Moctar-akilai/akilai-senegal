@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { BoutonLien } from "@/components/ui";
 import { AssistantsListe } from "./AssistantsListe";
+import { traduire } from "@/lib/i18n/langue";
 
 export default async function AssistantsPage() {
   // Client service_role : la session est vérifiée par getGestionnaireActuel()
@@ -22,15 +23,16 @@ export default async function AssistantsPage() {
       .maybeSingle(),
   ]);
 
+  const t = (x: string) => traduire(user.langue, x);
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-semibold text-encre">Assistants WhatsApp</h1>
+        <h1 className="font-display text-2xl font-semibold text-encre">{t("Assistants WhatsApp")}</h1>
         {/* Collaboration (migration 069) : onglet de la rubrique ; bouton gardé
             pour l'ancien affichage des comptes d'examen. */}
         {user.compteExamen && (automatisations ?? []).length >= 2 && (
           <BoutonLien href="/dashboard/assistants/collaboration" variante="secondaire" taille="petit">
-            Collaboration
+            {t("Collaboration")}
           </BoutonLien>
         )}
       </div>

@@ -48,7 +48,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
     supabase
       .from("conversations")
       .select(
-        "id, canal, contact_id, publication_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, dernier_entrant_le, non_lus, etiquettes, contact:contacts(nom, telephone, nom_utilisateur)"
+        "id, canal, contact_id, publication_id, statut, ia_active, ia_pause_raison, dernier_message_apercu, dernier_message_le, dernier_entrant_le, non_lus, etiquettes, contact:contacts(nom, telephone, nom_utilisateur, photo_url)"
       )
       .eq("gestionnaire_id", user.id)
   )
@@ -164,7 +164,7 @@ async function chargerConversation(
   const [{ data: contact }, { data: compte }, { data: messages }, { data: notes }, { data: commentaires }, { data: modeles }] = await Promise.all([
     supabase
       .from("contacts")
-      .select("id, nom, telephone, nom_utilisateur, identifiant_externe, email, canal_origine, consentement_marketing, consentement_le, statut, importe, derniere_interaction, etiquettes")
+      .select("id, nom, telephone, nom_utilisateur, photo_url, identifiant_externe, email, canal_origine, consentement_marketing, consentement_le, statut, importe, derniere_interaction, etiquettes")
       .eq("id", conversation.contact_id)
       .eq("gestionnaire_id", gestionnaireId)
       .maybeSingle(),
@@ -287,6 +287,7 @@ async function chargerConversation(
       id: conversation.contact_id,
       nom: contact?.nom ?? (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null),
       telephone: contact?.telephone ?? null,
+      photo: (contact as { photo_url?: string | null } | null)?.photo_url ?? null,
     },
     numeroEntreprise: (compte as { numero_e164: string | null } | null)?.numero_e164 ?? null,
     peutRepondre:
@@ -322,6 +323,7 @@ async function chargerConversation(
 type FicheBrute = FicheSegment & {
   id: string;
   nom_utilisateur: string | null;
+  photo_url?: string | null;
   identifiant_externe: string | null;
   consentement_le: string | null;
   etiquettes?: string[] | null;
@@ -355,6 +357,7 @@ async function chargerFiche(
     id: contactId,
     nom: contact?.nom ?? null,
     telephone: contact?.telephone ?? null,
+    photo: contact?.photo_url ?? null,
     identifiant: contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : contact?.telephone ? null : (contact?.identifiant_externe ?? null),
     email: contact?.email ?? null,
     canalOrigine: contact?.canal_origine ?? null,

@@ -12,9 +12,11 @@ import { PanneauContact } from "./PanneauContact";
 import { PastilleEtat } from "./PastilleEtat";
 import { IconeCanal } from "./IconeCanal";
 import { usePanneauContact } from "./usePanneauContact";
-import { dateHeure, infosCanal, initiales, jourMessage, LIBELLES_PAUSE, nomContact } from "./format";
+import { dateHeure, infosCanal, jourMessage, LIBELLES_PAUSE, nomContact } from "./format";
+import { AvatarContact } from "./AvatarContact";
 import type { ConversationDetail, MessageVue, NoteVue } from "./types";
 import { afficherErreur } from "@/components/ui";
+import { useLangue, useT } from "@/lib/i18n/contexte";
 
 const CLASSE_BOUTON =
   "inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-bordure bg-carte px-3 py-1.5 text-xs font-medium text-encre transition-colors hover:bg-brume disabled:opacity-50";
@@ -28,6 +30,8 @@ export function VueConversation({
   conversation: ConversationDetail;
   etiquettesConnues: string[];
 }) {
+  const t = useT();
+  const langue = useLangue();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -72,7 +76,7 @@ export function VueConversation({
   const canalSousMenu = canalBoite(conversation.canal, conversation.publication?.id);
   const traitee = conversation.statut === "resolu";
   const etat = etatAssistant({ ia_active: conversation.iaActive, ia_pause_raison: conversation.iaPauseRaison, statut: conversation.statut });
-  const nom = nomContact(conversation.contact);
+  const nom = nomContact(conversation.contact, langue);
 
   // Messages et notes internes dans un seul fil, par date.
   const elements: ElementFil[] = [
@@ -90,7 +94,7 @@ export function VueConversation({
               href={lienRetour()}
               scroll={false}
               className="rounded-lg p-2 text-encre hover:bg-brume lg:hidden"
-              aria-label="Retour aux conversations"
+              aria-label={t("Retour aux conversations")}
             >
               <ArrowLeft className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
             </Link>
@@ -98,19 +102,17 @@ export function VueConversation({
               type="button"
               onClick={panneau.basculer}
               className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left"
-              aria-label={`Afficher le contact ${nom}`}
+              aria-label={t("Afficher le contact {nom}", { nom })}
             >
               <span className="relative hidden shrink-0 @md:block">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brume text-sm font-semibold text-encre">
-                  {initiales(nom) || "?"}
-                </span>
+                <AvatarContact nom={nom} photo={conversation.contact.photo} classe="h-9 w-9 text-sm" />
               </span>
               <span className="min-w-0">
                 <span className="block truncate font-display text-base font-semibold text-encre">{nom}</span>
                 <span className="flex items-center gap-1.5 truncate text-xs text-texte-secondaire">
                   {canalSousMenu && <IconeCanal canal={canalSousMenu} taille="petite" />}
                   <span className="truncate">
-                    {canal.libelle}
+                    {t(canal.libelle)}
                     {conversation.compteNom ? ` · ${conversation.compteNom}` : ""}
                   </span>
                 </span>
@@ -127,8 +129,8 @@ export function VueConversation({
               onClick={panneau.basculer}
               aria-pressed={panneau.ouvert}
               className={`rounded-lg p-2 hover:bg-brume ${panneau.ouvert ? "text-encre" : "text-texte-secondaire"}`}
-              aria-label={panneau.ouvert ? "Masquer le panneau du contact" : "Afficher le panneau du contact"}
-              title="Panneau du contact"
+              aria-label={panneau.ouvert ? t("Masquer le panneau du contact") : t("Afficher le panneau du contact")}
+              title={t("Panneau du contact")}
             >
               <PanelRight className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -144,15 +146,15 @@ export function VueConversation({
           <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <p className="min-w-0 flex-1">
             {conversation.iaActive ? (
-              "L'assistant IA répond seul à ce contact. Répondre vous-même le met en pause."
+              t("L'assistant IA répond seul à ce contact. Répondre vous-même le met en pause.")
             ) : (
               <>
-                {etat === "transferee" ? "Transférée à votre équipe" : "Assistant IA en pause"}
+                {etat === "transferee" ? t("Transférée à votre équipe") : t("Assistant IA en pause")}
                 {conversation.iaPauseRaison && LIBELLES_PAUSE[conversation.iaPauseRaison] && etat !== "transferee"
-                  ? ` (${LIBELLES_PAUSE[conversation.iaPauseRaison]})`
+                  ? ` (${t(LIBELLES_PAUSE[conversation.iaPauseRaison])})`
                   : ""}
                 {" — "}
-                {conversation.iaRepriseLe ? `reprise prévue ${dateHeure(conversation.iaRepriseLe)}.` : "il ne reprendra pas seul."}
+                {conversation.iaRepriseLe ? t("reprise prévue {date}.", { date: dateHeure(conversation.iaRepriseLe, langue) }) : t("il ne reprendra pas seul.")}
               </>
             )}
           </p>
@@ -160,11 +162,11 @@ export function VueConversation({
 
         {conversation.publication && (
           <div className="flex shrink-0 items-center gap-2 border-b border-bordure bg-carte px-3 py-2 text-xs text-texte-secondaire sm:px-4">
-            <p className="min-w-0 flex-1">Commentaires de cette personne sous une publication.</p>
+            <p className="min-w-0 flex-1">{t("Commentaires de cette personne sous une publication.")}</p>
             {conversation.publication.lien && (
               <a href={conversation.publication.lien} target="_blank" rel="noopener noreferrer" className={CLASSE_BOUTON}>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                Voir la publication
+                {t("Voir la publication")}
               </a>
             )}
           </div>
@@ -173,16 +175,16 @@ export function VueConversation({
 
         {/* Fil */}
         <div ref={fil} className="min-h-0 flex-1 overflow-y-auto bg-brume px-3 py-4 sm:px-5">
-          {nbElements === 0 && <p className="py-10 text-center text-sm text-texte-secondaire">Aucun message pour l&apos;instant.</p>}
+          {nbElements === 0 && <p className="py-10 text-center text-sm text-texte-secondaire">{t("Aucun message pour l'instant.")}</p>}
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {elements.map((el, i) => {
               const precedent = elements[i - 1];
-              const nouveauJour = !precedent || jourMessage(precedent.date) !== jourMessage(el.date);
+              const nouveauJour = !precedent || jourMessage(precedent.date, langue) !== jourMessage(el.date, langue);
               return (
                 <Fragment key={el.type === "message" ? el.message.id : `note-${el.note.id}`}>
                   {nouveauJour && (
                     <p className="my-2 self-center rounded-full border border-bordure bg-carte px-3 py-1 text-[11px] font-medium text-texte-secondaire">
-                      {jourMessage(el.date)}
+                      {jourMessage(el.date, langue)}
                     </p>
                   )}
                   {el.type === "message" ? <Bulle message={el.message} /> : <BulleNote note={el.note} />}
@@ -198,15 +200,15 @@ export function VueConversation({
       {/* Panneau du contact : colonne au-delà de 1440 px, tiroir en dessous. */}
       {panneau.ouvert &&
         (panneau.large ? (
-          <aside className="w-80 shrink-0 border-l border-bordure bg-carte" aria-label="Contact">
+          <aside className="w-80 shrink-0 border-l border-bordure bg-carte" aria-label={t("Contact")}>
             <PanneauContact conversation={conversation} etiquettesConnues={etiquettesConnues} onFermer={panneau.fermer} />
           </aside>
         ) : (
           <div className="fixed inset-0 z-50 flex justify-end">
-            <button type="button" className="absolute inset-0 bg-nuit/30" onClick={panneau.fermer} aria-label="Fermer le panneau du contact" />
+            <button type="button" className="absolute inset-0 bg-nuit/30" onClick={panneau.fermer} aria-label={t("Fermer le panneau du contact")} />
             <aside
               className="relative h-full w-full max-w-sm bg-carte shadow-[var(--shadow-flottant)] sm:border-l sm:border-bordure"
-              aria-label="Contact"
+              aria-label={t("Contact")}
               role="dialog"
               aria-modal="true"
             >
@@ -229,23 +231,24 @@ function BoutonsAction({
   action: string | null;
   agir: (nom: string, payload?: Record<string, unknown>) => void;
 }) {
+  const t = useT();
   return (
     <>
       {conversation.iaActive ? (
         <button type="button" className={CLASSE_BOUTON} disabled={action !== null} onClick={() => agir("conversation.pauseIa")}>
           <Hand className="h-3.5 w-3.5" aria-hidden="true" />
-          Reprendre la main
+          {t("Reprendre la main")}
         </button>
       ) : (
         <button type="button" className={CLASSE_BOUTON} disabled={action !== null} onClick={() => agir("conversation.reprendreIa")}>
           <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-          Rendre la main à l&apos;IA
+          {t("Rendre la main à l'IA")}
         </button>
       )}
       {traitee ? (
         <button type="button" className={CLASSE_BOUTON} disabled={action !== null} onClick={() => agir("conversation.setStatut", { statut: "ouvert" })}>
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Rouvrir
+          {t("Rouvrir")}
         </button>
       ) : (
         <button
@@ -255,7 +258,7 @@ function BoutonsAction({
           onClick={() => agir("conversation.setStatut", { statut: "resolu" })}
         >
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Marquer comme traitée
+          {t("Marquer comme traitée")}
         </button>
       )}
     </>

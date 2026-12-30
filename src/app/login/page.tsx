@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Bouton, Champ, Logo } from "@/components/ui";
+import { useT } from "@/lib/i18n/contexte";
+import { ChoixLangue } from "@/components/ChoixLangue";
 
 // Traduit les erreurs Supabase Auth les plus courantes.
 function messageErreur(code: string | undefined, message: string) {
@@ -24,6 +26,7 @@ function messageErreur(code: string | undefined, message: string) {
 }
 
 export default function LoginPage() {
+  const t = useT();
   const [email, setEmail] = useState("");
   const [motDePasse, setMotDePasse] = useState("");
   const [erreur, setErreur] = useState<string | null>(null);
@@ -47,7 +50,7 @@ export default function LoginPage() {
         password: motDePasse,
       });
       if (error) {
-        setErreur(messageErreur(error.code, error.message));
+        setErreur(t(messageErreur(error.code, error.message)));
         setChargement(false);
         return;
       }
@@ -57,7 +60,7 @@ export default function LoginPage() {
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- rechargement complet voulu (cookies neufs)
       window.location.assign("/dashboard");
     } catch {
-      setErreur("Impossible de joindre le serveur. Vérifiez votre connexion internet.");
+      setErreur(t("Impossible de joindre le serveur. Vérifiez votre connexion internet."));
       setChargement(false);
     }
   }
@@ -69,13 +72,13 @@ export default function LoginPage() {
         <Logo variante="logo" hauteur={40} />
       </div>
       <div className="w-full max-w-sm rounded-lg border border-bordure bg-carte p-6 shadow-[var(--shadow-carte)] sm:p-8">
-        <h1 className="mb-1 font-display text-2xl font-semibold text-encre">Connexion</h1>
-        <p className="mb-6 text-sm text-texte-secondaire">L&apos;assistant IA qui répond aux clients de votre entreprise.</p>
+        <h1 className="mb-1 font-display text-2xl font-semibold text-encre">{t("Connexion")}</h1>
+        <p className="mb-6 text-sm text-texte-secondaire">{t("L'assistant IA qui répond aux clients de votre entreprise.")}</p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <Champ
             id="email"
-            label="E-mail"
+            label={t("E-mail")}
             required
             type="email"
             autoComplete="email"
@@ -84,7 +87,7 @@ export default function LoginPage() {
           />
           <Champ
             id="mot-de-passe"
-            label="Mot de passe"
+            label={t("Mot de passe")}
             required
             type="password"
             autoComplete="current-password"
@@ -93,7 +96,7 @@ export default function LoginPage() {
           />
 
           <Bouton type="submit" disabled={chargement} aria-busy={chargement} className="w-full">
-            {chargement ? "Connexion…" : "Se connecter"}
+            {chargement ? t("Connexion…") : t("Se connecter")}
           </Bouton>
 
           <p role="alert" aria-live="polite" className="min-h-5 text-sm text-erreur">
@@ -101,6 +104,7 @@ export default function LoginPage() {
           </p>
         </form>
       </div>
+      <ChoixLangue enregistrer={false} className="mt-6" />
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Bell, X } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { Compteur } from "@/components/ui";
+import { useLangue, useT } from "@/lib/i18n/contexte";
+import { traduire, localeDe, type Langue } from "@/lib/i18n/langue";
 
 export type NotificationDashboard = {
   id: string;
@@ -16,16 +18,17 @@ export type NotificationDashboard = {
   created_at: string;
 };
 
-function formatRelatif(date: string) {
+function formatRelatif(date: string, langue: Langue) {
+  const t = (x: string, v?: Record<string, number>) => traduire(langue, x, v);
   const diffMs = Date.now() - new Date(date).getTime();
   const minutes = Math.floor(diffMs / 60000);
-  if (minutes < 1) return "à l'instant";
-  if (minutes < 60) return `il y a ${minutes} min`;
+  if (minutes < 1) return t("à l'instant");
+  if (minutes < 60) return t("il y a {n} min", { n: minutes });
   const heures = Math.floor(minutes / 60);
-  if (heures < 24) return `il y a ${heures}h`;
+  if (heures < 24) return t("il y a {n}h", { n: heures });
   const jours = Math.floor(heures / 24);
-  if (jours < 7) return `il y a ${jours}j`;
-  return new Date(date).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  if (jours < 7) return t("il y a {n}j", { n: jours });
+  return new Date(date).toLocaleDateString(localeDe(langue), { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 export function NotificationBell({
@@ -34,6 +37,8 @@ export function NotificationBell({
   notificationsInitiales: NotificationDashboard[];
 }) {
   const router = useRouter();
+  const t = useT();
+  const langue = useLangue();
   const [ouvert, setOuvert] = useState(false);
   const [notifications, setNotifications] = useState(notificationsInitiales);
 
@@ -75,7 +80,7 @@ export function NotificationBell({
         type="button"
         onClick={() => setOuvert((o) => !o)}
         className="relative flex h-11 w-11 items-center justify-center rounded-lg text-texte-secondaire transition-colors hover:bg-brume hover:text-encre lg:h-10 lg:w-10"
-        aria-label={nonLues > 0 ? `Notifications, ${nonLues} non lues` : "Notifications"}
+        aria-label={nonLues > 0 ? t("Notifications, {n} non lues", { n: nonLues }) : "Notifications"}
         aria-expanded={ouvert}
       >
         <Bell className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
@@ -96,7 +101,7 @@ export function NotificationBell({
                   onClick={toutMarquerLu}
                   className="text-xs text-texte-secondaire transition-colors hover:text-encre"
                 >
-                  Tout marquer comme lu
+                  {t("Tout marquer comme lu")}
                 </button>
               )}
             </div>
@@ -104,7 +109,7 @@ export function NotificationBell({
             <div className="max-h-80 overflow-y-auto">
               {notifications.length === 0 ? (
                 <p className="px-4 py-8 text-center text-sm text-texte-secondaire">
-                  Aucune notification.
+                  {t("Aucune notification.")}
                 </p>
               ) : (
                 <ul className="divide-y divide-bordure">
@@ -127,13 +132,13 @@ export function NotificationBell({
                         {n.message && (
                           <p className="mt-0.5 truncate text-xs text-texte-secondaire">{n.message}</p>
                         )}
-                        <p className="mt-0.5 text-xs text-texte-secondaire">{formatRelatif(n.created_at)}</p>
+                        <p className="mt-0.5 text-xs text-texte-secondaire">{formatRelatif(n.created_at, langue)}</p>
                       </button>
                       <button
                         type="button"
                         onClick={() => supprimer(n.id)}
                         className="shrink-0 rounded p-1 text-texte-secondaire opacity-0 transition-colors hover:bg-bordure hover:text-encre group-hover:opacity-100"
-                        aria-label="Supprimer"
+                        aria-label={t("Supprimer")}
                       >
                         <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                       </button>

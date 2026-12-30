@@ -14,20 +14,23 @@ import {
   type ConversationListe,
   type FiltresBoite,
 } from "@/lib/canaux/boite";
-import { heureListe, initiales, nomContact } from "./format";
+import { heureListe, nomContact } from "./format";
+import { AvatarContact } from "./AvatarContact";
 import { IconeCanal } from "./IconeCanal";
 import { PastilleEtat } from "./PastilleEtat";
 import { SousMenuBoite, type CompteursBoite } from "./SousMenuBoite";
 import type { ModeActualisation } from "./useActualisation";
+import { useLangue, useT } from "@/lib/i18n/contexte";
 
 // Indicateur discret du mode d'actualisation.
 function IndicateurMode({ mode }: { mode: ModeActualisation }) {
+  const t = useT();
   const direct = mode === "direct";
-  const libelle = direct ? "En direct" : mode === "connexion" ? "Connexion…" : "Actualisation toutes les 30 s";
+  const libelle = t(direct ? "En direct" : mode === "connexion" ? "Connexion…" : "Actualisation toutes les 30 s");
   return (
     <span
       className="inline-flex items-center gap-1.5 text-[11px] text-texte-secondaire"
-      title={direct ? "Les nouveaux messages s'affichent dès leur arrivée." : "Le direct est indisponible : la liste se met à jour toutes les 30 secondes."}
+      title={t(direct ? "Les nouveaux messages s'affichent dès leur arrivée." : "Le direct est indisponible : la liste se met à jour toutes les 30 secondes.")}
       role="status"
     >
       <span className={`h-1.5 w-1.5 rounded-full ${direct ? "bg-succes" : mode === "connexion" ? "bg-gris" : "bg-attention"}`} aria-hidden="true" />
@@ -55,6 +58,8 @@ export function ListeConversations({
   idChoisi: string;
   mode: ModeActualisation;
 }) {
+  const t = useT();
+  const langue = useLangue();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -106,8 +111,8 @@ export function ListeConversations({
 
   const filtreActif = Boolean(filtres.q || filtres.canal || filtres.vue !== "toutes" || filtres.etiquette);
   const titreFiltre = [
-    filtres.canal && (LIBELLES_CANAUX_BOITE as Record<string, string>)[filtres.canal],
-    filtres.vue !== "toutes" && LIBELLES_VUES[filtres.vue],
+    filtres.canal && t((LIBELLES_CANAUX_BOITE as Record<string, string>)[filtres.canal] ?? filtres.canal),
+    filtres.vue !== "toutes" && t(LIBELLES_VUES[filtres.vue])
   ]
     .filter(Boolean)
     .join(" · ");
@@ -116,9 +121,9 @@ export function ListeConversations({
     <>
       <div className="shrink-0 space-y-3 border-b border-bordure px-4 pb-3 pt-4">
         <div className="min-w-0">
-          <h1 className="font-display text-xl font-semibold text-encre">Boîte de réception</h1>
+          <h1 className="font-display text-xl font-semibold text-encre">{t("Boîte de réception")}</h1>
           <div className="mt-0.5 flex items-center justify-between gap-2">
-            {enCours ? <span className="text-[11px] text-texte-secondaire">Mise à jour…</span> : <IndicateurMode mode={mode} />}
+            {enCours ? <span className="text-[11px] text-texte-secondaire">{t("Mise à jour…")}</span> : <IndicateurMode mode={mode} />}
             {titreFiltre && <p className="hidden truncate text-xs text-texte-secondaire xl:block">{titreFiltre}</p>}
           </div>
         </div>
@@ -128,8 +133,8 @@ export function ListeConversations({
             type="search"
             value={recherche}
             onChange={(e) => setRecherche(e.target.value)}
-            placeholder="Nom, numéro ou message…"
-            aria-label="Rechercher une conversation"
+            placeholder={t("Nom, numéro ou message…")}
+            aria-label={t("Rechercher une conversation")}
             className="w-full rounded-lg border border-bordure bg-brume py-2 pl-9 pr-9 text-base outline-none focus:border-bleu sm:text-sm"
           />
           {recherche && (
@@ -137,7 +142,7 @@ export function ListeConversations({
               type="button"
               onClick={() => setRecherche("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-gris hover:text-encre"
-              aria-label="Effacer la recherche"
+              aria-label={t("Effacer la recherche")}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -150,12 +155,12 @@ export function ListeConversations({
           <select
             value={filtres.etiquette}
             onChange={(e) => changer({ etiquette: e.target.value, n: "" })}
-            aria-label="Étiquette"
+            aria-label={t("Étiquette")}
             className={`h-8 rounded-full border px-3 text-xs font-medium outline-none focus:border-bleu ${
               filtres.etiquette ? "border-encre bg-encre text-white" : "border-bordure bg-carte text-encre"
             }`}
           >
-            <option value="">Toutes les étiquettes</option>
+            <option value="">{t("Toutes les étiquettes")}</option>
             {etiquettesConnues.map((e) => (
               <option key={e} value={e}>
                 {e}
@@ -165,12 +170,12 @@ export function ListeConversations({
         )}
       </div>
 
-      <ul className="min-h-0 flex-1 overflow-y-auto" aria-label="Conversations">
+      <ul className="min-h-0 flex-1 overflow-y-auto" aria-label={t("Conversations")}>
         {conversations.length === 0 && (
           <li className="px-6 py-12 text-center text-sm text-texte-secondaire">
             {filtreActif ? (
               <>
-                Aucune conversation ne correspond.{" "}
+                {t("Aucune conversation ne correspond.")}{" "}
                 <button
                   type="button"
                   className="font-medium text-encre underline-offset-2 hover:underline"
@@ -179,21 +184,21 @@ export function ListeConversations({
                     changer({ q: "", canal: "", vue: "", statut: "", pause: "", nonlus: "", etiquette: "", n: "" });
                   }}
                 >
-                  Effacer les filtres
+                  {t("Effacer les filtres")}
                 </button>
               </>
             ) : (
-              "Aucune conversation pour l'instant. Dès qu'un client vous écrira, elle apparaîtra ici."
+              t("Aucune conversation pour l'instant. Dès qu'un client vous écrira, elle apparaîtra ici.")
             )}
           </li>
         )}
         {conversations.map((c) => {
           const canal = canalBoite(c.canal, c.publication_id);
-          const libelleCanal = canal ? LIBELLES_CANAUX_BOITE[canal] : c.canal;
+          const libelleCanal = canal ? t(LIBELLES_CANAUX_BOITE[canal]) : c.canal;
           const etat = etatAssistant(c);
           const choisie = c.id === idChoisi;
           const nonLu = c.non_lus > 0;
-          const nom = nomContact(c.contact);
+          const nom = nomContact(c.contact, langue);
           return (
             <li key={c.id}>
               <Link
@@ -205,9 +210,7 @@ export function ListeConversations({
                 }`}
               >
                 <span className="relative mt-0.5 shrink-0">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brume text-sm font-semibold text-encre">
-                    {initiales(nom) || "?"}
-                  </span>
+                  <AvatarContact nom={nom} photo={c.contact?.photo_url} classe="h-10 w-10 text-sm" />
                   {canal && (
                     <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-carte">
                       <IconeCanal canal={canal} taille="petite" libelle={libelleCanal} />
@@ -218,7 +221,7 @@ export function ListeConversations({
                   <span className="flex items-baseline justify-between gap-2">
                     <span className={`truncate text-sm ${nonLu ? "font-semibold text-encre" : "font-medium text-encre"}`}>{nom}</span>
                     <span className={`shrink-0 text-xs ${nonLu ? "font-medium text-encre" : "text-texte-secondaire"}`}>
-                      {heureListe(c.dernier_message_le)}
+                      {heureListe(c.dernier_message_le, langue)}
                     </span>
                   </span>
                   <span className="mt-0.5 flex items-center justify-between gap-2">
@@ -226,25 +229,25 @@ export function ListeConversations({
                     {nonLu && (
                       <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-bleu px-1.5 text-[11px] font-semibold text-white">
                         {c.non_lus > 99 ? "99+" : c.non_lus}
-                        <span className="sr-only"> non lus</span>
+                        <span className="sr-only"> {t("non lus")}</span>
                       </span>
                     )}
                   </span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <PastilleEtat etat={etat} className="text-[11px]" />
                     {c.statut === "resolu" && (
-                      <span className="rounded-full border border-bordure px-2 py-0.5 text-[11px] text-texte-secondaire">Traitée</span>
+                      <span className="rounded-full border border-bordure px-2 py-0.5 text-[11px] text-texte-secondaire">{t("Traitée")}</span>
                     )}
                     {c.statut === "en_attente" && (
-                      <span className="rounded-full border border-bordure px-2 py-0.5 text-[11px] text-texte-secondaire">En attente</span>
+                      <span className="rounded-full border border-bordure px-2 py-0.5 text-[11px] text-texte-secondaire">{t("En attente")}</span>
                     )}
                     {c.fenetre_fermee && (
                       <span
                         className="inline-flex items-center gap-1 text-[11px] text-texte-secondaire"
-                        title="Fenêtre de 24 h fermée : seul un modèle approuvé peut être envoyé."
+                        title={t("Fenêtre de 24 h fermée : seul un modèle approuvé peut être envoyé.")}
                       >
                         <Clock className="h-3 w-3" aria-hidden="true" />
-                        Fenêtre fermée
+                        {t("Fenêtre fermée")}
                       </span>
                     )}
                     {c.etiquettes.slice(0, 2).map((e) => (
@@ -266,7 +269,7 @@ export function ListeConversations({
               disabled={enCours}
               className="rounded-lg border border-bordure px-3 py-1.5 text-xs font-medium text-encre hover:bg-brume disabled:opacity-50"
             >
-              {enCours ? "Chargement…" : "Afficher plus"}
+              {enCours ? t("Chargement…") : t("Afficher plus")}
             </button>
           </li>
         )}

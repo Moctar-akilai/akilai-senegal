@@ -40,7 +40,7 @@ export const FOURNISSEURS_PARCOURS: Record<ParcoursExamen, string[]> = { linkedi
 
 const ACTIONS: Record<ParcoursExamen, { exactes: string[]; prefixes: string[] }> = {
   linkedin: {
-    exactes: ["compte.update", "compte.updatePassword", "comptePublication.connecter", "comptePublication.deconnecter", "parametres.setValidationPublication"],
+    exactes: ["compte.update", "compte.updatePassword", "compte.setLangue", "comptePublication.connecter", "comptePublication.deconnecter", "parametres.setValidationPublication"],
     prefixes: ["publication.", "media.", "notification."],
   },
 };

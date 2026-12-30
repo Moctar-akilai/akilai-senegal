@@ -14,6 +14,7 @@ import { lireReglagesPublication } from "@/lib/publication/modules";
 import { etatJetonClient } from "@/lib/whatsapp/jeton-compte";
 import { urlsAvatars } from "@/lib/comptes/avatars-stockage";
 import { FOURNISSEURS_PARCOURS } from "@/lib/auth/parcours-examen";
+import { traduire } from "@/lib/i18n/langue";
 
 export default async function ParametresPage({
   searchParams,
@@ -145,16 +146,17 @@ export default async function ParametresPage({
     })),
   ];
 
+  const t = (texte: string) => traduire(user.langue, texte);
   return (
     <div className="space-y-6">
       <EnTetePage
-        titre="Paramètres"
-        description="Canaux et réseaux : les comptes sur lesquels votre assistant répond et ceux où AkilAI publie vos contenus."
+        titre={t("Paramètres")}
+        description={t("Canaux et réseaux : les comptes sur lesquels votre assistant répond et ceux où AkilAI publie vos contenus.")}
       />
 
       {resume.length > 0 && (
-        <section aria-label="Vue d'ensemble des canaux">
-          <h2 className="mb-3 font-display text-lg font-semibold text-encre">Canaux et réseaux</h2>
+        <section aria-label={t("Vue d'ensemble des canaux")}>
+          <h2 className="mb-3 font-display text-lg font-semibold text-encre">{t("Canaux et réseaux")}</h2>
           <ResumeCanaux canaux={resume} />
         </section>
       )}
@@ -162,14 +164,14 @@ export default async function ParametresPage({
       {!user.parcoursExamen && (
         <>
           <section id="whatsapp" className="scroll-mt-20 border-t border-bordure pt-6">
-              <EnTeteCarte titre="WhatsApp" description="Votre numéro WhatsApp Business, relié à l'assistant qui répond à vos clients." />
+              <EnTeteCarte titre="WhatsApp" description={t("Votre numéro WhatsApp Business, relié à l'assistant qui répond à vos clients.")} />
               <WhatsappEmbeddedSignup connexions={connexionsWhatsapp} assistants={(assistants ?? []).map((a) => ({ id: a.id, nom: a.nom }))} />
           </section>
 
           <section id="facebook-instagram" className="scroll-mt-20 border-t border-bordure pt-6">
               <EnTeteCarte
                 titre="Facebook & Instagram"
-                description="Messages Messenger et Instagram Direct, commentaires de vos publications : tout arrive dans la boîte de réception."
+                description={t("Messages Messenger et Instagram Direct, commentaires de vos publications : tout arrive dans la boîte de réception.")}
               />
               <ConnexionMetaSocial
                 comptes={comptesMeta}
@@ -184,8 +186,8 @@ export default async function ParametresPage({
       {publication && (
         <section id="publication" className="scroll-mt-20 border-t border-bordure pt-6">
             <EnTeteCarte
-              titre="Comptes de publication"
-              description={`Les comptes sur lesquels AkilAI publie vos contenus programmés : LinkedIn, TikTok et YouTube.${user.parcoursExamen ? "" : " Facebook et Instagram utilisent la connexion ci-dessus."}`}
+              titre={t("Comptes de publication")}
+              description={`${t("Les comptes sur lesquels AkilAI publie vos contenus programmés : LinkedIn, TikTok et YouTube.")}${user.parcoursExamen ? "" : ` ${t("Facebook et Instagram utilisent la connexion ci-dessus.")}`}`}
             />
             <ConnexionPublication
               cartes={publication.cartes}
@@ -198,9 +200,9 @@ export default async function ParametresPage({
       )}
 
       <p className="text-sm text-texte-secondaire">
-        Votre nom, votre mot de passe et votre fuseau horaire se trouvent dans{" "}
+        {t("Votre nom, votre mot de passe et votre fuseau horaire se trouvent dans")}{" "}
         <a href="/dashboard/parametres/compte" className="font-medium text-bleu-texte hover:underline">
-          Mon compte
+          {t("Mon compte")}
         </a>
         .
       </p>

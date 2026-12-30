@@ -1,6 +1,9 @@
+"use client";
+
 import { AlertCircle, Bot, Check, CheckCheck, Clock, FileText, History, Lock, Smartphone, UserRound } from "lucide-react";
 import { dateHeure, heureMessage, SOURCES_ECHO } from "./format";
 import type { MessageVue, NoteVue } from "./types";
+import { useLangue, useT } from "@/lib/i18n/contexte";
 
 // Une bulle par message, distinguée par son auteur :
 // - contact : à gauche, fond blanc bordé ;
@@ -14,12 +17,13 @@ import type { MessageVue, NoteVue } from "./types";
 // jamais envoyées au contact.
 
 function StatutLivraison({ statut }: { statut: string | null }) {
+  const t = useT();
   if (!statut) return null;
   if (statut === "lu") {
     return (
       <span className="inline-flex items-center gap-0.5 text-bleu-texte">
         <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-        Lu
+        {t("Lu")}
       </span>
     );
   }
@@ -27,7 +31,7 @@ function StatutLivraison({ statut }: { statut: string | null }) {
     return (
       <span className="inline-flex items-center gap-0.5">
         <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-        Distribué
+        {t("Distribué")}
       </span>
     );
   }
@@ -35,7 +39,7 @@ function StatutLivraison({ statut }: { statut: string | null }) {
     return (
       <span className="inline-flex items-center gap-0.5">
         <Check className="h-3.5 w-3.5" aria-hidden="true" />
-        Envoyé
+        {t("Envoyé")}
       </span>
     );
   }
@@ -43,7 +47,7 @@ function StatutLivraison({ statut }: { statut: string | null }) {
     return (
       <span className="inline-flex items-center gap-0.5">
         <Clock className="h-3 w-3" aria-hidden="true" />
-        En cours d&apos;envoi
+        {t("En cours d'envoi")}
       </span>
     );
   }
@@ -51,7 +55,7 @@ function StatutLivraison({ statut }: { statut: string | null }) {
     return (
       <span className="inline-flex items-center gap-0.5 font-medium text-erreur">
         <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-        Échec
+        {t("Échec")}
       </span>
     );
   }
@@ -59,17 +63,18 @@ function StatutLivraison({ statut }: { statut: string | null }) {
 }
 
 function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
+  const t = useT();
   if (message.type === "audio") {
     return (
       <div className="space-y-1.5">
         {message.mediaSigne ? (
           <audio controls preload="none" src={message.mediaSigne} className="h-10 w-60 max-w-full" />
         ) : (
-          <p className="text-xs italic opacity-80">Message vocal (fichier indisponible)</p>
+          <p className="text-xs italic opacity-80">{t("Message vocal (fichier indisponible)")}</p>
         )}
         {message.transcription && (
           <p className={`whitespace-pre-wrap text-xs ${clair ? "text-texte-secondaire" : "opacity-85"}`}>
-            <span className="font-medium">Transcription : </span>
+            <span className="font-medium">{t("Transcription : ")}</span>
             {message.transcription}
           </p>
         )}
@@ -80,7 +85,7 @@ function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
     return (
       <a href={message.mediaSigne} target="_blank" rel="noopener noreferrer" className="block">
         {/* eslint-disable-next-line @next/next/no-img-element -- URL signée temporaire du stockage privé */}
-        <img src={message.mediaSigne} alt="Image envoyée dans la conversation" className="max-h-72 w-auto max-w-full rounded-lg object-contain" loading="lazy" />
+        <img src={message.mediaSigne} alt={t("Image envoyée dans la conversation")} className="max-h-72 w-auto max-w-full rounded-lg object-contain" loading="lazy" />
       </a>
     );
   }
@@ -93,7 +98,7 @@ function Media({ message, clair }: { message: MessageVue; clair: boolean }) {
         className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${clair ? "bg-brume text-encre" : "bg-black/10"}`}
       >
         <FileText className="h-5 w-5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">{message.nomFichier || "Document"}</span>
+        <span className="min-w-0 truncate">{message.nomFichier || t("Document")}</span>
       </a>
     );
   }
@@ -119,11 +124,13 @@ const LIBELLES_NATURE: Record<string, string> = {
 };
 
 export function Bulle({ message }: { message: MessageVue }) {
+  const t = useT();
+  const langue = useLangue();
   if (message.auteur === "systeme") {
     return (
       <div className="flex justify-center">
         <p className="max-w-[85%] rounded-lg bg-bordure/60 px-3 py-1.5 text-center text-xs text-texte-secondaire">
-          {message.contenu} · {heureMessage(message.date)}
+          {message.contenu} · {heureMessage(message.date, langue)}
         </p>
       </div>
     );
@@ -133,9 +140,9 @@ export function Bulle({ message }: { message: MessageVue }) {
     return (
       <div className={`flex flex-col ${message.direction === "entrant" ? "items-start" : "items-end"}`}>
         <p className="max-w-[85%] rounded-2xl border border-dashed border-bordure px-3.5 py-2 text-sm italic text-texte-secondaire sm:max-w-[70%]">
-          Message retiré par le client
+          {t("Message retiré par le client")}
         </p>
-        <p className="mt-1 px-1 text-[11px] text-texte-secondaire">{heureMessage(message.date)}</p>
+        <p className="mt-1 px-1 text-[11px] text-texte-secondaire">{heureMessage(message.date, langue)}</p>
       </div>
     );
   }
@@ -162,21 +169,21 @@ export function Bulle({ message }: { message: MessageVue }) {
       : echo
         ? "bg-carte text-encre border border-encre/60"
         : "bg-encre text-white";
-  const detailSource = message.source && LIBELLES_SOURCE[message.source] ? LIBELLES_SOURCE[message.source] : null;
+  const detailSource = message.source && LIBELLES_SOURCE[message.source] ? t(LIBELLES_SOURCE[message.source]) : null;
   const auteur = entrant
     ? null
     : ia
-      ? { icone: Bot, texte: "Assistant IA" }
+      ? { icone: Bot, texte: t("Assistant IA") }
       : echo
-        ? { icone: Smartphone, texte: `Depuis le téléphone${detailSource ? ` · ${detailSource}` : ""}` }
-        : { icone: UserRound, texte: `Équipe${detailSource ? ` · ${detailSource}` : ""}` };
+        ? { icone: Smartphone, texte: `${t("Depuis le téléphone")}${detailSource ? ` · ${detailSource}` : ""}` }
+        : { icone: UserRound, texte: `${t("Équipe")}${detailSource ? ` · ${detailSource}` : ""}` };
   const IconeAuteur = auteur?.icone;
 
   return (
     <div className={`flex flex-col ${entrant ? "items-start" : "items-end"}`}>
       <div className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-[var(--shadow-carte)] sm:max-w-[70%] ${couleur} ${entrant ? "rounded-bl-md" : "rounded-br-md"}`}>
         {message.nature && (
-          <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-70">{LIBELLES_NATURE[message.nature]}</p>
+          <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-70">{t(LIBELLES_NATURE[message.nature] ?? message.nature)}</p>
         )}
         {auteur && IconeAuteur && (
           <p className={`mb-0.5 flex items-center gap-1 text-[11px] font-medium ${ia ? "text-bleu-texte" : echo ? "text-texte-secondaire" : "opacity-85"}`}>
@@ -191,12 +198,12 @@ export function Bulle({ message }: { message: MessageVue }) {
       </div>
       <span className="mt-1 flex items-center gap-1.5 px-1 text-[11px] text-texte-secondaire">
         {message.importe && (
-          <span className="inline-flex items-center gap-0.5" title="Message importé de l'historique WhatsApp Business">
+          <span className="inline-flex items-center gap-0.5" title={t("Message importé de l'historique WhatsApp Business")}>
             <History className="h-3 w-3" aria-hidden="true" />
-            importé
+            {t("importé")}
           </span>
         )}
-        {heureMessage(message.date)}
+        {heureMessage(message.date, langue)}
         {!entrant && <StatutLivraison statut={message.statutLivraison} />}
       </span>
     </div>
@@ -204,15 +211,17 @@ export function Bulle({ message }: { message: MessageVue }) {
 }
 
 export function BulleNote({ note }: { note: NoteVue }) {
+  const t = useT();
+  const langue = useLangue();
   return (
     <div className="flex justify-center">
       <div className="w-full max-w-[85%] rounded-lg border border-dashed border-attention/60 bg-attention-pastel/60 px-3.5 py-2 text-sm text-encre sm:max-w-[70%]">
         <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold text-attention-pastel-texte">
           <Lock className="h-3 w-3" aria-hidden="true" />
-          Note interne · visible par votre équipe seulement
+          {t("Note interne · visible par votre équipe seulement")}
         </p>
         <p className="whitespace-pre-wrap break-words">{note.contenu}</p>
-        <p className="mt-1 text-[11px] text-texte-secondaire">{dateHeure(note.created_at)}</p>
+        <p className="mt-1 text-[11px] text-texte-secondaire">{dateHeure(note.created_at, langue)}</p>
       </div>
     </div>
   );

@@ -28,7 +28,7 @@ export type ConversationListe = {
   dernier_entrant_le?: string | null;
   // WhatsApp : fenêtre de 24 h fermée (calculé côté serveur).
   fenetre_fermee?: boolean;
-  contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null;
+  contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null; photo_url?: string | null } | null;
 };
 
 export type FiltresBoite = {

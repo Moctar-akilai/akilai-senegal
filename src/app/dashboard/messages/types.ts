@@ -53,6 +53,8 @@ export type FicheContactVue = {
   id: string;
   nom: string | null;
   telephone: string | null;
+  // Photo de profil (Messenger, Instagram), URL de Meta qui expire.
+  photo: string | null;
   identifiant: string | null;
   email: string | null;
   canalOrigine: string | null;
@@ -76,7 +78,7 @@ export type ConversationDetail = {
   iaRepriseLe: string | null;
   nonLus: number;
   etiquettes: string[];
-  contact: { id: string; nom: string | null; telephone: string | null };
+  contact: { id: string; nom: string | null; telephone: string | null; photo: string | null };
   numeroEntreprise: string | null;
   peutRepondre: boolean;
   dansFenetre: boolean;

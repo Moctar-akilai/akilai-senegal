@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Info, TriangleAlert, X } from "lucide-react";
+import { useT } from "@/lib/i18n/contexte";
 import {
   abonner,
   abonnerMasques,
@@ -30,6 +31,7 @@ const ICONES = {
 } as const;
 
 function Toast({ n }: { n: Notification }) {
+  const t = useT();
   const [pause, setPause] = useState(false);
   const restant = useRef(n.duree);
   const debut = useRef(0);
@@ -62,8 +64,8 @@ function Toast({ n }: { n: Notification }) {
         <Icone className="h-3 w-3 text-white" strokeWidth={3} />
       </span>
       <p className="min-w-0 flex-1 py-px leading-snug">
-        <span className="sr-only">{n.type === "erreur" ? "Erreur : " : n.type === "succes" ? "Succès : " : ""}</span>
-        {n.message}
+        <span className="sr-only">{n.type === "erreur" ? t("Erreur : ") : n.type === "succes" ? t("Succès : ") : ""}</span>
+        {t(n.message)}
       </p>
       {n.action && (
         <button
@@ -74,14 +76,14 @@ function Toast({ n }: { n: Notification }) {
           }}
           className="-my-1 shrink-0 rounded-md px-2.5 py-1.5 text-sm font-semibold text-bleu-pale underline-offset-2 hover:bg-white/10 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-bleu"
         >
-          {n.action.libelle}
+          {t(n.action.libelle)}
         </button>
       )}
       {(n.type === "erreur" || n.action) && (
         <button
           type="button"
           onClick={() => fermer(n.id)}
-          aria-label="Fermer la notification"
+          aria-label={t("Fermer la notification")}
           className="-my-1 shrink-0 rounded-md p-1.5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-bleu"
         >
           <X className="h-4 w-4" aria-hidden />

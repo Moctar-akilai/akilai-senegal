@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useT } from "@/lib/i18n/contexte";
 
 // ============================================================================
 // Fenêtre modale de la charte : voile Encre léger, panneau blanc, titre en
@@ -27,6 +28,7 @@ export function Modale({
   actions?: ReactNode;
   largeur?: "sm" | "md" | "lg";
 }) {
+  const t = useT();
   const idTitre = useId();
   const panneau = useRef<HTMLDivElement>(null);
   // Dernière fonction de fermeture, sans relancer l'effet à chaque rendu
@@ -76,7 +78,7 @@ export function Modale({
             type="button"
             onClick={onFermer}
             className="-mr-2 -mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-texte-secondaire transition-colors hover:bg-brume hover:text-encre lg:h-9 lg:w-9"
-            aria-label="Fermer"
+            aria-label={t("Fermer")}
           >
             <X className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
           </button>

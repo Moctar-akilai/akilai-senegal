@@ -7,6 +7,7 @@ import { Logo } from "@/components/ui";
 import type { ParcoursExamen } from "@/lib/auth/parcours-examen";
 import { iconeRubrique } from "./icones";
 import { useNavigation } from "./useNavigation";
+import { useT } from "@/lib/i18n/contexte";
 import { IdentiteCadre } from "./IdentiteCadre";
 import type { IdentiteEntreprise } from "@/lib/entreprise/identite-commun";
 
@@ -42,6 +43,7 @@ export function BarreLaterale({
     setBulle({ texte, y: r.top + r.height / 2 });
   };
   const cacher = () => setBulle(null);
+  const t = useT();
   const { rubriques, rubrique: active, href: lienActif } = useNavigation(modules, parcours);
 
   function basculer() {
@@ -55,13 +57,13 @@ export function BarreLaterale({
   return (
     <aside
       className={`relative z-30 hidden h-full min-h-0 shrink-0 flex-col border-r border-bordure bg-carte lg:flex ${deplie ? "w-60" : "w-16"}`}
-      aria-label="Menu principal"
+      aria-label={t("Menu principal")}
     >
       <div className={`flex h-14 shrink-0 items-center border-b border-bordure ${deplie ? "px-5" : "justify-center"}`}>
         {identite ? (
           <IdentiteCadre identite={identite} deplie={deplie} />
         ) : (
-          <Link href="/dashboard" className="rounded-md" aria-label="Akilai, accueil">
+          <Link href="/dashboard" className="rounded-md" aria-label={t("Akilai, accueil")}>
             {deplie ? <Logo variante="logo" hauteur={33} /> : <Logo variante="symbole" hauteur={20} />}
           </Link>
         )}
@@ -126,18 +128,18 @@ export function BarreLaterale({
             cacher();
             basculer();
           }}
-          onMouseEnter={montrer("Déplier le menu")}
+          onMouseEnter={montrer(t("Déplier le menu"))}
           onMouseLeave={cacher}
-          onFocus={montrer("Déplier le menu")}
+          onFocus={montrer(t("Déplier le menu"))}
           onBlur={cacher}
           aria-expanded={deplie}
           className={`group relative flex h-11 w-full items-center rounded-lg text-sm text-texte-secondaire transition-colors hover:bg-brume hover:text-encre ${deplie ? "gap-3 px-3" : "justify-center"}`}
         >
           {deplie ? <PanelLeftClose className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" /> : <PanelLeftOpen className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
           {deplie ? (
-            <span>Replier le menu</span>
+            <span>{t("Replier le menu")}</span>
           ) : (
-            <span className="sr-only">Déplier le menu</span>
+            <span className="sr-only">{t("Déplier le menu")}</span>
           )}
         </button>
       </div>

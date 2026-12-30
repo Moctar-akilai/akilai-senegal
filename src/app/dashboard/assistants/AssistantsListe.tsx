@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useT } from "@/lib/i18n/contexte";
 import { useState } from "react";
 import { Bouton, BoutonLien } from "@/components/ui";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
@@ -30,6 +31,7 @@ const BADGE_LABELS: Record<Statut, string> = {
 // Interrupteur Actif/Inactif (ancienne page Automatisations, même action
 // `automatisation.setStatut`) ; un assistant en erreur ne se bascule pas.
 function Interrupteur({ assistant }: { assistant: Assistant }) {
+  const t = useT();
   const [statut, setStatut] = useState<Statut>(assistant.statut);
   const [enCours, setEnCours] = useState(false);
   const actif = statut === "actif";
@@ -40,18 +42,18 @@ function Interrupteur({ assistant }: { assistant: Assistant }) {
     setEnCours(false);
     if (r.ok) {
       setStatut(nouveau);
-      notifier.succes(nouveau === "actif" ? `${assistant.nom} activé` : `${assistant.nom} désactivé`);
+      notifier.succes(t(nouveau === "actif" ? "{nom} activé" : "{nom} désactivé", { nom: assistant.nom }));
     } else notifier.erreur(r.error);
   }
   return (
     <div className="flex shrink-0 items-center gap-2">
-      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[statut]}`}>{BADGE_LABELS[statut]}</span>
+      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[statut]}`}>{t(BADGE_LABELS[statut])}</span>
       <button
         type="button"
         role="switch"
         aria-checked={actif}
-        aria-label={`${actif ? "Désactiver" : "Activer"} ${assistant.nom}`}
-        title={statut === "erreur" ? "Assistant en erreur : contactez le support" : undefined}
+        aria-label={`${actif ? t("Désactiver") : t("Activer")} ${assistant.nom}`}
+        title={statut === "erreur" ? t("Assistant en erreur : contactez le support") : undefined}
         disabled={enCours || statut === "erreur"}
         onClick={basculer}
         className={`relative h-6 w-11 shrink-0 rounded-full p-0 transition-colors disabled:opacity-50 ${actif ? "bg-encre" : "bg-bordure-forte"}`}
@@ -74,24 +76,24 @@ export function AssistantsListe({
   limiteAssistants: number;
   avecInterrupteur?: boolean;
 }) {
+  const t = useT();
   const limiteAtteinte = assistants.length >= limiteAssistants;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-texte-secondaire">
-          {assistants.length} / {limiteAssistants} assistant{limiteAssistants > 1 ? "s" : ""} autorisé
-          {limiteAssistants > 1 ? "s" : ""}
+          {t(limiteAssistants > 1 ? "{n} / {max} assistants autorisés" : "{n} / {max} assistant autorisé", { n: assistants.length, max: limiteAssistants })}
         </p>
         <div className="flex flex-col items-end gap-1">
           {limiteAtteinte ? (
-            <Bouton disabled>+ Nouvel assistant</Bouton>
+            <Bouton disabled>{t("+ Nouvel assistant")}</Bouton>
           ) : (
-            <BoutonLien href="/dashboard/assistants/nouveau">+ Nouvel assistant</BoutonLien>
+            <BoutonLien href="/dashboard/assistants/nouveau">{t("+ Nouvel assistant")}</BoutonLien>
           )}
           {limiteAtteinte && (
             <p className="max-w-xs text-right text-xs text-texte-secondaire">
-              Limite atteinte — contactez le support pour en débloquer davantage.
+              {t("Limite atteinte — contactez le support pour en débloquer davantage.")}
             </p>
           )}
         </div>
@@ -99,7 +101,7 @@ export function AssistantsListe({
 
       {assistants.length === 0 ? (
         <div className="rounded-lg border border-dashed border-bordure p-8 text-center text-sm text-texte-secondaire">
-          Aucun assistant pour l&apos;instant.
+          {t("Aucun assistant pour l'instant.")}
         </div>
       ) : (
         <div className="space-y-3">
@@ -110,7 +112,7 @@ export function AssistantsListe({
             >
               <Link href={`/dashboard/assistants/${a.id}`} className="min-w-0 flex-1 rounded-l-lg p-5 transition-colors hover:bg-bordure/20">
                 <p className="truncate font-medium text-encre">{a.nom}</p>
-                <p className="truncate text-sm text-texte-secondaire">{a.numeroWhatsapp || "Numéro non configuré"}</p>
+                <p className="truncate text-sm text-texte-secondaire">{a.numeroWhatsapp || t("Numéro non configuré")}</p>
               </Link>
               <div className="pr-5">
                 <Interrupteur assistant={a} />
@@ -126,11 +128,11 @@ export function AssistantsListe({
               <div className="min-w-0">
                 <p className="truncate font-medium text-encre">{a.nom}</p>
                 <p className="truncate text-sm text-texte-secondaire">
-                  {a.numeroWhatsapp || "Numéro non configuré"}
+                  {a.numeroWhatsapp || t("Numéro non configuré")}
                 </p>
               </div>
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[a.statut]}`}>
-                {BADGE_LABELS[a.statut]}
+                {t(BADGE_LABELS[a.statut])}
               </span>
             </Link>
           ))}

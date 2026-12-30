@@ -208,6 +208,16 @@ export async function POST(request: Request) {
       return ok(undefined);
     }
 
+    // Langue de l'interface (préférence de la personne connectée, gardée
+    // dans user_metadata.langue par sa propre session).
+    case "compte.setLangue": {
+      if (body.langue !== "fr" && body.langue !== "en") return erreur("Langue inconnue.");
+      const supabaseSession = await createClientSession();
+      const { error: err } = await supabaseSession.auth.updateUser({ data: { langue: body.langue } });
+      if (err) return erreur("Langue non enregistrée. Réessayez.", 500);
+      return ok(undefined);
+    }
+
     case "compte.updatePassword": {
       if (!estString(body.motDePasse) || body.motDePasse.length < 8) {
         return erreur("Le mot de passe doit contenir au moins 8 caractères.");

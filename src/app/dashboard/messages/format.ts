@@ -1,4 +1,5 @@
 import { Camera, MessageCircle, MessagesSquare, MessageSquareQuote, type LucideIcon } from "lucide-react";
+import { localeDe, traduire, type Langue } from "@/lib/i18n/langue";
 
 const FUSEAU = "Africa/Dakar";
 
@@ -7,35 +8,37 @@ function jourDakar(d: Date) {
 }
 
 // Liste : l'heure aujourd'hui, « Hier », le jour de la semaine, sinon la date.
-export function heureListe(date: string | null) {
+// `langue` : langue de l'interface (dates en anglais pour « en »).
+export function heureListe(date: string | null, langue: Langue = "fr") {
   if (!date) return "";
+  const loc = localeDe(langue);
   const d = new Date(date);
   const maintenant = new Date();
   if (jourDakar(d) === jourDakar(maintenant)) {
-    return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: FUSEAU });
+    return d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit", timeZone: FUSEAU });
   }
   const hier = new Date(maintenant.getTime() - 24 * 3600 * 1000);
-  if (jourDakar(d) === jourDakar(hier)) return "Hier";
+  if (jourDakar(d) === jourDakar(hier)) return traduire(langue, "Hier");
   if (maintenant.getTime() - d.getTime() < 6 * 24 * 3600 * 1000) {
-    return d.toLocaleDateString("fr-FR", { weekday: "short", timeZone: FUSEAU });
+    return d.toLocaleDateString(loc, { weekday: "short", timeZone: FUSEAU });
   }
-  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: FUSEAU });
+  return d.toLocaleDateString(loc, { day: "2-digit", month: "2-digit", timeZone: FUSEAU });
 }
 
-export function heureMessage(date: string) {
-  return new Date(date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: FUSEAU });
+export function heureMessage(date: string, langue: Langue = "fr") {
+  return new Date(date).toLocaleTimeString(localeDe(langue), { hour: "2-digit", minute: "2-digit", timeZone: FUSEAU });
 }
 
-export function jourMessage(date: string) {
+export function jourMessage(date: string, langue: Langue = "fr") {
   const d = new Date(date);
   const maintenant = new Date();
-  if (jourDakar(d) === jourDakar(maintenant)) return "Aujourd'hui";
-  if (jourDakar(d) === jourDakar(new Date(maintenant.getTime() - 24 * 3600 * 1000))) return "Hier";
-  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: FUSEAU });
+  if (jourDakar(d) === jourDakar(maintenant)) return traduire(langue, "Aujourd'hui");
+  if (jourDakar(d) === jourDakar(new Date(maintenant.getTime() - 24 * 3600 * 1000))) return traduire(langue, "Hier");
+  return d.toLocaleDateString(localeDe(langue), { weekday: "long", day: "numeric", month: "long", timeZone: FUSEAU });
 }
 
-export function dateHeure(date: string) {
-  return new Date(date).toLocaleString("fr-FR", {
+export function dateHeure(date: string, langue: Langue = "fr") {
+  return new Date(date).toLocaleString(localeDe(langue), {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -72,8 +75,8 @@ export const LIBELLES_PAUSE: Record<string, string> = {
   manuel: "mise en pause manuelle",
 };
 
-export function nomContact(contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null) {
-  return contact?.nom || (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null) || contact?.telephone || "Contact inconnu";
+export function nomContact(contact: { nom: string | null; telephone: string | null; nom_utilisateur?: string | null } | null, langue: Langue = "fr") {
+  return contact?.nom || (contact?.nom_utilisateur ? `@${contact.nom_utilisateur}` : null) || contact?.telephone || traduire(langue, "Contact inconnu");
 }
 
 // Initiales d'un nom (« Awa Ndiaye » → « AN ») ; rien si pas de lettre.
