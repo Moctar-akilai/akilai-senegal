@@ -80,6 +80,7 @@ import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from 
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import { geocodageDisponible, geocoderAdresse, geocoderAdresseVerifiee, rueSaisie, paysEtablissement, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
+import { ANNONCE_DEMO } from "@/lib/restaurant/demo-commun";
 import { accueilDu, calculerFraisService, calculerOffres, texteAccueil, totalCommande, ventesApresRecap, type GesteValable, type ResultatOffres } from "@/lib/restaurant/experience-commun";
 import { gestesValables } from "@/lib/restaurant/reclamations";
 import { commandeDuChoixRecommander, commandesDistinctes, estChoixRecommander, ID_BOUTON_RECOMMANDER, PREFIXE_RECOMMANDER } from "@/lib/restaurant/fidelisation-commun";
@@ -605,6 +606,9 @@ export async function chargerContexteRestaurant(
       const i = dernier ? h.lastIndexOf(dernier) : -1;
       if (i < 0) return null;
       if (!accueilDu(i > 0 ? h[i - 1].created_at : null, maintenant)) return null;
+      // Démonstration (migration 081) : annonce fixe du serveur dès le
+      // premier message (l'IA ne peut ni la retirer ni la reformuler).
+      if (etablissement.demonstration || actifs.some((x) => x.demonstration)) return ANNONCE_DEMO;
       return texteAccueil(etablissement.reglages.experience.accueil, {
         tutoiement: etablissement.reglages.experience.ton === "tutoiement",
         prenom: prenomPlausible(entree.contact.nom?.split(/\s+/)[0]),

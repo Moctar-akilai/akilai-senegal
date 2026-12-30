@@ -7,6 +7,8 @@ import { classesBouton } from "@/components/ui";
 import { PaiementStripe } from "./PaiementStripe";
 import { Confirmation, EcranFin } from "./Confirmation";
 import { EnTete, Recapitulatif } from "./Vues";
+import { PaiementDemo } from "./PaiementDemo";
+import { RAPPEL_PAGE_DEMO } from "@/lib/restaurant/demo-commun";
 
 // ============================================================================
 // Page de paiement AkilAI (migration 075) : https://checkout.akilai.fr/<code>
@@ -41,7 +43,9 @@ export default async function PagePaiement({ params, searchParams }: { params: P
         {page.etat === "a_payer" && !fin && (
           <>
             {page.recap && <Recapitulatif page={page} />}
-            {page.integre ? (
+            {page.demo ? (
+              <PaiementDemo code={code} total={page.recap?.total ?? null} />
+            ) : page.integre ? (
               <PaiementStripe code={code} publiable={page.integre.publiable} clientSecret={page.integre.clientSecret} tu={page.tu} whatsapp={page.whatsapp} />
             ) : page.redirection ? (
               <a href={page.redirection} className={classesBouton("principal", "normal", "w-full min-h-12 text-base")} rel="noopener">
@@ -51,7 +55,7 @@ export default async function PagePaiement({ params, searchParams }: { params: P
               <EcranFin icone="info" titre={t.expiree} detail={t.expireeDetail} whatsapp={page.whatsapp} libelleRetour={t.retour} />
             )}
             <p className="text-center text-xs text-texte-secondaire">
-              {page.fournisseur === "stripe" ? "Paiement sécurisé par Stripe" : page.fournisseur === "flutterwave" ? "Paiement sécurisé par Flutterwave" : "Paiement sécurisé par PayDunya"}, encaissé directement par {page.restaurant.nom}.
+              {page.demo ? RAPPEL_PAGE_DEMO : <>{page.fournisseur === "stripe" ? "Paiement sécurisé par Stripe" : page.fournisseur === "flutterwave" ? "Paiement sécurisé par Flutterwave" : "Paiement sécurisé par PayDunya"}, encaissé directement par {page.restaurant.nom}.</>}
             </p>
           </>
         )}

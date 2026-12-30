@@ -45,10 +45,10 @@ export type PaiementLigne = {
   code?: string | null;
 };
 
-const COLONNES_PAIEMENT =
+export const COLONNES_PAIEMENT =
   "id, gestionnaire_id, etablissement_id, commande_id, compte_id, fournisseur, mode_test, obligatoire, montant, devise, statut, reference_externe, url, expire_le, rappel_envoye_le, derniere_verification_le, created_at, code";
 
-const lirePaiement = (l: Record<string, unknown>): PaiementLigne => ({ ...(l as unknown as PaiementLigne), montant: Number(l.montant) });
+export const lirePaiement = (l: Record<string, unknown>): PaiementLigne => ({ ...(l as unknown as PaiementLigne), montant: Number(l.montant) });
 
 export type DependancesPaiements = DependancesSuivi & { fournisseurs?: DependancesFournisseurs; notifierEquipe?: typeof notifierEquipeCommande };
 
@@ -181,9 +181,10 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
   const { data } = await supabase.from("restaurant_commandes").update({ ...champs, paiement_statut: "payee" }).eq("id", c.id).eq("paiement_statut", "a_payer").select(COLONNES_COMMANDE).maybeSingle();
   if (data) {
     const cm = lireCommande(data as Record<string, unknown>);
-    // Commande payée en ligne au choix du client : envoyée à la caisse maintenant.
+    // Commande payée en ligne au choix du client : envoyée à la caisse maintenant
+    // (jamais pour la démonstration : aucun appel externe).
     try {
-      await preparerEnvoiCaisse(supabase, p.gestionnaire_id, cm.id, cm.etablissement_id, deps.caisse);
+      if (!cm.demonstration) await preparerEnvoiCaisse(supabase, p.gestionnaire_id, cm.id, cm.etablissement_id, deps.caisse);
     } catch (erreur) {
       console.error("[paiements] Envoi à la caisse", { commande: cm.id, erreur: (erreur as Error)?.name });
     }

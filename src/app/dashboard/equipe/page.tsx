@@ -13,6 +13,8 @@ const LIBELLES_ACTION: Record<string, string> = {
   "contact.supprimer": "Contact supprimé",
   "secteur.changer": "Secteur d'activité changé par AkilAI",
   "secteur.changer_modele_propose": "Secteur d'activité changé par AkilAI (nouveau modèle proposé aux assistants)",
+  "restaurant.demonstration_activee": "Établissement mis en démonstration (backoffice)",
+  "restaurant.demonstration_desactivee": "Démonstration désactivée pour un établissement (backoffice)",
 };
 // Actions suivies d'un code de métier (« metier.ajouter:restauration »).
 function libelleAction(action: string) {

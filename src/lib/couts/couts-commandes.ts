@@ -39,7 +39,7 @@ export async function lireCoutsCommandes(supabase: SupabaseClient, depuis: Date,
   for (let debut = 0; debut < MAX_COMMANDES; debut += 1000) {
     const { data, error } = await supabase
       .from("restaurant_commandes")
-      .select("id, gestionnaire_id, etablissement_id, devise, statut, created_at, consommation, conversation_id")
+      .select("id, gestionnaire_id, etablissement_id, devise, statut, created_at, consommation, conversation_id, demonstration")
       .gte("created_at", depuis.toISOString())
       .lt("created_at", jusqua.toISOString())
       .not("statut", "in", `(${STATUTS_EXCLUS.join(",")})`)
@@ -49,7 +49,8 @@ export async function lireCoutsCommandes(supabase: SupabaseClient, depuis: Date,
       console.error("[couts] Lecture des commandes impossible", error.message);
       break;
     }
-    brutes.push(...((data ?? []) as typeof brutes));
+    // Commandes du restaurant de démonstration (migration 081) : hors coûts.
+    brutes.push(...((data ?? []) as (typeof brutes[number] & { demonstration?: boolean })[]).filter((c) => c.demonstration !== true));
     if ((data ?? []).length < 1000) break;
   }
   let calculs = 0;

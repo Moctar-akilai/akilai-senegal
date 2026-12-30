@@ -87,6 +87,10 @@ export type Etablissement = {
   // Fuseau IANA de l'établissement (migration 066) : toutes ses heures.
   fuseau_horaire: string;
   position: number;
+  // Établissement de démonstration (migration 081) : commandes à toute
+  // heure (ni horaires, ni fermetures, ni pause ; service midi/soir d'après
+  // l'heure). Réglé seulement par le backoffice.
+  demonstration?: boolean;
 };
 
 // --- Libellés --------------------------------------------------------------------
@@ -418,7 +422,7 @@ export type EtatCommande = {
 // « spécifiques » : plages midi/soir de l'établissement. Les jours fériés et
 // fermetures exceptionnelles de l'entreprise s'appliquent dans les deux cas.
 export function etatCommande(
-  etablissement: Pick<Etablissement, "horaires_mode" | "horaires_commande" | "debut_service_soir">,
+  etablissement: Pick<Etablissement, "horaires_mode" | "horaires_commande" | "debut_service_soir"> & { demonstration?: boolean },
   horaires: Horaires | null,
   fermetures: Fermeture[],
   instant: Date,
@@ -428,6 +432,8 @@ export function etatCommande(
   const jour = jourIso(local.date);
   const m = minutes(local.heure);
   const base = { date: local.date, heure: local.heure, jour };
+  // Démonstration : ouvert 24 h/24, service d'après l'heure.
+  if (etablissement.demonstration) return { ...base, ouvert: true, service: m >= minutes(etablissement.debut_service_soir) ? "soir" : "midi", raison: null };
   const fermeture = fermetureDuJour(local.date, fermetures);
   if (fermeture) return { ...base, ouvert: false, service: null, raison: fermeture.motif || (fermeture.type === "ferie" ? "Jour férié" : "Fermeture exceptionnelle") };
   if (etablissement.horaires_mode === "specifiques") {

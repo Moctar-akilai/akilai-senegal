@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Users, LifeBuoy, Receipt, Handshake, LineChart, Megaphone, Coins, CalendarDays, Calculator, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, Users, LifeBuoy, Receipt, Handshake, LineChart, Megaphone, Coins, CalendarDays, Calculator, FlaskConical, type LucideIcon } from "lucide-react";
 
 const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/admin", label: "Vue d'ensemble", icone: LayoutDashboard },
@@ -14,6 +14,7 @@ const LIENS: { href: string; label: string; icone: LucideIcon }[] = [
   { href: "/admin/publication", label: "Modules et publication", icone: CalendarDays },
   { href: "/admin/finances", label: "Finances", icone: LineChart },
   { href: "/admin/couts-commandes", label: "Coût par commande", icone: Calculator },
+  { href: "/admin/demonstration", label: "Démonstration", icone: FlaskConical },
   { href: "/admin/facturation", label: "Facturation & Paiements", icone: Receipt },
 ];
 

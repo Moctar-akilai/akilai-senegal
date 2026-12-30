@@ -100,6 +100,7 @@ function lireEtablissement(l: Record<string, unknown>): Etablissement {
     debut_service_soir: (l.debut_service_soir as string) ?? "16:00",
     fuseau_horaire: estFuseauIana(l.fuseau_horaire) ? l.fuseau_horaire : FUSEAU_PAR_DEFAUT,
     position: Number(l.position) || 0,
+    demonstration: l.demonstration === true,
   };
 }
 
@@ -137,7 +138,7 @@ function lireGroupe(l: Record<string, unknown>): GroupeOptions {
 export async function lireEtablissements(supabase: SupabaseClient, gestionnaireId: string): Promise<Etablissement[]> {
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position")
+    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, demonstration")
     .eq("gestionnaire_id", gestionnaireId)
     .order("position")
     .order("created_at")
@@ -149,7 +150,7 @@ export async function exigerEtablissement(supabase: SupabaseClient, gestionnaire
   if (!estUuid(id)) throw new ErreurMenu("Établissement invalide.");
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position")
+    .select("id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, demonstration")
     .eq("id", id)
     .eq("gestionnaire_id", gestionnaireId)
     .maybeSingle();

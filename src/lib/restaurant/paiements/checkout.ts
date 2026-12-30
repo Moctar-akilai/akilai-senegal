@@ -29,6 +29,8 @@ export type PageCheckout = {
   integre: { publiable: string; clientSecret: string } | null;
   // Page du fournisseur (Stripe sans clé publiable, Flutterwave, PayDunya).
   redirection: string | null;
+  // Paiement simulé du restaurant de démonstration (migration 081).
+  demo: boolean;
 };
 
 type LignePaiement = {
@@ -57,7 +59,7 @@ async function lirePaiementParCode(supabase: SupabaseClient, code: string): Prom
   return data ? ({ ...(data as LignePaiement), montant: Number((data as LignePaiement).montant) } as LignePaiement) : null;
 }
 
-const VIDE = (code: string): PageCheckout => ({ etat: "introuvable", code, restaurant: { nom: "AkilAI", logo: null }, recap: null, tu: true, whatsapp: null, fournisseur: null, modeTest: false, integre: null, redirection: null });
+const VIDE = (code: string): PageCheckout => ({ etat: "introuvable", code, restaurant: { nom: "AkilAI", logo: null }, recap: null, tu: true, whatsapp: null, fournisseur: null, modeTest: false, integre: null, redirection: null, demo: false });
 
 export async function lirePageCheckout(supabase: SupabaseClient, code: string, maintenant = new Date()): Promise<PageCheckout> {
   const p = await lirePaiementParCode(supabase, code);
@@ -109,6 +111,7 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
     modeTest: p.mode_test,
     integre: null,
     redirection: null,
+    demo: (p.fournisseur as string) === "demo",
   };
   if (etat !== "a_payer") return page;
   if (p.interface === "integre" && p.client_secret_chiffre && p.compte_id) {
@@ -121,7 +124,7 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
     }
     if (compte?.cles.publiable && secret) page.integre = { publiable: compte.cles.publiable, clientSecret: secret };
   }
-  if (!page.integre && p.interface === "heberge" && /^https:\/\//.test(p.url)) page.redirection = p.url;
+  if (!page.integre && !page.demo && p.interface === "heberge" && /^https:\/\//.test(p.url)) page.redirection = p.url;
   return page;
 }
 

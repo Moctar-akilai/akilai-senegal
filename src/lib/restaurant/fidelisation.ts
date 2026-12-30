@@ -154,7 +154,7 @@ type CommandeATraiter = {
 };
 
 const COLONNES_COMMANDE_AVIS =
-  "id, gestionnaire_id, etablissement_id, numero, conversation_id, contact_id, statut, mode, created_at, terminee_le, reclamation_le, paiement_statut, pret_estime_le, livraison_arrivee_eta";
+  "id, gestionnaire_id, etablissement_id, numero, conversation_id, contact_id, statut, mode, created_at, terminee_le, reclamation_le, paiement_statut, pret_estime_le, livraison_arrivee_eta, demonstration";
 
 // Job /api/restaurant/taches : message de bonne réception (s'il est activé)
 // ou, sinon, demande d'avis seule (R4).
@@ -187,7 +187,8 @@ export async function traiterAvis(supabase: SupabaseClient, deps: DependancesSui
   const traitees = new Set(((deja ?? []) as { commande_id: string }[]).map((a) => a.commande_id));
   const etabs = new Map<string, EtabFidelite>();
   for (const c of commandes) {
-    if (traitees.has(c.id)) continue;
+    // Démonstration (migration 081) : ni avis Google ni bonne réception.
+    if (traitees.has(c.id) || (c as { demonstration?: boolean }).demonstration === true) continue;
     if (!etabs.has(c.etablissement_id)) {
       const { data: e } = await supabase.from("restaurant_etablissements").select(COLONNES_ETAB).eq("id", c.etablissement_id).maybeSingle();
       if (e) etabs.set(c.etablissement_id, e as EtabFidelite);

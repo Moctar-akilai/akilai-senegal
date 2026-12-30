@@ -14,7 +14,7 @@ export async function lireStatistiquesRestaurant(
 ): Promise<{ actuelles: StatistiquesRestaurant; precedentes: StatistiquesRestaurant }> {
   let q = supabase
     .from("restaurant_commandes")
-    .select(COLONNES_STAT)
+    .select(`${COLONNES_STAT}, demonstration`)
     .eq("gestionnaire_id", gestionnaireId)
     .gte("created_at", periodes.precedente.debut.toISOString())
     .lt("created_at", periodes.courante.fin.toISOString())
@@ -23,7 +23,8 @@ export async function lireStatistiquesRestaurant(
   if (etablissementId) q = q.eq("etablissement_id", etablissementId);
   const { data, error } = await q;
   if (error) console.error("[statistiques] Commandes du restaurant illisibles", { code: error.code });
-  const lignes = ((data ?? []) as Record<string, unknown>[]).map((l) => ({ ...(l as unknown as LigneStat), total: Number(l.total) }));
+  // Commandes du restaurant de démonstration (migration 081) : hors statistiques.
+  const lignes = ((data ?? []) as Record<string, unknown>[]).filter((l) => l.demonstration !== true).map((l) => ({ ...(l as unknown as LigneStat), total: Number(l.total) }));
   return {
     actuelles: calculerStatistiquesRestaurant(lignes, periodes.courante.debut, periodes.courante.fin, fuseau),
     precedentes: calculerStatistiquesRestaurant(lignes, periodes.precedente.debut, periodes.precedente.fin, fuseau),
@@ -41,7 +42,7 @@ export async function lireStatistiquesFidelisation(
 ): Promise<StatistiquesFidelisation> {
   let q = supabase
     .from("restaurant_commandes")
-    .select("contact_id, etablissement_id, statut, total, created_at, campagne_id, remises")
+    .select("contact_id, etablissement_id, statut, total, created_at, campagne_id, remises, demonstration")
     .eq("gestionnaire_id", gestionnaireId)
     .lt("created_at", periode.fin.toISOString())
     .order("created_at", { ascending: false })
@@ -59,6 +60,6 @@ export async function lireStatistiquesFidelisation(
   }
   const [{ data: commandes, error }, { data: avis }] = await Promise.all([q, a]);
   if (error) console.error("[statistiques] Fidélisation illisible", { code: error.code });
-  const lignes = ((commandes ?? []) as LigneFidelite[]).map((l) => ({ ...l, total: Number(l.total) }));
+  const lignes = ((commandes ?? []) as (LigneFidelite & { demonstration?: boolean })[]).filter((l) => l.demonstration !== true).map((l) => ({ ...l, total: Number(l.total) }));
   return calculerFidelisation(lignes, (avis ?? []) as AvisStat[], periode.debut, periode.fin);
 }

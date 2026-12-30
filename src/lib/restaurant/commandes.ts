@@ -25,6 +25,9 @@ import { exigerEtablissement } from "./menu";
 import { annulerLien, journalErreurFournisseur, raisonErreurFournisseur, rembourserPaiement, type DependancesFournisseurs } from "./paiements/fournisseurs";
 import { compteAvecCles, preparerLienCommande, type LienCommande } from "./paiements/paiements";
 import { nomFournisseur } from "./paiements/paiements-commun";
+import { genererCodePaiement, urlCheckout } from "./paiements/checkout-commun";
+import { MESSAGE_LIMITE_DEMO } from "./demo-commun";
+import type { Planificateur } from "./demo";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
 import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
@@ -114,7 +117,7 @@ export async function lireEtablissementCommande(supabase: SupabaseClient, gestio
 export async function etablissementsCommande(supabase: SupabaseClient, gestionnaireId: string): Promise<EtablissementCommande[]> {
   const { data } = await supabase
     .from("restaurant_etablissements")
-    .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, ${COLONNES_REGLAGES}`)
+    .select(`id, nom, adresse_id, devise, horaires_mode, horaires_commande, debut_service_soir, fuseau_horaire, position, demonstration, ${COLONNES_REGLAGES}`)
     .eq("gestionnaire_id", gestionnaireId)
     .order("position")
     .order("created_at")
@@ -129,6 +132,7 @@ export async function etablissementsCommande(supabase: SupabaseClient, gestionna
     debut_service_soir: (l.debut_service_soir as string) ?? "16:00",
     fuseau_horaire: estFuseauIana(l.fuseau_horaire) ? l.fuseau_horaire : FUSEAU_PAR_DEFAUT,
     position: Number(l.position) || 0,
+    demonstration: l.demonstration === true,
     reglages: lireReglages(l),
   }));
 }
@@ -316,7 +320,7 @@ export function evaluerCreneaux(e: EtablissementCommande, ctx: ContexteCreneaux,
   const r = e.reglages;
   const ouvertA = (d: Date) => etatCommande(e, ctx.horaires, ctx.fermetures, d, ctx.fuseau).ouvert;
   const pleinA = (d: Date) => r.cadence_max_par_creneau != null && (ctx.comptes.get(cleCreneau(d)) ?? 0) >= r.cadence_max_par_creneau;
-  const pause = r.pause_jusqu_au && new Date(r.pause_jusqu_au) > maintenant ? new Date(r.pause_jusqu_au) : null;
+  const pause = !e.demonstration && r.pause_jusqu_au && new Date(r.pause_jusqu_au) > maintenant ? new Date(r.pause_jusqu_au) : null;
   const etat = etatCommande(e, ctx.horaires, ctx.fermetures, maintenant, ctx.fuseau);
   const base = new Date(Math.max(maintenant.getTime(), pause?.getTime() ?? 0) + delaiMinimalMinutes(mode, r) * 60_000);
   const pas = mode === "a_emporter" ? r.intervalle_retrait_minutes : 15;
@@ -528,6 +532,8 @@ export type DependancesCreation = {
   preparerLien?: typeof preparerLienCommande;
   fournisseurs?: DependancesFournisseurs;
   maintenant?: () => Date;
+  // Démonstration (migration 081) : lancement différé de l'acceptation.
+  planifier?: Planificateur | null;
 };
 
 export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation, deps: DependancesCreation = {}): Promise<CommandeCreee> {
@@ -545,6 +551,10 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
     ? [...e.articles, { id: idCourt(), type: "produit", ref_id: e.produitOffert.id, nom: `${e.produitOffert.nom} (offert)`, quantite: 1, prix_unitaire: 0, options: [], choix: [], remarque: null }]
     : e.articles;
   const id = crypto.randomUUID();
+  // Établissement de démonstration (migration 081, relu en base) : plafond
+  // de commandes, paiement simulé (aucun fournisseur), acceptation seule.
+  const demo = e.etablissement.demonstration === true || (await import("./demo").then((m) => m.etablissementEnDemonstration(supabase, e.etablissement.id)));
+  if (demo && (await import("./demo").then((m) => m.commandesDemoBloquees(supabase, e.contact.telephone ?? null, deps)))) throw new ErreurCommande(MESSAGE_LIMITE_DEMO, 429);
 
   // Paiement en ligne : le lien est créé AVANT l'enregistrement. S'il ne peut
   // pas l'être, rien n'est enregistré et l'assistant propose un autre moyen.
@@ -554,7 +564,7 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   // Paiement en ligne choisi (obligatoire ou au choix du client) : la
   // commande n'arrive en cuisine et à la caisse qu'une fois payée.
   const obligatoire = enLigne;
-  if (enLigne) {
+  if (enLigne && !demo) {
     try {
       lien = await (deps.preparerLien ?? preparerLienCommande)(
         supabase,
@@ -620,8 +630,9 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       paiement_mode: e.paiement,
       statut: obligatoire ? "attente_paiement" : "nouvelle",
       recue_le: obligatoire ? null : maintenant.toISOString(),
-      paiement_fournisseur: lien?.compte.fournisseur ?? null,
-      paiement_mode_test: lien?.compte.mode_test ?? false,
+      paiement_fournisseur: demo && enLigne ? "demo" : (lien?.compte.fournisseur ?? null),
+      paiement_mode_test: demo ? true : (lien?.compte.mode_test ?? false),
+      demonstration: demo,
       vente_additionnelle: e.venteAdditionnelle ?? null,
       intervention_humaine: e.interventionHumaine ?? null,
       ...(echecLien
@@ -643,9 +654,16 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   if (echecLien) commande.lien_en_attente = echecLien;
 
   if (lien) commande.lien_paiement = await enregistrerLien(supabase, e.gestionnaireId, commande, lien, e.etablissement.reglages.paiement.delai_lien_minutes, obligatoire);
+  if (demo && enLigne) commande.lien_paiement = await enregistrerLienDemo(supabase, e.gestionnaireId, commande, e.etablissement.reglages.paiement.delai_lien_minutes, maintenant);
 
   // Paiement obligatoire : l'équipe n'est prévenue qu'au paiement.
   if (!obligatoire) await annoncerCommande(supabase, e.gestionnaireId, commande, e.etablissement, deps);
+  if (demo) {
+    const d = await import("./demo");
+    await d.compterCommandeDemo(supabase, e.contact.telephone ?? null, deps);
+    // Acceptée quelques secondes après (la tâche de chaque minute prend le relais).
+    if (!obligatoire) await d.planifierAcceptationDemo(supabase, e.gestionnaireId, commande.id, deps as Record<string, unknown>);
+  }
   console.info("[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode, statut: commande.statut, lien_en_attente: !!echecLien });
   return commande;
 }
@@ -691,6 +709,35 @@ async function enregistrerLien(supabase: SupabaseClient, gestionnaireId: string,
   }
 }
 
+// Paiement simulé (établissement de démonstration, migration 081) : même
+// page de paiement AkilAI, bouton « Payer (démonstration) », aucun
+// fournisseur appelé, rien n'est débité.
+async function enregistrerLienDemo(supabase: SupabaseClient, gestionnaireId: string, commande: Commande, minutes: number, maintenant: Date): Promise<LienPaiementCommande> {
+  const code = genererCodePaiement();
+  const url = urlCheckout(code, commande.devise, urlApplication());
+  const expire = new Date(maintenant.getTime() + minutes * 60_000).toISOString();
+  const paiementId = crypto.randomUUID();
+  const { error } = await supabase.from("restaurant_paiements").insert({
+    id: paiementId,
+    gestionnaire_id: gestionnaireId,
+    etablissement_id: commande.etablissement_id,
+    commande_id: commande.id,
+    compte_id: null,
+    fournisseur: "demo",
+    mode_test: true,
+    obligatoire: true,
+    montant: commande.total,
+    devise: commande.devise,
+    reference_externe: `demo-${code}`,
+    url,
+    expire_le: expire,
+    code,
+    interface: "heberge",
+  });
+  if (error) console.error("[restaurant] Paiement simulé non enregistré", { commande: commande.id, code: error.code });
+  return { id: error ? undefined : paiementId, code: error ? undefined : code, url, expire_le: expire, minutes, obligatoire: true, test: true, fournisseur: "Démonstration" };
+}
+
 // Arrivée d'une commande sur l'écran Commandes : notification du tableau de
 // bord + WhatsApp de l'équipe.
 export async function annoncerCommande(
@@ -709,6 +756,8 @@ export async function annoncerCommande(
     lien: `/dashboard/restaurant/commandes?e=${e.id}`,
   });
   if (erreurNotif) console.error("[restaurant] Notification de commande non créée", { commande: commande.id, code: erreurNotif.code });
+  // Démonstration : ni WhatsApp à l'équipe, ni caisse (aucun appel externe).
+  if (commande.demonstration) return;
   await (deps.notifierEquipe ?? notifierEquipeCommande)(supabase, {
     gestionnaireId,
     numero: numeroCourt(commande.numero),
@@ -733,7 +782,7 @@ export type DependancesSuivi = DependancesEnvoi & DependancesEnvoiModele & { env
 // Action faite sur l'écran Commandes : renvoyée à la caisse quand la commande
 // y a été transmise (jamais bloquant).
 async function relayer(supabase: SupabaseClient, c: Commande, deps: DependancesSuivi) {
-  if (!c.hubrise_order_id) return;
+  if (!c.hubrise_order_id || c.demonstration) return;
   await relayerStatutCaisse(supabase, c, deps.caisse).catch(() => undefined);
 }
 
@@ -772,8 +821,14 @@ export async function accepterCommande(supabase: SupabaseClient, gestionnaireId:
 // migration 076) : heure prévue = maintenant + temps de préparation. Jamais
 // pour une commande transmise à la caisse (la caisse décide).
 export async function accepterSiAutomatique(supabase: SupabaseClient, gestionnaireId: string, commandeId: string, deps: DependancesSuivi = {}): Promise<boolean> {
-  const { data } = await supabase.from("restaurant_commandes").select("id, etablissement_id, statut, paiement_statut, hubrise_statut").eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
-  const c = data as { id: string; etablissement_id: string; statut: string; paiement_statut: string | null; hubrise_statut: string | null } | null;
+  const { data } = await supabase.from("restaurant_commandes").select("id, etablissement_id, statut, paiement_statut, hubrise_statut, demonstration").eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const c = data as { id: string; etablissement_id: string; statut: string; paiement_statut: string | null; hubrise_statut: string | null; demonstration?: boolean } | null;
+  // Démonstration : acceptée quelques secondes après, quel que soit le
+  // paiement (la tâche de chaque minute prend le relais).
+  if (c?.demonstration === true && c.statut === "nouvelle") {
+    await (await import("./demo")).planifierAcceptationDemo(supabase, gestionnaireId, c.id, deps as Record<string, unknown>);
+    return false;
+  }
   if (!c || c.statut !== "nouvelle" || c.paiement_statut !== "payee" || c.hubrise_statut) return false;
   const { data: e } = await supabase.from("restaurant_etablissements").select("acceptation_auto_payees, preparation_minutes").eq("id", c.etablissement_id).maybeSingle();
   const etab = e as { acceptation_auto_payees: boolean; preparation_minutes: number } | null;
@@ -831,7 +886,7 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
   const dates: Record<string, string> = { en_preparation: "en_preparation_le", prete: "prete_le", en_livraison: "en_livraison_le", terminee: "terminee_le" };
   const maj = await majCommande(supabase, gestionnaireId, c.id, [c.statut], { statut, [dates[statut]]: maintenant });
   if (statut === "prete" && maj.mode !== "livraison") await envoyerSuiviClient(supabase, maj, "prete", deps);
-  if (statut === "prete" && maj.mode === "livraison" && !maj.livreurs_prevenus_le) {
+  if (statut === "prete" && maj.mode === "livraison" && !maj.livreurs_prevenus_le && !maj.demonstration) {
     const e = await lireEtablissementCommande(supabase, gestionnaireId, maj.etablissement_id);
     if (e.reglages.livraison.expedition === "livreurs") await envoyerCourseLivreurs(supabase, gestionnaireId, maj, e, deps).catch(() => undefined);
     if (parPrestataire(e.reglages.livraison)) await lancerCourse(supabase, gestionnaireId, maj, deps);
@@ -845,7 +900,7 @@ export async function changerStatutCommande(supabase: SupabaseClient, gestionnai
 // Chargé à la demande (évite une dépendance circulaire avec livraison/courses.ts).
 
 async function planifierCourseLivraison(supabase: SupabaseClient, gestionnaireId: string, c: Commande, maintenant: Date) {
-  if (c.mode !== "livraison") return;
+  if (c.mode !== "livraison" || c.demonstration) return;
   try {
     const e = await lireEtablissementCommande(supabase, gestionnaireId, c.etablissement_id);
     if (!parPrestataire(e.reglages.livraison)) return;
@@ -1124,6 +1179,18 @@ export async function rembourserOuSignaler(supabase: SupabaseClient, c: Commande
       .limit(1)
       .maybeSingle();
     const paiement = p as { compte_id: string | null; fournisseur: string; reference_externe: string; montant: number } | null;
+    // Paiement simulé (démonstration) : rien n'a été débité, rien à rendre.
+    if (paiement?.fournisseur === "demo" || (c.paiement_fournisseur as string | null) === "demo") {
+      const le = (deps.maintenant?.() ?? new Date()).toISOString();
+      const { data } = await supabase
+        .from("restaurant_commandes")
+        .update({ paiement_statut: "remboursee", rembourse_le: le, remboursement: { automatique: true, le, reference: "demonstration" }, updated_at: le })
+        .eq("id", c.id)
+        .eq("paiement_statut", "a_rembourser")
+        .select(COLONNES_COMMANDE)
+        .maybeSingle();
+      return data ? lireCommande(data as Record<string, unknown>) : { ...c, paiement_statut: "remboursee" };
+    }
     const g = (c as Commande & { gestionnaire_id?: string }).gestionnaire_id;
     const compte = paiement?.compte_id ? await compteAvecCles(supabase, { id: paiement.compte_id, ...(g ? { gestionnaireId: g } : {}) }) : null;
     if (paiement && compte) {
@@ -1481,12 +1548,21 @@ export const MOTIF_REFUS_AUTO = "Non acceptée dans le délai";
 
 export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
-  const bilan = { refusees: 0, rappels: 0, expires: 0, alertesCaisse: 0, liensCrees: 0, alertesAcceptation: 0, accepteesAuto: 0 };
+  const bilan = { refusees: 0, rappels: 0, expires: 0, alertesCaisse: 0, liensCrees: 0, alertesAcceptation: 0, accepteesAuto: 0, demo: { acceptees: 0, etapes: 0 } };
+
+  // 0. Démonstration (migration 081) : acceptation en secours et étapes
+  // simulées ; ces commandes ne passent jamais par les alertes ni le refus
+  // automatique ci-dessous.
+  try {
+    bilan.demo = await (await import("./demo")).avancerCommandesDemo(supabase, deps as Record<string, unknown>);
+  } catch (erreur) {
+    console.error("[demo] Étapes simulées impossibles", { erreur: (erreur as Error)?.name });
+  }
 
   // 1. Commandes non acceptées dans le délai : refus automatique.
   const { data: nouvelles } = await supabase
     .from("restaurant_commandes")
-    .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le, hubrise_statut, hubrise_alerte_le, paiement_statut, alerte_acceptation_le, alerte_finale_le")
+    .select("id, gestionnaire_id, etablissement_id, numero, created_at, recue_le, hubrise_statut, hubrise_alerte_le, paiement_statut, alerte_acceptation_le, alerte_finale_le, demonstration")
     .eq("statut", "nouvelle")
     .lt("created_at", new Date(maintenant.getTime() - 30_000).toISOString())
     .order("created_at")
@@ -1504,7 +1580,9 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     paiement_statut: string | null;
     alerte_acceptation_le: string | null;
     alerte_finale_le: string | null;
+    demonstration?: boolean;
   }[]) {
+    if (c.demonstration === true) continue;
     if (!etabs.has(c.etablissement_id)) {
       const { data } = await supabase.from("restaurant_etablissements").select("nom, delai_acceptation_minutes, acceptation_auto_payees").eq("id", c.etablissement_id).maybeSingle();
       const l = data as { nom: string; delai_acceptation_minutes: number; acceptation_auto_payees: boolean } | null;

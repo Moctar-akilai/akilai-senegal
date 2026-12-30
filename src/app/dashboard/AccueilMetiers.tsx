@@ -57,7 +57,7 @@ async function donneesRestaurant(supabase: SupabaseClient, g: string, fuseauComp
       .eq("statut", "nouvelle")
       .order("created_at", { ascending: true })
       .limit(NB_LIGNES),
-    supabase.from("restaurant_commandes").select("total, devise").eq("gestionnaire_id", g).in("statut", STATUTS_CHIFFRE).gte("created_at", debut).lt("created_at", fin).limit(2000),
+    supabase.from("restaurant_commandes").select("total, devise, demonstration").eq("gestionnaire_id", g).in("statut", STATUTS_CHIFFRE).gte("created_at", debut).lt("created_at", fin).limit(2000),
     supabase
       .from("restaurant_reclamations")
       .select("id, statut, geste, motif_transfert, created_at")
@@ -66,7 +66,9 @@ async function donneesRestaurant(supabase: SupabaseClient, g: string, fuseauComp
       .limit(200),
   ]);
   const totaux = new Map<string, number>();
-  for (const c of duJour ?? []) totaux.set(c.devise, (totaux.get(c.devise) ?? 0) + Number(c.total ?? 0));
+  // Restaurant de démonstration (migration 081) : hors chiffre du jour.
+  const ventes = ((duJour ?? []) as { total: number | null; devise: string; demonstration?: boolean }[]).filter((c) => c.demonstration !== true);
+  for (const c of ventes) totaux.set(c.devise, (totaux.get(c.devise) ?? 0) + Number(c.total ?? 0));
   const chiffre = [...totaux.entries()].map(([devise, montant]) => formaterPrix(montant, (devise === "EUR" ? "EUR" : "XOF") as Devise)).join(" · ") || formaterPrix(0, (etablissements[0]?.devise === "EUR" ? "EUR" : "XOF") as Devise);
   const lignesRecl = (reclamations ?? []) as { id: string; statut: string; geste: { code?: string | null } | null; motif_transfert: string | null; created_at: string }[];
   const gestes = lignesRecl.filter((r) => gesteEnAttente(r as Parameters<typeof gesteEnAttente>[0])).length;
@@ -76,7 +78,7 @@ async function donneesRestaurant(supabase: SupabaseClient, g: string, fuseauComp
     fuseau,
     nouvelles: (nouvelles ?? []) as unknown as { id: string; numero: number; total: number; devise: string; mode: string; created_at: string; contacts: Contact | Contact[] }[],
     nbNouvelles: nbNouvelles ?? 0,
-    nbDuJour: (duJour ?? []).length,
+    nbDuJour: ventes.length,
     chiffre,
     gestes,
     reclamationsDuJour,

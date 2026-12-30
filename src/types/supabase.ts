@@ -1517,6 +1517,110 @@ export type Database = {
         }
         Relationships: []
       }
+      demo_compteurs: {
+        Row: {
+          commandes: number
+          jour: string
+          limite_annoncee_le: string | null
+          messages: number
+          telephone: string
+        }
+        ComputedFields: never
+        Insert: {
+          commandes?: number
+          jour: string
+          limite_annoncee_le?: string | null
+          messages?: number
+          telephone: string
+        }
+        Update: {
+          commandes?: number
+          jour?: string
+          limite_annoncee_le?: string | null
+          messages?: number
+          telephone?: string
+        }
+        Relationships: []
+      }
+      demo_purges: {
+        Row: {
+          a_blanc: boolean
+          avant: string
+          bilan: NonNullable<Json>
+          created_at: string
+          erreur: string | null
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          a_blanc: boolean
+          avant: string
+          bilan?: NonNullable<Json>
+          created_at?: string
+          erreur?: string | null
+          id?: string
+        }
+        Update: {
+          a_blanc?: boolean
+          avant?: string
+          bilan?: NonNullable<Json>
+          created_at?: string
+          erreur?: string | null
+          id?: string
+        }
+        Relationships: []
+      }
+      demo_reglages: {
+        Row: {
+          alerte_100_le: string | null
+          alerte_80_le: string | null
+          commandes_par_jour: number
+          commandes_par_numero: number
+          conservation_jours: number
+          id: boolean
+          messages_par_jour: number
+          messages_par_numero: number
+          purge_active: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          alerte_100_le?: string | null
+          alerte_80_le?: string | null
+          commandes_par_jour?: number
+          commandes_par_numero?: number
+          conservation_jours?: number
+          id?: boolean
+          messages_par_jour?: number
+          messages_par_numero?: number
+          purge_active?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          alerte_100_le?: string | null
+          alerte_80_le?: string | null
+          commandes_par_jour?: number
+          commandes_par_numero?: number
+          conservation_jours?: number
+          id?: boolean
+          messages_par_jour?: number
+          messages_par_numero?: number
+          purge_active?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "demo_reglages_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       depenses_acquisition: {
         Row: {
           mois: string
@@ -4203,6 +4307,7 @@ export type Database = {
           course_commandee_le: string | null
           created_at: string
           creneau: string | null
+          demonstration: boolean
           devise: string
           en_livraison_le: string | null
           en_preparation_le: string | null
@@ -4316,6 +4421,7 @@ export type Database = {
           course_commandee_le?: string | null
           created_at?: string
           creneau?: string | null
+          demonstration?: boolean
           devise: string
           en_livraison_le?: string | null
           en_preparation_le?: string | null
@@ -4428,6 +4534,7 @@ export type Database = {
           course_commandee_le?: string | null
           created_at?: string
           creneau?: string | null
+          demonstration?: boolean
           devise?: string
           en_livraison_le?: string | null
           en_preparation_le?: string | null
@@ -4675,6 +4782,7 @@ export type Database = {
           created_at: string
           debut_service_soir: string
           delai_acceptation_minutes: number
+          demonstration: boolean
           dernier_numero_commande: number
           devise: string
           experience: NonNullable<Json>
@@ -4706,6 +4814,7 @@ export type Database = {
           created_at?: string
           debut_service_soir?: string
           delai_acceptation_minutes?: number
+          demonstration?: boolean
           dernier_numero_commande?: number
           devise?: string
           experience?: NonNullable<Json>
@@ -4736,6 +4845,7 @@ export type Database = {
           created_at?: string
           debut_service_soir?: string
           delai_acceptation_minutes?: number
+          demonstration?: boolean
           dernier_numero_commande?: number
           devise?: string
           experience?: NonNullable<Json>
@@ -6478,6 +6588,20 @@ export type Database = {
         Returns: boolean
       }
       conversations_a_resumer: { Args: { p_limite: number }; Returns: string[] }
+      demo_compter_commande: {
+        Args: { p_jour: string; p_telephone: string }
+        Returns: number
+      }
+      demo_compter_message: {
+        Args: { p_jour: string; p_telephone: string }
+        Returns: {
+          commandes: number
+          commandes_jour: number
+          limite_annoncee_le: string
+          messages: number
+          messages_jour: number
+        }[]
+      }
       destinataires_modeles_depuis: {
         Args: { p_depuis: string; p_gestionnaire: string }
         Returns: number
@@ -6562,6 +6686,10 @@ export type Database = {
         }
       }
       restaurant_a_traiter: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      restaurant_demo_a_traiter: {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }

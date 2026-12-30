@@ -31,6 +31,8 @@ import { notifierEquipeWhatsApp } from "./notification-equipe";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { etablissementConversation } from "@/lib/restaurant/fuseau-etablissement";
 import { signalerGoogleAgendaDeconnecte } from "@/lib/integrations/statut";
+import { compterMessageDemo, numeroEnDemonstration, numerosEquipe } from "@/lib/restaurant/demo";
+import { MESSAGE_LIMITE_DEMO } from "@/lib/restaurant/demo-commun";
 import { echecsOutilsDepuisHistorique, genererReponseAssistant, REPONSE_IGNORER, type ParametresAssistant, type ReponseAssistant } from "./ia";
 
 // ============================================================================
@@ -118,6 +120,10 @@ export type DemandeReponse = {
   // recommandation venue d'un autre canal).
   dernierTexte?: string | null;
   commandesSuspendues?: (s: SupabaseClient, g: string) => Promise<boolean>;
+  // Démonstration (migration 081) : numéro du restaurant de démonstration et
+  // comptage des messages des visiteurs (injectables pour les tests).
+  numeroDemo?: typeof numeroEnDemonstration;
+  compterDemo?: typeof compterMessageDemo;
   maintenant?: Date;
   // Réponse publique à un commentaire : pas de message d'absence public, pas
   // de phrase de transfert publique, rien sur un commentaire à ignorer.
@@ -250,6 +256,29 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       ? Promise.resolve(null)
       : Promise.resolve(supabase.from("contacts").select("nom, telephone, memoire").eq("id", conversation.contact_id).maybeSingle()).then((r) => (r.data as { nom: string | null; telephone: string | null; memoire?: unknown } | null) ?? null, () => null),
   ]);
+  // Restaurant de démonstration (migration 081) : seuls les messages reçus des
+  // visiteurs comptent ; au-delà de la limite du jour (par numéro ou plafond
+  // global), le message de limite part une fois, puis plus de réponse. Les
+  // messages de suivi d'une commande en cours ne passent pas par ici et
+  // continuent. Les numéros de l'équipe ne sont jamais limités.
+  let demo = false;
+  let demoCommandesBloquees = false;
+  if (!demande.commentairePublic && conversation.canal === "whatsapp") {
+    demo = await (demande.numeroDemo ?? numeroEnDemonstration)(supabase, automatisation.gestionnaire_id, conversation).catch(() => false);
+    if (demo) {
+      const tel = contactLu?.telephone ?? null;
+      const equipe = tel ? (await numerosEquipe(supabase, automatisation.gestionnaire_id).catch(() => new Set<string>())).has(tel) : false;
+      if (!equipe) {
+        const limite = await (demande.compterDemo ?? compterMessageDemo)(supabase, tel ?? `contact:${conversation.contact_id}`, { maintenant: () => maintenant });
+        if (limite.limite) {
+          if (!limite.annoncer) return "ignore";
+          await demande.envoyer(MESSAGE_LIMITE_DEMO, "ia", { demo_limite: true });
+          return "reponse";
+        }
+        demoCommandesBloquees = limite.commandesBloquees;
+      }
+    }
+  }
   // « Oublie mes informations » (mémoire client, migration 057) : adresse,
   // préférences et commande habituelle effacées, confirmé sans OpenAI, même
   // hors horaires. Les commandes restent pour l'entreprise.
@@ -364,7 +393,8 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
       }
     }
   }
-  const ouverture = etatOuverture(horaires, fermetures, maintenant, fuseau);
+  // Démonstration : ouvert à toute heure.
+  const ouverture = demo ? { ouvert: true, fermeture: null, prochaine: null } : etatOuverture(horaires, fermetures, maintenant, fuseau);
   const prochaine = ouverture.ouvert ? null : libelleProchaineOuverture(ouverture.prochaine, maintenant, fuseau);
   if (!ouverture.ouvert && horaires?.mode_hors_horaires !== "assistant") {
     if (demande.commentairePublic) return "hors_horaires";
@@ -424,7 +454,7 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
           contact: { nom: contactLu?.nom ?? demande.contactNom, telephone: contactLu?.telephone ?? null, memoire: memoireContact },
           historique: historique.map((m) => ({ direction: m.direction, contenu: m.contenu, metadonnees: m.metadonnees as Record<string, unknown> | null, created_at: m.created_at })),
           maintenant,
-        })) ?? undefined
+        }, demoCommandesBloquees ? { commandesSuspendues: async () => true } : {})) ?? undefined
       );
     } catch (erreur) {
       console.error("[assistant] Contexte Restaurant illisible : réponse sans prise de commande", { erreur: (erreur as Error)?.name });
@@ -442,8 +472,8 @@ export async function repondreAuClient(demande: DemandeReponse): Promise<Resulta
   const [contexteModule, contexteRestaurant, contexteCollaboration] = await Promise.all([chargementModule(), chargementRestaurant(), chargementCollaboration()]);
   // Prise de commande suspendue (facture impayée depuis 30 jours, migration
   // 079) : le client qui veut commander reçoit un message clair, sans IA.
-  if (!contexteRestaurant && !demande.commentairePublic && conversation.canal === "whatsapp" && intentionCommande(dernierEntrant?.contenu) && (await (demande.commandesSuspendues ?? commandesSuspendues)(supabase, automatisation.gestionnaire_id).catch(() => false))) {
-    await demande.envoyer(MESSAGE_COMMANDES_SUSPENDUES, "ia", { commandes_suspendues: true });
+  if (!contexteRestaurant && !demande.commentairePublic && conversation.canal === "whatsapp" && intentionCommande(dernierEntrant?.contenu) && (demoCommandesBloquees || (await (demande.commandesSuspendues ?? commandesSuspendues)(supabase, automatisation.gestionnaire_id).catch(() => false)))) {
+    await demande.envoyer(demoCommandesBloquees ? MESSAGE_LIMITE_DEMO : MESSAGE_COMMANDES_SUSPENDUES, "ia", demoCommandesBloquees ? { demo_limite: true } : { commandes_suspendues: true });
     return "reponse";
   }
   // « En train d'écrire » : envoyé dès la réception par le connecteur
