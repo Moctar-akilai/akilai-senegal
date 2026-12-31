@@ -824,16 +824,17 @@ export function ecranProduit(
 // un plat, références des plats choisis pour une formule).
 // Les plats choisis dans « Un petit extra ? » (identifiants « +P3 ») sont
 // rendus à part (extras), ajoutés comme lignes séparées.
-export function demandeDepuisFormulaire(charge: Record<string, unknown>): { ref: string; quantite: number; options: string[]; choix: string[]; remarque: string | null; extras: string[] } {
-  const tout: string[] = [];
-  for (let i = 1; i <= SLOTS_FLOW; i++) tout.push(...listeTextes(charge[`r${i}`]), ...listeTextes(charge[`c${i}`]));
+export function demandeDepuisFormulaire(charge: Record<string, unknown>): { ref: string; quantite: number; options: string[]; choix: string[]; groupes?: string[][]; remarque: string | null; extras: string[] } {
+  // Un tableau par groupe affiché : chaque choix reste compté dans son groupe.
+  const parGroupe = Array.from({ length: SLOTS_FLOW }, (_, i) => [...listeTextes(charge[`r${i + 1}`]), ...listeTextes(charge[`c${i + 1}`])]);
+  const tout = parGroupe.flat();
   const extras = tout.filter((v) => v.startsWith("+")).map((v) => v.slice(1)).filter((v) => /^P\d+$/i.test(v));
   const valeurs = tout.filter((v) => !v.startsWith("+"));
   const ref = typeof charge.ref === "string" ? charge.ref : "";
   const formule = /^F\d+$/i.test(ref);
   const q = Number(charge.quantite);
   const remarque = typeof charge.remarque === "string" && charge.remarque.trim() ? charge.remarque.trim().slice(0, 200) : null;
-  return { ref, quantite: Number.isInteger(q) && q >= 1 && q <= 10 ? q : 1, options: formule ? [] : valeurs, choix: formule ? valeurs : [], remarque, extras };
+  return { ref, quantite: Number.isInteger(q) && q >= 1 && q <= 10 ? q : 1, options: formule ? [] : valeurs, choix: formule ? valeurs : [], ...(formule ? {} : { groupes: parGroupe.map((g) => g.filter((v) => !v.startsWith("+"))) }), remarque, extras };
 }
 
 const detailsArticle = (a: ArticlePanier) => [...a.options.map((o) => o.nom), ...a.choix.map((c) => c.nom)];

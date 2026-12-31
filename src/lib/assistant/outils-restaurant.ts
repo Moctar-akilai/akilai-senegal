@@ -1085,11 +1085,32 @@ export function lireChoixPlat(id: string | null | undefined): { prefixe: string;
 
 export type QuestionOption = { prefixe: string; ref: string; nom: string; choisis: number[]; groupe: string; options: { nom: string; prix: number }[] };
 
-function choisirOptions(p: ProduitMenu, demandees: string[]): { options: OptionChoisie[] } | { erreur: string } {
+// Option demandée ; `groupe` : rang du groupe dans la fiche du plat quand il
+// est connu (menu WhatsApp, commande refaite), sinon écrite librement.
+type OptionDemandee = { nom: string; groupe?: number };
+
+// Options reconnues dans un texte : nom exact d'abord, sinon mots entiers,
+// sinon un morceau d'au moins 4 lettres. Jamais une lettre à l'intérieur d'un
+// mot (test réel du 31/12 à 15:07 : « L » reconnu dans « XL », « M » dans
+// « Mayonnaise », « Samouraï »… et des choix valides refusés).
+function optionsCitees(p: ProduitMenu, texteLibre: string): (nom: string) => boolean {
+  const d = normaliser(texteLibre);
+  if (!d) return () => false;
+  const mots = (a: string, b: string) => ` ${a} `.includes(` ${b} `);
+  const morceau = (a: string, b: string) => b.length >= 4 && a.includes(b);
+  const noms = (p.options ?? []).flatMap((g) => g.options.map((o) => normaliser(o.nom)));
+  const regles: ((n: string) => boolean)[] = [(n) => n === d, (n) => mots(n, d) || mots(d, n), (n) => morceau(n, d) || morceau(d, n)];
+  const regle = regles.find((r) => noms.some((n) => n && r(n)));
+  return (nom) => !!regle && !!normaliser(nom) && regle(normaliser(nom));
+}
+
+// Chaque groupe compte seulement ses propres options.
+function choisirOptions(p: ProduitMenu, demandees: (string | OptionDemandee)[]): { options: OptionChoisie[] } | { erreur: string } {
   const choisies: OptionChoisie[] = [];
-  const restantes = demandees.map((d) => normaliser(d)).filter(Boolean);
-  for (const g of p.options ?? []) {
-    const dansGroupe = g.options.filter((o) => restantes.some((d) => d === normaliser(o.nom) || normaliser(o.nom).includes(d) || d.includes(normaliser(o.nom))));
+  const demandes = demandees.map((x) => (typeof x === "string" ? { nom: x } : x) as OptionDemandee);
+  const libres = demandes.filter((x) => x.groupe === undefined).map((x) => optionsCitees(p, x.nom));
+  for (const [rang, g] of (p.options ?? []).entries()) {
+    const dansGroupe = g.options.filter((o) => libres.some((citee) => citee(o.nom)) || demandes.some((x) => x.groupe === rang && memeNomOption(x.nom, o.nom)));
     let retenues = dansGroupe;
     if (g.choix === "unique" && retenues.length > 1) return { erreur: `Une seule option possible pour « ${g.nom} » : ${g.options.map((o) => o.nom).join(", ")}.` };
     if (retenues.length > g.max) return { erreur: `${g.max} choix au plus pour « ${g.nom} ».` };
@@ -1130,7 +1151,19 @@ function construireFormule(menu: MenuCompact, ref: string, choix: string[]): { a
   return { article: { type: "formule", ref_id: f.id, nom: f.nom, prix_unitaire: f.prix + supplements, options: [], choix: retenus } };
 }
 
-export type DemandeArticle = { ref?: unknown; quantite?: unknown; options?: unknown; choix?: unknown; remarque?: unknown };
+// Les identifiants du menu WhatsApp sont coupés à 80 caractères.
+const memeNomOption = (a: string, b: string) => normaliser(a.slice(0, 80)) === normaliser(b.slice(0, 80));
+
+// Rang des groupes d'un plat dans l'ordre de la fiche du menu WhatsApp :
+// obligatoires d'abord (slotsProduit).
+function rangsFiche(p: ProduitMenu): number[] {
+  const g = (p.options ?? []).map((x, i) => ({ i, obligatoire: x.obligatoire }));
+  return [...g.filter((x) => x.obligatoire), ...g.filter((x) => !x.obligatoire)].map((x) => x.i);
+}
+
+// `groupes` : choix de la fiche du menu WhatsApp, un tableau par groupe
+// affiché ; prioritaire sur `options` (noms écrits librement).
+export type DemandeArticle = { groupes?: string[][]; ref?: unknown; quantite?: unknown; options?: unknown; choix?: unknown; remarque?: unknown };
 
 // Article du menu prêt à mettre au panier (plat avec ses options, ou formule
 // avec ses choix), ou l'erreur à dire au client.
@@ -1146,7 +1179,8 @@ export function construireArticle(menu: MenuCompact, d: DemandeArticle): { artic
   }
   const prod = trouverProduit(menu, ref);
   if (!prod) return { erreur: `${ref || "Ce plat"} est introuvable ou n'est pas disponible maintenant. Consulte le menu.` };
-  const o = choisirOptions(prod, liste(d.options));
+  const rangs = rangsFiche(prod);
+  const o = choisirOptions(prod, d.groupes ? d.groupes.flatMap((noms, i) => (rangs[i] === undefined ? [] : noms.map((nom) => ({ nom, groupe: rangs[i] })))) : liste(d.options));
   if ("erreur" in o) return { erreur: o.erreur };
   return { article: { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque } };
 }

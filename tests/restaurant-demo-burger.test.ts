@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { traiterRequeteFlow } from "@/lib/restaurant/flows/flows";
 import { FLOW_VERSION } from "@/lib/restaurant/flows/flow-commun";
+import { demandeDepuisFormulaire as demandeClassique } from "@/lib/restaurant/flows/flow-v3";
 import { menuDisponible } from "@/lib/restaurant/menu";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { BaseMemoire } from "./base-memoire";
@@ -208,6 +209,59 @@ describe("restaurant de démonstration AkilAI Burger : composition dans le menu 
   });
 });
 
+describe("rejeu du 31/12 à 15:07 : chaque groupe d'options compte seulement ses choix", () => {
+  // Taille (obligatoire, une seule) + Sauces (facultatif, 2 au plus).
+  type Choix = { taille: string; sauces: string[] };
+  const cas: (Choix & { prix: number })[] = [
+    { taille: "L", sauces: [], prix: 4.3 },
+    { taille: "M", sauces: ["Ketchup", "Samouraï"], prix: 4.5 },
+    { taille: "L", sauces: ["Ketchup", "Samouraï"], prix: 5.3 },
+    { taille: "XL", sauces: ["Mayonnaise", "Sauce burger maison"], prix: 6 },
+    { taille: "M", sauces: [], prix: 3.5 },
+  ];
+
+  it("menu WhatsApp : toutes les sélections valides sont ajoutées, au bon prix", async () => {
+    for (const c of cas) {
+      const b = await baseDemo(false);
+      const { etape } = parcours(b, SOIR);
+      const cats = await etape("ACCUEIL", { action: "menu" }, "catégories");
+      const acc = elements(cats).find((x) => x["main-content"].title === "Accompagnements")!;
+      const plats = await etape("CATEGORIES_A", acc["on-click-action"].payload, "plats");
+      const fiche = await etape("PRODUITS_A", elements(plats).find((x) => x["main-content"].title === "Potatoes")!["on-click-action"].payload, "fiche");
+      const [t, s] = [slot(fiche, "Taille"), slot(fiche, "Sauces")];
+      const envoyer = (sauces: string[]) =>
+        etape("PRODUIT_A", { ref: fiche.data.ref, categorie: fiche.data.categorie, quantite: "1", ajout: "1", [`r${t}`]: idOption(fiche, t, c.taille), [`c${s}`]: sauces.map((x) => idOption(fiche, s, x)) }, "ajout");
+      // Trop de sauces : toujours refusé, pour ce groupe seulement.
+      const trop = await envoyer(["Ketchup", "Curry", "Barbecue"]);
+      expect(trop.data.error_message).toBe("2 choix au plus pour « Sauces (2 max) ».");
+      const apres = await envoyer(c.sauces);
+      expect(apres.data.error_message, JSON.stringify(c)).toBeUndefined();
+      expect(apres.screen).toBe("CATEGORIES_B");
+      const [a] = (b.table("restaurant_paniers")[0] as { articles: ArticlePanier[] }).articles;
+      expect(a.options.map((o) => [o.groupe, o.nom])).toEqual([["Taille", c.taille], ...c.sauces.map((x) => ["Sauces (2 max)", x])]);
+      expect(a.prix_unitaire).toBeCloseTo(c.prix);
+    }
+  });
+
+  it("menu classique, commande écrite et commande refaite : même résultat ; un même nom dans deux groupes n'est pas mélangé", async () => {
+    const b = await baseDemo(false);
+    const menu = await menuDisponible(b.client(), G, TOULOUSE, SOIR);
+    const plat = menu.categories.flatMap((c) => c.produits).find((p) => p.nom === "Potatoes")!;
+    for (const c of cas) {
+      const attendu = [c.taille, ...c.sauces];
+      const noms = (r: ReturnType<typeof construireArticle>) => ("erreur" in r ? r.erreur : r.article.options.map((o) => o.nom));
+      expect(noms(construireArticle(menu, demandeClassique({ ref: plat.ref, quantite: "1", r1: c.taille, c2: c.sauces })))).toEqual(attendu);
+      const ecrit = construireArticle(menu, { ref: plat.ref, options: attendu });
+      expect(noms(ecrit)).toEqual(attendu);
+      expect(noms(construireArticle(menu, { ref: plat.ref, options: [`taille ${c.taille.toLowerCase()}`, ...c.sauces.map((x) => x.toLowerCase())] }))).toEqual(attendu);
+      if ("article" in ecrit) expect(panierDepuisCommande(menu, [ecrit.article]).articles[0]?.options).toEqual(ecrit.article.options);
+    }
+    const double = { ...plat, options: [{ ...plat.options![1], nom: "Sauce offerte", max: 1 }, { ...plat.options![1], nom: "Sauce en plus", max: 1 }] };
+    const r = construireArticle({ ...menu, categories: [{ ...menu.categories[0], produits: [double] }] }, { ref: plat.ref, groupes: [["Ketchup"], ["Curry"]] });
+    expect("article" in r && r.article.options.map((o) => `${o.groupe} : ${o.nom}`)).toEqual(["Sauce offerte : Ketchup", "Sauce en plus : Curry"]);
+  });
+});
+
 describe("restaurant de démonstration AkilAI Burger : poids des réponses avec photos", () => {
   it("réponses data_exchange les plus lourdes sous 100 Ko chiffrées (vignettes 72 px, fiche 480 px)", async () => {
     const b = await baseDemo(true);
@@ -226,7 +280,7 @@ describe("restaurant de démonstration AkilAI Burger : poids des réponses avec 
 
 // --- Conversation : deux établissements sur le même numéro -----------------------
 import { genererReponseAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
-import { chargerContexteRestaurant, type ContexteExecutionRestaurant } from "@/lib/assistant/outils-restaurant";
+import { chargerContexteRestaurant, construireArticle, panierDepuisCommande, type ContexteExecutionRestaurant } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
 import type { MemoireContact } from "@/lib/contacts/memoire-commun";
 import type { ResultatGeocodage } from "@/lib/restaurant/geocodage";

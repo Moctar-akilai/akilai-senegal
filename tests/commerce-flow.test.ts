@@ -4,7 +4,7 @@ import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { ordonnerValeurs } from "@/lib/commerce/catalogue-commun";
 import { bienvenue, presentation, questionAxe } from "@/lib/commerce/commande-commun";
-import { construireFlowBoutique, donneesEcranBoutique, ecranArticles, ecranRayons, PAR_ECRAN, routePermiseBoutique, TOURS_BOUTIQUE, nomEcranBoutique, VERSION_FLOW_BOUTIQUE } from "@/lib/commerce/flow-commun";
+import { construireFlowBoutique, donneesEcranBoutique, ecranArticles, ecranRayons, PAR_ECRAN, resoudreChoix, routePermiseBoutique, TOURS_BOUTIQUE, nomEcranBoutique, VERSION_FLOW_BOUTIQUE } from "@/lib/commerce/flow-commun";
 import { etatMenuBoutique, publierFlowBoutique, traiterRequeteFlowBoutique } from "@/lib/commerce/flow";
 import { lireProduits } from "@/lib/commerce/catalogue";
 import { conversation } from "./boutique-conversation";
@@ -103,6 +103,15 @@ describe("présentation des articles", () => {
     // Le bouton « S » donne bien la taille S.
     expect((await c.toucher("S")).texte).toMatch(/Manteau \(S, Rouge\)/);
     expect(panierDe(b)[0].variante_id).toBe(idVariante(ROBE, 1));
+  });
+});
+
+describe("plusieurs caractéristiques (31/12 à 15:07, menu du Restaurant)", () => {
+  it("« L » n'est jamais lu dans « XL », ni « M » dans une couleur : chaque caractéristique est comparée seule", () => {
+    const axes = [{ nom: "Taille", valeurs: ["M", "L", "XL"] }, { nom: "Couleur", valeurs: ["Marron", "Moutarde", "Lilas"] }];
+    const variantes = axes[0].valeurs.flatMap((t) => axes[1].valeurs.map((c) => ({ id: `${t}-${c}`, valeurs: [t, c], stock: 3, reserve: 0, prix: null, sku: null, actif: true })));
+    const p = { id: "p", nom: "Pull", axes, variantes, suivi_stock: true, statut: "en_vente" } as unknown as Parameters<typeof resoudreChoix>[0];
+    for (const v of variantes) expect(resoudreChoix(p, v.valeurs).variante?.id).toBe(v.id);
   });
 });
 
