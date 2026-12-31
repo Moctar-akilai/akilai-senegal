@@ -41,6 +41,7 @@ export type SaisieReglagesBoutique = {
   commandes_actives: boolean;
   modes: ModeCommande[];
   delai_acceptation_minutes: number;
+  acceptation_auto_payees: boolean;
   channel_account_id: string | null;
   reglages_commerce: ReglagesCommerce;
 };
@@ -56,7 +57,7 @@ export function validerReglagesBoutique(v: unknown): SaisieReglagesBoutique | st
   if (actives && !compte) return "Choisissez le numéro WhatsApp sur lequel l'assistant prend les commandes de cette boutique.";
   const c = o.reglages_commerce && typeof o.reglages_commerce === "object" ? (o.reglages_commerce as Record<string, unknown>) : {};
   if ([c.delai_livraison, c.delai_retrait].some((x) => typeof x === "string" && x.trim().length > LONGUEUR_DELAI)) return `Délai annoncé : ${LONGUEUR_DELAI} caractères au plus.`;
-  return { commandes_actives: actives, modes: [...modes], delai_acceptation_minutes: delai, channel_account_id: compte, reglages_commerce: lireReglagesCommerce(c) };
+  return { commandes_actives: actives, modes: [...modes], delai_acceptation_minutes: delai, channel_account_id: compte, acceptation_auto_payees: o.acceptation_auto_payees === true, reglages_commerce: lireReglagesCommerce(c) };
 }
 
 // « 23 h », « 45 min » : temps restant avant le refus automatique.
@@ -296,6 +297,8 @@ export function messageSuiviBoutique(type: TypeMessageSuivi, c: SuiviBoutique, o
       return `Ta commande ${n} est livrée. Merci${prenomOu(o.prenom)} et à bientôt ! 😊`;
     case "refusee":
       if (c.refus_automatique) return `Désolé${prenomOu(o.prenom)}, je n'ai pas pu confirmer ta commande ${n} à temps 😔${rembourse}`;
+      if (c.motif_refus_type === "affluence") return `Désolé${prenomOu(o.prenom)}, j'ai trop de commandes en ce moment et je ne peux pas préparer la tienne (${n}) 😔${rembourse}`;
+      if (c.motif_refus_type === "fermeture") return `Désolé${prenomOu(o.prenom)}, la boutique est fermée en ce moment, je ne peux donc pas préparer ta commande ${n} 😔${rembourse}`;
       if (c.motif_refus_type === "rupture" && c.motif_refus_produit) return `Désolé${prenomOu(o.prenom)}, je n'ai plus de ${c.motif_refus_produit} 😔 Je ne peux donc pas préparer ta commande ${n}.${rembourse} Tu veux choisir autre chose ?`;
       return `Désolé${prenomOu(o.prenom)}, je ne peux pas prendre ta commande ${n} cette fois-ci 😔${rembourse}`;
     default:

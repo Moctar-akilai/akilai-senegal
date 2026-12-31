@@ -4,7 +4,7 @@ import { getGestionnaireActuel } from "@/lib/auth/gestionnaire-actuel";
 import { lireFuseau } from "@/lib/campagnes/campagnes";
 import { etablissementsCommande } from "@/lib/restaurant/commandes";
 import { exigerModuleRestaurant } from "./donnees";
-import { BarrePause } from "./BarrePause";
+import { BarrePause } from "@/components/commandes/BarrePause";
 
 // Rubrique Restaurant : 404 si le module n'est pas actif ; bouton « Pause des
 // commandes » visible sur toutes ses pages.

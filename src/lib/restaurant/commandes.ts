@@ -29,7 +29,7 @@ import { nomFournisseur } from "./paiements/paiements-commun";
 import { genererCodePaiement, urlCheckout } from "./paiements/checkout-commun";
 import { MESSAGE_LIMITE_DEMO } from "./demo-commun";
 import type { Planificateur } from "./demo";
-import { dureeCourte, EXPIRATION_PANIER_BOUTIQUE_MS, messageSuiviBoutique, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
+import { dureeCourte, EXPIRATION_PANIER_BOUTIQUE_MS, lireReglagesCommerce, messageSuiviBoutique, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
 import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
@@ -841,8 +841,8 @@ async function accepterCommandeBoutique(supabase: SupabaseClient, gestionnaireId
 // migration 076) : heure prévue = maintenant + temps de préparation. Jamais
 // pour une commande transmise à la caisse (la caisse décide).
 export async function accepterSiAutomatique(supabase: SupabaseClient, gestionnaireId: string, commandeId: string, deps: DependancesSuivi = {}): Promise<boolean> {
-  const { data } = await supabase.from("restaurant_commandes").select("id, etablissement_id, statut, paiement_statut, hubrise_statut, demonstration").eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
-  const c = data as { id: string; etablissement_id: string; statut: string; paiement_statut: string | null; hubrise_statut: string | null; demonstration?: boolean } | null;
+  const { data } = await supabase.from("restaurant_commandes").select("id, etablissement_id, statut, mode, paiement_statut, hubrise_statut, demonstration").eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+  const c = data as { id: string; etablissement_id: string; statut: string; mode?: string; paiement_statut: string | null; hubrise_statut: string | null; demonstration?: boolean } | null;
   // Démonstration : acceptée quelques secondes après, quel que soit le
   // paiement (la tâche de chaque minute prend le relais).
   if (c?.demonstration === true && c.statut === "nouvelle") {
@@ -850,11 +850,13 @@ export async function accepterSiAutomatique(supabase: SupabaseClient, gestionnai
     return false;
   }
   if (!c || c.statut !== "nouvelle" || c.paiement_statut !== "payee" || c.hubrise_statut) return false;
-  const { data: e } = await supabase.from("restaurant_etablissements").select("acceptation_auto_payees, preparation_minutes").eq("id", c.etablissement_id).maybeSingle();
-  const etab = e as { acceptation_auto_payees: boolean; preparation_minutes: number } | null;
+  const { data: e } = await supabase.from("restaurant_etablissements").select("acceptation_auto_payees, preparation_minutes, metier, reglages_commerce").eq("id", c.etablissement_id).maybeSingle();
+  const etab = e as { acceptation_auto_payees: boolean; preparation_minutes: number; metier?: string; reglages_commerce?: unknown } | null;
   if (!etab?.acceptation_auto_payees) return false;
+  // Boutique : le délai des réglages est annoncé, pas une heure.
+  const delais = etab.metier === "commerce" ? lireReglagesCommerce(etab.reglages_commerce) : null;
   try {
-    await accepterCommande(supabase, gestionnaireId, { id: c.id, minutes: Math.min(600, Math.max(0, etab.preparation_minutes ?? 20)) }, deps);
+    await accepterCommande(supabase, gestionnaireId, delais ? { id: c.id, delai: c.mode === "livraison" ? delais.delai_livraison : delais.delai_retrait } : { id: c.id, minutes: Math.min(600, Math.max(0, etab.preparation_minutes ?? 20)) }, deps);
     await supabase.from("restaurant_commandes").update({ acceptee_auto: true }).eq("id", c.id);
     console.info("[restaurant] Commande payée acceptée automatiquement", { commande: c.id });
     return true;
@@ -1776,8 +1778,8 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
 export async function traiterTachesBoutiques(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
   const bilan = { refusees: 0, rappels: 0 };
-  const { data: etabs } = await supabase.from("restaurant_etablissements").select("id, nom, delai_acceptation_minutes").eq("metier", "commerce");
-  const boutiques = new Map(((etabs ?? []) as { id: string; nom: string; delai_acceptation_minutes: number }[]).map((e) => [e.id, e]));
+  const { data: etabs } = await supabase.from("restaurant_etablissements").select("id, nom, delai_acceptation_minutes, acceptation_auto_payees").eq("metier", "commerce");
+  const boutiques = new Map(((etabs ?? []) as { id: string; nom: string; delai_acceptation_minutes: number; acceptation_auto_payees?: boolean }[]).map((e) => [e.id, e]));
   if (!boutiques.size) return bilan;
   // Réservation posée sans commande enregistrée (panne entre les deux).
   const { error } = await supabase.rpc("commerce_expirer_reservations", {});
@@ -1794,6 +1796,8 @@ export async function traiterTachesBoutiques(supabase: SupabaseClient, deps: Dep
   for (const c of (data ?? []) as Ligne[]) {
     const e = boutiques.get(c.etablissement_id);
     if (!e) continue;
+    // Payée mais pas acceptée au moment du paiement (option de la boutique).
+    if (e.acceptation_auto_payees && c.paiement_statut === "payee" && (await accepterSiAutomatique(supabase, c.gestionnaire_id, c.id, deps))) continue;
     const delaiMs = e.delai_acceptation_minutes * 60_000;
     const age = maintenant.getTime() - Date.parse(c.recue_le ?? c.created_at);
     if (age >= delaiMs) {

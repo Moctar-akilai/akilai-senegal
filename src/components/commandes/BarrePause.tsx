@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { Pause, Play } from "lucide-react";
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { afficherErreur, Bouton, Modale, notifier, Pastille } from "@/components/ui";
+import { FICHES_METIER } from "@/lib/commandes/fiche-metier";
+import type { MetierCommande } from "@/lib/commandes/metiers-commun";
 import { DUREES_PAUSE, PAUSE_MANUELLE_JOURS } from "@/lib/restaurant/commandes-commun";
 
 type EtabPause = { fuseau?: string; id: string; nom: string; actives: boolean; pauseJusqua: string | null };
@@ -18,10 +20,11 @@ function libellePause(iso: string, fuseau: string, maintenant: number) {
   return memeJour ? `jusqu'à ${heure}` : `jusqu'au ${new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: fuseau }).format(new Date(iso))} à ${heure}`;
 }
 
-// Bandeau de la rubrique Restaurant : état de la prise de commande et bouton
+// Bandeau commun des modules qui prennent des commandes : état de la prise de commande et bouton
 // « Pause des commandes » (durée au choix) par établissement.
-export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPause[]; fuseau: string }) {
+export function BarrePause({ metier = "restaurant", etablissements, fuseau }: { metier?: MetierCommande; etablissements: EtabPause[]; fuseau: string }) {
   const router = useRouter();
+  const fiche = FICHES_METIER[metier];
   const [choix, setChoix] = useState<EtabPause | null>(null);
   const [occupe, setOccupe] = useState(false);
   const setErreur = afficherErreur;
@@ -37,7 +40,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
   async function pause(e: EtabPause, minutes: number | null | "reprendre") {
     setOccupe(true);
     setErreur(null);
-    const r = await ecrireDashboard("restaurant.pause", { etablissement_id: e.id, minutes });
+    const r = await ecrireDashboard(`${metier}.pause`, { etablissement_id: e.id, minutes });
     setOccupe(false);
     if (!r.ok) return setErreur(r.error);
     notifier.succes(minutes === "reprendre" ? `Commandes reprises : ${e.nom}` : `Commandes en pause : ${e.nom}`);
@@ -50,7 +53,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
       {actifs.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bordure bg-carte px-4 py-2.5 text-sm">
           <span className="text-texte-secondaire">La prise de commande par l&apos;assistant est désactivée.</span>
-          <Link href="/dashboard/restaurant/reglages?vue=commandes" className="font-medium text-bleu-texte hover:underline">
+          <Link href={`${fiche.chemin}/reglages?vue=commandes`} className="font-medium text-bleu-texte hover:underline">
             Activer la prise de commande
           </Link>
         </div>
@@ -90,7 +93,7 @@ export function BarrePause({ etablissements, fuseau }: { etablissements: EtabPau
       <Modale
         ouvert={!!choix}
         titre="Mettre les commandes en pause"
-        description="Pendant la pause, l'assistant ne prend plus de commande immédiate : il propose au client le prochain créneau disponible. Les commandes déjà reçues restent à traiter."
+        description={fiche.pause}
         onFermer={() => setChoix(null)}
         largeur="sm"
       >

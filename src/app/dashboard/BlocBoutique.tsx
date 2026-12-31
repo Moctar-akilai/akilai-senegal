@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ShoppingBag, Store } from "lucide-react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { BarrePause } from "@/components/commandes/BarrePause";
 import { BoutonLien, Carte, Compteur, PageVide } from "@/components/ui";
 import { formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
 import { numeroCourt } from "@/lib/restaurant/commandes-commun";
@@ -19,12 +20,13 @@ export async function donneesBoutique(supabase: SupabaseClient, g: string, fusea
     commandes().select("id, etablissement_id, numero, total, devise, mode, nom_client, created_at", { count: "exact" }).eq("gestionnaire_id", g).eq("metier", "commerce").eq("statut", "nouvelle").order("created_at").limit(5),
     commandes().select("id", { count: "exact", head: true }).eq("gestionnaire_id", g).eq("metier", "commerce").in("statut", ["acceptee", "en_preparation"]),
     commandes().select("total, devise").eq("gestionnaire_id", g).eq("metier", "commerce").in("statut", VENTES).gte("created_at", debut).limit(2000),
-    supabase.from("restaurant_etablissements").select("id, devise, commandes_actives").eq("gestionnaire_id", g).eq("metier", "commerce").order("position"),
+    supabase.from("restaurant_etablissements").select("id, nom, devise, commandes_actives, fuseau_horaire, pause_jusqu_au").eq("gestionnaire_id", g).eq("metier", "commerce").order("position"),
   ]);
   const totaux = new Map<Devise, number>();
   for (const c of (jour ?? []) as { total: number; devise: Devise }[]) totaux.set(c.devise, (totaux.get(c.devise) ?? 0) + Number(c.total));
-  const liste = (boutiques ?? []) as { id: string; devise: Devise; commandes_actives: boolean }[];
+  const liste = (boutiques ?? []) as { id: string; devise: Devise; nom: string; commandes_actives: boolean; fuseau_horaire: string; pause_jusqu_au: string | null }[];
   return {
+    boutiques: liste.map((b) => ({ id: b.id, nom: b.nom, fuseau: b.fuseau_horaire, actives: b.commandes_actives, pauseJusqua: b.pause_jusqu_au })),
     nouvelles: (nouvelles ?? []) as { id: string; etablissement_id: string; numero: number; total: number; devise: Devise; mode: string; nom_client: string | null; created_at: string }[],
     aAccepter: aAccepter ?? 0,
     aPreparer: aPreparer ?? 0,
@@ -39,6 +41,7 @@ export function BlocBoutique({ donnees: d, fuseau, maintenant }: { donnees: Awai
       <h2 id="titre-boutique" className="flex items-center gap-2 font-display text-lg font-semibold text-encre">
         <Store className="h-5 w-5 text-texte-secondaire" strokeWidth={1.75} aria-hidden="true" /> Boutique
       </h2>
+      <BarrePause metier="commerce" fuseau={fuseau} etablissements={d.boutiques} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
         <Carte padding={false} className="min-w-0">
           <EnTeteBloc
@@ -47,7 +50,7 @@ export function BlocBoutique({ donnees: d, fuseau, maintenant }: { donnees: Awai
                 Commandes à accepter <Compteur valeur={d.aAccepter} />
               </span>
             }
-            lien={{ href: "/dashboard/commerce/commandes", label: "Voir les commandes" }}
+            lien={{ href: "/dashboard/commerce/commandes", label: "Écran Commandes" }}
           />
           {d.nouvelles.length ? (
             <ul className="divide-y divide-bordure">
@@ -80,7 +83,7 @@ export function BlocBoutique({ donnees: d, fuseau, maintenant }: { donnees: Awai
             <BoutonLien href="/dashboard/commerce/stock?filtre=stock_bas" taille="petit" variante="secondaire">
               Stock bas
             </BoutonLien>
-            <BoutonLien href="/dashboard/commerce/reglages" taille="petit" variante="secondaire">
+            <BoutonLien href="/dashboard/commerce/reglages?vue=commandes" taille="petit" variante="secondaire">
               Réglages
             </BoutonLien>
           </div>

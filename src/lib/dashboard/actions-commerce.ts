@@ -20,8 +20,9 @@ import {
   validerImport,
 } from "@/lib/commerce/catalogue";
 import { enregistrerReglagesBoutique, soumettreModelesBoutique } from "@/lib/commerce/reglages";
-import { accepterCommande, changerStatutCommande, enregistrerLivreur, ErreurCommande, marquerPayee, marquerRemboursee, refuserCommande, renvoyerCourse } from "@/lib/restaurant/commandes";
+import { accepterCommande, changerPause, changerStatutCommande, enregistrerLivreur, ErreurCommande, marquerCourseCommandee, marquerPayee, marquerRemboursee, refuserCommande, renvoyerCourse } from "@/lib/restaurant/commandes";
 import { apercuFlowBoutique, numeroBoutique, publierFlowBoutique } from "@/lib/commerce/flow";
+import { signalerReclamation } from "@/lib/restaurant/fidelisation";
 import { ErreurFlow } from "@/lib/restaurant/flows/flows";
 import { ErreurMenu } from "@/lib/restaurant/menu";
 import { connecterComptePaiement, deconnecterComptePaiement, enregistrerClePubliable, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
@@ -69,6 +70,13 @@ async function executer(action: string, body: Record<string, unknown>, g: string
       return publierFlowBoutique(s, g, await numeroBoutique(s, g, body.etablissement_id));
     case "commerce.flow.apercu":
       return apercuFlowBoutique(s, g, await numeroBoutique(s, g, body.etablissement_id));
+    case "commerce.pause":
+      await exigerBoutique(s, g, body.etablissement_id);
+      return changerPause(s, g, body);
+    case "commerce.commande.courseCommandee":
+      return marquerCourseCommandee(s, g, body.id);
+    case "commerce.commande.reclamation":
+      return signalerReclamation(s, g, body);
     case "commerce.commande.accepter":
       return accepterCommande(s, g, body);
     case "commerce.commande.refuser":

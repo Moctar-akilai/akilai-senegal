@@ -4,8 +4,8 @@ import { EnTetePage, Onglets } from "@/components/ui";
 import { utcVersLocal } from "@/lib/fuseau";
 import { adresseEtablissement, lireEtablissementCommande, listerCommandes } from "@/lib/restaurant/commandes";
 import { chargerEtablissement } from "../donnees";
-import { EcranCommandes } from "./EcranCommandes";
-import { HistoriqueCommandes } from "./HistoriqueCommandes";
+import { EcranCommandes } from "@/components/commandes/EcranCommandes";
+import { HistoriqueCommandes } from "@/components/commandes/HistoriqueCommandes";
 import { DossiersReclamation } from "./DossiersReclamation";
 import { listerDossiersReclamation } from "@/lib/restaurant/reclamations";
 

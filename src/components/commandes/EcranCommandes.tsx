@@ -13,6 +13,7 @@ import {
   ExternalLink,
   MapPin,
   MessageCircle,
+  Phone,
   ShoppingBag,
   Store,
   Utensils,
@@ -20,9 +21,11 @@ import {
 import { ecrireDashboard } from "@/lib/dashboard/ecrire";
 import { afficherErreur, Bouton, Champ, classesBouton, ListeDeroulante, Modale, notifier, PageVide, Pastille } from "@/components/ui";
 import { formaterPrix } from "@/lib/restaurant/menu-commun";
+import { estArticleBoutique, libelleArticle } from "@/lib/commerce/commande-commun";
 import { DEFINITIONS_PAIEMENT, nomFournisseur } from "@/lib/restaurant/paiements/paiements-commun";
 import {
   adresseComplete,
+  lienMaps,
   COLONNES_CUISINE,
   libellePaiement,
   libelleStatutCommande,
@@ -35,7 +38,9 @@ import {
   type Expedition,
   type StatutCommande,
 } from "@/lib/restaurant/commandes-commun";
-import { BlocLivraison, BlocLivraisonCaisse } from "./BlocLivraison";
+import { FICHES_METIER } from "@/lib/commandes/fiche-metier";
+import type { MetierCommande } from "@/lib/commandes/metiers-commun";
+import { BlocLivraison, BlocLivraisonCaisse } from "@/app/dashboard/restaurant/commandes/BlocLivraison";
 import { LivreurManuel } from "./LivreurManuel";
 import { useCommandesDirect } from "./useCommandesDirect";
 import { LIBELLES_STATUT_CAISSE } from "@/lib/restaurant/hubrise/hubrise-commun";
@@ -54,6 +59,8 @@ type EtabVue = {
   delaiAcceptation: number;
   acceptationAuto: boolean;
   actives: boolean;
+  // Boutique : délais écrits dans les réglages, annoncés au client.
+  delais?: { livraison: string | null; retrait: string | null };
 };
 
 const ICONES_MODE = {
@@ -61,12 +68,6 @@ const ICONES_MODE = {
   a_emporter: ShoppingBag,
   livraison: Bike,
 } as const;
-const LIBELLES_MODE = {
-  sur_place: "Sur place",
-  a_emporter: "À emporter",
-  livraison: "Livraison",
-} as const;
-
 function heure(iso: string, fuseau: string) {
   return new Intl.DateTimeFormat("fr-FR", {
     hour: "2-digit",
@@ -83,8 +84,16 @@ function depuis(iso: string, maintenant: number) {
     ? "à l'instant"
     : m < 60
       ? `il y a ${m} min`
+      : m >= 2 * 1440
+      ? `il y a ${Math.floor(m / 1440)} jours`
       : `il y a ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
+
+const jourEtHeure = (iso: string, fuseau: string) =>
+  new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: fuseau }).format(new Date(iso));
+
+// Référence d'un article de boutique.
+const reference = (a: Commande["articles"][number]) => (estArticleBoutique(a) ? a.sku : null);
 
 // Bip court à deux tons (Web Audio : aucun fichier à charger).
 function bip(ctx: AudioContext) {
@@ -103,13 +112,17 @@ function bip(ctx: AudioContext) {
   });
 }
 
+// Écran des commandes, commun aux modules : le Restaurant est la référence,
+// `metier` choisit la fiche (mots, délais, actions) des autres modules.
 export function EcranCommandes({
+  metier = "restaurant",
   gestionnaireId,
   commandes,
   fuseau,
   etablissement,
   etablissements,
 }: {
+  metier?: MetierCommande;
   gestionnaireId: string;
   commandes: Commande[];
   fuseau: string;
@@ -117,6 +130,7 @@ export function EcranCommandes({
   etablissements: { id: string; nom: string }[];
 }) {
   const router = useRouter();
+  const fiche = FICHES_METIER[metier];
   const mode = useCommandesDirect(gestionnaireId);
   const [maintenant, setMaintenant] = useState(() => Date.now());
   const [colonne, setColonne] = useState("nouvelles");
@@ -125,6 +139,8 @@ export function EcranCommandes({
   const [acceptation, setAcceptation] = useState<{
     commande: Commande;
     minutes: string;
+    // Boutique : délai annoncé, en texte libre.
+    delai: string;
   } | null>(null);
   const [refus, setRefus] = useState<{
     commande: Commande;
@@ -176,35 +192,36 @@ export function EcranCommandes({
                             // livraison est ajouté par le serveur (avant :
                             // préparation + 15 ici, puis + trajet = compté deux fois).
                             minutes: String(etablissement.preparation),
+                            delai: (c.mode === "livraison" ? etablissement.delais?.livraison : etablissement.delais?.retrait) ?? "",
                           }),
     onRefuser: () =>
                           setRefus({
                             commande: c,
                             type: "affluence",
-                            produit: c.articles[0]?.nom ?? "",
+                            produit: c.articles[0] ? nomArticle(c.articles[0]) : "",
                             autre: "",
                           }),
     onStatut: (statut: StatutCommande) =>
-                          action("restaurant.commande.statut", {
+                          action("statut", {
                             id: c.id,
                             statut,
                           }),
     onPayee: () =>
-                          action("restaurant.commande.payee", { id: c.id }),
+                          action("payee", { id: c.id }),
     onCourse: () =>
-                          action("restaurant.commande.courseCommandee", {
+                          action("courseCommandee", {
                             id: c.id,
                           }),
     onLivreurs: () =>
-                          action("restaurant.commande.envoyerLivreurs", {
+                          action("envoyerLivreurs", {
                             id: c.id,
                           }),
-    onRembourse: () => action("restaurant.commande.remboursee", { id: c.id }),
-    onRenvoyerCaisse: () => action("restaurant.commande.renvoyerCaisse", { id: c.id }),
-    onCreerCourse: () => action("restaurant.commande.creerCourse", { id: c.id }),
-    onAnnulerCourse: () => action("restaurant.commande.annulerCourse", { id: c.id }),
-    onLivreur: (v: { nom: string; telephone: string }) => action("restaurant.commande.livreur", { id: c.id, ...v }),
-    onReclamation: () => action("restaurant.commande.reclamation", { id: c.id, reclamation: !c.reclamation_le }),
+    onRembourse: () => action("remboursee", { id: c.id }),
+    onRenvoyerCaisse: () => action("renvoyerCaisse", { id: c.id }),
+    onCreerCourse: () => action("creerCourse", { id: c.id }),
+    onAnnulerCourse: () => action("annulerCourse", { id: c.id }),
+    onLivreur: (v: { nom: string; telephone: string }) => action("livreur", { id: c.id, ...v }),
+    onReclamation: () => action("reclamation", { id: c.id, reclamation: !c.reclamation_le }),
   });
 
   useEffect(() => {
@@ -224,7 +241,7 @@ export function EcranCommandes({
     }
   }
 
-  // Alerte répétée toutes les 5 s tant qu'une commande n'est pas acceptée.
+  // Alerte répétée (toutes les 5 s au Restaurant) tant qu'une commande n'est pas acceptée.
   useEffect(() => {
     const titre = document.title.replace(/^\(\d+\) /, "");
     document.title =
@@ -240,37 +257,37 @@ export function EcranCommandes({
       }
     };
     jouer();
-    // Refus automatique proche : bip toutes les 2 s au lieu de 5 s.
-    const t = setInterval(jouer, urgence ? 2_000 : 5_000);
+    // Refus automatique proche : bip plus rapproché.
+    const t = setInterval(jouer, urgence ? fiche.son.urgent : fiche.son.normal);
     return () => clearInterval(t);
-  }, [nouvelles.length, son, urgence]);
+  }, [nouvelles.length, son, urgence, fiche]);
 
   // Notification après chaque action réussie (la carte change aussi d'état).
   const SUCCES_ACTIONS: Record<string, string> = {
-    "restaurant.commande.accepter": "Commande acceptée : le client est prévenu",
-    "restaurant.commande.refuser": "Commande refusée : le client est prévenu",
-    "restaurant.commande.statut": "Commande mise à jour",
-    "restaurant.commande.payee": "Commande marquée comme payée",
-    "restaurant.commande.courseCommandee": "Course notée comme commandée",
-    "restaurant.commande.envoyerLivreurs": "Course envoyée aux livreurs",
-    "restaurant.commande.remboursee": "Remboursement noté",
-    "restaurant.commande.renvoyerCaisse": "Commande renvoyée à la caisse",
-    "restaurant.commande.creerCourse": "Course demandée",
-    "restaurant.commande.annulerCourse": "Course annulée",
-    "restaurant.commande.livreur": "Livreur enregistré",
+    accepter: "Commande acceptée : le client est prévenu",
+    refuser: "Commande refusée : le client est prévenu",
+    statut: "Commande mise à jour",
+    payee: "Commande marquée comme payée",
+    courseCommandee: "Course notée comme commandée",
+    envoyerLivreurs: "Course envoyée aux livreurs",
+    remboursee: "Remboursement noté",
+    renvoyerCaisse: "Commande renvoyée à la caisse",
+    creerCourse: "Course demandée",
+    annulerCourse: "Course annulée",
+    livreur: "Livreur enregistré",
   };
 
   async function action(nom: string, payload: Record<string, unknown>) {
     setOccupe(String(payload.id));
     setErreur(null);
-    const r = await ecrireDashboard(nom, payload);
+    const r = await ecrireDashboard(`${metier}.commande.${nom}`, payload);
     setOccupe(null);
     if (!r.ok) {
       setErreur(r.error);
       router.refresh();
       return false;
     }
-    const succes = nom === "restaurant.commande.reclamation" ? (payload.reclamation ? "Réclamation notée" : "Réclamation retirée") : SUCCES_ACTIONS[nom];
+    const succes = nom === "reclamation" ? (payload.reclamation ? "Réclamation notée" : "Réclamation retirée") : SUCCES_ACTIONS[nom];
     if (succes) notifier.succes(succes);
     router.refresh();
     return true;
@@ -285,12 +302,12 @@ export function EcranCommandes({
           </h1>
           {etablissements.length > 1 && (
             <ListeDeroulante
-              label="Établissement"
+              label={fiche.lieu}
               className="[&_label]:sr-only"
               value={etablissement.id}
               onChange={(e) =>
                 router.push(
-                  `/dashboard/restaurant/commandes?e=${e.target.value}`,
+                  `${fiche.chemin}/commandes?e=${e.target.value}`,
                 )
               }
             >
@@ -342,7 +359,7 @@ export function EcranCommandes({
             .slice(0, 3)
             .map((c) => {
               const r = restantesAcceptation(c);
-              return `Commande ${numeroCourt(c.numero)} : ${r > 0 ? `refus automatique dans ${r} min` : "refus automatique imminent"}${c.paiement_statut === "payee" ? " (client remboursé)" : ""}`;
+              return `Commande ${numeroCourt(c.numero)} : ${r > 0 ? `refus automatique dans ${fiche.duree(r)}` : "refus automatique imminent"}${c.paiement_statut === "payee" ? " (client remboursé)" : ""}`;
             })
             .join(" · ")}
           {" "}— acceptez-la maintenant.
@@ -355,14 +372,14 @@ export function EcranCommandes({
           titre="Aucune commande en cours"
           aide={
             etablissement.actives
-              ? "Les commandes prises par votre assistant sur WhatsApp, Messenger et Instagram arrivent ici en direct. Activez le son pour être prévenu."
-              : "La prise de commande par l'assistant n'est pas encore activée pour cet établissement."
+              ? fiche.videActif
+              : fiche.videInactif
           }
           action={
             !etablissement.actives ? (
               <Link
                 className="text-sm font-medium text-bleu-texte hover:underline"
-                href="/dashboard/restaurant/reglages?vue=commandes"
+                href={`${fiche.chemin}/reglages?vue=commandes${metier === "commerce" && etablissements.length > 1 ? `&e=${etablissement.id}` : ""}`}
               >
                 Activer la prise de commande
               </Link>
@@ -455,7 +472,7 @@ export function EcranCommandes({
             ? `Accepter la commande ${numeroCourt(acceptation.commande.numero)}`
             : ""
         }
-        description="Le client reçoit un message avec l'heure prévue."
+        description={fiche.acceptation === "delai" ? "Le client reçoit un message avec le délai annoncé." : "Le client reçoit un message avec l'heure prévue."}
         onFermer={() => setAcceptation(null)}
         largeur="sm"
         actions={
@@ -468,9 +485,9 @@ export function EcranCommandes({
               onClick={async () => {
                 if (
                   acceptation &&
-                  (await action("restaurant.commande.accepter", {
+                  (await action("accepter", {
                     id: acceptation.commande.id,
-                    minutes: Number(acceptation.minutes),
+                    ...(fiche.acceptation === "delai" ? { delai: acceptation.delai } : { minutes: Number(acceptation.minutes) }),
                   }))
                 )
                   setAcceptation(null);
@@ -481,7 +498,17 @@ export function EcranCommandes({
           </>
         }
       >
-        {acceptation && (
+        {acceptation && fiche.acceptation === "delai" && (
+          <Champ
+            label={acceptation.commande.mode === "livraison" ? "Délai de livraison (facultatif)" : "Retrait possible (facultatif)"}
+            placeholder={acceptation.commande.mode === "livraison" ? "demain dans la journée" : "à partir de demain 10 h"}
+            maxLength={80}
+            aide="Annoncé au client tel que vous l'écrivez."
+            value={acceptation.delai}
+            onChange={(e) => setAcceptation({ ...acceptation, delai: e.target.value })}
+          />
+        )}
+        {acceptation && fiche.acceptation === "preparation" && (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
               {[10, 15, 20, 30, 45, 60].map((m) => (
@@ -537,7 +564,7 @@ export function EcranCommandes({
             ? `Refuser la commande ${numeroCourt(refus.commande.numero)}`
             : ""
         }
-        description="Le client reçoit un message adapté au motif (modifiable dans Réglages → Expérience). Le texte d'un autre motif reste interne."
+        description={fiche.refus.description}
         onFermer={() => setRefus(null)}
         largeur="sm"
         actions={
@@ -553,7 +580,7 @@ export function EcranCommandes({
               onClick={async () => {
                 if (
                   refus &&
-                  (await action("restaurant.commande.refuser", {
+                  (await action("refuser", {
                     id: refus.commande.id,
                     type: refus.type,
                     produit: refus.type === "rupture" ? refus.produit : undefined,
@@ -582,16 +609,16 @@ export function EcranCommandes({
                   checked={refus.type === m.code}
                   onChange={() => setRefus({ ...refus, type: m.code })}
                 />
-                {m.libelle}
+                {fiche.refus.motifs[m.code] ?? m.libelle}
               </label>
             ))}
             {refus.type === "rupture" && (
               <ListeDeroulante
-                label="Produit en rupture"
+                label={fiche.refus.produit}
                 value={refus.produit}
                 onChange={(e) => setRefus({ ...refus, produit: e.target.value })}
               >
-                {[...new Set(refus.commande.articles.map((a) => a.nom))].map((nom) => (
+                {[...new Set(refus.commande.articles.map(nomArticle))].map((nom) => (
                   <option key={nom} value={nom}>
                     {nom}
                   </option>
@@ -612,6 +639,9 @@ export function EcranCommandes({
     </div>
   );
 }
+
+// Nom de l'article dans un refus : une boutique précise la taille ou la couleur.
+const nomArticle = (a: Commande["articles"][number]) => (estArticleBoutique(a) ? libelleArticle(a) : a.nom);
 
 function CarteCommande({
   c,
@@ -651,7 +681,10 @@ function CarteCommande({
   onReclamation: () => void;
 }) {
   const [copie, setCopie] = useState(false);
-  const Icone = ICONES_MODE[c.mode];
+  const fiche = FICHES_METIER[c.metier === "commerce" ? "commerce" : "restaurant"];
+  const boutique = fiche.code === "commerce";
+  const Icone = boutique && c.mode === "a_emporter" ? Store : ICONES_MODE[c.mode];
+  const maps = boutique && c.mode === "livraison" ? (c.adresse?.lien_maps ?? lienMaps(c.adresse)) : null;
   const suivant = TRANSITIONS[c.statut];
   const prochaine: { statut: StatutCommande; libelle: string } | null =
     c.statut === "acceptee"
@@ -669,8 +702,10 @@ function CarteCommande({
     ([, s]) => s.moyen === "aucun" && s.erreur,
   );
   const nouvelle = c.statut === "nouvelle";
-  const lieu =
-    c.mode === "sur_place"
+  const delaiReglages = c.mode === "livraison" ? etablissement.delais?.livraison : etablissement.delais?.retrait;
+  const lieu = boutique
+    ? c.delai_annonce || delaiReglages || "Délai à convenir"
+    : c.mode === "sur_place"
       ? c.table_nom
         ? /^\d+$/.test(c.table_nom)
           ? `Table ${c.table_nom}`
@@ -691,13 +726,13 @@ function CarteCommande({
             {numeroCourt(c.numero)}
           </p>
           <p className="text-xs text-texte-secondaire">
-            {heure(c.created_at, fuseau)} · {depuis(c.created_at, maintenant)}
+            {(boutique ? jourEtHeure : heure)(c.created_at, fuseau)} · {depuis(c.created_at, maintenant)}
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 whitespace-nowrap">
           <Pastille ton={c.mode === "livraison" ? "info" : "neutre"}>
             <Icone className="h-3 w-3" aria-hidden="true" />
-            {LIBELLES_MODE[c.mode]}
+            {fiche.modes[c.mode]}
           </Pastille>
           {!nouvelle && c.statut !== "terminee" && (
             <span className="text-xs text-texte-secondaire">
@@ -743,7 +778,7 @@ function CarteCommande({
         </div>
       )}
       <p className="mt-2 text-sm font-semibold text-encre">{lieu}</p>
-      {c.pret_estime_le && !["terminee", "en_livraison"].includes(c.statut) && (
+      {c.pret_estime_le && !boutique && !["terminee", "en_livraison"].includes(c.statut) && (
         <p className="text-xs text-texte-secondaire">
           Prête vers {heure(c.pret_estime_le, fuseau)}
           {c.heure_confirmee_caisse && (
@@ -765,6 +800,25 @@ function CarteCommande({
           </span>
         </p>
       )}
+      {boutique && (maps || c.telephone_client || c.conversation_id) && (
+        <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-bleu-texte">
+          {maps && (
+            <a href={maps} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-1">
+              <MapPin className="h-3 w-3" aria-hidden="true" /> Itinéraire
+            </a>
+          )}
+          {c.telephone_client && (
+            <a href={`tel:${c.telephone_client}`} className="inline-flex min-h-8 items-center gap-1">
+              <Phone className="h-3 w-3" aria-hidden="true" /> {c.telephone_client}
+            </a>
+          )}
+          {c.conversation_id && (
+            <Link href={`/dashboard/messages?c=${c.conversation_id}`} className="inline-flex min-h-8 items-center gap-1">
+              <MessageCircle className="h-3 w-3" aria-hidden="true" /> Conversation
+            </Link>
+          )}
+        </p>
+      )}
 
       <ul className="mt-3 space-y-1.5 border-t border-bordure pt-2">
         {c.articles.map((a) => (
@@ -773,11 +827,12 @@ function CarteCommande({
               {a.quantite} ×
             </span>{" "}
             <span className="text-encre">{a.nom}</span>
-            {(a.options.length > 0 || a.choix.length > 0) && (
+            {(a.options.length > 0 || a.choix.length > 0 || reference(a)) && (
               <p className="pl-5 text-xs text-texte-secondaire">
                 {[
                   ...a.choix.map((x) => x.nom),
                   ...a.options.map((o) => o.nom),
+                  ...(reference(a) ? [`réf. ${reference(a)}`] : []),
                 ].join(" · ")}
               </p>
             )}
@@ -826,7 +881,7 @@ function CarteCommande({
                 ? "Remboursée"
                 : c.paiement_mode === "en_ligne"
                   ? "Lien de paiement envoyé"
-                  : libellePaiement(c.paiement_mode)}
+                  : boutique && c.paiement_mode === "sur_place" ? "En boutique" : libellePaiement(c.paiement_mode)}
         </Pastille>
       </div>
       {c.paiement_fournisseur && c.paiement_statut !== "a_payer" && (
@@ -996,7 +1051,7 @@ function CarteCommande({
             {prochaine.libelle}
           </Bouton>
         )}
-        {c.statut === "acceptee" && (
+        {(c.statut === "acceptee" || (boutique && c.statut === "en_preparation")) && (
           <Bouton variante="discret" disabled={occupe} onClick={onRefuser}>
             Refuser
           </Bouton>
@@ -1013,7 +1068,7 @@ function CarteCommande({
         )}
         {/* R4 : une réclamation empêche la demande d'avis Google. */}
         {!nouvelle && !["refusee", "annulee"].includes(c.statut) && (
-          <Bouton variante="discret" taille="petit" disabled={occupe} onClick={onReclamation} title={c.reclamation_le ? "Retirer la réclamation" : "Le client se plaint : aucune demande d'avis ne lui sera envoyée pour cette commande."}>
+          <Bouton variante="discret" taille="petit" disabled={occupe} onClick={onReclamation} title={c.reclamation_le ? "Retirer la réclamation" : boutique ? "Le client se plaint : la commande est repérée sur cet écran." : "Le client se plaint : aucune demande d'avis ne lui sera envoyée pour cette commande."}>
             {c.reclamation_le ? "Réclamation signalée · retirer" : "Réclamation"}
           </Bouton>
         )}

@@ -13,7 +13,7 @@ import { formaterPrix, type Devise } from "@/lib/restaurant/menu-commun";
 import { gesteEnAttente } from "@/lib/restaurant/reclamations";
 import { BoutonLien, Carte, Compteur, PageVide, Pastille } from "@/components/ui";
 import { CarteDemarrage } from "./CarteDemarrage";
-import { BarrePause } from "./restaurant/BarrePause";
+import { BarrePause } from "@/components/commandes/BarrePause";
 import { BlocBoutique, donneesBoutique } from "./BlocBoutique";
 import { Chiffre, decalerJour, EnTeteBloc, formater, LIBELLES_CANAL, premierPrenom, quand, un, type Contact } from "./AccueilClassique";
 

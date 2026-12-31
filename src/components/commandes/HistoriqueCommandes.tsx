@@ -81,7 +81,7 @@ export function HistoriqueCommandes({ commandes, filtres, fuseau, etablissementI
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <span className="text-sm font-semibold tabular-nums text-encre">{formaterPrix(c.total, c.devise)}</span>
                 <Pastille ton={TON[c.statut]}>{STATUTS_COMMANDE.find((s) => s.code === c.statut)?.libelle}</Pastille>
-                <Pastille ton={TON_PAIEMENT[c.paiement_statut]}>{c.paiement_statut === "a_payer" ? libellePaiement(c.paiement_mode) : STATUTS_PAIEMENT.find((s) => s.code === c.paiement_statut)?.libelle}</Pastille>
+                <Pastille ton={TON_PAIEMENT[c.paiement_statut]}>{c.paiement_statut === "a_payer" ? (module === "commerce" && c.paiement_mode === "sur_place" ? "En boutique" : libellePaiement(c.paiement_mode)) : STATUTS_PAIEMENT.find((s) => s.code === c.paiement_statut)?.libelle}</Pastille>
               </div>
             </li>
           ))}

@@ -44,7 +44,7 @@ export default async function CataloguePage({ searchParams }: { searchParams: Pr
     <div key={courante.id} className="mx-auto max-w-6xl">
       <EnTetePage
         titre="Catalogue"
-        description="Vos produits, leurs variantes et leurs prix. La prise de commande sur WhatsApp arrivera à l'étape suivante."
+        description="Vos produits, leurs variantes et leurs prix. L'assistant s'appuie sur ce catalogue pour prendre les commandes de vos clients."
         actions={
           vide ? undefined : (
             <>

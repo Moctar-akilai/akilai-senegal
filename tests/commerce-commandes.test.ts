@@ -387,7 +387,7 @@ describe("questions libres : l'IA cherche, le serveur écrit", () => {
 });
 
 describe("réglages et cloisonnement", () => {
-  it("module inactif, autre numéro, commandes désactivées ou pause : aucune prise de commande", async () => {
+  it("module inactif, autre numéro, commandes désactivées : aucune prise de commande", async () => {
     const entree = { gestionnaireId: G, conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO }, contact: { nom: null, telephone: null }, historique: [], maintenant: new Date(DEBUT) };
     const lire = (b: BaseBoutique, e = entree) => chargerCommerce(b.client(), e, { commandesSuspendues: async () => false });
     expect(await lire(boutiqueDemo())).not.toBeNull();
@@ -400,7 +400,7 @@ describe("réglages et cloisonnement", () => {
     expect(await chargerCommerce(boutiqueDemo().client(), entree, { commandesSuspendues: async () => true })).toBeNull();
   });
 
-  it("activation : numéro, zone et moyen de paiement exigés ; acceptation automatique jamais activée", async () => {
+  it("activation : numéro, zone et moyen de paiement exigés ; acceptation automatique seulement si elle est cochée", async () => {
     const b = boutiqueDemo({ devise: "EUR", etablissement: { commandes_actives: false, paiement: { sur_place: false }, livraison: { zones: [] } } });
     const valeurs = { commandes_actives: true, modes: ["livraison"], channel_account_id: NUMERO, delai_acceptation_minutes: 1440, reglages_commerce: {} };
     const enregistrer = (v: object, section = "commande") => enregistrerReglagesBoutique(b.client(), G, { etablissement_id: B, section, valeurs: v });
@@ -412,5 +412,7 @@ describe("réglages et cloisonnement", () => {
     await enregistrer({ sur_place: true, en_ligne: {} }, "paiement");
     expect(await enregistrer({ ...valeurs, modes: ["a_emporter"] })).toBe(NUMERO);
     expect(b.table("restaurant_etablissements")[0]).toMatchObject({ commandes_actives: true, acceptation_auto_payees: false });
+    await enregistrer({ ...valeurs, modes: ["a_emporter"], acceptation_auto_payees: true });
+    expect(b.table("restaurant_etablissements")[0]).toMatchObject({ acceptation_auto_payees: true });
   });
 });

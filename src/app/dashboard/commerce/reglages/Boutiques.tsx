@@ -21,6 +21,11 @@ export function Boutiques({ boutiques, adresses }: { boutiques: Boutique[]; adre
   const [aSupprimer, setASupprimer] = useState<Boutique | null>(null);
   const adresse = s ? adresses.find((a) => a.id === s.adresse_id) : undefined;
 
+  const nomAdresse = (id: string | null) => {
+    const a = adresses.find((x) => x.id === id);
+    return a ? `${a.nom} · ${a.adresse}` : "Aucune adresse";
+  };
+
   function nouvelle() {
     const devise = boutiques[0]?.devise ?? "XOF";
     setS({ nom: "", adresse_id: null, devise, fuseau_horaire: boutiques[0]?.fuseau_horaire ?? fuseauPropose({ devise }) });
@@ -42,7 +47,7 @@ export function Boutiques({ boutiques, adresses }: { boutiques: Boutique[]; adre
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="grid gap-4 md:grid-cols-2 [&>*]:min-w-0">
         {boutiques.map((b) => (
           <Carte key={b.id}>
@@ -54,21 +59,18 @@ export function Boutiques({ boutiques, adresses }: { boutiques: Boutique[]; adre
                 <h2 className="truncate font-display text-base font-semibold text-encre">{b.nom}</h2>
                 <p className="mt-0.5 flex items-center gap-1 text-sm text-texte-secondaire">
                   <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{adresses.find((a) => a.id === b.adresse_id)?.adresse ?? "Aucune adresse"}</span>
+                  <span className="truncate">{nomAdresse(b.adresse_id)}</span>
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Pastille>{b.devise === "XOF" ? "F CFA" : "Euro"}</Pastille>
                   <Pastille>{libelleFuseauIana(b.fuseau_horaire)}</Pastille>
                 </div>
-                <Link href={`/dashboard/commerce/catalogue?e=${b.id}`} className="mt-3 inline-block text-sm font-medium text-bleu-texte">
-                  Voir le catalogue
-                </Link>
               </div>
-              <Bouton variante="discret" className="!px-2" aria-label={`Modifier ${b.nom}`} onClick={() => setS({ ...b })}>
+              <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Modifier ${b.nom}`} onClick={() => setS({ ...b })}>
                 <Pencil className="h-4 w-4" aria-hidden="true" />
               </Bouton>
               {boutiques.length > 1 && (
-                <Bouton variante="discret" className="!px-2" aria-label={`Supprimer ${b.nom}`} onClick={() => setASupprimer(b)}>
+                <Bouton variante="discret" taille="petit" className="!px-2" aria-label={`Supprimer ${b.nom}`} onClick={() => setASupprimer(b)}>
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Bouton>
               )}

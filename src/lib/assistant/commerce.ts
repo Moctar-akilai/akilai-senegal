@@ -68,6 +68,7 @@ import {
   idCourt,
   LIMITES_COMMANDE,
   modesProposes,
+  libelleHeureSuivi,
   normaliser,
   numeroCourt,
   paiementsPossibles,
@@ -145,6 +146,8 @@ const zonesLues = (zones: ZoneLivraison[]) => zones.map((z) => (z.type === "quar
 
 const PHRASE_TRANSFERT = "Je regarde ça et je te réponds ici très vite.";
 
+const enPause = (b: EtablissementCommande, maintenant: Date) => !!b.reglages.pause_jusqu_au && Date.parse(b.reglages.pause_jusqu_au) > maintenant.getTime();
+
 // null : pas de boutique sur ce numéro (ou module inactif, prise de commande
 // désactivée ou suspendue).
 export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCommerce, deps: DependancesCommerce = {}): Promise<ExtensionMetier | null> {
@@ -153,7 +156,7 @@ export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCo
   const [modules, toutes] = await Promise.all([modulesActifs(supabase, g), etablissementsCommande(supabase, g, "commerce")]);
   if (!modules.includes("commerce")) return null;
   const boutiques = toutes
-    .filter((e) => e.reglages.commandes_actives && e.reglages.channel_account_id === conversation.channel_account_id && !(e.reglages.pause_jusqu_au && Date.parse(e.reglages.pause_jusqu_au) > maintenant.getTime()))
+    .filter((e) => e.reglages.commandes_actives && e.reglages.channel_account_id === conversation.channel_account_id)
     .map((e) => ({ ...e, reglages: { ...e.reglages, livraison: { ...e.reglages.livraison, zones: zonesLues(e.reglages.livraison.zones) }, modes: modesProposes(e.reglages).filter((m) => m !== "sur_place" && paiementsPossibles(m, e.reglages.paiement, !!e.reglages.paiement_connecte).length > 0) } }))
     .filter((e) => e.reglages.modes.length > 0);
   if (!boutiques.length) return null;
@@ -181,7 +184,7 @@ export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCo
   const dernier = [...entree.historique].reverse().find((m) => m.direction === "entrant");
   const choix = choixInteractif(dernier?.metadonnees);
   const choisie = new RegExp(`^BOUTIQUE:(${UUID})$`, "i").exec(choix ?? "")?.[1];
-  const boutique = boutiques.find((b) => b.id === (choisie ?? existant?.etablissement_id)) ?? boutiques[0];
+  const boutique = boutiques.find((b) => b.id === (choisie ?? existant?.etablissement_id)) ?? boutiques.find((b) => !enPause(b, maintenant)) ?? boutiques[0];
   if (choisie && existant && existant.etablissement_id !== boutique.id) {
     // Une autre boutique : autre catalogue, panier vide.
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id).eq("gestionnaire_id", g);
@@ -263,6 +266,25 @@ class Conduite {
     return mode === "livraison" ? this.e.reglages.delai_livraison : mode === "a_emporter" ? this.e.reglages.delai_retrait : null;
   }
 
+  // --- Pause des commandes ----------------------------------------------------
+  // Articles et questions restent possibles ; aucune commande n'est prise. Au-
+  // delà d'une journée (« jusqu'à la reprise »), aucune heure n'est annoncée.
+  private pause(): string | null {
+    const { boutique } = this.e;
+    const { maintenant } = this.entree;
+    if (!enPause(boutique, maintenant)) return null;
+    const fin = new Date(boutique.reglages.pause_jusqu_au!);
+    const courte = fin.getTime() - maintenant.getTime() <= 24 * 3600_000;
+    return `Je ne prends pas de commande pour le moment 🙏 ${courte ? `Écris-moi à partir de ${libelleHeureSuivi(fin, maintenant, boutique.fuseau_horaire)}` : "Écris-moi un peu plus tard"} et je m'en occupe.`;
+  }
+
+  private enAttente(): string {
+    this.etapePosee = null;
+    this.boutons(BOUTON_CATALOGUE, BOUTON_PANIER);
+    const fin = Date.parse(this.r.pause_jusqu_au!) - this.entree.maintenant.getTime();
+    return this.dire(`${this.pause()}${fin < 12 * 3600_000 ? " Ton panier est gardé." : ""}`);
+  }
+
   // --- Panier -----------------------------------------------------------------
 
   private async lireProduits(ids: string[]) {
@@ -340,6 +362,8 @@ class Conduite {
   // --- Vitrine ------------------------------------------------------------------
 
   private async vitrine(page = 1, debut?: string): Promise<string> {
+    const pause = page === 1 && !(this.e.boutiques.length > 1 && !this.p.etablissement_choisi) ? this.pause() : null;
+    if (pause) debut = `${debut ?? this.accueil()} ${pause}`.trim();
     if (this.e.boutiques.length > 1 && !this.p.etablissement_choisi) {
       this.pieces.interactif = { type: "liste", bouton: "Choisir", items: this.e.boutiques.slice(0, 10).map((b) => ({ id: `BOUTIQUE:${b.id}`, titre: titreLigne(b.nom) })) };
       return this.dire(`${debut ?? "Avec plaisir ! 😊"} Dans quelle boutique veux-tu commander ?`);
@@ -751,6 +775,7 @@ class Conduite {
   // Suite de la commande : question manquante, sinon récapitulatif.
   private async suite(): Promise<string> {
     if (!this.p.articles.length) return this.vitrine(1);
+    if (this.pause()) return this.enAttente();
     const q = this.question();
     if (q) {
       const t = this.poser(q);
@@ -784,6 +809,7 @@ class Conduite {
   private async confirmer(): Promise<string> {
     const p = this.p;
     if (!p.articles.length || !p.id) return this.apresCommande() ?? this.vitrine(1);
+    if (this.pause()) return this.enAttente();
     if (this.question() || p.recap_empreinte !== this.empreinte() || this.avis.length) return this.suite();
     const g = this.entree.gestionnaireId;
     // Un seul message confirme ce panier (double appui, deux messages ensemble).
@@ -1374,6 +1400,7 @@ class Conduite {
       `- Livraison : ${this.modes.includes("livraison") ? `${zones || "aucune zone"}${r.livraison.minimum ? ` ; à partir de ${this.prix(r.livraison.minimum)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${this.prix(r.livraison.seuil_gratuit)}` : ""}${this.e.reglages.delai_livraison ? ` ; délai : ${this.e.reglages.delai_livraison}` : ""}` : "je ne livre pas"}.`,
       `- Retrait : ${this.modes.includes("a_emporter") ? `en boutique${this.e.adresseBoutique ? `, ${this.e.adresseBoutique}` : ""}${this.e.reglages.delai_retrait ? ` ; délai : ${this.e.reglages.delai_retrait}` : ""}` : "pas de retrait en boutique"}.`,
       `- Paiement : ${paiements}.`,
+      ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». Tu peux présenter les articles et répondre à ses questions.`] : []),
       `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
       ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${etatCommandeBoutique(c, this.e.adresseBoutique)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
     ];
