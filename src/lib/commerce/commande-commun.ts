@@ -110,13 +110,15 @@ export function choixDepuisId(p: Produit, cle: string): number[] | null {
 // d'abord : « bleu marine » n'est pas « bleu »).
 export function valeursCitees(p: Produit, texte: string): (number | null)[] {
   let n = ` ${normaliser(texte)} `;
+  // « s'il te plaît », « l'autre », « m'envoyer » : ni S, ni L, ni M.
+  const seules = ` ${normaliser(texte.replace(/(?<![\p{L}\d])[a-z]['’]/giu, " ")).replace(/\bs il (te|vous) plait\b/g, " ")} `;
   return p.axes.map((axe) => {
     const trouvees = axe.valeurs
       .map((v, i) => ({ i, n: normaliser(v) }))
       .filter((x) => x.n)
       .sort((a, b) => b.n.length - a.n.length)
       .filter((x) => {
-        if (!n.includes(` ${x.n} `)) return false;
+        if (!n.includes(` ${x.n} `) || (x.n.length === 1 && !seules.includes(` ${x.n} `))) return false;
         n = n.replaceAll(` ${x.n} `, "  ");
         return true;
       });
@@ -144,6 +146,18 @@ export function questionAxe(nom: string): string {
 
 // « Bienvenue chez Awa Mode ! » (nom déjà écrit « Chez Awa Mode » compris).
 export const bienvenue = (boutique: string) => `Bienvenue chez ${boutique.trim().replace(/^chez\s+/i, "")} !`;
+
+// Invitation unique devant les articles (jamais le mot « menu »).
+export const INVITATION_ARTICLES = "Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇";
+
+// « Disponible en beige, taille 34. » : la couleur d'abord et sans son nom.
+export function phraseDisponible(axes: { nom: string }[], valeurs: string[]): string {
+  const couleur = (i: number) => /^(couleur|coloris|teinte)s?$/.test(normaliser(axes[i].nom));
+  const rangs = axes.map((_, i) => i).filter((i) => valeurs[i]?.trim());
+  if (!rangs.length) return "";
+  const dites = [...rangs.filter(couleur), ...rangs.filter((i) => !couleur(i))].map((i) => (couleur(i) ? valeurs[i].charAt(0).toLowerCase() + valeurs[i].slice(1) : `${axes[i].nom.toLowerCase()} ${valeurs[i]}`));
+  return `Disponible en ${dites.join(", ")}.`;
+}
 
 // --- Panier -----------------------------------------------------------------------
 
@@ -184,13 +198,25 @@ export const titreLigne = (t: string) => couper(t, 24);
 
 // --- Intention du client -----------------------------------------------------------
 
+// Le client veut commander, sans dire quoi (« Je voudrai commander », « je
+// veu comander svp », « on peut passer une nouvelle commande ? »).
+const POLITESSES = /\b(bonjour|bonsoir|salut|salam|hello|coucou|bjr|slt|alors|ok|oui|merci|stp|svp|s il (te|vous) plait|maintenant|encore|a nouveau|de nouveau|une autre fois|aujourd hui|en ligne|ici|chez (toi|vous)|quelque chose|autre chose|un truc|des articles|un article|un autre article|d autres articles)\b/g;
+const COMMANDER = "(?:re ?)?(?:com+[ae]nd(?:er|e|ez|ee|é)|acheter|achete)";
+export function intentionCommander(t: string | null | undefined): boolean {
+  const n = normaliser(t ?? "").replace(POLITESSES, " ").replace(/\s+/g, " ").trim();
+  if (!n || n.length > 90) return false;
+  if (new RegExp(`^(?:(?:je|j|on|moi) )?(?:(?:peux|peut|pourrais|pourrai|puis je|voudrai\\w*|voudrez|voulais|voulai|veux|veut|veu|vx|souhait\\w*|aimerai\\w*|vais|viens|aurais aime) )?(?:bien )?${COMMANDER}$`).test(n)) return true;
+  if (new RegExp(`^(?:comment|est ce que|c est possible de|possible de)\\b.{0,25}\\b${COMMANDER}$`).test(n)) return true;
+  return /^(.{0,30}\b)?(passer|passe|faire|fais|refaire|lancer|prendre)( (une|ma|la|d))?( (nouvelle|autre|petite))? com+[ae]nde$/.test(n) || /^((une|la) )?((nouvelle|autre|petite) )?com+[ae]nde$/.test(n);
+}
+
 export function demandeCatalogue(t: string | null | undefined): boolean {
   const n = normaliser(t ?? "");
   if (!n || n.length > 90) return false;
-  if (/^(une |nouvelle )?commande( (stp|svp|s il (te|vous) plait))?$/.test(n)) return true;
   // « Où en est ma commande », « ma commande n'est pas arrivée » : jamais.
   if (/\bma commande\b/.test(n) && !/\b(passer|faire) ma commande\b/.test(n)) return false;
   return (
+    intentionCommander(t) ||
     /\b(je (veux|voudrais|souhaite|souhaiterais|aimerais) (commander|acheter)|passer (une |ma )?commande|faire (une |ma )?commande|j aimerais (commander|acheter))$/.test(n) ||
     /\b(voir|montre|montrez|envoie|envoyez)\b.*\b(catalogue|produits|articles|collection|boutique|nouveautes|menu)\b/.test(n) ||
     /^(le |votre |ton )?(catalogue|produits|articles|collection|boutique|menu)$/.test(n) ||

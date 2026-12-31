@@ -19,10 +19,10 @@ const AUTOMATISATION = {
 type Appel = { outils?: { nom: string; args: unknown }[]; texte?: string };
 export const net = (t: string) => t.replace(/[\u00a0\u202f]/g, " ");
 // Mots qu'un client ne doit jamais lire.
-export const INTERDITS = /\b(vous|votre|vos|nous|notre|l'équipe|équipe|stock|réserv\w*|tableau de bord|système|valid\w*|outil|cuisine|commerçant)\b/i;
+export const INTERDITS = /\b(vous|votre|vos|nous|notre|l'équipe|équipe|stock|réserv\w*|tableau de bord|système|valid\w*|outil|cuisine|commerçant|menus?)\b/i;
 
-export function conversation(b: BaseBoutique, opts: { deps?: DependancesCommerce; conv?: string } = {}) {
-  let instant = DEBUT;
+export function conversation(b: BaseBoutique, opts: { deps?: DependancesCommerce; conv?: string; debut?: number } = {}) {
+  let instant = opts.debut ?? DEBUT;
   const envois: { texte: string; interactif?: Interactif; photo?: string; carte?: string }[] = [];
   const invites: string[] = [];
   async function dire(texte: string, o: { choix?: string; position?: { latitude: number; longitude: number }; ia?: Appel[]; plusTard?: number; metadonnees?: object } = {}) {

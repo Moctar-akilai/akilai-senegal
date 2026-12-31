@@ -13,7 +13,7 @@ import { ReglagesCommande, ReglagesLivraisonBoutique, ReglagesPaiementBoutique }
 
 const VUES = [
   { id: "commandes", label: "Commandes" },
-  { id: "menu", label: "Menu WhatsApp" },
+  { id: "menu", label: "Catalogue WhatsApp" },
   { id: "livraison", label: "Livraison" },
   { id: "paiement", label: "Paiement" },
 ];
@@ -46,7 +46,7 @@ export default async function ReglagesBoutiquePage({ searchParams }: { searchPar
   }
   return (
     <div key={courante.id} className="mx-auto max-w-4xl">
-      <EnTetePage titre="Réglages de la boutique" description="La prise de commande par l'assistant, le menu WhatsApp, la livraison et le paiement." />
+      <EnTetePage titre="Réglages de la boutique" description="La prise de commande par l'assistant, le catalogue WhatsApp, la livraison et le paiement." />
       <div className="mb-4">
         <Onglets onglets={VUES.map((v) => ({ ...v, href: `/dashboard/commerce/reglages?vue=${v.id}${suffixe}` }))} actif={vue} label="Réglages" />
       </div>

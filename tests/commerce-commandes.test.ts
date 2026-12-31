@@ -28,7 +28,7 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
   it("rayon → robe avec photo → taille → couleur → panier → quartier → récapitulatif → confirmation → acceptation → suivi", async () => {
     const b = boutiqueDemo();
     const c = conversation(b);
-    expect((await c.dire("Bonjour, je veux voir vos produits")).texte).toBe("Bienvenue chez Awa Mode ! Choisis un rayon, ou écris-moi ce que tu cherches 👇");
+    expect((await c.dire("Bonjour, je veux voir vos produits")).texte).toBe("Bienvenue chez Awa Mode ! Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇");
     const articles = await c.toucher("Mode femme");
     expect(articles.interactif).toMatchObject({ items: [{ titre: "Robe Awa", description: expect.stringMatching(/15.000 F CFA · S, M/) }] });
     const fiche = await c.toucher("Robe Awa");
@@ -125,7 +125,7 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     expect((await c.toucher("3")).texte).toMatch(/30 000 F CFA/);
     await c.toucher("Modifier");
     await c.toucher("3 × Sac cabas");
-    expect((await c.toucher("Retirer du panier")).texte).toMatch(/Choisis un rayon/);
+    expect((await c.toucher("Retirer du panier")).texte).toMatch(/Découvre nos articles/);
   });
 });
 

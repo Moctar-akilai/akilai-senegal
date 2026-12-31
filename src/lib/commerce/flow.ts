@@ -113,7 +113,7 @@ export async function etatMenuBoutique(supabase: SupabaseClient, gestionnaireId:
   return {
     statut: !l ? "non_configure" : l.statut,
     enLigne,
-    erreur: l?.statut === "erreur" ? messageFlowPourClient(l.erreur_code, l.erreur) : null,
+    erreur: l?.statut === "erreur" ? messageCatalogue(l.erreur_code, l.erreur) : null,
     detail: l?.statut === "erreur" ? detailRefusMeta(l.erreur) : [],
     publie_le: l?.publie_le ?? null,
     aRepublier: !!l?.flow_id && (!enLigne || !memeAccueil(actuel, lireAccueilBoutique(l.accueil))),
@@ -146,7 +146,7 @@ export async function publierFlowBoutique(supabase: SupabaseClient, gestionnaire
   if (!c || c.canal !== "whatsapp" || c.numero_interne) throw new ErreurFlow("Numéro WhatsApp introuvable.");
   if (!c.waba_id || !c.phone_number_id) throw new ErreurFlow("Ce numéro n'est pas encore relié à son compte WhatsApp Business chez Meta.");
   deps = await depsDuCompte(supabase, c.id, deps);
-  if (!deps.jeton && !jetonMetaDisponible()) throw new ErreurFlow("Le menu WhatsApp n'est pas encore disponible : la configuration Meta d'AkilAI est en cours.");
+  if (!deps.jeton && !jetonMetaDisponible()) throw new ErreurFlow("Le catalogue WhatsApp n'est pas encore disponible : la configuration Meta d'AkilAI est en cours.");
 
   const accueil = await accueilBoutiqueActuel(supabase, gestionnaireId, c.id);
   const json = construireFlowBoutique(accueil);
@@ -165,7 +165,7 @@ export async function publierFlowBoutique(supabase: SupabaseClient, gestionnaire
     } else {
       const cree = await appelGraph(`${c.waba_id}/flows`, { name: `AkilAI Boutique ${c.id.slice(0, 8)} v${VERSION_FLOW_BOUTIQUE}-${Date.now().toString(36)}`, categories: ["OTHER"], flow_json: JSON.stringify(json), endpoint_uri }, deps);
       flowId = typeof cree.id === "string" ? cree.id : null;
-      if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du menu.");
+      if (!flowId) throw new ErreurFlow("Meta n'a pas renvoyé l'identifiant du catalogue.");
       await maj({ flow_brouillon_id: flowId });
       const erreurs = Array.isArray(cree.validation_errors) ? (cree.validation_errors as { message?: string }[]) : [];
       if (erreurs.length) throw new ErreurFlow(messageValidationMeta(erreurs));
@@ -174,18 +174,21 @@ export async function publierFlowBoutique(supabase: SupabaseClient, gestionnaire
     await maj({ statut: "actif", flow_id: flowId, flow_brouillon_id: null, flow_version: VERSION_FLOW_BOUTIQUE, accueil, publie_le: new Date().toISOString() });
     return { flowId };
   } catch (e) {
-    const message = e instanceof ErreurFlow ? e.message : "Configuration du menu WhatsApp impossible pour le moment.";
+    const message = e instanceof ErreurFlow ? e.message : "Configuration du catalogue WhatsApp impossible pour le moment.";
     const code = e instanceof ErreurFlow ? e.code : null;
     const brouillon = flowId ?? /Flow ID:\s*(\d+)/.exec(message)?.[1] ?? null;
     console.error("[commerce] Publication du menu WhatsApp en échec", { compte: c.id, code, erreur: (e as Error)?.name });
     // Le menu déjà publié (flow_id) continue d'être envoyé.
     await maj({ statut: "erreur", erreur: message, erreur_code: code, ...(brouillon ? { flow_brouillon_id: brouillon } : {}) });
-    throw new ErreurFlow(messageFlowPourClient(code, message) ?? message, code);
+    throw new ErreurFlow(messageCatalogue(code, message) ?? message, code);
   } finally {
     // État réel chez Meta (statut, erreurs de validation, santé).
     if (flowId) await supabase.from("commerce_flows").update({ meta_diagnostic: await lireChamps(flowId, CHAMPS_FLOW.filter((x) => x !== "preview"), deps).catch(() => null) }).eq("channel_account_id", c.id);
   }
 }
+
+// Même explication que pour le Restaurant, avec les mots de la boutique.
+const messageCatalogue = (code: number | null, erreur: string | null) => messageFlowPourClient(code, erreur)?.replace(/reçoivent le menu/g, "reçoivent vos articles").replace(/\bmenu\b/g, "catalogue") ?? null;
 
 // Numéro de la boutique, pour les actions du tableau de bord.
 export async function numeroBoutique(supabase: SupabaseClient, gestionnaireId: string, boutiqueId: unknown): Promise<string> {
@@ -199,7 +202,7 @@ export async function numeroBoutique(supabase: SupabaseClient, gestionnaireId: s
 export async function apercuFlowBoutique(supabase: SupabaseClient, gestionnaireId: string, compte: string, deps: DepsGraph = {}): Promise<{ url: string }> {
   const l = await lireLigne(supabase, gestionnaireId, compte);
   const flowId = l?.flow_id ?? l?.flow_brouillon_id;
-  if (!flowId) throw new ErreurFlow("Aucun menu WhatsApp publié pour cette boutique.");
+  if (!flowId) throw new ErreurFlow("Aucun catalogue WhatsApp publié pour cette boutique.");
   const r = await lireGraph(flowId, "preview.invalidate(true)", await depsDuCompte(supabase, compte, deps));
   const url = (r.preview as { preview_url?: string } | undefined)?.preview_url;
   if (!url || !/^https:\/\//.test(url)) throw new ErreurFlow("Meta n'a pas renvoyé de lien d'aperçu.");

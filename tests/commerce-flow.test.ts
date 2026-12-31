@@ -95,7 +95,7 @@ describe("présentation des articles", () => {
     ["M", "S"].forEach((t, i) => b.inserer("commerce_variantes", { id: idVariante(ROBE, i), gestionnaire_id: G, etablissement_id: B, produit_id: ROBE, valeurs: [t, "Rouge"], cle: `${t}|rouge`, sku: t, prix: null, stock: 5, reserve: 0, actif: true, position: i }));
     const c = conversation(b);
     const m = await c.dire("je veux voir vos articles");
-    expect(m.texte).toBe("Bienvenue chez AkilAi ! Voici nos articles, choisis ce qui te plaît 👇");
+    expect(m.texte).toBe("Bienvenue chez AkilAi ! Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇");
     expect(m.interactif).toMatchObject({ items: [{ titre: "Manteau slim", description: expect.stringMatching(/S, M/) }] });
     const fiche = await c.toucher("Manteau slim");
     expect(fiche.texte).toBe("*Manteau slim* — 30 F CFA\n\nQuelle taille veux-tu ?");
@@ -140,7 +140,7 @@ describe("parcours dans le menu WhatsApp", () => {
   it("rayon → article → taille → couleur → quantité → panier → Valider ma commande → suite dans la conversation", async () => {
     const b = boutiqueAvecFlow();
     const { c, m, flow, etape } = await ouvrir(b);
-    expect(m.texte).toBe("Bienvenue chez Awa Mode ! Voici nos articles, choisis ce qui te plaît 👇");
+    expect(m.texte).toBe("Bienvenue chez Awa Mode ! Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇");
     // Liste gardée en repli.
     expect(flow).toMatchObject({ flowId: "222", bouton: "Voir les articles", repli: { type: "liste" } });
     expect((await etape("", undefined, "INIT")).screen).toBe("ACCUEIL");
