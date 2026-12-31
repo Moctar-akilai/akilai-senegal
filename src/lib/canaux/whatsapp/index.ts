@@ -1,3 +1,4 @@
+import { CONTENU_CONTINUER } from "@/lib/commandes/menu-suite";
 import { clesReponseFlow, lireReponseFlow } from "@/lib/restaurant/flows/flow-commun";
 import type { CapacitesCanal, CibleMessage, Connecteur, DemandeEnvoi, MessageCommun, TypeMessage } from "../types";
 import { FENETRE_SERVICE_CLIENT_MS, envoyerTexteLibreWhatsApp } from "@/lib/whatsapp/envoi";
@@ -128,6 +129,7 @@ export function messageCommunDepuisTwilio(params: ParamsTwilio): (MessageCommun 
       corps ||
       (localisation ? `(position partagée${localisation.adresse ? ` : ${localisation.adresse}` : ""})` : null) ||
       (idChoix ? titreChoix : null) ||
+      (flow?.continuer ? CONTENU_CONTINUER : null) ||
       (finFlow ? "(commande enregistrée depuis le menu WhatsApp)" : null) ||
       (type === "texte" || type === "audio" ? null : `(${LIBELLES_TYPE[type]})`),
     mediaUrl: nbMedias > 0 ? params.MediaUrl0 ?? null : null,

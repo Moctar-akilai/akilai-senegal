@@ -1,3 +1,4 @@
+import { ECRAN_SUCCES, fermerPourContinuer } from "@/lib/commandes/menu-suite";
 import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
@@ -641,7 +642,7 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
   const repondre = (r: unknown): ReponseEndpoint => {
     let rep = r as { screen?: string; data?: Record<string, unknown> } | null;
     const ecran = rep?.screen;
-    if (rep && ecran) {
+    if (rep && ecran && ecran !== ECRAN_SUCCES) {
       // Tous les champs déclarés de l'écran, et jamais un écran hors du routing_model.
       rep = { ...rep, data: (version === FLOW_VERSION_CLASSIQUE ? v3.donneesCompletes : donneesCompletes)(ecran, rep.data ?? {}) };
       if (d.action === "data_exchange" && !(version === FLOW_VERSION_CLASSIQUE ? v3.routePermise : routePermise)(d.screen, ecran)) console.error("[restaurant] Flow : écran hors du routing_model", { de: d.screen ?? null, vers: ecran });
@@ -838,7 +839,8 @@ export async function traiterRequeteFlow(supabase: SupabaseClient, channelAccoun
       return e ? repondre(e) : recapEcran(tour, `${a.nom} n'est plus disponible : ${tutoiement ? "retire-le" : "retirez-le"} en enregistrant`);
     }
     case "continuer":
-      return tour < TOURS_FLOW ? categoriesEcran(tour + 1) : recapEcran(tour);
+      // Dernier tour : menu fermé, un neuf est renvoyé dans la conversation.
+      return tour < TOURS_FLOW ? categoriesEcran(tour + 1) : repondre(fermerPourContinuer(jetonRecu));
     case "enregistrer":
       return panier.articles.length ? repondre(ecranFin(panier, menu.devise, { tutoiement })) : recapEcran(tour);
     case "rien":

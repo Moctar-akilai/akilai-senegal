@@ -176,6 +176,7 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
       const rep = await traiterRequeteFlow(client, "45f4ec7e-10e7-4e68-aa8b-ce45c4987cd9", r.corps, { menu: async () => MENU_V4, images: false });
       expect(rep.statut).toBe(200);
       const e = r.lire(rep.corps) as { screen: string; data: Record<string, unknown> };
+      if (e.screen === "SUCCESS") return e; // menu fermé par le serveur
       if (flowVersion === 3) {
         // Menu classique : route permise et champs déclarés de la v3.
         expect(v3.routePermise(de, e.screen), `${de} → ${e.screen}`).toBe(true);
@@ -252,11 +253,11 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     expect(elements(cat4).some((x) => x.id === "dernieres")).toBe(false);
     const recap = await etape("CATEGORIES_D", "data_exchange", appui(cat4, "Voir ma commande"));
     expect(recap.screen).toBe("RECAP_D");
-    // Dernier tour (TOURS_FLOW = 4) : ni Modifier ni Continuer, invitation à écrire ;
+    // Dernier tour (TOURS_FLOW = 4) : pas de Modifier, le lien ferme le menu pour en rouvrir un ;
     // « Valider ma commande · total » dans le bouton du bas.
-    expect(recap.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, complet: true, total: "Total : 46,00 € · 4 produits", bouton: "Valider ma commande · 46,00 €" });
+    expect(recap.data).toMatchObject({ continuer_visible: true, articles_visible: false, lignes_visible: true, complet: true, total: "Total : 46,00 € · 4 produits", bouton: "Valider ma commande · 46,00 €" });
     expect(String(recap.data.lignes).split("\n")).toHaveLength(3);
-    expect(String(recap.data.limite)).toBe("Pour ajouter d'autres plats, ferme le menu et écris-les-moi.");
+    expect(recap.data).toMatchObject({ message: "Tu peux valider maintenant ou ajouter d'autres plats 👇", limite: "Je te confirme le total juste après." });
 
     // Enregistrer (bouton du bas) → FIN (terminal, « complete »).
     const fin = await etape("RECAP_D", "data_exchange", { enregistrer: "1" });
@@ -314,12 +315,14 @@ describe("menu WhatsApp v4 : parcours rejoué écran par écran contre le Flow J
     expect(panier()?.articles ?? []).toEqual([]);
   });
 
-  it("dernier tour : l'ajout mène au résumé, sans « Continuer » ni « Modifier »", async () => {
-    const { etape } = avecSession();
+  it("dernier tour : l'ajout mène au résumé ; « + Continuer ma commande » ferme le menu, panier gardé", async () => {
+    const { etape, panier } = avecSession();
     const r = await etape(nomEcran("PRODUIT", TOURS_FLOW), "data_exchange", { ref: "P2", categorie: "c1", quantite: "1", ajout: "1" });
     expect(r.screen).toBe(nomEcran("RECAP", TOURS_FLOW));
-    expect(r.data).toMatchObject({ continuer_visible: false, articles_visible: false, lignes_visible: true, bouton: "Valider ma commande · 3,50 €" });
-    expect(String(r.data.limite)).toContain("ferme le menu et écris-les-moi");
+    expect(r.data).toMatchObject({ message: "Tu peux valider maintenant ou ajouter d'autres plats 👇", continuer_visible: true, articles_visible: false, lignes_visible: true, bouton: "Valider ma commande · 3,50 €" });
+    const fermeture = await etape(nomEcran("RECAP", TOURS_FLOW), "data_exchange", { continuer: "1" });
+    expect(fermeture).toEqual({ screen: "SUCCESS", data: { extension_message_response: { params: { flow_token: "jeton-de-session-0123456789", continuer: "1" } } } });
+    expect(panier()?.articles).toHaveLength(1);
   });
 
   it("accueil figé à la publication : un appui sur une catégorie ouvre ses plats directement", async () => {
@@ -574,6 +577,8 @@ describe("listes de navigation : add-ons sur tous les éléments ou aucun (journ
     verifierModeleStrict(champsDeclares(vide.screen), vide);
     verifierComposants(ecranJson(vide.screen), vide.data);
     expect(vide.data.articles).toHaveLength(1);
+    expect(vide.data).toMatchObject({ message: "Ton panier est vide, ajoute des plats 👇", continuer_visible: true, complet: false });
+    expect(ecranRecap(panier(1), "EUR", { tutoiement: false, tour: TOURS_FLOW }).data.message).toBe("Vous pouvez valider maintenant ou ajouter d'autres plats 👇");
     // Bouton du bas : 35 caractères au plus, même avec un total en F CFA.
     const xof = ecranRecap({ ...panier(1), articles: panier(1).articles.map((a) => ({ ...a, prix_unitaire: 125000 })) }, "XOF", { tutoiement: true, tour: 1 });
     expect(xof.data.bouton.length).toBeLessThanOrEqual(35);

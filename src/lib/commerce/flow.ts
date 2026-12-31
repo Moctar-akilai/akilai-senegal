@@ -1,3 +1,4 @@
+import { ECRAN_SUCCES, fermerPourContinuer } from "@/lib/commandes/menu-suite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chiffrerCleApi, dechiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { urlApplication } from "@/lib/url-application";
@@ -320,6 +321,7 @@ export async function traiterRequeteFlowBoutique(supabase: SupabaseClient, compt
   const session = await lireSession(supabase, String(d.flow_token ?? ""), compte, cle.gestionnaire_id, maintenant);
   if (!session) return { ...vide(427, "jeton_inconnu_ou_expire"), action };
   const r = d.action === "INIT" ? { screen: ECRAN_ACCUEIL_FLOW, data: {} } : await repondre(supabase, session, compte, d.screen, d.action === "data_exchange" ? charge : {}, maintenant);
+  if (r.screen === ECRAN_SUCCES) return chiffrer(fermerPourContinuer(String(d.flow_token)), "continuer");
   if (!routePermiseBoutique(d.screen, r.screen)) console.error("[commerce] Menu WhatsApp : écran hors du routing_model", { de: d.screen ?? null, vers: r.screen });
   return chiffrer({ screen: r.screen, data: donneesEcranBoutique(r.screen, r.data) }, `ecran:${r.screen}`);
 }
@@ -420,7 +422,8 @@ async function repondre(supabase: SupabaseClient, s: Session, compte: string, ec
         const p = await produitVendable(ligne.ref_id);
         return p ? voirArticle(p, p.rayon_id ?? "aucun", tour + 1, { ligne }) : voirPanier(tour);
       }
-      if (texte("continuer") && tour < TOURS_BOUTIQUE) return boutique(tour + 1);
+      // Dernier tour : catalogue fermé, un neuf est renvoyé dans la conversation.
+      if (texte("continuer")) return tour < TOURS_BOUTIQUE ? boutique(tour + 1) : { screen: ECRAN_SUCCES, data: {} };
       if (texte("valider") && articles.length && !avis.length) return ecranFinBoutique(articles, b.devise);
       return voirPanier(tour);
     }

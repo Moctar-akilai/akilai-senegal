@@ -50,6 +50,7 @@ function appeler(b: BaseBoutique, jeton: string, maintenant: () => Date) {
     const d = createDecipheriv("aes-128-gcm", cle, Buffer.from(iv.map((o) => o ^ 0xff)));
     d.setAuthTag(brut.subarray(-16));
     const e = JSON.parse(Buffer.concat([d.update(brut.subarray(0, -16)), d.final()]).toString("utf8")) as Ecran;
+    if (e.screen === "SUCCESS") return e; // catalogue fermé par le serveur
     expect(routePermiseBoutique(de, e.screen), `${de} → ${e.screen}`).toBe(true);
     verifier(e);
     return e;
@@ -235,15 +236,32 @@ describe("parcours dans le menu WhatsApp", () => {
     expect(panierDe(b)).toHaveLength(0);
   });
 
-  it("dernier tour : panier sans retour possible ; un seul rayon : articles directement", async () => {
+  it("dernier tour : « + Continuer mes achats » renvoie le catalogue, panier gardé ; un seul rayon : articles directement", async () => {
     const b = boutiqueAvecFlow();
-    const { etape } = await ouvrir(b);
+    const { c, flow, etape } = await ouvrir(b);
     const z = nomEcranBoutique("ARTICLE", TOURS_BOUTIQUE);
-    expect(await etape(z, { article: SAC, rayon: "aucun", quantite: "1", ajout: "1" })).toMatchObject({ screen: nomEcranBoutique("PANIER", TOURS_BOUTIQUE), data: { continuer_visible: false, articles_visible: false, lignes_visible: true, complet: true } });
+    expect(await etape(z, { article: SAC, rayon: "aucun", quantite: "1", ajout: "1" })).toMatchObject({ screen: nomEcranBoutique("PANIER", TOURS_BOUTIQUE), data: { message: "Tu peux valider maintenant ou ajouter d'autres articles 👇", continuer_visible: true, articles_visible: false, lignes_visible: true, complet: true } });
+    let jeton = flow.jeton;
+    for (let tour = 0; tour < 2; tour++) {
+      const params = { flow_token: flow.jeton, continuer: "1" };
+      if (!tour) expect(await etape(nomEcranBoutique("PANIER", TOURS_BOUTIQUE), { continuer: "1" })).toEqual({ screen: "SUCCESS", data: { extension_message_response: { params } } });
+      const r = await c.dire("(panier gardé, suite des achats)", { metadonnees: { flow_fin: true, flow_reponse: { jeton, retirer: [], continuer: true } } });
+      expect(r.texte).toBe("Ton panier est gardé (1 article). Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇");
+      expect(panierDe(b)).toHaveLength(1);
+      expect(b.table("restaurant_commandes")).toHaveLength(0);
+      const renvoye = r.interactif as { type: string; jeton: string };
+      expect(renvoye.type).toBe("flow");
+      expect(renvoye.jeton).not.toBe(jeton);
+      jeton = renvoye.jeton;
+    }
+    // Le menu renvoyé fonctionne, l'ancien est refermé.
+    expect((await etape("ACCUEIL", { ouvrir: "boutique" })).screen).toBe("427");
+    const neuf = appeler(b, jeton, c.maintenant);
+    expect(titres(await neuf("ACCUEIL", { ouvrir: "boutique" }))[0]).toBe("Voir mon panier");
     b.table("commerce_produits").forEach((p) => (p.statut = p.id === ROBE ? "en_vente" : "masque"));
-    expect((await etape("ACCUEIL", { ouvrir: "boutique" })).screen).toBe("ARTICLES_A");
+    expect((await neuf("ACCUEIL", { ouvrir: "boutique" })).screen).toBe("ARTICLES_A");
     // Rayon du premier écran vidé depuis la publication.
-    expect((await etape("ACCUEIL", { accueil: "r2" })).data.liste_titre).toMatch(/Accessoires/);
+    expect((await neuf("ACCUEIL", { accueil: "r2" })).data.liste_titre).toMatch(/Accessoires/);
   });
 
   it("aperçu du Gestionnaire WhatsApp : rien n'est enregistré ; jeton inconnu refusé", async () => {

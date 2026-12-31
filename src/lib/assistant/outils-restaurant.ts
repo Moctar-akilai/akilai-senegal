@@ -1,3 +1,4 @@
+import { veutContinuer } from "@/lib/commandes/menu-suite";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { commandesSuspendues } from "@/lib/abonnements/factures";
 import { nombreEt } from "@/lib/pluriel";
@@ -225,6 +226,8 @@ export type ContexteRestaurant = {
   channelAccountId?: string | null;
   // Le client vient de terminer le menu WhatsApp (« Valider ma commande »).
   flowTermine?: boolean;
+  // … ou de le fermer au dernier tour pour ajouter d'autres plats.
+  flowContinuer?: boolean;
   // Photos des plats et formules (id → chemin dans le bucket restaurant).
   photos?: Record<string, string>;
   // Identifiant du bouton ou de l'élément de liste touché par le client pour
@@ -621,6 +624,7 @@ export async function chargerContexteRestaurant(
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
     flowTermine,
+    flowContinuer: finFlow && veutContinuer(dernierEntrant?.metadonnees),
     commandeEnAttente: (() => {
       const c = enAttente as CommandeRecente | null;
       return c && (c.statut ?? "attente_paiement") === "attente_paiement" && maintenant.getTime() - Date.parse(c.created_at ?? maintenant.toISOString()) <= EXPIRATION_PANIER_MS ? { id: c.id, numero: c.numero } : null;
@@ -2799,6 +2803,16 @@ export async function suiteApresMenu(x: ContexteExecutionRestaurant): Promise<Re
   const { ctx, pieces, maintenant } = x;
   const T = ton(ctx, pieces.langue);
   const run = execution(x);
+  // « + Continuer ma commande » au dernier tour : menu neuf, panier gardé,
+  // rien n'est validé.
+  if (ctx.flowContinuer) {
+    await run.exec("consulter_menu");
+    pieces.etapePosee = "articles";
+    const n = ctx.panier.articles.reduce((s, a) => s + a.quantite, 0);
+    if (!n) return run.fin(T("Choisis tes plats dans le menu 👇", "Choisissez vos plats dans le menu 👇", "Pick your dishes from the menu 👇"));
+    const garde = pieces.langue === "en" ? nombreEt(n, "item") : nombreEt(n, "plat");
+    return run.fin(T(`Ton panier est gardé (${garde}). Ajoute d'autres plats dans le menu 👇`, `Votre panier est gardé (${garde}). Ajoutez d'autres plats dans le menu 👇`, `Your cart is saved (${garde}). Add more dishes from the menu 👇`));
+  }
   if (ctx.panier.articles.length === 0) return run.fin(T("Ton panier est vide. Tu peux rouvrir le menu quand tu veux.", "Votre panier est vide. Vous pouvez rouvrir le menu quand vous voulez.", "Your cart is empty. You can open the menu again whenever you like."));
   // « Valider ma commande » du menu WhatsApp vaut confirmation, comme le
   // bouton « Valider la commande » : pas de « Je lance ta commande ? ».

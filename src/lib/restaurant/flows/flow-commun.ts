@@ -31,6 +31,7 @@
 // actionDepuisEcran.
 // ============================================================================
 
+import { messageDernierTour } from "@/lib/commandes/menu-suite";
 import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier, Panier } from "../commandes-commun";
 import { demandeQuestionOption, formaterPrix, type Devise, type MenuCompact } from "../menu-commun";
@@ -863,9 +864,10 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
   return {
     screen: nomEcran("RECAP", tour),
     data: {
-      message: couperFlow(opts.message ?? (t ? "Ta commande" : "Votre commande"), 80),
+      message: couperFlow(dernierTour ? messageDernierTour(opts.message, { vide: !complet, tutoiement: t, articles: "plats" }) : (opts.message ?? (t ? "Ta commande" : "Votre commande")), 80),
       message_visible: true,
-      continuer_visible: !dernierTour,
+      // Au dernier tour, le lien ferme le menu et l'assistant en renvoie un.
+      continuer_visible: true,
       // WhatsApp ajoute « (facultatif) » au libellé d'un choix non obligatoire :
       // libellé court, consigne dans l'aide (description, Flow JSON ≥ 4.0).
       articles_label: "Modifier un article",
@@ -876,14 +878,8 @@ export function ecranRecap(panier: Panier, devise: Devise, opts: { tutoiement: b
       lignes,
       lignes_visible: !modifiable,
       total: complet ? `Total : ${total} · ${pluriel(nbArticles(panier), "produit")}` : vide,
-      limite: dernierTour
-        ? t
-          ? "Pour ajouter d'autres plats, ferme le menu et écris-les-moi."
-          : "Pour ajouter d'autres plats, fermez le menu et écrivez-les-moi."
-        : t
-          ? "Je te confirme le total juste après."
-          : "Je vous confirme le total juste après.",
-      limite_visible: complet || dernierTour,
+      limite: t ? "Je te confirme le total juste après." : "Je vous confirme le total juste après.",
+      limite_visible: complet,
       bouton: etiquettes.find((e) => e.length <= LIMITES_FLOW.bouton) ?? "Valider",
       complet,
     },
@@ -953,7 +949,7 @@ export function ecranFin(panier: Panier, devise: Devise, opts: { tutoiement: boo
 // - { flowResponse: {…} } (Twilio) ;
 // - { nfm_reply: { response_json: "…" } } (format Meta) ou { response_json } ;
 // - chaînes JSON, éventuellement encodées plusieurs fois.
-export function lireReponseFlow(brut: unknown, profondeur = 0): { jeton: string; retirer: string[] } | null {
+export function lireReponseFlow(brut: unknown, profondeur = 0): { jeton: string; retirer: string[]; continuer?: true } | null {
   if (profondeur > 4) return null;
   let o: unknown = brut;
   if (typeof brut === "string") {
@@ -973,7 +969,7 @@ export function lireReponseFlow(brut: unknown, profondeur = 0): { jeton: string;
   const jeton = typeof r.flow_token === "string" ? r.flow_token : null;
   if (!jeton || !/^[A-Za-z0-9_-]{16,80}$/.test(jeton)) return null;
   const retirer = (Array.isArray(r.retirer) ? r.retirer : []).filter((x): x is string => typeof x === "string" && /^[a-z0-9]{4,16}$/.test(x)).slice(0, 30);
-  return { jeton, retirer };
+  return { jeton, retirer, ...(r.continuer === "1" ? { continuer: true as const } : {}) };
 }
 
 // Clés présentes dans une réponse de Flow (journal, sans valeurs).

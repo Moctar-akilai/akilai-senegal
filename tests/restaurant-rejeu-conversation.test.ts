@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adresseMemoireDepuis, type MemoireContact } from "@/lib/contacts/memoire-commun";
-import { ajoutDirect, extrasPour } from "@/lib/restaurant/flows/flow-commun";
+import { ajoutDirect, extrasPour, FLOW_VERSION } from "@/lib/restaurant/flows/flow-commun";
 import { BaseMemoire } from "./base-memoire";
 import { genererReponseAssistant, type DependancesAssistant, type MessageHistorique, type ParametresAssistant } from "@/lib/assistant/ia";
 import {
@@ -1202,9 +1202,10 @@ describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
     ProfileName: "Mohamed",
   };
 
-  async function tour(params: Record<string, string>, avecSession = true) {
+  async function tour(params: Record<string, string>, avecSession = true, changer?: (b: BaseMemoire) => void) {
     const b = base();
     preparer(b, avecSession);
+    changer?.(b);
     const message = messageCommunDepuisTwilio(params)!;
     const historique: MessageHistorique[] = [{ direction: "entrant", contenu: message.contenu, metadonnees: message.metadonnees }];
     const ctx = await chargerContexteRestaurant(b.client(), {
@@ -1239,6 +1240,34 @@ describe("rejeu du 25 décembre à 02:55 : fin du menu WhatsApp (Flow)", () => {
     expect(r.texte).toBe("2 Burger Royal, 1 Tiramisu et 2 Coca-cola, c'est noté ! Tu veux te faire livrer, passer récupérer ou manger sur place ?");
     expect(r.texte).not.toMatch(/menu/i);
     expect(b.table("restaurant_flow_sessions")[0].termine_le).toBeTruthy();
+  });
+
+  // Dernier tour du menu : « + Continuer ma commande » (test du 31/12).
+  it("menu fermé pour ajouter d'autres plats : menu neuf aussitôt, panier gardé, rien n'est validé, sans limite", async () => {
+    const suite = { flow_token: JETON, continuer: "1" };
+    const params = { ...PARAMS_02_55, InteractiveData: JSON.stringify({ flowResponse: suite }), FlowData: JSON.stringify(JSON.stringify(suite)) };
+    const avecMenu = (b: BaseMemoire) => {
+      b.table("restaurant_flows").length = 0;
+      b.inserer("restaurant_flows", { gestionnaire_id: G, channel_account_id: NUMERO, statut: "actif", flow_id: "111", flow_version: FLOW_VERSION });
+      // Tout est déjà connu : seule la fermeture « pour continuer » empêche la commande de partir.
+      Object.assign(b.table("restaurant_paniers").find((p) => p.statut === "actif")!, { mode: "a_emporter", paiement: "sur_place", nom_client: "Mohamed" });
+    };
+    const { b, message, r, appelsOpenAI } = await tour(params, true, avecMenu);
+    expect(message.contenu).toBe("(panier gardé, suite des achats)");
+    expect(appelsOpenAI).toBe(0);
+    expect(r.texte).toBe("Ton panier est gardé (5 plats). Ajoute d'autres plats dans le menu 👇");
+    const sessions = b.table("restaurant_flow_sessions");
+    expect(sessions).toHaveLength(2);
+    expect(sessions.find((s) => s.jeton === JETON)!.termine_le).toBeTruthy();
+    const neuve = sessions.find((s) => s.jeton !== JETON)!;
+    expect(neuve.termine_le ?? null).toBeNull();
+    expect(r.restaurant?.interactif).toMatchObject({ type: "flow", flowId: "111", jeton: neuve.jeton, bouton: "Voir le menu" });
+    const panier = b.table("restaurant_paniers").find((p) => p.statut === "actif")!;
+    expect(panier.articles).toHaveLength(3);
+    expect(panier.validation_demandee ?? null).toBeNull();
+    expect(b.table("restaurant_commandes").filter((c) => c.statut === "nouvelle" || c.statut === "attente_paiement")).toHaveLength(0);
+    // Sans le lien : même panier, la fin du menu valide toujours la commande.
+    expect((await tour(PARAMS_02_55, true, avecMenu)).r.texte).not.toMatch(/Ton panier est gardé/);
   });
 
   it("FlowData seul (encodé deux fois) : jeton lu", () => {

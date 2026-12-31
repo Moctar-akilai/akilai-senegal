@@ -1,3 +1,5 @@
+import { nombreEt } from "@/lib/pluriel";
+import { veutContinuer } from "@/lib/commandes/menu-suite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { commandesSuspendues } from "@/lib/abonnements/factures";
@@ -1213,6 +1215,12 @@ class Conduite {
       const jeton = (this.e.dernier.metadonnees.flow_reponse as { jeton?: unknown } | undefined)?.jeton;
       await terminerFlow(this.supabase, this.entree.gestionnaireId, this.entree.conversation.id, typeof jeton === "string" ? { jeton, retirer: [] } : null, this.entree.maintenant);
       this.viderChoix();
+      // « + Continuer mes achats » au dernier tour : catalogue neuf, panier
+      // gardé, rien n'est validé.
+      if (veutContinuer(this.e.dernier.metadonnees)) {
+        const n = this.p.articles.reduce((s, a) => s + a.quantite, 0);
+        return { texte: await this.vitrine(1, n ? `Ton panier est gardé (${nombreEt(n, "article")}).` : "Ton panier est vide.") };
+      }
       // Texte gardé dans la boîte de réception : une boutique n'a pas de menu.
       await this.supabase
         .from("messages")

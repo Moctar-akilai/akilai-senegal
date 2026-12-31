@@ -16,6 +16,7 @@
 //   changent.
 // ============================================================================
 
+import { messageDernierTour } from "@/lib/commandes/menu-suite";
 import { couper, formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
 import { nombreEt } from "@/lib/pluriel";
 import type { ArticlePanier } from "@/lib/restaurant/commandes-commun";
@@ -361,14 +362,15 @@ export function ecranPanier(articles: ArticlePanier[], devise: Devise, o: { tour
   return {
     screen: nomEcranBoutique("PANIER", o.tour),
     data: {
-      message: couperFlow(o.message ?? "Ton panier", 80),
-      continuer_visible: !dernier,
+      message: couperFlow(dernier ? messageDernierTour(o.message, { vide: !articles.length, tutoiement: true, articles: "articles" }) : (o.message ?? "Ton panier"), 80),
+      // Au dernier tour, le lien ferme le catalogue et l'assistant en renvoie un.
+      continuer_visible: true,
       articles: options.length ? options : [{ id: "vide", title: "Ton panier est vide" }],
       articles_visible: modifiable,
       lignes: articles.length ? lignesTexte(articles, devise) : "Ton panier est vide.",
       lignes_visible: !modifiable,
       total: articles.length ? `Total : ${total}` : "Total : 0",
-      note: dernier ? "Pour ajouter d'autres articles, valide puis écris-les-moi." : "Je te demande la livraison et le paiement juste après.",
+      note: "Je te demande la livraison et le paiement juste après.",
       bouton: [`Valider ma commande · ${total}`, `Valider · ${total}`].find((t) => t.length <= LIMITES_FLOW.bouton) ?? "Valider ma commande",
       complet: articles.length > 0,
     },
