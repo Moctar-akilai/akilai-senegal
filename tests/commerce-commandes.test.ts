@@ -335,6 +335,27 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     expect(panierDe(b)).toMatchObject({ commande_reprise_id: commandeDe(b).id, articles: [{ nom: "Robe Awa" }, { nom: "Sac cabas" }] });
   });
 
+  it("mots autour de la demande (31/12 à 19:30) : article ajouté à la commande, sans l'IA", async () => {
+    for (const t of ["Pardon, je voudrais aussi rajouter un sac cabas.", "Je voudrais rajouter un sac cabas encore en plus", "Finalement, et aussi un sac cabas !", "Ah non, rajoute un sac cabas stp", "un sac cabas"]) {
+      const { b, c } = await commandeFrance();
+      expect((await c.dire(t)).texte, t).toMatch(/^Sac cabas : c'est ajouté/);
+      expect(panierDe(b), t).toMatchObject({ commande_reprise_id: commandeDe(b).id, articles: [{ nom: "Robe Awa" }, { nom: "Sac cabas" }] });
+    }
+  });
+
+  it("partie à l'IA : son refus d'ajout n'est jamais envoyé, l'outil complète la commande", async () => {
+    const refus = { texte: "Je ne peux pas ajouter d'article à cette commande, je te recommande de faire une nouvelle commande." };
+    const t = "dis, ma soeur prendrait volontiers un sac cabas pareil que le mien";
+    const x = await commandeFrance();
+    const r = await x.c.dire(t, { ia: [refus, { outils: [{ nom: "chercher_produits", args: { recherche: "sac" } }] }, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", quantite: 1 } }] }] });
+    expect(r.texte).toMatch(/^Sac cabas : c'est ajouté/);
+    expect(x.c.invites.at(-1)).toMatch(/Commande #001 : ni payée ni acceptée, donc AJOUT POSSIBLE/);
+    expect(panierDe(x.b)).toMatchObject({ commande_reprise_id: commandeDe(x.b).id, articles: [{ nom: "Robe Awa" }, { nom: "Sac cabas" }] });
+    const y = await commandeFrance();
+    expect((await y.c.dire(t, { ia: [refus, refus] })).texte).toBe("Tu veux dire Sac cabas ?");
+    expect((await y.c.dire("oui")).texte).toMatch(/^Sac cabas : c'est ajouté/);
+  });
+
   it("rajouter plus que le stock : la commande garde ses articles, le client le sait", async () => {
     const { b, c } = await commandeFrance();
     await c.dire("j'ai oublié des articles");

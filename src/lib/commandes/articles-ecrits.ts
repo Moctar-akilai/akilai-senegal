@@ -25,9 +25,24 @@ const NOMBRES: Record<string, number> = { un: 1, une: 1, one: 1, deux: 2, two: 2
 const TAILLE = /^(x?\d+x?|cl|ml|g|kg|pcs|pieces?)$/;
 const singulier = (m: string) => (m.length > 3 ? m.replace(/[sx]$/, "") : m);
 
+// Mots dits autour d'une demande, à l'écrit comme dans un vocal transcrit
+// (test réel du 31/12 à 19:30 : « Pardon, je voudrais aussi rajouter un
+// cheeseburger. » partait à l'IA à cause de « pardon »).
+const ACCROCHES = "pardon pardonne pardonnez excuse excuses excusez desole desolee desoles finalement enfin bon ben bah beh eh euh heu hum hmm oups attends attend attendez tiens dis dites ecoute ecoutez donc coup fait sinon voila puis apres ensuite et mais hey he hello allo derangement egalement vraiment simplement seulement maintenant vite possible stp svp sorry actually also".split(" ");
+const EST_ACCROCHE = new Set([...ACCROCHES, ..."ah oh oui ouais ok d accord alors juste en au du merci mince zut bonjour bonsoir salut coucou non".split(" ")]);
+// Tournures entières sans rapport avec l'article.
+const TOURNURES = /\b(j ai (juste )?change d avis|avec (ca|cela)|pendant (que )?(j y|tu y|vous y|on y) (pense|suis|es|etes|est)|(tant|pendant) qu (a|on) (faire|y est)|si (c est|ce n est pas trop|tu (peux|veux)|vous (pouvez|voulez)|possible)( possible| tard)?|pour (moi|nous|lui|elle|eux|(mon|ma|mes) [a-z]+)|j ai (encore |tres |trop )?faim|(du|pour le) derangement|une? derniere chose|tout compte fait|en fin de compte)\b/g;
+const sansTournures = (t: string) => normaliser(t).replace(TOURNURES, " ").replace(/\s+/g, " ").trim();
+// Le message sans ses premiers mots (« ah pardon, et finalement… »).
+export function sansAccroche(t: string): string {
+  const mots = sansTournures(t).split(" ");
+  while (mots.length > 1 && EST_ACCROCHE.has(mots[0])) mots.shift();
+  return mots.join(" ");
+}
+
 // Mots d'une demande d'ajout ou de commande, sans nom d'article.
 const MOTS_DEMANDE = new Set(
-  "je j ai avais veux veut voudrais voudrai voulais voulait aimerais aimerai souhaite souhaiterais peux peut pouvez pourrais pourriez possible on est ce que qu il c serait de d du des la le les l un une deux et ah oh oui ouais ok d accord non stp svp s te vous nous plait bonjour bonsoir salut coucou merci mince zut alors juste aussi encore en plus a au aux ma mon mes ta ton votre cette commande commander panier dedans dessus rajouter rajoute rajoutes rajoutez ajouter ajoute ajoutes ajoutez oublie oublier completer complete modifier changer prendre prends prend prendrais prendrai mettre mets met mettez donne donnez donner moi article articles produit produits plat plats chose choses truc trucs autre autres quelque quelques me tu i would like want forgot add to my order something some items please can you and with".split(" ")
+  "je j ai avais veux veut voudrais voudrai voulais voulait aimerais aimerai souhaite souhaiterais peux peut pouvez pourrais pourriez possible on est ce que qu il c serait de d du des la le les l un une deux et ah oh oui ouais ok d accord non stp svp s te vous nous plait bonjour bonsoir salut coucou merci mince zut alors juste aussi encore en plus a au aux ma mon mes ta ton votre cette commande commander panier dedans dessus rajouter rajoute rajoutes rajoutez ajouter ajoute ajoutes ajoutez oublie oublier completer complete modifier changer prendre prends prend prendrais prendrai mettre mets met mettez donne donnez donner moi article articles produit produits plat plats chose choses truc trucs autre autres quelque quelques me tu i would like want forgot add to my order something some items please can you and with moins fois cela ca".split(" ").concat(ACCROCHES)
 );
 
 function distance(a: string, b: string, max: number): number {
@@ -61,7 +76,7 @@ const estDemande = (m: string) => MOTS_DEMANDE.has(m) || (m.length >= 5 && [...M
 
 // Ce que le client nomme, une fois la demande retirée ; [] : il veut voir les
 // articles (« je voudrai rajouter un article »).
-export const motsHorsDemande = (t: string) => normaliser(t).split(" ").filter((m) => m && !estDemande(m) && !(m in NOMBRES) && !/^\d{1,2}$/.test(m));
+export const motsHorsDemande = (t: string) => sansTournures(t).split(" ").filter((m) => m && !estDemande(m) && !(m in NOMBRES) && !/^\d{1,2}$/.test(m));
 
 // Nom incomplet mais sans faute (« la robe » pour « Robe Awa »).
 export function nomPartiel(t: string, nom: string): boolean {
@@ -93,7 +108,7 @@ const estCoca = (n: Nom, mots: string[]) => n.colle === "cocacola" && mots.lengt
 
 export function lireArticlesEcrits(texte: string, catalogue: ArticleCatalogue[]): LectureArticles {
   const noms = preparer(catalogue);
-  const tous = normaliser(texte).split(" ").filter(Boolean);
+  const tous = sansTournures(texte).split(" ").filter(Boolean);
   const utiles = tous.map((m, i) => ({ m: singulier(m), i })).filter((x) => !VIDES.has(x.m));
 
   // Noms écrits en entier, du plus long au plus court.
@@ -178,7 +193,8 @@ export function lireArticlesEcrits(texte: string, catalogue: ArticleCatalogue[])
 // Le message ne fait que demander des articles (« tu peux rajouter un crispy
 // chicken », « 1 crispy chicken ») : le serveur s'en occupe, sans l'IA.
 export function demandeSimple(texte: string, l: LectureArticles): boolean {
-  const n = normaliser(texte);
+  // « Ah non, rajoute un coca » : « non » n'annule rien.
+  const n = /\b(r?aj+out\w*|mets|mettez)\b/.test(normaliser(texte)) ? sansAccroche(texte) : sansTournures(texte);
   if (l.reste.length || (!l.certains.length && !l.doutes.length)) return false;
   if (/\b(chang\w*|modif\w*|remplac\w*|place|plutot|lieu|pas|non|sans|avec)\b/.test(n)) return false;
   return !texte.includes("?") || /\b(r?ajou\w*|veux|voudrai\w*|aimerai\w*|prends?|mets|mettre|peux|peut|pouvez|encore|add)\b/.test(n);

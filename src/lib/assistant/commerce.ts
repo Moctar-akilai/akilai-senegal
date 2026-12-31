@@ -133,7 +133,7 @@ import {
 import { terminerFlow } from "@/lib/restaurant/flows/flows";
 import { articleAConfirmer, controlerArticle, demandeSimple, lireArticlesEcrits, nomPartiel, texteConfirmerArticle, type ArticleCatalogue, type ArticleEcrit } from "@/lib/commandes/articles-ecrits";
 import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
-import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
+import { demandeAjout, demandeNouvelleCommande, ErreurRepriseFermee, etatPourIA, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, refuseAjout, RELANCE_AJOUT, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import {
   choixInteractif,
@@ -397,6 +397,27 @@ class Conduite {
     return (this.noms = (data ?? []) as ArticleCatalogue[]);
   }
 
+  // Dernière commande (6 h) ni payée ni acceptée, panier vide : le premier
+  // ajout la complète, comme au Restaurant.
+  private get aRouvrir(): Commande | null {
+    const { reprise, derniereCommande, choix, boutique, dernier } = this.e;
+    if (reprise || !derniereCommande || this.p.articles.length || choix || this.pause()) return null;
+    const c = lireCommande(derniereCommande as unknown as Record<string, unknown>);
+    const recente = this.entree.maintenant.getTime() - Date.parse(c.created_at) <= 6 * 3600_000;
+    if (!recente || etatReprise(c) !== "ouverte" || c.conversation_id !== this.entree.conversation.id || c.etablissement_id !== boutique.id) return null;
+    return demandeNouvelleCommande(dernier?.contenu) || intentionCommander(dernier?.contenu ?? "") ? null : c;
+  }
+  private async rouvrir() {
+    const c = this.aRouvrir;
+    const r = c && (await rouvrirCommande(this.supabase, this.entree.gestionnaireId, c, this.p.id ?? null, this.entree.maintenant));
+    if (!c || !r) return;
+    Object.assign(this.p, r);
+    this.e.reprise = { commande: c, ouverte: true };
+    // Stock réservé par cette commande rendu à ce client.
+    this.produits.clear();
+    await this.actualiserPanier();
+  }
+
   // Produit ajouté, ou sa fiche quand il reste une taille ou une couleur à
   // choisir.
   private async ajouterProduit(p: Produit, valeurs: string, quantite: number): Promise<string> {
@@ -442,6 +463,7 @@ class Conduite {
     const siens = new Set((p?.axes ?? []).flatMap((x) => [x.nom, ...x.valeurs]).flatMap((v) => normaliser(v).split(" ")).concat("en", "taille", "couleur", "pointure"));
     const lu = { ...l, reste: p ? l.reste.filter((m) => !siens.has(m)) : l.reste };
     if (!demandeSimple(t, lu)) return null;
+    await this.rouvrir();
     if (l.doutes.length) {
       if (l.certains.length) return null;
       // « Je veux la robe » : sa fiche (nom, photo, prix), rien n'est ajouté
@@ -455,7 +477,7 @@ class Conduite {
     if (!p) return null;
     // Article déjà au panier, écrit seul : pas forcément un de plus.
     if (this.p.articles.some((a) => a.ref_id === p.id) && !demandeAjout(t) && !/^(\d|un\b|une\b)/.test(normaliser(t))) return null;
-    return this.ajouterProduit(p, t, l.certains[0].quantite);
+    return this.ajouterProduit((await this.lireProduits([p.id]))[0] ?? p, t, l.certains[0].quantite);
   }
 
   // Phrase dite avant la prochaine réponse.
@@ -1517,6 +1539,7 @@ class Conduite {
         return sortie({ succes: true });
       }
       case "ajouter_au_panier": {
+        await this.rouvrir();
         let p = await produit(a.ref);
         if (!p) return sortie({ succes: false, erreur: "Référence inconnue : appelle d'abord chercher_produits." });
         // Jamais un article à la place de celui que le client a écrit.
@@ -1570,6 +1593,17 @@ class Conduite {
     if (annonce) {
       if (!dejaRelance) return { relance: "Rien n'a été enregistré : tu ne changes le panier ou la commande qu'avec un outil. Appelle maintenant chercher_produits puis ajouter_au_panier (ou modifier_panier, continuer_commande), sans rien annoncer toi-même." };
       return { texte: this.p.articles.length ? await this.voirPanier("Voici où nous en sommes :") : await this.vitrine(1, "Le plus simple est de regarder directement.") };
+    }
+    // Ajout refusé alors que la commande n'est ni payée ni acceptée.
+    if (!this.agi && (this.e.reprise || this.aRouvrir) && !this.pause() && refuseAjout(contenu)) {
+      console.warn("[commerce] Ajout refusé par l'IA sans refus du serveur", { conversation: this.entree.conversation.id, relance: !dejaRelance });
+      if (!dejaRelance) return { relance: RELANCE_AJOUT("chercher_produits puis ajouter_au_panier") };
+      await this.rouvrir();
+      const l = lireArticlesEcrits(this.e.dernier?.contenu ?? "", await this.catalogueEcrit());
+      const vus = [...l.certains, ...l.doutes];
+      if (vus.length) return { texte: this.confirmerArticle(vus) };
+      const { reprise } = this.e;
+      return { texte: await this.vitrine(1, reprise ? texteRepriseOuverte(numeroCourt(reprise.commande.numero), this.p.articles.reduce((s, a) => s + a.quantite, 0), { tu: true, mots: MOTS }) : "Bien sûr !") };
     }
     // Envie de commander sans aucun article présenté : les articles, jamais
     // une question en l'air (« Que veux-tu commander ? »).
@@ -1628,8 +1662,9 @@ class Conduite {
       `- Paiement : ${paiements}.`,
       ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». N'invite jamais à commander. S'il demande à voir les articles ou pose une question, réponds-lui.`] : []),
       `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
-      ...(this.e.reprise ? [`- Le client complète sa commande ${numeroCourt(this.e.reprise.commande.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande, ne redemande rien d'autre.`] : []),
+      ...(this.e.reprise ? [`- Le client complète sa commande ${numeroCourt(this.e.reprise.commande.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande avec ajouter_au_panier, ne redemande rien d'autre. Ne dis jamais qu'un ajout est impossible, ni qu'il faut une nouvelle commande.`] : []),
       ...(c && !this.e.reprise ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${this.etat(c, false)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
+      ...(c && this.aRouvrir ? [etatPourIA(c, numeroCourt(c.numero), "ajouter_au_panier")] : []),
     ];
   }
 

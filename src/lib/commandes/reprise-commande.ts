@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ajoutCommandePossible, idCourt, memeArticle, normaliser, type ArticlePanier, type Commande, type StatutCommande } from "@/lib/restaurant/commandes-commun";
 import { nombreEt } from "@/lib/pluriel";
-import { motsHorsDemande } from "./articles-ecrits";
+import { motsHorsDemande, sansAccroche } from "./articles-ecrits";
 import type { MotsMetier } from "./mots-metier";
 
 // ============================================================================
@@ -39,16 +39,43 @@ export function etatReprise(c: EtatCommande | null | undefined): EtatReprise {
 // « Je veux rajouter des articles », « ajoute aussi un coca », « j'ai oublié
 // les boissons », « je veux compléter ma commande ».
 export function demandeAjout(t: string | null | undefined): boolean {
-  const n = normaliser(t ?? "");
-  if (!n || n.length > 160 || /\b(nouvelle|autre|deuxieme) commande\b/.test(n)) return false;
+  const n = sansAccroche(t ?? "");
+  if (!n || n.length > 160 || demandeNouvelleCommande(t)) return false;
   // Autre chose que des articles : adresse, code, heure, nom, paiement…
   if (/\b(adresse|codes?|etage|digicode|interphone|telephone|numero|payer|paye|paiement|heures?|minutes?|allergi\w*|prenom|mon nom|recu|facture|annul\w*)\b/.test(n)) return false;
   return (
     /\b(r?aj+out+\w*|j ai (juste )?oubli\w*|j avais oubli\w*|i forgot|add)\b/.test(n) ||
     /\b(completer?|modifier|changer) (ma|la) commande\b/.test(n) ||
-    /^(ah |et |oui |ok |stp )*(encore|aussi) (un|une|des|du|de la|deux|trois|\d+)\b/.test(n) ||
-    /\bje (veux|voudrais?|prends|prendrais|prendrai|voulais) (aussi|encore|en plus)\b/.test(n)
+    /^(encore|aussi) (un|une|des|du|de la|deux|trois|\d+)\b/.test(n) ||
+    /\b(je (veux|voudrais?|prends|prendrais?|voulais)|mets|mettez|met|donne|donnez)( moi| nous)? (aussi|encore|en plus)\b/.test(n) ||
+    /^((je (veux|voudrais?|prends|prendrais?|voulais)|mets|mettez|met|donne|donnez)( moi| nous)? )?(un|une|deux|trois|\d{1,2}) [a-z].{1,40} (en plus|aussi|encore|de plus)( (stp|svp|merci))?$/.test(n)
   );
+}
+
+export const demandeNouvelleCommande = (t: string | null | undefined) => /\b((nouvelle|autre|deuxieme|seconde) commande|(new|another|second) order)\b/.test(normaliser(t ?? ""));
+
+// --- L'IA et l'état réel de la commande (test réel du 31/12 à 19:30) -----------
+// « Je ne peux pas ajouter de nouveau plat à cette commande, je te recommande
+// de faire une nouvelle commande » : jamais tant que le serveur ne l'a pas
+// refusé (article épuisé ou absent du catalogue mis à part).
+export function refuseAjout(reponse: string): boolean {
+  const n = normaliser(reponse);
+  if (/\b(rupture|epuise\w*|(plus|pas) disponible|indisponible|pas (au|dans le|sur le|a la|dans notre|dans mon) (menu|catalogue|carte))\b/.test(n)) return false;
+  const change = "(r?ajout\\w*|modifi\\w*|complet(er|e) (ta|votre|cette|la)|chang\\w* (ta|votre|cette|la) commande)";
+  const refus = "(ne (peux|peut|pouvons|pourrai|pourrais) (pas|plus)|n est (pas|plus) possible|impossible|(pas|plus) possible|trop tard|pas (la possibilite|en mesure))";
+  return (
+    new RegExp(`\\b${refus}\\b.{0,60}\\b${change}\\b`).test(n) ||
+    new RegExp(`\\b${change}\\b.{0,60}\\b${refus}\\b`).test(n) ||
+    /\b(faire|passer|creer|preparer|lancer|ouvrir|faut|faudra\w*) (une|1) (nouvelle|autre|deuxieme|seconde) commande\b/.test(n) ||
+    /\b(can t|cannot|can not|unable to) (add|change|modify)\b|\b(place|make|create) (a new|another) order\b/.test(n)
+  );
+}
+export const RELANCE_AJOUT = (outil: string) =>
+  `Ta réponse dit qu'un ajout est impossible ou qu'il faut une nouvelle commande : c'est FAUX. La commande du client n'est ni payée ni acceptée, il peut encore y ajouter ce qu'il veut. S'il a nommé un article, appelle maintenant ${outil} avec sa référence : le serveur l'ajoute à cette commande. Si ce qu'il demande n'est pas proposé, dis seulement que tu ne l'as pas.`;
+// État de la dernière commande, pour les consignes de l'IA.
+export function etatPourIA(c: EtatCommande, numero: string, outil: string): string {
+  if (etatReprise(c) === "ouverte") return `- Commande ${numero} : ni payée ni acceptée, donc AJOUT POSSIBLE. Le client veut un article de plus : appelle ${outil}, le serveur l'ajoute à cette commande. Ne dis jamais qu'un ajout est impossible, ni qu'il faut une nouvelle commande.`;
+  return `- Commande ${numero} : déjà ${c.paiement_statut === "payee" ? "payée" : "prise en charge"}, elle ne se modifie plus. Pour un article de plus, propose une nouvelle commande.`;
 }
 
 // Ce que le client nomme, une fois la demande d'ajout retirée ; [] : il veut

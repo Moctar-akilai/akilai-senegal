@@ -21,7 +21,7 @@ describe("articles écrits librement", () => {
   });
 
   it("Crispy Chicken : majuscules, quantités, formules de demande", () => {
-    for (const t of ["1 crispy chicken", "un crispy chicken", "CRISPY CHICKEN", "Tu peux rajouter un crispy chicken", "tu peux rajouter un crispy chicken ?", "encore un Crispy Chicken svp", "crispychicken", "je voudrai un crispy chicken", "rajoute 1 crispy chicken stp", "j'ai oublier un crispy chicken"]) {
+    for (const t of ["1 crispy chicken", "un crispy chicken", "CRISPY CHICKEN", "Tu peux rajouter un crispy chicken", "tu peux rajouter un crispy chicken ?", "encore un Crispy Chicken svp", "crispychicken", "je voudrai un crispy chicken", "rajoute 1 crispy chicken stp", "j'ai oublier un crispy chicken", "Pardon, je voudrais aussi rajouter un crispy chicken.", "Finalement et aussi un crispy chicken", "Excuse-moi, du coup rajoute un crispy chicken pour mon fils"]) {
       expect(certains(t), t).toEqual(["1 Crispy Chicken"]);
       expect(demandeSimple(t, lire(t)), t).toBe(true);
     }
@@ -42,7 +42,7 @@ describe("articles écrits librement", () => {
   });
 
   it("autre chose qu'un ajout : laissé à l'IA", () => {
-    for (const t of ["retire le crispy chicken", "c'est quoi le crispy chicken ?", "crispy chicken sans sauce", "remplace le cola par un crispy chicken", "il y a du gluten dans le crispy chicken", "un kebab", "crispy chicken ?"]) expect(demandeSimple(t, lire(t)), t).toBe(false);
+    for (const t of ["retire le crispy chicken", "c'est quoi le crispy chicken ?", "crispy chicken sans sauce", "remplace le cola par un crispy chicken", "il y a du gluten dans le crispy chicken", "un kebab", "crispy chicken ?", "non pas le crispy chicken", "rajoute un crispy chicken bien cuit"]) expect(demandeSimple(t, lire(t)), t).toBe(false);
   });
 
   it("« un article » n'est pas un plat : le menu s'ouvre", () => {

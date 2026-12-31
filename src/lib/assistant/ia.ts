@@ -1,3 +1,4 @@
+import { RELANCE_AJOUT, refuseAjout } from "@/lib/commandes/reprise-commande";
 import { prenomPlausible, textePromptMemoire, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { consignesCollaboration, NOM_OUTIL_RECOMMANDER, OUTIL_RECOMMANDER } from "./collaboration-commun";
 import { executerRecommandation, type ContexteCollaboration } from "./collaboration";
@@ -43,6 +44,7 @@ import {
   demandeMenuSeule,
   intentionCommande,
   intentionAnnulation,
+  proposerAjout,
   reponseReprise,
   reponseArticlesEcrits,
   messageAbandon,
@@ -1012,6 +1014,18 @@ async function genererReponseInterne(
         console.warn("[assistant] Menu recopié par l'IA : menu interactif du serveur à la place", { contact: contexte.contactId });
         const menuServeur = await envoyerMenuServeur();
         if (menuServeur) return menuServeur;
+      }
+      // Ajout refusé par l'IA alors que la commande n'est ni payée ni
+      // acceptée et que le serveur n'a rien refusé (test du 31/12 à 19:30).
+      if ((restaurant.reprise || restaurant.rouvrir) && !pauseResto && contexte.supabase && !traces.some((t) => t.outil === "gerer_panier") && refuseAjout(contenu)) {
+        console.warn("[assistant] Ajout refusé par l'IA sans refus du serveur", { contact: contexte.contactId, relance: !relanceFaite });
+        if (!relanceFaite) {
+          relanceFaite = true;
+          messages.push({ role: "system", content: RELANCE_AJOUT("gerer_panier (action ajouter)") });
+          continue;
+        }
+        const r = await proposerAjout({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant });
+        return avecTraces({ texte: r.texte });
       }
       // Ajout, modification, mode, adresse ou frais annoncés sans succès de
       // gerer_panier dans ce tour : nouvel essai avec l'outil imposé, puis

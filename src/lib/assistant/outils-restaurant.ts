@@ -133,7 +133,7 @@ import {
 export { boutonsApresAjout, commandeEnCoursDepuis, empreinteArticles, incomprehension, messageAbandon, messageCommandeEnvoyee, messageLienEnAttente, messagePaiementIndisponible, questionMode, questionModePosee, recapSansQuestion, remerciement, validationDemandee, type CommandeRecente } from "@/lib/commandes/etapes-commande";
 import { MOTS_METIER } from "@/lib/commandes/mots-metier";
 import { articleAConfirmer, controlerArticle, demandeSimple, lireArticlesEcrits, texteConfirmerArticle, type ArticleCatalogue, type ArticleEcrit } from "@/lib/commandes/articles-ecrits";
-import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
+import { demandeAjout, demandeNouvelleCommande, ErreurRepriseFermee, etatPourIA, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
 export { adresseGeocodee, auTutoiement, estComplementAdresse, infoZoneManquante, numeroRue, questionAdresse, reponseModeLibre, reponseNon, reponseOui, ressembleAdresse, type ReponseMode } from "@/lib/commandes/etape-adresse";
@@ -235,6 +235,9 @@ export type ContexteRestaurant = {
   // payée ni acceptée que le panier complète ; ouverte = le message vient de
   // le demander.
   reprise?: { numero: number; ouverte: boolean } | null;
+  // Dernière commande ni payée ni acceptée, panier vide : rouvre cette
+  // commande au premier ajout (IA ou plat écrit). null : rien à rouvrir.
+  rouvrir?: (() => Promise<boolean>) | null;
   // Payée ou acceptée pendant les ajouts : phrase dite avant la suite.
   repriseFermee?: string | null;
   // Ajout demandé pour une commande qui ne se modifie plus.
@@ -638,6 +641,7 @@ export async function chargerContexteRestaurant(
   // bienvenue, code ou geste déjà appliqués à cette même commande).
   const anciennes = ((passees ?? []) as { id: string; remises: { type?: string; code?: string }[] | null }[]).filter((c) => !panier.commande_reprise_id || c.id !== panier.commande_reprise_id);
 
+  const codes = (l: typeof anciennes) => l.flatMap((c) => (c.remises ?? []).filter((r) => (r.type === "code" || r.type === "geste") && r.code).map((r) => r.code as string));
   const ctx: ContexteRestaurant = {
     gestionnaireId: entree.gestionnaireId,
     conversationId: entree.conversation.id,
@@ -686,7 +690,7 @@ export async function chargerContexteRestaurant(
     premiereCommande: anciennes.length === 0,
     derniereCommande,
     dernieresCommandes,
-    codesUtilises: anciennes.flatMap((c) => (c.remises ?? []).filter((r) => (r.type === "code" || r.type === "geste") && r.code).map((r) => r.code as string)),
+    codesUtilises: codes(anciennes),
     gestes: gestesLus,
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
@@ -706,6 +710,21 @@ export async function chargerContexteRestaurant(
     choix: choix && !dejaTraite && !tableDetectee ? choix : !choix && !panier.articles.length && reponseOui(dernier?.contenu ?? "") && Object.values(QUESTION_NOUVELLE_COMMANDE).some((q) => dernierSortant?.includes(q)) ? "NOUVELLE_COMMANDE" : null,
     boutonAncien,
   };
+  if (recenteLue && !reprise && !repriseFermee && !panier.articles.length && !finFlow && !choix && !tableDetectee && etatReprise(recenteLue) === "ouverte" && !demandeNouvelleCommande(dernier?.contenu) && !intentionCommande(dernier?.contenu))
+    ctx.rouvrir = async () => {
+      ctx.rouvrir = null;
+      const c = await lireReprise(recenteLue.id);
+      if (!c || etatReprise(c) !== "ouverte" || c.etablissement_id !== etablissement.id || messagePauseRestaurant(ctx, maintenant)) return false;
+      const rouvert = await rouvrirCommande(supabase, entree.gestionnaireId, c, ctx.panier.id ?? null, maintenant);
+      if (!rouvert) return false;
+      Object.assign(ctx.panier, rouvert);
+      ctx.reprise = { numero: c.numero, ouverte: true };
+      ctx.commandeEnCours = null;
+      const autres = anciennes.filter((x) => x.id !== c.id);
+      ctx.premiereCommande = autres.length === 0;
+      ctx.codesUtilises = codes(autres);
+      return true;
+    };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
   if (tableDetectee || choixApplique?.succes || choisi || bascule || ambigu) await sauverPanier(supabase, ctx, maintenant);
   return ctx;
@@ -1113,8 +1132,9 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   if (offres.length) lignes.push(`- Offres : ${offres.join(" ; ")} (calculées par le serveur).`);
   const st = sousTotal(ctx.panier.articles);
   if (ctx.panier.articles.length > 0) lignes.push(`- Panier : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
-  if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} en cours (statut : ${ctx.commandeEnCours.statut}) : ne propose pas de recommander ; nouvelle commande seulement si le client la demande clairement.`);
-  if (ctx.reprise) lignes.push(`- Le client complète sa commande ${numeroCourt(ctx.reprise.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande avec gerer_panier, ne redemande rien d'autre.`);
+  if (ctx.rouvrir && ctx.commandeEnCours) lignes.push(etatPourIA(ctx.commandeEnCours, numeroCourt(ctx.commandeEnCours.numero), "gerer_panier (action ajouter)"));
+  else if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} en cours (statut : ${ctx.commandeEnCours.statut}) : ne propose pas de recommander ; nouvelle commande seulement si le client la demande clairement.`);
+  if (ctx.reprise) lignes.push(`- Le client complète sa commande ${numeroCourt(ctx.reprise.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande avec gerer_panier (action ajouter), ne redemande rien d'autre. Ne dis jamais qu'un ajout est impossible, ni qu'il faut une nouvelle commande.`);
   if (ctx.tableDetectee) lignes.push(`- Table ${ctx.tableDetectee} (QR code) : sur place.`);
   if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) lignes.push(`- Plusieurs restaurants (${ctx.candidats.map((c) => c.nom).join(", ")}) : demande l'adresse ou la ville du client, puis choisir_etablissement ; aucun plat avant ce choix.`);
   if (!ctx.interactifs) lignes.push("- Pas de boutons sur ce canal : présente les plats en liste courte numérotée.");
@@ -1529,6 +1549,8 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         return sortie({ succes: true, panier: etatPanier(ctx, maintenant) });
       }
       if (action === "ajouter") {
+        // Commande ni payée ni acceptée : l'ajout la complète.
+        await ctx.rouvrir?.();
         // Un ou plusieurs articles en un seul appel (« 2 Burger Royal et 1
         // Coca ») : les articles valides sont ajoutés, les autres expliqués.
         const demandes: DemandeArticle[] = Array.isArray(args.articles) && args.articles.length > 0 ? (args.articles as unknown[]).slice(0, 10).map((v) => (v && typeof v === "object" ? (v as DemandeArticle) : {})) : [args];
@@ -3442,7 +3464,7 @@ function poserConfirmationArticle(x: Pick<ContexteExecutionRestaurant, "ctx" | "
 export async function reponseArticlesEcrits(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant, supabase } = x;
   const msg = ctx.dernierMessage?.trim() ?? "";
-  if (!msg || !ctx.interactifs || ctx.choix || ctx.choixApplique || ctx.flowTermine || ctx.tableDetectee || ctx.panierAbandonne || ctx.commandeEnCours || ctx.ajoutImpossible) return null;
+  if (!msg || !ctx.interactifs || ctx.choix || ctx.choixApplique || ctx.flowTermine || ctx.tableDetectee || ctx.panierAbandonne || (ctx.commandeEnCours && !ctx.rouvrir) || ctx.ajoutImpossible) return null;
   if ((ctx.candidats?.length ?? 0) > 1 && !ctx.panier.etablissement_choisi) return null;
   if (messagePauseRestaurant(ctx, maintenant, pieces.langue)) return null;
   const etape = etapeAttendueValide(ctx.panier, maintenant) ?? (!ctx.panier.mode && questionModePosee(ctx.dernierSortant) ? "mode" : null);
@@ -3465,6 +3487,7 @@ export async function reponseArticlesEcrits(x: ContexteExecutionRestaurant): Pro
       // « Une boisson », « un burger » : une catégorie, pas un plat mal écrit.
       const categories = ctx.menu.categories.flatMap((c) => normaliser(c.nom).split(" ")).map((m) => m.replace(/s$/, ""));
       if (lecture.certains.length || lecture.doutes.some((d) => d.indisponible) || motsAjoutes(msg).every((m) => categories.includes(m.replace(/s$/, "")))) return null;
+      await ctx.rouvrir?.();
       return run.fin(poserConfirmationArticle(x, lecture.doutes));
     }
     if (lecture.certains.length !== 1) return null;
@@ -3475,6 +3498,7 @@ export async function reponseArticlesEcrits(x: ContexteExecutionRestaurant): Pro
     if (ctx.panier.articles.some((a) => a.ref_id === deja) && !demandeAjout(msg) && !quantiteExplicite(msg) && !/^(un|une)\b/.test(normaliser(msg))) return null;
   }
   if (article.indisponible || !/^P/.test(article.id)) return null;
+  await ctx.rouvrir?.();
   const choix = `AJOUTER:${article.id}${article.quantite > 1 ? `x${article.quantite}` : ""}`;
   const ap = appliquerChoix(choix, ctx.panier, ctx.etablissement, ctx.menu, ctx.contact.memoire);
   if (!ap || (!ap.succes && !ap.question)) return null;
@@ -3483,6 +3507,20 @@ export async function reponseArticlesEcrits(x: ContexteExecutionRestaurant): Pro
     await sauverPanier(supabase, ctx, maintenant);
   }
   return reponseAjoutPlat(x, run, choix, ap);
+}
+
+// L'IA a refusé deux fois un ajout possible : le serveur fait confirmer le plat
+// écrit, sinon rouvre la commande avec le menu.
+export async function proposerAjout(x: ContexteExecutionRestaurant): Promise<ReponseServeur> {
+  const { ctx, pieces } = x;
+  const run = execution(x);
+  await ctx.rouvrir?.();
+  const l = lireArticlesEcrits(ctx.dernierMessage ?? "", catalogueEcrit(ctx.menu));
+  const plats = [...l.certains, ...l.doutes].filter((a) => !a.indisponible);
+  if (plats.length) return run.fin(poserConfirmationArticle(x, plats));
+  await run.exec("consulter_menu");
+  pieces.etapePosee = "articles";
+  return run.fin(texteRepriseOuverte(numeroCourt(ctx.reprise?.numero ?? 0), ctx.panier.articles.reduce((s, a) => s + a.quantite, 0), { tu: !!ctx.tutoiement, en: pieces.langue === "en", mots: MOTS_METIER.restaurant }));
 }
 
 async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Execution, ref: string): Promise<ReponseServeur | null> {

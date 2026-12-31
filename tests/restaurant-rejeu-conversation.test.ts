@@ -31,7 +31,7 @@ import { creerCommande, relancerLiensPaiement, type EtablissementCommande } from
 import { randomBytes } from "node:crypto";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
-import { demandeAjout, motsAjoutes } from "@/lib/commandes/reprise-commande";
+import { demandeAjout, motsAjoutes, refuseAjout } from "@/lib/commandes/reprise-commande";
 
 // Rejeu du test réel du 22 décembre 2026 (vers 23 h 42 UTC) : mêmes messages
 // du client, mêmes réponses et appels d'outils de l'IA. Ce jour-là, l'IA
@@ -1944,6 +1944,72 @@ describe("rejeu du 31 décembre à 15:29 : rajouter des articles à une commande
     }
   });
 
+  // Test réel du 31/12 à 19:30 (#016), vocal transcrit : « pardon » faisait
+  // partir la demande à l'IA, qui répondait qu'un ajout est impossible.
+  it("mots autour de la demande : le plat est ajouté à la commande, sans l'IA", async () => {
+    for (const client of [
+      "Pardon, je voudrais aussi rajouter un coca.",
+      "Je voudrais rajouter un coca encore en plus",
+      "Je voudrais rajouter un coca encore en plus.",
+      "Finalement, et aussi un coca !",
+      "ah pardon excuse moi, tu peux rajouter un coca finalement ?",
+      "Euh… attends, rajoute-moi un coca stp",
+      "Ah non, rajoute un coca",
+      "J'ai changé d'avis, je voudrais ajouter un coca avec ça",
+      "Et du coup un coca en plus, merci.",
+      "un coca",
+    ]) {
+      const { b, dire, cmd } = await commande013();
+      const [r] = await dire([{ client, script: sansIA }], 5);
+      expect(r.texte, client).toBe("Coca-cola : c'est ajouté à ton panier. Tu veux autre chose ?");
+      expect(b.table("restaurant_paniers").find((p) => p.statut === "actif"), client).toMatchObject({ commande_reprise_id: cmd().id, articles: [{ nom: "Burger Royal", quantite: 1 }, { nom: "Coca-cola", quantite: 1 }] });
+    }
+  });
+
+  const REFUS = "Je ne peux pas ajouter de nouveau plat à cette commande, je te recommande de faire une nouvelle commande. Veux-tu que je la prépare pour toi ?";
+  it("partie à l'IA : elle sait que l'ajout est possible ; son refus n'est jamais envoyé, l'outil complète la commande", async () => {
+    for (const client of ["Pardon, je voudrais aussi rajouter un coca bien frais.", "Dis, mon ami prendrait volontiers un coca bien frais"]) {
+      const { b, dire, cmd } = await commande013();
+      const [r] = await dire(
+        [
+          {
+            client,
+            script: (req, n) => {
+              expect(String(req.messages[0].content)).toMatch(/#001[^\n]*ni (payée ni )?acceptée[^\n]*Ne dis jamais qu'un ajout est impossible/);
+              if (n === 0) return texteIA(REFUS);
+              expect(String(req.messages.at(-1)!.content)).toMatch(/c'est FAUX/);
+              return appelIA("gerer_panier", { action: "ajouter", articles: [{ ref: "P3", quantite: 1 }] });
+            },
+          },
+        ],
+        5
+      );
+      expect(r.texte, client).toMatch(/1 × Burger Royal[^]*1 × Coca-cola/);
+      expect(b.table("restaurant_paniers").filter((p) => p.statut === "actif")).toMatchObject([{ commande_reprise_id: cmd().id }]);
+    }
+  });
+
+  it("l'IA refuse deux fois : le serveur fait confirmer le plat, ou rouvre la commande avec le menu", async () => {
+    const x = await commande013();
+    const [r, oui] = await x.dire([{ client: "Dis, mon ami prendrait volontiers un coca bien frais", script: () => texteIA(REFUS) }, { client: "oui", script: sansIA }], 5);
+    expect(r.texte).toBe("Tu veux dire Coca-cola ?");
+    expect(oui.texte).toMatch(/^Coca-cola : c'est ajouté/);
+    const y = await commande013();
+    const [m] = await y.dire([{ client: "mon ami a encore un petit creux", script: () => texteIA(REFUS) }], 5);
+    expect(m.texte).toBe("Bien sûr ! 😊 Je rouvre ta commande #001 (1 plat). Ajoute ce que tu veux dans le menu 👇");
+  });
+
+  it("refus d'ajout reconnu dans la réponse de l'IA ; plat absent ou épuisé : réponse gardée", () => {
+    for (const t of [REFUS, "Désolé, il n'est plus possible de modifier ta commande.", "Impossible de rajouter un plat maintenant.", "Il faut passer une nouvelle commande.", "Ajouter un article à ta commande est impossible.", "I can't add that to your order."]) expect(refuseAjout(t), t).toBe(true);
+    for (const t of ["Je n'ai pas de kebab.", "Je ne peux pas ajouter les Chicken Wings, ils sont en rupture.", "Je ne peux pas te dire l'heure exacte de ta commande.", "Quel plat veux-tu ajouter ?", "Ce plat n'est pas au menu."]) expect(refuseAjout(t), t).toBe(false);
+  });
+
+  it("nouvelle commande demandée clairement : la commande en attente n'est pas complétée", async () => {
+    const { b, dire } = await commande013();
+    await dire([{ client: "Je veux passer une nouvelle commande avec un coca", script: () => texteIA("D'accord.") }], 5);
+    expect(b.table("restaurant_paniers").filter((p) => p.statut === "actif" && p.commande_reprise_id)).toHaveLength(0);
+  });
+
   it("message plus long : l'IA l'ajoute au panier de la commande", async () => {
     const { dire } = await commande013();
     const [r] = await dire([{ client: "ajoute aussi un coca bien frais", script: (req, n) => (n === 0 ? (expect(String(req.messages[0].content)).toContain("Le client complète sa commande #001"), appelIA("gerer_panier", { action: "ajouter", articles: [{ ref: "P3", quantite: 1 }] })) : texteIA("C'est ajouté !")) }], 5);
@@ -1996,7 +2062,7 @@ describe("rejeu du 31 décembre à 15:29 : rajouter des articles à une commande
   });
 
   it("demandes d'ajout reconnues", () => {
-    for (const t of ["Je veux rajouter des articles", "ajoute aussi un coca", "J'ai oublié les boissons", "je peux ajouter un truc ?", "encore une frite stp", "je veux modifier ma commande", "Rajoutez des frites"]) expect(demandeAjout(t), t).toBe(true);
+    for (const t of ["Je veux rajouter des articles", "ajoute aussi un coca", "J'ai oublié les boissons", "je peux ajouter un truc ?", "encore une frite stp", "je veux modifier ma commande", "Rajoutez des frites", "Pardon, je voudrais aussi rajouter un cheeseburger.", "Finalement un tiramisu en plus"]) expect(demandeAjout(t), t).toBe(true);
     for (const t of ["Je veux passer une nouvelle commande", "j'ai oublié de donner le code de la porte", "ajoute mon adresse", "j'ai oublié de payer", "merci", "où en est ma commande ?", "encore une heure ?", "annule ma commande"]) expect(demandeAjout(t), t).toBe(false);
     expect([motsAjoutes("Je veux rajouter des articles"), motsAjoutes("ajoute aussi un coca")]).toEqual([[], ["coca"]]);
   });
