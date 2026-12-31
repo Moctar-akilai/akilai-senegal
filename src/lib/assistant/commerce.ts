@@ -17,6 +17,8 @@ import {
   EXPIRATION_PANIER_BOUTIQUE_MS,
   idVariante,
   INVITATION_ARTICLES,
+  intentionCommander,
+  messagePauseBoutique,
   libelleArticle,
   ligneBoutique,
   lireReglagesCommerce,
@@ -54,10 +56,10 @@ import {
 import { ouvrirFlowBoutique } from "@/lib/commerce/flow";
 import { cleVariante, disponible, fourchettePrix, prixVariante, type Produit } from "@/lib/commerce/catalogue-commun";
 import type { Interactif } from "@/lib/commandes/interactifs";
-import { geocoderAdresseVerifiee, paysEtablissement, rueSaisie, type geocoderAdresse } from "@/lib/commandes/geocodage";
+import { geocodageDisponible, geocoderAdresseVerifiee, paysEtablissement, rueSaisie, type geocoderAdresse } from "@/lib/commandes/geocodage";
 import { couper, formaterPrix } from "@/lib/commandes/prix-commun";
 import { enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
-import { lireMemoire, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { lireMemoire, memeAdresse, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { modulesActifs } from "@/lib/publication/modules";
 import { adresseEtablissement, alerterLienPaiementImpossible, creerCommande, etablissementsCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
 import {
@@ -68,7 +70,6 @@ import {
   idCourt,
   LIMITES_COMMANDE,
   modesProposes,
-  libelleHeureSuivi,
   normaliser,
   numeroCourt,
   paiementsPossibles,
@@ -175,7 +176,9 @@ export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCo
       .maybeSingle(),
   ]);
   let existant = lignePanier as (PanierBoutique & { id: string; derniere_activite_le: string }) | null;
-  if (existant && (maintenant.getTime() - Date.parse(existant.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS || !boutiques.some((b) => b.id === existant!.etablissement_id))) {
+  const sienne = existant && boutiques.find((b) => b.id === existant!.etablissement_id);
+  // Pendant une pause, le panier est gardé jusqu'à la reprise.
+  if (existant && (!sienne || (maintenant.getTime() - Date.parse(existant.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS && !enPause(sienne, maintenant)))) {
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id).eq("gestionnaire_id", g);
     existant = null;
   }
@@ -267,22 +270,34 @@ class Conduite {
   }
 
   // --- Pause des commandes ----------------------------------------------------
-  // Articles et questions restent possibles ; aucune commande n'est prise. Au-
-  // delà d'une journée (« jusqu'à la reprise »), aucune heure n'est annoncée.
+  // Un seul message (test réel du 31/12 à 02:02) : aucune commande, l'heure de
+  // reprise si elle est connue, jamais d'invitation à commander. Les articles
+  // ne sont montrés que si le client les demande.
   private pause(): string | null {
-    const { boutique } = this.e;
+    const { boutique, boutiques } = this.e;
     const { maintenant } = this.entree;
-    if (!enPause(boutique, maintenant)) return null;
-    const fin = new Date(boutique.reglages.pause_jusqu_au!);
-    const courte = fin.getTime() - maintenant.getTime() <= 24 * 3600_000;
-    return `Je ne prends pas de commande pour le moment 🙏 ${courte ? `Écris-moi à partir de ${libelleHeureSuivi(fin, maintenant, boutique.fuseau_horaire)}` : "Écris-moi un peu plus tard"} et je m'en occupe.`;
+    // Boutique pas encore choisie : en pause seulement si toutes le sont.
+    const cibles = boutiques.length > 1 && !this.p.etablissement_choisi ? boutiques : [boutique];
+    if (!cibles.every((b) => enPause(b, maintenant))) return null;
+    const premiere = cibles.reduce((a, b) => (Date.parse(b.reglages.pause_jusqu_au!) < Date.parse(a.reglages.pause_jusqu_au!) ? b : a));
+    return messagePauseBoutique(new Date(premiere.reglages.pause_jusqu_au!), maintenant, premiere.fuseau_horaire);
   }
 
-  private enAttente(): string {
+  // Le client veut commander ou valider : rappel de la reprise, panier gardé.
+  private async enAttente(): Promise<string> {
     this.etapePosee = null;
-    this.boutons(BOUTON_CATALOGUE, BOUTON_PANIER);
-    const fin = Date.parse(this.r.pause_jusqu_au!) - this.entree.maintenant.getTime();
-    return this.dire(`${this.pause()}${fin < 12 * 3600_000 ? " Ton panier est gardé." : ""}`);
+    this.pieces.interactif = null;
+    this.pieces.localisation = null;
+    if (!this.p.articles.length) return this.dire(this.pause()!);
+    await this.sauver();
+    return this.dire(`${this.pause()} Ton panier est gardé.`);
+  }
+
+  // Invitation à choisir ; pendant une pause, les articles sans y inviter.
+  private invitation(rayon?: string | null): string {
+    const pause = this.pause();
+    const nos = rayon ? `nos articles en *${rayon}*` : "nos articles";
+    return pause ? `Voici ${nos} 👇 ${pause}` : INVITATION_ARTICLES.replace("nos articles", nos);
   }
 
   // --- Panier -----------------------------------------------------------------
@@ -362,8 +377,6 @@ class Conduite {
   // --- Vitrine ------------------------------------------------------------------
 
   private async vitrine(page = 1, debut?: string): Promise<string> {
-    const pause = page === 1 && !(this.e.boutiques.length > 1 && !this.p.etablissement_choisi) ? this.pause() : null;
-    if (pause) debut = `${debut ?? this.accueil()} ${pause}`.trim();
     if (this.e.boutiques.length > 1 && !this.p.etablissement_choisi) {
       this.pieces.interactif = { type: "liste", bouton: "Choisir", items: this.e.boutiques.slice(0, 10).map((b) => ({ id: `BOUTIQUE:${b.id}`, titre: titreLigne(b.nom) })) };
       return this.dire(`${debut ?? "Avec plaisir ! 😊"} Dans quelle boutique veux-tu commander ?`);
@@ -376,7 +389,7 @@ class Conduite {
     else {
       const items = this.paginer(rayons, page, (n) => `CATALOGUE:${n}`, (x) => ({ id: `RAYON:${x.id ?? "aucun"}:1`, titre: titreLigne(x.nom), description: `${x.nombre} article${x.nombre > 1 ? "s" : ""}` }));
       this.pieces.interactif = { type: "liste", bouton: "Voir les rayons", items };
-      texte = this.dire(`${debut ?? this.accueil()} ${INVITATION_ARTICLES}`.trim());
+      texte = this.dire(`${debut ?? this.accueil()} ${this.invitation()}`.trim());
     }
     // Catalogue WhatsApp publié : il s'ouvre à la place de la liste, gardée en repli.
     const repli = this.pieces.interactif;
@@ -419,7 +432,7 @@ class Conduite {
     const items = (seule ? produits : produits.slice(0, PAR_LISTE)).map((p) => this.ligneProduit(p));
     if (!seule && page * PAR_LISTE < total) items.push({ id: `RAYON:${rayon.id ?? "aucun"}:${page + 1}`, titre: "Voir la suite", description: `${total - page * PAR_LISTE} autres articles` });
     this.pieces.interactif = { type: "liste", bouton: "Voir les articles", items };
-    return this.dire(`${debut ?? this.accueil()} ${rayon.id ? INVITATION_ARTICLES.replace("nos articles", `nos articles en *${rayon.nom}*`) : INVITATION_ARTICLES}`.trim());
+    return this.dire(`${debut ?? this.accueil()} ${this.invitation(rayon.id ? rayon.nom : null)}`.trim());
   }
 
   private montrer(produits: Produit[]): string {
@@ -492,16 +505,18 @@ class Conduite {
     this.p.recap_empreinte = null;
     this.agi = true;
     await this.sauver();
-    this.boutons(BOUTON_COMMANDER, { ...BOUTON_CATALOGUE, titre: "Autres articles" }, BOUTON_PANIER);
+    const pause = this.pause();
+    this.boutons(...(pause ? [] : [BOUTON_COMMANDER]), { ...BOUTON_CATALOGUE, titre: "Autres articles" }, BOUTON_PANIER);
     const limite = voulu > max ? ` Je n'en ai que ${max}, je les ai tous mis.` : article.quantite > 1 ? ` Tu en as ${article.quantite}.` : "";
     const n = this.p.articles.length;
-    return this.dire(`${libelleArticle(article)} ajouté à ton panier ✓${limite}\n${n > 1 ? "Total des articles" : "Total"} : ${this.prix(sousTotal(this.p.articles))}`);
+    return this.dire(`${libelleArticle(article)} ajouté à ton panier ✓${limite}\n${n > 1 ? "Total des articles" : "Total"} : ${this.prix(sousTotal(this.p.articles))}${pause ? `\n\n${pause}` : ""}`);
   }
 
   private async voirPanier(debut?: string): Promise<string> {
     if (!this.p.articles.length) return this.vitrine(1, debut ?? "Ton panier est vide.");
-    this.boutons(BOUTON_COMMANDER, { id: "MODIFIER", titre: "Modifier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
-    return this.dire(`${debut ? `${debut}\n\n` : ""}*Ton panier*\n${this.p.articles.map((a) => ligneBoutique(a, this.devise)).join("\n")}\n\n*Total des articles : ${this.prix(sousTotal(this.p.articles))}*`);
+    const pause = this.pause();
+    this.boutons(...(pause ? [] : [BOUTON_COMMANDER]), { id: "MODIFIER", titre: "Modifier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
+    return this.dire(`${debut ? `${debut}\n\n` : ""}*Ton panier*\n${this.p.articles.map((a) => ligneBoutique(a, this.devise)).join("\n")}\n\n*Total des articles : ${this.prix(sousTotal(this.p.articles))}*${pause ? `\n\n${pause}` : ""}`);
   }
 
   private modifier(): string {
@@ -596,7 +611,7 @@ class Conduite {
     return this.dire([debut, seulAxe ? questionAxe(p.axes[axe].nom) : "Voici ce que j'ai 👇"].filter(Boolean).join(" "));
   }
 
-  private async versLivraison(adresse: string | null, direct = true): Promise<string> {
+  private async versLivraison(adresse: string | null): Promise<string> {
     const p = this.p;
     if (!this.modes.includes("livraison")) {
       p.mode = "a_emporter";
@@ -606,7 +621,7 @@ class Conduite {
     }
     if (p.mode !== "livraison") p.paiement = null;
     p.mode = "livraison";
-    if (adresse) await this.noterAdresse(adresse, undefined, direct);
+    if (adresse) await this.noterAdresse(adresse);
     return this.suite();
   }
 
@@ -639,7 +654,7 @@ class Conduite {
     const lieu = ETAPES_LIEU.includes(etape);
     const adresse = adresseEcrite(t);
     // Pendant la question de l'adresse, une adresse seule est lue par l'étape.
-    if (adresse && mode !== "a_emporter" && (!lieu || mode === "livraison")) return this.versLivraison(adresse, !lieu);
+    if (adresse && mode !== "a_emporter" && (!lieu || mode === "livraison")) return this.versLivraison(adresse);
     if (mode === "a_emporter" && (p.mode !== "a_emporter" || attendu)) return this.versRetrait();
     if (mode === "livraison" && adresseHabituelleCitee(t) && lireMemoire(this.entree.contact.memoire).adresse && this.modes.includes("livraison") && !lieu) return this.appliquerChoix("ADRESSE_HABITUELLE");
     if (mode === "livraison" && (!this.modes.includes("livraison") || (p.mode !== "livraison" && etape !== "mode"))) return this.versLivraison(null);
@@ -920,44 +935,48 @@ class Conduite {
 
   // --- Adresse -------------------------------------------------------------------------
 
-  // direct : adresse donnée en changeant d'avis, le récapitulatif suit.
-  private async noterAdresse(texte: string, position?: { latitude: number; longitude: number }, direct = false): Promise<void> {
+  private async noterAdresse(texte: string, position?: { latitude: number; longitude: number }): Promise<void> {
     const p = this.p;
     if (position) {
       p.adresse = { texte: p.adresse?.texte ?? (texte || "Position partagée"), quartier: p.adresse?.quartier ?? null, code_postal: p.adresse?.code_postal ?? null, ville: p.adresse?.ville ?? null, ...position, zone: null, confirmee: true };
     } else {
       const complement = p.adresse?.introuvable && estComplementAdresse(texte) ? `${p.adresse.texte}, ${texte}` : texte;
       const s = separerAdresse(complement);
-      p.adresse = { texte: s.texte, quartier: null, code_postal: s.code_postal, ville: s.ville, latitude: null, longitude: null, zone: null, confirmee: true };
-      await this.situer(direct);
+      p.adresse = { texte: s.texte, quartier: null, code_postal: s.code_postal, ville: s.ville, latitude: null, longitude: null, zone: null, confirmee: null };
+      await this.situer();
     }
     p.adresse_habituelle_refusee = true;
     p.recap_empreinte = null;
   }
 
-  // Géocodage contrôlé (comme pour le Restaurant) : une zone par distance ou
-  // par code postal demande de situer l'adresse. Rue sans ville : cherchée
-  // d'abord dans la ville de la boutique. Une autre ville que le client n'a
-  // pas écrite est confirmée sur la carte.
-  private async situer(direct: boolean) {
+  // Même règle que le Restaurant : toute adresse écrite et trouvée est
+  // confirmée par le client sur la carte avant le récapitulatif. Seules une
+  // position partagée et l'adresse d'une commande précédente ne le sont pas.
+  // Rue sans ville : cherchée d'abord dans la ville de la boutique.
+  private async situer() {
     const a = this.p.adresse!;
+    const habituelle = lireMemoire(this.entree.contact.memoire).adresse;
+    if (habituelle && memeAdresse(a, habituelle)) {
+      this.p.adresse = { ...a, texte: habituelle.texte, quartier: a.quartier ?? habituelle.quartier, code_postal: a.code_postal ?? habituelle.code_postal, ville: a.ville ?? habituelle.ville ?? null, latitude: habituelle.latitude, longitude: habituelle.longitude, confirmee: true };
+      return;
+    }
     const zones = this.r.livraison.zones;
     const rayon = zones.some((z) => z.type === "rayon");
     const rue = rueSaisie(a.texte ?? "");
-    if ("zone" in zonePour(a, zones, this.e.origine) || !(rayon || (rue && !a.code_postal && zones.some((z) => z.type === "codes_postaux")))) return;
+    if (!this.deps.geocoder && !geocodageDisponible()) return;
+    // Quartier écrit dans l'adresse : gardé, la rue trouvée ne le dit plus.
+    const cite = ` ${normaliser(a.texte ?? "")} `;
+    const quartier = a.quartier ?? zones.flatMap((z) => (z.type === "quartiers" ? z.valeurs : [])).find((x) => normaliser(x) && cite.includes(` ${normaliser(x)} `)) ?? null;
     const opts = { pays: paysEtablissement(this.e.origine, this.devise), geocoder: this.deps.geocoder };
     const complete = adresseComplete(a);
-    const ecrit = ` ${normaliser(complete)} `;
     const ville = this.e.adresseBoutique ? separerAdresse(this.e.adresseBoutique).ville : null;
-    const cite = (v: string | null | undefined) => !!v && ecrit.includes(` ${normaliser(v)} `);
     let v: Awaited<ReturnType<typeof geocoderAdresseVerifiee>> | null = null;
-    if (ville && rue && !a.code_postal && !complete.includes(",") && !cite(ville)) {
+    if (ville && rue && !a.code_postal && !complete.includes(",") && !` ${normaliser(complete)} `.includes(` ${normaliser(ville)} `)) {
       const pres = await geocoderAdresseVerifiee(`${complete}, ${ville}`, opts);
       if ("ok" in pres && normaliser(pres.ok.ville ?? "") === normaliser(ville)) v = pres;
     }
-    const sure = !!v;
     v ??= await geocoderAdresseVerifiee(complete, opts);
-    if ("ok" in v) this.p.adresse = { ...adresseGeocodee(a, v.ok), confirmee: (direct || !rayon) && (sure || !!a.code_postal || cite(v.ok.ville)) };
+    if ("ok" in v) this.p.adresse = { ...adresseGeocodee(a, v.ok), quartier };
     else if (rayon) this.p.adresse = { ...a, introuvable: v.refus };
   }
 
@@ -1138,7 +1157,11 @@ class Conduite {
       case "code_postal": {
         const code = /\b\d{5}\b/.exec(t)?.[0];
         if (!code) return null;
-        if (p.adresse) p.adresse.code_postal = code;
+        if (p.adresse) {
+          p.adresse.code_postal = code;
+          await this.situer();
+          p.recap_empreinte = null;
+        }
         return this.suite();
       }
       case "confirmation_adresse":
@@ -1193,7 +1216,7 @@ class Conduite {
         .eq("contenu", "(commande enregistrée depuis le menu WhatsApp)")
         .gte("created_at", new Date(this.entree.maintenant.getTime() - 10 * 60_000).toISOString());
       if (!this.p.articles.length) return texte(this.apresCommande() ?? (await this.vitrine(1, "Ton panier est vide.")));
-      return { texte: `Très bon choix ! 😊\n\n${await this.suite()}` };
+      return { texte: this.pause() ? await this.enAttente() : `Très bon choix ! 😊\n\n${await this.suite()}` };
     }
     if (this.e.choix) {
       const r = await this.appliquerChoix(this.e.choix);
@@ -1226,6 +1249,7 @@ class Conduite {
       if (r) return { texte: r };
     }
     if (this.p.articles.length && (demandeValidation(t) || /^commander$/.test(normaliser(t)))) return texte(await this.suite());
+    if (this.pause() && intentionCommander(t)) return texte(await this.enAttente());
     if (demandeCatalogue(t)) return texte(await this.vitrine(1));
     return null;
   }
@@ -1325,7 +1349,7 @@ class Conduite {
       }
       case "continuer_commande": {
         const adresse = typeof a.adresse === "string" && a.adresse.trim().length > 3 ? a.adresse.trim() : null;
-        if (this.p.articles.length && (adresse || a.mode === "livraison")) this.reponse = await this.versLivraison(adresse, this.etapeEnCours === "confirmation");
+        if (this.p.articles.length && (adresse || a.mode === "livraison")) this.reponse = await this.versLivraison(adresse);
         else if (this.p.articles.length && a.mode === "a_emporter") this.reponse = await this.versRetrait();
         else this.reponse = await this.suite();
         return sortie({ succes: true });
@@ -1346,7 +1370,7 @@ class Conduite {
     }
     // Envie de commander sans aucun article présenté : les articles, jamais
     // une question en l'air (« Que veux-tu commander ? »).
-    if (!this.agi && !this.produits.size && !this.p.articles.length && /^(je|j|on) .{0,15}\b(com+[ae]nd|achet)/.test(normaliser(this.e.dernier?.contenu ?? ""))) return { texte: await this.vitrine(1) };
+    if (!this.agi && !this.produits.size && !this.p.articles.length && /^(je|j|on) .{0,15}\b(com+[ae]nd|achet)/.test(normaliser(this.e.dernier?.contenu ?? ""))) return { texte: this.pause() ? await this.enAttente() : await this.vitrine(1) };
     const connus = new Set(sources.flatMap((s) => nombres(s)));
     const inconnu = montantsEcrits(contenu).find((m) => !connus.has(m));
     if (inconnu !== undefined) {
@@ -1360,7 +1384,7 @@ class Conduite {
   private completer(brut: string): string {
     // Le mot « menu » ne convient pas à une boutique.
     const contenu = brut.replace(/(?<![\p{L}])menu(s?)(?![\p{L}])/gu, "catalogue$1").replace(/(?<![\p{L}])Menu(s?)(?![\p{L}])/gu, "Catalogue$1");
-    if (this.etapePosee || this.pieces.interactif) return contenu;
+    if (this.etapePosee || this.pieces.interactif || this.pause()) return contenu;
     const etape = this.etapeEnCours;
     if (etape === "variante" && this.p.produit_en_cours) {
       this.etapePosee = "variante";
@@ -1400,7 +1424,7 @@ class Conduite {
       `- Livraison : ${this.modes.includes("livraison") ? `${zones || "aucune zone"}${r.livraison.minimum ? ` ; à partir de ${this.prix(r.livraison.minimum)}` : ""}${r.livraison.seuil_gratuit != null ? ` ; offerte dès ${this.prix(r.livraison.seuil_gratuit)}` : ""}${this.e.reglages.delai_livraison ? ` ; délai : ${this.e.reglages.delai_livraison}` : ""}` : "je ne livre pas"}.`,
       `- Retrait : ${this.modes.includes("a_emporter") ? `en boutique${this.e.adresseBoutique ? `, ${this.e.adresseBoutique}` : ""}${this.e.reglages.delai_retrait ? ` ; délai : ${this.e.reglages.delai_retrait}` : ""}` : "pas de retrait en boutique"}.`,
       `- Paiement : ${paiements}.`,
-      ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». Tu peux présenter les articles et répondre à ses questions.`] : []),
+      ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». N'invite jamais à commander. S'il demande à voir les articles ou pose une question, réponds-lui.`] : []),
       `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
       ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${etatCommandeBoutique(c, this.e.adresseBoutique)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
     ];

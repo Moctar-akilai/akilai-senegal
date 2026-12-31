@@ -70,6 +70,7 @@ import {
   CHOIX_PARCOURS,
   ajoutCommandePossible,
   natureVente,
+  estPauseSansReprise,
 } from "@/lib/restaurant/commandes-commun";
 import { LIMITES_INTERACTIF, type Interactif } from "@/lib/restaurant/interactifs";
 import { basePhotoProduit, urlPhotoProduit } from "@/lib/restaurant/photo-publique";
@@ -540,7 +541,9 @@ export async function chargerContexteRestaurant(
   const dernieresCommandes = commandesDistinctes(recentes, 3);
   const derniereCommande = recentes[0] ?? null;
   const evaluation = evaluerCreneaux(etablissement, creneaux, maintenant, null);
-  const instantMenu = evaluation.ouvert ? maintenant : evaluation.premier ?? maintenant;
+  // Pause « jusqu'à la reprise » : le menu montré est celui du moment.
+  const menuDuMoment = evaluation.ouvert || (estPauseSansReprise(evaluation.pauseJusqua, maintenant) && etatCommande(etablissement, creneaux.horaires, creneaux.fermetures, maintenant, creneaux.fuseau).ouvert);
+  const instantMenu = menuDuMoment ? maintenant : evaluation.premier ?? maintenant;
   const menu = construireMenuDisponible(donnees, etatCommande(etablissement, creneaux.horaires, creneaux.fermetures, instantMenu, creneaux.fuseau));
   // Panier passé à un autre établissement : plats retrouvés dans son menu
   // (par nom), prix et options du nouveau menu.
@@ -1043,7 +1046,10 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   const f = ctx.creneaux.fuseau;
   const lignes: string[] = [];
   if (ctx.accueil) lignes.push("- Le message d'accueil de l'établissement est placé avant ta réponse : ne salue pas et ne te présente pas.");
-  const etat = ctx.evaluation.ouvert
+  const pause = messagePauseRestaurant(ctx, maintenant);
+  const etat = pause
+    ? `COMMANDES EN PAUSE : ne prends et n'annonce aucune commande, n'invite pas à commander et ne donne aucune heure de reprise. Si le client veut commander, dis : « ${pause} ». Tu peux montrer le menu s'il le demande et répondre à ses questions`
+    : ctx.evaluation.ouvert
     ? "Commandes ouvertes"
     : `Commandes fermées pour l'instant (${ctx.evaluation.raison ?? "fermé"}${ctx.evaluation.pauseJusqua ? ` jusqu'à ${libelleCreneau(ctx.evaluation.pauseJusqua, maintenant, f)}` : ""}) ; prochain créneau : ${ctx.evaluation.premier ? libelleCreneau(ctx.evaluation.premier, maintenant, f) : "aucun dans les 7 jours"}`;
 
@@ -1127,6 +1133,8 @@ export function boutonsApresAjout(langue: Langue): Interactif {
   const b = BOUTONS[langue];
   return { type: "boutons", boutons: [{ id: "MENU", titre: b.autre }, { id: "PANIER", titre: b.panier }, { id: "VALIDER", titre: b.valider }] };
 }
+// Pendant une pause « jusqu'à la reprise ».
+const sansValider = (i: Interactif | null): Interactif | null => (i?.type === "boutons" ? { ...i, boutons: i.boutons.filter((b) => b.id !== "VALIDER") } : i);
 
 // --- Plat ajouté par un bouton (vente additionnelle, « + Coca »…) ----------------
 //
@@ -1385,6 +1393,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
   const attenteChoix = !!ctx.candidats && ctx.candidats.length > 1 && !p.etablissement_choisi;
   if (attenteChoix && (nom === "gerer_panier" || nom === "valider_commande" || nom === "proposer_vente_additionnelle")) {
     return sortie({ succes: false, erreur: "Plusieurs restaurants : demande d'abord l'adresse ou la ville du client, puis appelle choisir_etablissement." });
+  }
+
+  const enPause = messagePauseRestaurant(ctx, maintenant, pieces.langue);
+  if (enPause && ((nom === "gerer_panier" && args.action !== "voir") || nom === "valider_commande" || nom === "proposer_vente_additionnelle")) {
+    return sortie({ succes: false, erreur: `Commandes en pause : rien n'est enregistré. Dis seulement : « ${enPause} »` });
   }
 
   switch (nom) {
@@ -3112,6 +3125,32 @@ export async function poserEtapeMenu(x: ContexteExecutionRestaurant, run: Execut
   return texte;
 }
 
+// Pause « jusqu'à la reprise » : un seul message, sans invitation à commander
+// (même règle que la boutique). null : pas de pause, ou pause à durée connue,
+// pendant laquelle la commande est préparée pour la reprise.
+export function messagePauseRestaurant(ctx: ContexteRestaurant, maintenant: Date, langue: Langue = "fr"): string | null {
+  if (!estPauseSansReprise(ctx.evaluation.pauseJusqua, maintenant)) return null;
+  return ton(ctx, langue)("Je ne prends pas de commande pour le moment 🙏 Écris-moi un peu plus tard.", "Je ne prends pas de commande pour le moment 🙏 Écrivez-moi un peu plus tard.", "I'm not taking orders at the moment 🙏 Please message me a little later.");
+}
+
+// Menu demandé pendant cette pause : montré sans inviter à commander.
+export function texteMenu(ctx: ContexteRestaurant, maintenant: Date, langue: Langue, texte: string): string {
+  const pause = messagePauseRestaurant(ctx, maintenant, langue);
+  return pause ? `${langue === "en" ? "Here is the menu" : "Voici le menu"} 👇 ${pause}` : texte;
+}
+
+// Pendant cette pause : le message du client commence ou continue-t-il une
+// commande ? Le menu, le panier et les questions passent.
+export function commandePendantPause(ctx: ContexteRestaurant, maintenant: Date): boolean {
+  if (ctx.flowTermine) return ctx.panier.articles.length > 0;
+  if (ctx.boutonAncien) return false;
+  if (ctx.choix) return !/^(MENU|PANIER|CAT:|AJOUT_COMMANDE:|[PF]\d+|AJOUTER:)/i.test(ctx.choix);
+  const t = ctx.dernierMessage;
+  if (ctx.tableDetectee || demandePareil(t) || (intentionCommande(t) && !demandeMenuExplicite(t))) return true;
+  const etape = etapeAttendueValide(ctx.panier, maintenant);
+  return !!etape && etape !== "articles" && !!t && !horsEtape(t, ctx.menu) && !demandeMenuExplicite(t);
+}
+
 // Suite de la commande écrite par le serveur : la prochaine étape
 // (question, ou invitation à choisir ses plats avec le menu), ou le
 // récapitulatif (avec la vente additionnelle intégrée). Toujours un seul
@@ -3119,6 +3158,12 @@ export async function poserEtapeMenu(x: ContexteExecutionRestaurant, run: Execut
 export async function suiteCommande(x: ContexteExecutionRestaurant, prefixe: string, run: Execution = execution(x)): Promise<ReponseServeur | null> {
   const { ctx, pieces, maintenant } = x;
   const p = ctx.panier;
+  const pause = messagePauseRestaurant(ctx, maintenant, pieces.langue);
+  if (pause) {
+    pieces.interactif = null;
+    pieces.etapePosee = null;
+    return run.fin(pause);
+  }
   // Un seul moyen de paiement possible pour ce mode : choisi d'office (il
   // figure au récapitulatif que le client confirme).
   if (p.mode && !p.paiement) {
@@ -3159,6 +3204,8 @@ export async function debutCommande(x: ContexteExecutionRestaurant, prefixeDonne
   const p = ctx.panier;
   if (p.articles.length > 0) return null;
   const run = execution(x);
+  const pause = messagePauseRestaurant(ctx, maintenant, pieces.langue);
+  if (pause) return run.fin(pause);
   const T = ton(ctx, pieces.langue);
   const prenom = prenomPlausible(ctx.contact.nom?.split(/\s+/)[0]);
   const prefixe = prefixeDonne ?? T(`Avec plaisir${prenom ? ` ${prenom}` : ""} ! 😊`, `Avec plaisir${prenom ? ` ${prenom}` : ""} ! 😊`, `With pleasure${prenom ? ` ${prenom}` : ""}! 😊`);
@@ -3447,8 +3494,10 @@ async function reponseAjoutPlat(x: ContexteExecutionRestaurant, run: ReturnType<
     return suiteCommande(x, en ? `${nom} is in your new order.` : `${nom} est dans ${tu ? "ta" : "votre"} nouvelle commande.`, run);
   }
   pieces.interactif = boutonsApresAjout(pieces.langue);
+  const pause = messagePauseRestaurant(ctx, maintenant, pieces.langue);
+  if (pause) pieces.interactif = sansValider(pieces.interactif);
   const ajout = en ? `${nom} added to your cart.` : `${nom} : c'est ajouté à ${tu ? "ton" : "votre"} panier.`;
-  return run.fin(joindre(ajout, en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
+  return run.fin(joindre(ajout, pause ? pause : en ? "Anything else?" : tu ? "Tu veux autre chose ?" : "Souhaitez-vous autre chose ?"));
 }
 
 export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
@@ -3478,7 +3527,7 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   if (choix === "MENU") {
     await exec("consulter_menu");
     if (!pieces.interactif) return null;
-    return fin(en ? "Pick your dishes from the menu 👇" : tu ? "Choisis tes plats dans le menu 👇" : "Choisissez vos plats dans le menu 👇");
+    return fin(texteMenu(ctx, maintenant, pieces.langue, en ? "Pick your dishes from the menu 👇" : tu ? "Choisis tes plats dans le menu 👇" : "Choisissez vos plats dans le menu 👇"));
   }
   const categorie = /^CAT:(\d+)$/i.exec(choix);
   if (categorie) {
@@ -3498,7 +3547,9 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
       return fin(en ? "Your cart is empty." : tu ? "Ton panier est vide." : "Votre panier est vide.");
     }
     const lignes = p.articles.map((a) => `• ${ligneArticle(a, ctx.etablissement.devise)}`);
-    return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}`);
+    const pause = messagePauseRestaurant(ctx, maintenant, pieces.langue);
+    if (pause) pieces.interactif = sansValider(pieces.interactif);
+    return fin(`${en ? "Your cart" : tu ? "Ton panier" : "Votre panier"} :\n${lignes.join("\n")}\n${en ? "Subtotal" : "Sous-total"} : ${panier.sous_total ?? ""}${pause ? `\n\n${pause}` : ""}`);
   }
   if (choix === "VALIDER") {
     // « Valider la commande » (panier affiché, plat ajouté) vaut
@@ -4122,6 +4173,7 @@ export function repriseEtape(ctx: ContexteRestaurant, pieces: PiecesRestaurant, 
   if (!etape || etape === "vente" || etape === "articles" || ctx.panier.articles.length === 0) return contenu;
   if (pieces.actions.length || pieces.interactif || pieces.recap || pieces.validee || pieces.listeMenu) return contenu;
   if (/\?\s*$/.test(contenu.trim())) return contenu;
+  if (messagePauseRestaurant(ctx, maintenant)) return contenu;
   const e = prochaineEtape(ctx, maintenant, pieces.langue);
   if (e.etape === "recapitulatif" || e.etape === "articles") return contenu;
   return `${contenu.trim()}\n\n${poserEtape(pieces, e, "rappel")}`;
@@ -4166,7 +4218,7 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
   const tu = !!ctx.tutoiement;
   const en = pieces.langue === "en";
   if (pieces.listeMenu === "accueil" && pieces.interactif && appels.every((a) => a.nom === "consulter_menu")) {
-    return en ? "Pick your dishes from the menu 👇" : tu ? "Choisis tes plats dans le menu 👇" : "Choisissez vos plats dans le menu 👇";
+    return texteMenu(ctx, maintenant, pieces.langue, en ? "Pick your dishes from the menu 👇" : tu ? "Choisis tes plats dans le menu 👇" : "Choisissez vos plats dans le menu 👇");
   }
   if (appels.length > 0 && appels.every((a) => a.nom === "gerer_panier" && a.action === "ajouter") && ctx.panier.articles.length > 0) {
     pieces.interactif = boutonsApresAjout(pieces.langue);

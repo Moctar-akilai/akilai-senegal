@@ -182,6 +182,9 @@ export const DUREES_PAUSE: { minutes: number | null; libelle: string }[] = [
 ];
 // « Jusqu'à la reprise manuelle » : une date lointaine (le bouton Reprendre la lève).
 export const PAUSE_MANUELLE_JOURS = 30;
+// Pause de plus d'une journée : la reprise n'a pas d'heure connue. Aucune
+// commande n'est préparée d'avance (elle était promise « pour jeu. 28 »).
+export const estPauseSansReprise = (fin: Date | null | undefined, maintenant: Date) => !!fin && fin.getTime() - maintenant.getTime() > 24 * 3600_000;
 
 
 export const LIMITES_COMMANDE = {

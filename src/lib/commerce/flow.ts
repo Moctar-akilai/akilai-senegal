@@ -244,7 +244,7 @@ type Session = { gestionnaire_id: string; conversation_id: string; contact_id: s
 
 async function lireSession(supabase: SupabaseClient, jeton: string, compte: string, gestionnaireId: string, maintenant: Date): Promise<Session | null> {
   // Boutique qui prend les commandes sur ce numéro en ce moment seulement.
-  const boutiques = () => supabase.from("restaurant_etablissements").select("id, nom, adresse_id, devise, fuseau_horaire").eq("gestionnaire_id", gestionnaireId).eq("metier", "commerce").eq("channel_account_id", compte).eq("commandes_actives", true);
+  const boutiques = () => supabase.from("restaurant_etablissements").select("id, nom, adresse_id, devise, fuseau_horaire, pause_jusqu_au").eq("gestionnaire_id", gestionnaireId).eq("metier", "commerce").eq("channel_account_id", compte).eq("commandes_actives", true);
   if (jeton.startsWith(PREFIXE_JETON_APERCU) && jeton.length <= 120) {
     // Aperçu du Gestionnaire WhatsApp : panier vide, rien n'est enregistré.
     const { data } = await boutiques().order("created_at").limit(1).maybeSingle();
@@ -261,11 +261,13 @@ async function lireSession(supabase: SupabaseClient, jeton: string, compte: stri
 type PanierFlow = { id: string | null; articles: ArticlePanier[]; autre: string | null };
 async function lirePanier(supabase: SupabaseClient, s: Session, maintenant: Date): Promise<PanierFlow> {
   if (s.apercu) return { id: null, articles: [], autre: null };
+  // Pendant une pause des commandes, le panier est gardé jusqu'à la reprise.
+  const enPause = !!s.boutique.pause_jusqu_au && Date.parse(s.boutique.pause_jusqu_au) > maintenant.getTime();
   const { data } = await supabase.from("restaurant_paniers").select("id, etablissement_id, articles, derniere_activite_le").eq("conversation_id", s.conversation_id).eq("gestionnaire_id", s.gestionnaire_id).eq("statut", "actif").maybeSingle();
   const p = data as { id: string; etablissement_id: string; articles: ArticlePanier[] | null; derniere_activite_le: string } | null;
   if (!p) return { id: null, articles: [], autre: null };
   // Panier d'une autre boutique ou trop ancien : remplacé au premier ajout.
-  if (p.etablissement_id !== s.boutique.id || maintenant.getTime() - Date.parse(p.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS) return { id: null, articles: [], autre: p.id };
+  if (p.etablissement_id !== s.boutique.id || (!enPause && maintenant.getTime() - Date.parse(p.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS)) return { id: null, articles: [], autre: p.id };
   return { id: p.id, articles: p.articles ?? [], autre: null };
 }
 

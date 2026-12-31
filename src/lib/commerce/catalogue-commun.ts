@@ -29,7 +29,7 @@ export type Axe = { nom: string; valeurs: string[] };
 export type Promotion = { type: "pourcentage" | "montant"; valeur: number; debut: string | null; fin: string | null };
 export type Photo = { chemin: string; valeur: string | null };
 export type Rayon = { id: string; nom: string; description: string | null; position: number };
-export type Boutique = { id: string; nom: string; adresse_id: string | null; devise: Devise; fuseau_horaire: string };
+export type Boutique = { id: string; nom: string; adresse_id: string | null; devise: Devise; fuseau_horaire: string; pause_jusqu_au?: string | null };
 
 export type Variante = {
   id: string;

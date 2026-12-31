@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FICHES_METIER } from "@/lib/commandes/fiche-metier";
-import { messageSuiviBoutique } from "@/lib/commerce/commande-commun";
+import { messagePauseBoutique, messageSuiviBoutique } from "@/lib/commerce/commande-commun";
 import { RUBRIQUES_DASHBOARD } from "@/lib/dashboard/navigation";
 import { accepterSiAutomatique, traiterTachesBoutiques } from "@/lib/restaurant/commandes";
 import { conversation, INTERDITS } from "./boutique-conversation";
@@ -13,15 +13,21 @@ const pause = (heures: number) => ({ pause_jusqu_au: new Date(Date.parse("2026-1
 const etab = (b: BaseBoutique) => b.table("restaurant_etablissements")[0];
 
 describe("pause des commandes d'une boutique", () => {
-  it("articles montrés avec l'heure de reprise, aucune commande prise", async () => {
+  it("un seul message avec l'heure de reprise ; articles sur demande, aucune commande prise", async () => {
     const b = boutiqueDemo({ etablissement: pause(2) });
     const c = conversation(b);
     const r = await c.dire("Je veux commander");
-    expect(r.texte).toContain("Je ne prends pas de commande pour le moment 🙏 Écris-moi à partir de 12:00 et je m'en occupe.");
-    expect(r.interactif?.type).toBe("liste");
+    expect(r.texte).toBe("Je ne prends pas de commande pour le moment 🙏 Je reprends les commandes à 12 h.");
+    expect(r.interactif).toBeUndefined();
+    const vue = await c.dire("Je veux voir les articles");
+    expect(vue.texte).toBe("Bienvenue chez Awa Mode ! Voici nos articles 👇 Je ne prends pas de commande pour le moment 🙏 Je reprends les commandes à 12 h.");
+    expect(vue.interactif?.type).toBe("liste");
     await c.toucher("Accessoires");
     const ajout = await c.toucher("Sac cabas");
     expect(ajout.texte).toContain("Sac cabas");
+    const panier = await c.toucher("Ajouter au panier");
+    expect(panier.texte).toMatch(/ajouté à ton panier ✓[^]*Je reprends les commandes à 12 h\.$/);
+    expect((panier.interactif as { boutons: { titre: string }[] }).boutons.map((x) => x.titre)).toEqual(["Autres articles", "Mon panier"]);
     expect(b.table("restaurant_commandes")).toHaveLength(0);
   });
 
@@ -37,7 +43,7 @@ describe("pause des commandes d'une boutique", () => {
     Object.assign(etab(b), pause(2));
     for (const choix of ["VALIDER", "CONFIRMER"]) {
       const r = await c.dire("Je confirme", { choix });
-      expect(r.texte).toMatch(/^Je ne prends pas de commande pour le moment 🙏 Écris-moi à partir de 12:00 et je m'en occupe\. Ton panier est gardé\.$/);
+      expect(r.texte).toMatch(/^Je ne prends pas de commande pour le moment 🙏 Je reprends les commandes à 12 h\. Ton panier est gardé\.$/);
     }
     expect(b.table("restaurant_commandes")).toHaveLength(0);
     etab(b).pause_jusqu_au = null;
@@ -46,7 +52,10 @@ describe("pause des commandes d'une boutique", () => {
 
   it("pause jusqu'à la reprise manuelle : aucune heure annoncée", async () => {
     const r = await conversation(boutiqueDemo({ etablissement: pause(24 * 30) })).dire("Je veux commander");
-    expect(r.texte).toContain("Écris-moi un peu plus tard et je m'en occupe.");
+    expect(r.texte).toBe("Je ne prends pas de commande pour le moment 🙏 Écris-moi un peu plus tard.");
+    const f = "Africa/Dakar";
+    const le = (d: string) => messagePauseBoutique(new Date(d), new Date("2026-12-30T10:00:00Z"), f).split("🙏 ")[1];
+    expect([le("2026-12-30T14:30:00Z"), le("2026-12-31T09:05:00Z")]).toEqual(["Je reprends les commandes à 14 h 30.", "Je reprends les commandes à 9 h 05 demain."]);
   });
 });
 

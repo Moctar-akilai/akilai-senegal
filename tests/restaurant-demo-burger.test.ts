@@ -286,9 +286,15 @@ const geocoder = (async (t: string) => {
 const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
 
 type Tour = { client: string; metadonnees?: Record<string, unknown> };
-async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean } = {}) {
+async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean; pause?: string } = {}) {
   const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
   remplirDemo(b, { paiementConnecte: opts.stripe === false ? null : "stripe" });
+  if (opts.pause) {
+    // Un seul établissement, en pause.
+    const l = b.table("restaurant_etablissements");
+    l.splice(0, l.length, ...l.filter((e) => e.id === TOULOUSE));
+    l[0].pause_jusqu_au = opts.pause;
+  }
   const historique: (MessageHistorique & { created_at: string })[] = [];
   let instant = MIDI.getTime();
   if (opts.avant) historique.push({ direction: "entrant", contenu: opts.avant.contenu, metadonnees: {}, created_at: new Date(instant - opts.avant.il_y_a_jours * 86_400_000).toISOString() });
@@ -326,6 +332,32 @@ async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?
   return { b, sorties };
 }
 const panierDe = (b: BaseMemoire) => b.table("restaurant_paniers")[0] as { etablissement_id: string; etablissement_choisi: boolean; mode: string | null; adresse: { texte: string | null; confirmee?: boolean } | null };
+
+describe("pause des commandes du Restaurant", () => {
+  const bouton = (id: string) => ({ client: "x", metadonnees: { interactif_choix: `x (${id})` } });
+  it("à durée connue : message inchangé, commande préparée pour la reprise", async () => {
+    const { sorties } = await converser([{ client: "Je veux commander" }, bouton("MODE:a_emporter")], { pause: "2026-12-29T13:00:00Z" });
+    expect(sorties[0].texte).toMatch(/Tu veux te faire livrer, passer récupérer ou manger sur place \?$/);
+    expect(sorties[1].texte).toMatch(/^Parfait ! Je suis fermé pour le moment : je te la prépare pour 14:00 au plus tôt\./);
+  });
+  it("« jusqu'à la reprise » : un seul message, jamais une date dans 30 jours ni une commande", async () => {
+    const PAUSE = "Je ne prends pas de commande pour le moment 🙏 Écris-moi un peu plus tard.";
+    const { b, sorties } = await converser(
+      [{ client: "Je veux commander" }, { client: "Le menu" }, bouton("AJOUTER:P1"), bouton("PANIER"), ...["VALIDER", "MODE:a_emporter", "PAIEMENT:sur_place", "CONFIRMER"].map(bouton), { client: "comme d'hab" }],
+      { pause: "2027-01-28T11:00:00Z" }
+    );
+    const [veut, menu, ajout, panier, ...reste] = sorties;
+    expect(veut.texte.endsWith(PAUSE)).toBe(true);
+    expect(veut.texte).not.toContain("👇");
+    expect(menu.texte).toBe(`Voici le menu 👇 ${PAUSE}`);
+    expect(ajout.texte).toBe(`Classic Burger : c'est ajouté à ton panier. ${PAUSE}`);
+    expect(panier.texte).toMatch(/Classic Burger[^]*Écris-moi un peu plus tard\.$/);
+    expect(JSON.stringify([ajout.interactif, panier.interactif])).not.toContain("VALIDER");
+    for (const r of reste) expect(r).toMatchObject({ texte: PAUSE, interactif: null });
+    expect(b.table("restaurant_commandes")).toHaveLength(0);
+    expect((b.table("restaurant_paniers")[0] as { articles: unknown[] }).articles).toHaveLength(1);
+  });
+});
 
 describe("restaurant de démonstration AkilAI Burger : deux établissements sur le numéro de démo", () => {
   it("nouveau client : message d'accueil puis une seule question (position, ville ou adresse), sans prénom répété", async () => {

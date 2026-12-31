@@ -6,7 +6,7 @@
 // ============================================================================
 
 import { couper, formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
-import { adresseComplete, LIMITES_COMMANDE, numeroCourt, type AdresseLivraison, type ArticlePanier, type Commande, type ModeCommande, type ModePaiement, type OptionChoisie } from "@/lib/restaurant/commandes-commun";
+import { adresseComplete, libelleHeureSuivi, LIMITES_COMMANDE, numeroCourt, type AdresseLivraison, type ArticlePanier, type Commande, type ModeCommande, type ModePaiement, type OptionChoisie } from "@/lib/restaurant/commandes-commun";
 import { PHRASE_REMBOURSEMENT, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { cleVariante, disponible, normaliser, prixVariante, type Produit, type Variante } from "./catalogue-commun";
 
@@ -149,6 +149,15 @@ export function questionAxe(nom: string): string {
 export const bienvenue = (boutique: string) => `Bienvenue chez ${boutique.trim().replace(/^chez\s+/i, "")} !`;
 
 // Invitation unique devant les articles (jamais le mot « menu »).
+// Pause des commandes : « Je reprends les commandes à 14 h 30. » ; au-delà d'une
+// journée (« jusqu'à la reprise »), aucune heure n'est annoncée.
+export function messagePauseBoutique(fin: Date, maintenant: Date, fuseau: string): string {
+  const debut = "Je ne prends pas de commande pour le moment 🙏";
+  if (fin.getTime() - maintenant.getTime() > 24 * 3600_000) return `${debut} Écris-moi un peu plus tard.`;
+  const heure = libelleHeureSuivi(fin, maintenant, fuseau).replace(/(\d{1,2}):(\d{2})/, (_, h, m) => `${Number(h)} h${m === "00" ? "" : ` ${m}`}`);
+  return `${debut} Je reprends les commandes à ${heure}.`;
+}
+
 export const INVITATION_ARTICLES = "Découvre nos articles ci-dessous, ou écris-moi ce que tu cherches 👇";
 
 // « Disponible en beige, taille 34. » : la couleur d'abord et sans son nom.

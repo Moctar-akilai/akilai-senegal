@@ -64,6 +64,7 @@ import {
   montantAEncaisser,
   numeroCourt,
   PAUSE_MANUELLE_JOURS,
+  estPauseSansReprise,
   prochainCreneau,
   resumeArticles,
   SEUIL_RAPPEL_PANIER_MS,
@@ -240,6 +241,8 @@ export async function changerPause(supabase: SupabaseClient, gestionnaireId: str
   }
   const { error } = await supabase.from("restaurant_etablissements").update({ pause_jusqu_au: jusqua }).eq("id", e.id).eq("gestionnaire_id", gestionnaireId);
   if (error) throw new ErreurCommande("Pause impossible.", 500);
+  // Boutique : les paniers gardés pendant la pause repartent pour 24 h.
+  if (jusqua === null) await supabase.from("restaurant_paniers").update({ derniere_activite_le: maintenant.toISOString() }).eq("metier", "commerce").eq("etablissement_id", e.id).eq("gestionnaire_id", gestionnaireId).eq("statut", "actif");
   return { pause_jusqu_au: jusqua };
 }
 
@@ -1715,7 +1718,7 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     .eq("metier", "restaurant")
     .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
     .limit(100);
-  const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<OptionsSuivi> }>();
+  const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<OptionsSuivi>; pause: Date | null }>();
   for (const p of (paniers ?? []) as { id: string; conversation_id: string; etablissement_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
     const inactif = maintenant.getTime() - new Date(p.derniere_activite_le).getTime();
     if (inactif >= EXPIRATION_PANIER_MS) {
@@ -1730,11 +1733,13 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
       if (!conversation.ia_active) continue;
       let etab = etabsRappel.get(p.etablissement_id);
       if (!etab) {
-        const { data } = await supabase.from("restaurant_etablissements").select("devise, experience, livraison").eq("id", p.etablissement_id).maybeSingle();
-        const ligne = data as { devise: Etablissement["devise"]; experience?: unknown; livraison?: unknown } | null;
-        etab = { devise: ligne?.devise ?? "XOF", options: optionsSuivi(ligne) };
+        const { data } = await supabase.from("restaurant_etablissements").select("devise, experience, livraison, pause_jusqu_au").eq("id", p.etablissement_id).maybeSingle();
+        const ligne = data as { devise: Etablissement["devise"]; experience?: unknown; livraison?: unknown; pause_jusqu_au?: string | null } | null;
+        etab = { devise: ligne?.devise ?? "XOF", options: optionsSuivi(ligne), pause: ligne?.pause_jusqu_au ? new Date(ligne.pause_jusqu_au) : null };
         etabsRappel.set(p.etablissement_id, etab);
       }
+      // Pause « jusqu'à la reprise » : aucune invitation à commander.
+      if (estPauseSansReprise(etab.pause, maintenant)) continue;
       const articles = p.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ");
       const montant = formaterPrix(sousTotal(p.articles), etab.devise);
       const texte = texteMessageSuivi("rappel_panier", { numero: "", mode: "a_emporter", heure: null, articles, montant }, { tutoiement: etab.options.tutoiement, perso: etab.options.perso });
@@ -1778,13 +1783,15 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
 export async function traiterTachesBoutiques(supabase: SupabaseClient, deps: DependancesSuivi = {}) {
   const maintenant = deps.maintenant?.() ?? new Date();
   const bilan = { refusees: 0, rappels: 0 };
-  const { data: etabs } = await supabase.from("restaurant_etablissements").select("id, nom, delai_acceptation_minutes, acceptation_auto_payees").eq("metier", "commerce");
-  const boutiques = new Map(((etabs ?? []) as { id: string; nom: string; delai_acceptation_minutes: number; acceptation_auto_payees?: boolean }[]).map((e) => [e.id, e]));
+  const { data: etabs } = await supabase.from("restaurant_etablissements").select("id, nom, delai_acceptation_minutes, acceptation_auto_payees, pause_jusqu_au").eq("metier", "commerce");
+  const boutiques = new Map(((etabs ?? []) as { id: string; nom: string; delai_acceptation_minutes: number; acceptation_auto_payees?: boolean; pause_jusqu_au?: string | null }[]).map((e) => [e.id, e]));
   if (!boutiques.size) return bilan;
   // Réservation posée sans commande enregistrée (panne entre les deux).
   const { error } = await supabase.rpc("commerce_expirer_reservations", {});
   if (error) console.error("[commerce] Réservations oubliées non rendues", { code: error.code });
-  await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("metier", "commerce").eq("statut", "actif").lt("derniere_activite_le", new Date(maintenant.getTime() - EXPIRATION_PANIER_BOUTIQUE_MS).toISOString());
+  // Paniers oubliés, sauf dans une boutique en pause (gardés jusqu'à la reprise).
+  const ouvertes = [...boutiques.values()].filter((e) => !(e.pause_jusqu_au && Date.parse(e.pause_jusqu_au) > maintenant.getTime())).map((e) => e.id);
+  if (ouvertes.length) await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("metier", "commerce").in("etablissement_id", ouvertes).eq("statut", "actif").lt("derniere_activite_le", new Date(maintenant.getTime() - EXPIRATION_PANIER_BOUTIQUE_MS).toISOString());
   const { data } = await supabase
     .from("restaurant_commandes")
     .select("id, gestionnaire_id, etablissement_id, numero, metier, created_at, recue_le, paiement_statut, alerte_acceptation_le, alerte_finale_le")

@@ -4,7 +4,8 @@ import { adresseEcrite, modeEcrit, quantiteEcrite } from "@/lib/commerce/changem
 import { demandeCatalogue, demandeValidation, intentionCommander, phraseDisponible, valeursCitees } from "@/lib/commerce/commande-commun";
 import type { ResultatGeocodage } from "@/lib/commandes/geocodage";
 import { conversation } from "./boutique-conversation";
-import { B, boutiqueDemo, G, idVariante, NUMERO, ROBE, SAC, type BaseBoutique } from "./boutique-demo";
+import { changerPause, traiterTachesBoutiques } from "@/lib/restaurant/commandes";
+import { B, boutiqueDemo, CONV, G, idVariante, NUMERO, ROBE, SAC, type BaseBoutique } from "./boutique-demo";
 
 // Changements écrits librement et envie de commander : rejeu de la
 // conversation réelle du 31/12 (sans donnée personnelle) et variantes, avec la
@@ -71,7 +72,9 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     await c.dire("S", MANTEAU_S);
     await c.dire("Commander", { choix: "VALIDER" });
     await c.toucher("Retrait en boutique");
-    const r = await c.dire("Non en livraison au 56 rue alsace lorraine");
+    const carteEnvoyee = await c.dire("Non en livraison au 56 rue alsace lorraine");
+    expect(carteEnvoyee.texte).toBe("Voici ton adresse sur la carte : 56 Rue d'Alsace-Lorraine 31000 Toulouse. C'est bien ça ?");
+    const r = await c.toucher("C'est bien ça");
     expect(g.demandes).toEqual(["56 rue alsace lorraine, Toulouse"]);
     expect(r.texte).toMatch(/^\*Ta commande\*[^]*📍 Livraison : 56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Frais de livraison : 2,50 €[^]*Paiement à la livraison[^]*Total : 32,50 €[^]*Je lance ta commande \?$/);
     expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
@@ -101,9 +104,92 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     await c.dire("Commander", { choix: "VALIDER" });
     await c.toucher("Retrait en boutique");
     expect((await c.dire("en livraison au 10 rue de la pomme")).texte).toBe("Je ne trouve pas « 10 rue de la pomme » 🤔 Tu peux me donner la ville ou le code postal ?");
-    // Zone par distance : récapitulatif direct quand le client change d'avis.
     await c.dire("je passe la chercher");
-    expect((await c.dire("Non en livraison au 56 rue alsace lorraine")).texte).toMatch(/56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Je lance ta commande \?$/);
+    expect((await c.dire("Non en livraison au 56 rue alsace lorraine")).texte).toMatch(/^Voici ton adresse sur la carte/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Je lance ta commande \?$/);
+  });
+});
+
+describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle adresse", () => {
+  const PAUSE = "Je ne prends pas de commande pour le moment 🙏 Écris-moi un peu plus tard.";
+  const amilhau = lieu({ latitude: 43.582, longitude: 1.417, adresse: "30 Rue Jules Amilhau 31100 Toulouse", rue: "30 Rue Jules Amilhau", nom_rue: "Rue Jules Amilhau", code_postal: "31100" });
+  const reelle = () => {
+    const b = boutiqueReelle(A_LA_LIVRAISON);
+    b.table("contacts")[0].memoire = { adresse: { texte: "56 Rue d'Alsace Lorraine", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.608, longitude: 1.4458, enregistree_le: "2026-12-31T01:13:52Z" } };
+    const g = carte((t) => (/amilhau/i.test(t) ? amilhau : lieu({})));
+    const c = conversation(b, { deps: { geocoder: g.geocoder }, debut: Date.parse("2026-12-31T02:01:58Z") });
+    const pause = (v: string | null) => (b.table("restaurant_etablissements")[0].pause_jusqu_au = v);
+    // Panier rempli dans le catalogue WhatsApp, puis « Valider ma commande ».
+    const catalogue = async (id: string, nom: string, options: string[], prix: number) => {
+      const articles = [{ id: "l1", type: "produit", ref_id: id, variante_id: idVariante(id, 0), nom, quantite: 1, prix_unitaire: prix, options: options.map((o) => ({ groupe: "", nom: o, prix: 0 })) }];
+      const actif = b.table("restaurant_paniers").find((p) => p.statut === "actif");
+      if (actif) actif.articles = articles;
+      else b.inserer("restaurant_paniers", { id: `p${b.table("restaurant_paniers").length}`, gestionnaire_id: G, conversation_id: CONV, etablissement_id: B, metier: "commerce", statut: "actif", articles, mode: null, adresse: null, paiement: null, etablissement_choisi: true, derniere_activite_le: c.maintenant().toISOString() });
+      return c.dire("(commande enregistrée depuis le menu WhatsApp)", { metadonnees: { flow_fin: true } });
+    };
+    return { b, c, g, pause, catalogue };
+  };
+
+  it("la conversation entière", async () => {
+    const { b, c, g, pause, catalogue } = reelle();
+    // 02:02:02 : pause « jusqu'à la reprise ».
+    pause("2027-01-30T02:02:02Z");
+    const r = await c.dire("Je veux commander");
+    expect(r.envois).toHaveLength(1);
+    expect(r.texte).toBe(PAUSE);
+    expect(r.interactif).toBeUndefined();
+    // 02:02:37 : reprise, avant la commande #005.
+    pause(null);
+    expect((await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30)).texte).toMatch(/^Très bon choix ! 😊\n\nTu veux te faire livrer/);
+    expect((await c.toucher("Livraison")).texte).toBe("Je te livre à cette adresse : 56 Rue d'Alsace Lorraine, 31000 Toulouse ?");
+    expect((await c.toucher("Autre adresse")).texte).toMatch(/^Je te livre où \?/);
+    const adresse = await c.dire("30 rue jules amilhau");
+    expect(g.demandes).toEqual(["30 rue jules amilhau, Toulouse"]);
+    // La carte d'abord, puis la question avec les deux boutons du Restaurant.
+    expect(adresse.envois.map((e) => e.carte ?? e.texte)).toEqual(["30 Rue Jules Amilhau 31100 Toulouse", "Voici ton adresse sur la carte : 30 Rue Jules Amilhau 31100 Toulouse. C'est bien ça ?"]);
+    expect(adresse.interactif).toMatchObject({ boutons: [{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }] });
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/30 Rue Jules Amilhau, 31100 Toulouse[^]*Total : 32,50 €[^]*Je lance ta commande \?$/);
+    expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    // 02:05:46 : seconde commande, adresse déjà confirmée : pas de nouvelle carte.
+    expect((await c.dire("Je voudrai commander")).texte).toMatch(/Découvre nos articles/);
+    await catalogue(SAC, "chaussure", ["beige", "34"], 78);
+    expect((await c.toucher("Livraison")).texte).toBe("Je te livre à cette adresse : 30 Rue Jules Amilhau, 31100 Toulouse ?");
+    expect((await c.toucher("Oui")).texte).toMatch(/Total : 80,50 €[^]*Je lance ta commande \?$/);
+    expect((await c.toucher("Je confirme")).texte).toMatch(/#002 est bien enregistrée/);
+  });
+
+  it("la même pendant la pause : aucun chemin ne prend de commande, le panier est gardé jusqu'à la reprise", async () => {
+    const { b, c, pause, catalogue } = reelle();
+    pause("2027-01-30T02:02:02Z");
+    const garde = `${PAUSE} Ton panier est gardé.`;
+    expect((await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30)).texte).toBe(garde);
+    for (const choix of ["VALIDER", "MODE:livraison", "ADRESSE_HABITUELLE", "PAIEMENT:livraison", "CONFIRMER"]) expect((await c.dire("x", { choix })).texte, choix).toBe(garde);
+    for (const t of ["je veux commander", "je valide", "en livraison au 30 rue jules amilhau"]) expect((await c.dire(t)).texte, t).toBe(garde);
+    const outil = await c.dire("tu peux la préparer pour ma soeur alors", { ia: [{ outils: [{ nom: "continuer_commande", args: { adresse: "30 rue jules amilhau" } }] }] });
+    expect(outil.texte).toBe(garde);
+    // L'IA ne relance pas la commande après une question.
+    const q = await c.dire("elle existe en M ?", { ia: [{ texte: "Oui, elle existe en M." }] });
+    expect([q.texte, q.interactif]).toEqual(["Oui, elle existe en M.", undefined]);
+    expect(b.table("restaurant_commandes")).toHaveLength(0);
+    // Trois jours plus tard, toujours en pause, puis reprise : même panier.
+    await traiterTachesBoutiques(b.client(), { maintenant: () => new Date("2027-01-03T02:00:00Z") });
+    expect((await c.dire("je valide", { plusTard: 3 * 86_400_000 })).texte).toBe(garde);
+    await changerPause(b.client(), G, { etablissement_id: B, minutes: "reprendre" }, c.maintenant());
+    // Adresse donnée pendant la pause : confirmée sur la carte à la reprise.
+    expect((await c.dire("Commander", { choix: "VALIDER" })).texte).toMatch(/^Voici ton adresse sur la carte : 30 Rue Jules Amilhau/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/Je lance ta commande \?$/);
+  });
+
+  it("« Corriger » redemande l'adresse ; code postal écrit : carte aussi ; position partagée : pas de carte", async () => {
+    const { c, catalogue } = reelle();
+    await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30);
+    await c.toucher("Livraison");
+    await c.toucher("Autre adresse");
+    await c.dire("30 rue jules amilhau");
+    expect((await c.toucher("Corriger")).texte).toMatch(/^Je te livre où \?/);
+    expect((await c.dire("30 rue jules amilhau 31100 Toulouse")).texte).toMatch(/^Voici ton adresse sur la carte/);
+    expect((await c.dire("oui c'est ça")).texte).toMatch(/Je lance ta commande \?$/);
   });
 });
 

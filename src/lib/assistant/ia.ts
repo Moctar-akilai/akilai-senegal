@@ -37,6 +37,9 @@ import {
   type ReponseMode,
   ressembleRecapitulatif,
   texteIntroListe,
+  texteMenu,
+  messagePauseRestaurant,
+  commandePendantPause,
   demandeMenuSeule,
   intentionCommande,
   intentionAnnulation,
@@ -589,7 +592,7 @@ async function genererReponseInterne(
     const r = JSON.parse(await executerResto("consulter_menu", "{}", { supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant })) as { succes?: boolean };
     if (!r.succes || !piecesResto.interactif || !piecesResto.listeMenu) return null;
     traces.push({ outil: "consulter_menu", succes: true });
-    return avecTraces({ texte: texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement) });
+    return avecTraces({ texte: texteMenu(restaurant, maintenant, piecesResto.langue, texteIntroListe("", piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement)) });
   };
   const dernierClient = [...historique].reverse().find((m) => m.direction === "entrant");
   // Abandon avant paiement : la commande en attente de paiement est annulée
@@ -661,6 +664,13 @@ async function genererReponseInterne(
         return avecTraces({ texte: `Avec plaisir${prenom ? ` ${prenom}` : ""} ! 😊 ${questionPositionEtablissement(!!tu, piecesResto.langue)}` });
       }
     }
+  }
+  // Pause « jusqu'à la reprise » : le client veut commander ou valider → un
+  // seul message, rien n'est pris.
+  const pauseResto = restaurant ? messagePauseRestaurant(restaurant, maintenant, piecesResto.langue) : null;
+  if (restaurant && pauseResto && commandePendantPause(restaurant, maintenant)) {
+    piecesResto.interactif = null;
+    return avecTraces({ texte: pauseResto });
   }
   // Retour du menu WhatsApp (« Valider ma commande ») : le panier est
   // déjà enregistré par le serveur ; la conversation reprend par la question
@@ -1003,7 +1013,7 @@ async function genererReponseInterne(
       if (ressembleRecapitulatif(contenu)) return recapServeur("Récapitulatif écrit par l'IA");
       // Liste du menu : une phrase courte seulement (jamais le menu recopié).
       if (piecesResto.listeMenu && piecesResto.interactif?.type === "liste") {
-        return avecTraces({ texte: texteIntroListe(contenu, piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement) });
+        return avecTraces({ texte: texteMenu(restaurant, maintenant, piecesResto.langue, texteIntroListe(contenu, piecesResto.interactif, piecesResto.listeMenu, restaurant.menu, piecesResto.langue, !!restaurant.tutoiement)) });
       }
     }
     // Garde-fou : une annonce de rendez-vous pris, déplacé ou annulé exige
