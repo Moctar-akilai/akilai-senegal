@@ -28,6 +28,7 @@ export default async function PagePaiement({ params, searchParams }: { params: P
   const page = await lirePageCheckout(createServiceClient(), code);
   const t = textesCheckout(page.tu, page.commerce);
 
+  if (page.nouveauLien) redirect(page.nouveauLien);
   // Stripe sans clé publiable : la page Stripe actuelle, sans écran en plus.
   if (page.etat === "a_payer" && page.redirection && page.fournisseur === "stripe" && !fin) redirect(page.redirection);
 

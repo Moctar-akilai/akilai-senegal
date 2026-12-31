@@ -9,7 +9,7 @@ import { appelGraph, CHAMPS_FLOW, compresserImageFlow, creerSessionFlow, depsDuC
 import { ECRAN_ACCUEIL_FLOW, LIMITES_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { BUCKET_COMMERCE, exigerBoutique, jourBoutique } from "./catalogue";
 import { libelleVariante, type Boutique, type Photo, type Produit } from "./catalogue-commun";
-import { actualiserArticles, EXPIRATION_PANIER_BOUTIQUE_MS, variantesVendables, type ArticleBoutique } from "./commande-commun";
+import { actualiserArticles, rendreReserve, EXPIRATION_PANIER_BOUTIQUE_MS, variantesVendables, type ArticleBoutique } from "./commande-commun";
 import {
   construireFlowBoutique,
   donneesEcranBoutique,
@@ -259,17 +259,20 @@ async function lireSession(supabase: SupabaseClient, jeton: string, compte: stri
   return b ? { gestionnaire_id: gestionnaireId, conversation_id: s.conversation_id, contact_id: s.contact_id, boutique: b as Boutique, apercu: false } : null;
 }
 
-type PanierFlow = { id: string | null; articles: ArticlePanier[]; autre: string | null };
+type PanierFlow = { id: string | null; articles: ArticlePanier[]; autre: string | null; siens?: ArticlePanier[] };
 async function lirePanier(supabase: SupabaseClient, s: Session, maintenant: Date): Promise<PanierFlow> {
   if (s.apercu) return { id: null, articles: [], autre: null };
   // Pendant une pause des commandes, le panier est gardé jusqu'à la reprise.
   const enPause = !!s.boutique.pause_jusqu_au && Date.parse(s.boutique.pause_jusqu_au) > maintenant.getTime();
-  const { data } = await supabase.from("restaurant_paniers").select("id, etablissement_id, articles, derniere_activite_le").eq("conversation_id", s.conversation_id).eq("gestionnaire_id", s.gestionnaire_id).eq("statut", "actif").maybeSingle();
-  const p = data as { id: string; etablissement_id: string; articles: ArticlePanier[] | null; derniere_activite_le: string } | null;
+  const { data } = await supabase.from("restaurant_paniers").select("id, etablissement_id, articles, derniere_activite_le, commande_reprise_id").eq("conversation_id", s.conversation_id).eq("gestionnaire_id", s.gestionnaire_id).eq("statut", "actif").maybeSingle();
+  const p = data as { id: string; etablissement_id: string; articles: ArticlePanier[] | null; derniere_activite_le: string; commande_reprise_id?: string | null } | null;
   if (!p) return { id: null, articles: [], autre: null };
   // Panier d'une autre boutique ou trop ancien : remplacé au premier ajout.
   if (p.etablissement_id !== s.boutique.id || (!enPause && maintenant.getTime() - Date.parse(p.derniere_activite_le) >= EXPIRATION_PANIER_BOUTIQUE_MS)) return { id: null, articles: [], autre: p.id };
-  return { id: p.id, articles: p.articles ?? [], autre: null };
+  // Commande complétée : son stock réservé reste disponible pour ce client.
+  const { data: c } = p.commande_reprise_id ? await supabase.from("restaurant_commandes").select("articles, statut").eq("id", p.commande_reprise_id).maybeSingle() : { data: null };
+  const commande = c as { articles: ArticlePanier[]; statut: string } | null;
+  return { id: p.id, articles: p.articles ?? [], autre: null, siens: commande && ["attente_paiement", "nouvelle"].includes(commande.statut) ? commande.articles : [] };
 }
 
 async function sauverPanier(supabase: SupabaseClient, s: Session, p: PanierFlow, articles: ArticleBoutique[], maintenant: Date) {
@@ -334,7 +337,8 @@ async function repondre(supabase: SupabaseClient, s: Session, compte: string, ec
   const texte = (cle: string) => (typeof charge[cle] === "string" && charge[cle] ? (charge[cle] as string) : null);
   const panier = await lirePanier(supabase, s, maintenant);
   // Prix et disponibilités du panier relus à chaque appel.
-  const du = panier.articles.length ? await exigerProduits(supabase, g, b.id, [...new Set(panier.articles.map((a) => a.ref_id))]) : [];
+  const exiger = async (ids: string[]) => (await exigerProduits(supabase, g, b.id, ids)).map((p) => rendreReserve(p, panier.siens));
+  const du = panier.articles.length ? await exiger([...new Set(panier.articles.map((a) => a.ref_id))]) : [];
   const { articles: lus, avis } = actualiserArticles(panier.articles, new Map(du.map((p) => [p.id, p])), jour, b.devise);
   let articles = lus;
   if (avis.length) await sauverPanier(supabase, s, panier, articles, maintenant);
@@ -363,7 +367,7 @@ async function repondre(supabase: SupabaseClient, s: Session, compte: string, ec
   };
   const voirPanier = (t: number, message?: string | null) => ecranPanier(articles, b.devise, { tour: t, message: annonce(message) });
   const produitVendable = async (id: string | null) => {
-    const [p] = id ? await exigerProduits(supabase, g, b.id, [id]) : [];
+    const [p] = id ? await exiger([id]) : [];
     return p?.statut === "en_vente" && variantesVendables(p).length ? p : null;
   };
   const voirArticle = async (p: Produit, rayon: string, t: number, o: { saisie?: SaisieArticle; ligne?: ArticleBoutique | null } = {}) => {

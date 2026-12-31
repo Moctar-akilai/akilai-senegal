@@ -90,6 +90,7 @@ import {
   type DetailsStatutCaisse,
   type TypeMotifRefus,
 } from "./commandes-commun";
+import { ErreurRepriseFermee, etatReprise } from "@/lib/commandes/reprise-commande";
 
 // ============================================================================
 // Module Restaurant, étape R1-b (migration 045), côté serveur : réglages de
@@ -487,6 +488,9 @@ export type EntreeCreation = {
   fraisService?: number;
   remises?: Remise[];
   produitOffert?: { id: string; nom: string } | null;
+  // Commande ni payée ni acceptée complétée par le client (migration 088),
+  // relue par verifierReprise : elle est mise à jour, avec un nouveau lien.
+  reprise?: Commande | null;
 };
 
 export type LienPaiementCommande = { id?: string; code?: string; url: string; expire_le: string; minutes: number; obligatoire: boolean; test: boolean; fournisseur: string };
@@ -549,9 +553,30 @@ export type DependancesCreation = {
   planifier?: Planificateur | null;
 };
 
+// Commande que le client complète, relue juste avant la mise à jour : un
+// paiement arrivé sur l'ancien lien est vérifié chez le fournisseur. null :
+// annulée ou refusée entre-temps (le panier devient une commande neuve).
+// Lève ErreurRepriseFermee si elle est payée ou acceptée.
+export async function verifierReprise(supabase: SupabaseClient, gestionnaireId: string, commandeId: string, deps: DependancesCreation = {}): Promise<Commande | null> {
+  const lire = async () => {
+    const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", commandeId).eq("gestionnaire_id", gestionnaireId).maybeSingle();
+    return data ? lireCommande(data as Record<string, unknown>) : null;
+  };
+  let c = await lire();
+  if (etatReprise(c) === "ouverte" && c!.paiement_mode === "en_ligne") {
+    await (await import("./paiements/suivi-paiements")).verifierPaiementsCommande(supabase, commandeId, { fournisseurs: deps.fournisseurs, maintenant: deps.maintenant });
+    c = await lire();
+  }
+  const etat = etatReprise(c);
+  if (etat === "fermee") throw new ErreurRepriseFermee();
+  return etat === "ouverte" ? c : null;
+}
+
 export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation, deps: DependancesCreation = {}): Promise<CommandeCreee> {
   const maintenant = deps.maintenant?.() ?? new Date();
-  const { data: numero, error: erreurNumero } = await supabase.rpc("restaurant_numero_commande", { p_etablissement: e.etablissement.id });
+  const reprise = e.reprise ?? null;
+  // Même commande, même numéro.
+  const { data: numero, error: erreurNumero } = reprise ? { data: reprise.numero, error: null } : await supabase.rpc("restaurant_numero_commande", { p_etablissement: e.etablissement.id });
   if (erreurNumero || typeof numero !== "number") throw new ErreurCommande("Numérotation de la commande impossible.", 500);
   const st = sousTotal(e.articles);
   const frais = e.mode === "livraison" ? e.frais : 0;
@@ -563,11 +588,11 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   const articles: ArticlePanier[] = e.produitOffert
     ? [...e.articles, { id: idCourt(), type: "produit", ref_id: e.produitOffert.id, nom: `${e.produitOffert.nom} (offert)`, quantite: 1, prix_unitaire: 0, options: [], choix: [], remarque: null }]
     : e.articles;
-  const id = e.id ?? crypto.randomUUID();
+  const id = reprise?.id ?? e.id ?? crypto.randomUUID();
   // Établissement de démonstration (migration 081, relu en base) : plafond
   // de commandes, paiement simulé (aucun fournisseur), acceptation seule.
   const demo = e.etablissement.demonstration === true || (await import("./demo").then((m) => m.etablissementEnDemonstration(supabase, e.etablissement.id)));
-  if (demo && (await import("./demo").then((m) => m.commandesDemoBloquees(supabase, e.contact.telephone ?? null, deps)))) throw new ErreurCommande(MESSAGE_LIMITE_DEMO, 429);
+  if (demo && !reprise && (await import("./demo").then((m) => m.commandesDemoBloquees(supabase, e.contact.telephone ?? null, deps)))) throw new ErreurCommande(MESSAGE_LIMITE_DEMO, 429);
 
   // Paiement en ligne : le lien est créé AVANT l'enregistrement. S'il ne peut
   // pas l'être, rien n'est enregistré et l'assistant propose un autre moyen.
@@ -604,9 +629,8 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
     }
   }
 
-  const { data, error } = await supabase
-    .from("restaurant_commandes")
-    .insert({
+  const statut: StatutCommande = obligatoire ? "attente_paiement" : "nouvelle";
+  const ligne = {
       id,
       gestionnaire_id: e.gestionnaireId,
       etablissement_id: e.etablissement.id,
@@ -641,7 +665,7 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
       remises: remises.length ? remises : null,
       total,
       paiement_mode: e.paiement,
-      statut: obligatoire ? "attente_paiement" : "nouvelle",
+      statut,
       recue_le: obligatoire ? null : maintenant.toISOString(),
       paiement_fournisseur: demo && enLigne ? "demo" : (lien?.compte.fournisseur ?? null),
       paiement_mode_test: demo ? true : (lien?.compte.mode_test ?? false),
@@ -656,13 +680,34 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
             lien_relance_le: new Date(maintenant.getTime() + RELANCES_LIEN_MINUTES[0] * 60_000).toISOString(),
           }
         : {}),
-    })
-    .select(COLONNES_COMMANDE)
-    .single();
+  };
+  const { data, error } = reprise
+    ? await supabase
+        .from("restaurant_commandes")
+        .update({
+          ...ligne,
+          recue_le: obligatoire ? null : (reprise.recue_le ?? ligne.recue_le),
+          // Statistiques d'origine gardées ; relance d'un ancien lien arrêtée.
+          vente_additionnelle: reprise.vente_additionnelle ?? ligne.vente_additionnelle,
+          intervention_humaine: reprise.intervention_humaine ?? ligne.intervention_humaine,
+          ...(echecLien ? { lien_relance_fin: null } : { lien_relance_le: null, lien_erreur: null }),
+          updated_at: maintenant.toISOString(),
+        })
+        .eq("id", id)
+        .eq("gestionnaire_id", e.gestionnaireId)
+        // Payée ou acceptée pendant la mise à jour : rien n'est changé.
+        .eq("statut", reprise.statut)
+        .eq("paiement_statut", "a_payer")
+        .select(COLONNES_COMMANDE)
+        .maybeSingle()
+    : await supabase.from("restaurant_commandes").insert(ligne).select(COLONNES_COMMANDE).single();
   if (error || !data) {
     if (lien) await annulerLien(lien.compte.fournisseur, lien.compte.cles, lien.referenceExterne, deps.fournisseurs).catch(() => undefined);
+    if (reprise && !error) throw new ErreurRepriseFermee();
     throw new ErreurCommande("Enregistrement de la commande impossible.", 500);
   }
+  // Nouveau total : l'ancien lien ne peut plus être payé.
+  if (reprise) await abandonnerLienEnAttente(supabase, e.gestionnaireId, id, deps.fournisseurs);
   const commande: CommandeCreee = lireCommande(data as Record<string, unknown>);
   if (echecLien) commande.lien_en_attente = echecLien;
 
@@ -670,15 +715,29 @@ export async function creerCommande(supabase: SupabaseClient, e: EntreeCreation,
   if (demo && enLigne) commande.lien_paiement = await enregistrerLienDemo(supabase, e.gestionnaireId, commande, e.etablissement.reglages.paiement.delai_lien_minutes, maintenant);
 
   // Paiement obligatoire : l'équipe n'est prévenue qu'au paiement.
-  if (!obligatoire) await annoncerCommande(supabase, e.gestionnaireId, commande, e.etablissement, deps);
-  if (demo) {
+  if (reprise?.statut === "nouvelle") await signalerCommandeCompletee(supabase, e.gestionnaireId, reprise, commande);
+  else if (!obligatoire) await annoncerCommande(supabase, e.gestionnaireId, commande, e.etablissement, deps);
+  if (demo && !reprise) {
     const d = await import("./demo");
     await d.compterCommandeDemo(supabase, e.contact.telephone ?? null, deps);
     // Acceptée quelques secondes après (la tâche de chaque minute prend le relais).
     if (!obligatoire) await d.planifierAcceptationDemo(supabase, e.gestionnaireId, commande.id, deps as Record<string, unknown>);
   }
-  console.info("[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode, statut: commande.statut, lien_en_attente: !!echecLien });
+  console.info(reprise ? "[restaurant] Commande complétée" : "[restaurant] Commande enregistrée", { commande: commande.id, mode: commande.mode, statut: commande.statut, lien_en_attente: !!echecLien });
   return commande;
+}
+
+// Commande déjà sur l'écran de l'équipe (réglée à la remise) et complétée par
+// le client avant son acceptation.
+async function signalerCommandeCompletee(supabase: SupabaseClient, gestionnaireId: string, avant: Commande, apres: Commande) {
+  const { error } = await supabase.from("notifications").insert({
+    gestionnaire_id: gestionnaireId,
+    type: "commande_modifiee",
+    titre: `Commande ${numeroCourt(apres.numero)} : complétée par le client`,
+    message: `${resumeArticles(apres.articles)}. Total : ${formaterPrix(apres.total, apres.devise)} (avant : ${formaterPrix(avant.total, avant.devise)}).`,
+    lien: cheminCommandes(apres.metier, apres.etablissement_id),
+  });
+  if (error) console.error("[restaurant] Notification d'ajout non créée", { commande: apres.id, code: error.code });
 }
 
 // Paiement du lien créé : ligne restaurant_paiements et lien envoyé au client.
@@ -1261,7 +1320,7 @@ export async function signalerARembourser(supabase: SupabaseClient, c: Commande,
 
 // Lien de paiement encore ouvert (paiement au choix) : il est fermé quand la
 // commande est refusée ou payée autrement.
-async function abandonnerLienEnAttente(supabase: SupabaseClient, gestionnaireId: string, commandeId: string) {
+async function abandonnerLienEnAttente(supabase: SupabaseClient, gestionnaireId: string, commandeId: string, fournisseurs?: DependancesFournisseurs) {
   const { data } = await supabase
     .from("restaurant_paiements")
     .update({ statut: "annulee", updated_at: new Date().toISOString() })
@@ -1272,7 +1331,7 @@ async function abandonnerLienEnAttente(supabase: SupabaseClient, gestionnaireId:
   for (const p of (data ?? []) as { compte_id: string | null; fournisseur: string; reference_externe: string }[]) {
     if (!p.compte_id) continue;
     const compte = await compteAvecCles(supabase, { id: p.compte_id, gestionnaireId });
-    if (compte) await annulerLien(compte.fournisseur, compte.cles, p.reference_externe).catch(() => undefined);
+    if (compte) await annulerLien(compte.fournisseur, compte.cles, p.reference_externe, fournisseurs).catch(() => undefined);
   }
 }
 
@@ -1714,20 +1773,21 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
   // 2. Paniers : rappel unique après 1 h d'inactivité, expiration après 2 h.
   const { data: paniers } = await supabase
     .from("restaurant_paniers")
-    .select("id, conversation_id, etablissement_id, articles, derniere_activite_le, rappel_envoye_le")
+    .select("id, conversation_id, etablissement_id, articles, derniere_activite_le, rappel_envoye_le, commande_reprise_id")
     .eq("statut", "actif")
     .eq("metier", "restaurant")
     .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
     .limit(100);
   const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<Omit<OptionsSuivi, "mots">>; pause: Date | null }>();
-  for (const p of (paniers ?? []) as { id: string; conversation_id: string; etablissement_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
+  for (const p of (paniers ?? []) as { id: string; conversation_id: string; etablissement_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null; commande_reprise_id?: string | null }[]) {
     const inactif = maintenant.getTime() - new Date(p.derniere_activite_le).getTime();
     if (inactif >= EXPIRATION_PANIER_MS) {
       await supabase.from("restaurant_paniers").update({ statut: "expire", updated_at: maintenant.toISOString() }).eq("id", p.id).eq("statut", "actif");
       bilan.expires++;
       continue;
     }
-    if (p.rappel_envoye_le || !Array.isArray(p.articles) || p.articles.length === 0) continue;
+    // Commande en train d'être complétée : elle a sa propre relance de paiement.
+    if (p.rappel_envoye_le || p.commande_reprise_id || !Array.isArray(p.articles) || p.articles.length === 0) continue;
     await supabase.from("restaurant_paniers").update({ rappel_envoye_le: maintenant.toISOString() }).eq("id", p.id);
     try {
       const conversation = await lireConversation(supabase, p.conversation_id);

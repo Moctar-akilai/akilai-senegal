@@ -189,6 +189,13 @@ export function actualiserArticles(articles: ArticlePanier[], produits: Map<stri
   return { articles: restants, avis };
 }
 
+// Commande que le client complète : le stock qu'elle réserve est à lui.
+export function rendreReserve(p: Produit, articles: ArticlePanier[] | null | undefined): Produit {
+  const siens = (articles ?? []).filter(estArticleBoutique).filter((a) => a.ref_id === p.id);
+  if (!siens.length) return p;
+  return { ...p, variantes: p.variantes.map((v) => ({ ...v, reserve: Math.max(0, v.reserve - siens.reduce((s, a) => s + (a.variante_id === v.id ? a.quantite : 0), 0)) })) };
+}
+
 // Article du panier pour une variante. Le prix est toujours relu en base.
 export type ArticleBoutique = ArticlePanier & { variante_id: string; sku: string | null };
 export function articlePour(p: Produit, v: Variante, quantite: number, jour: string, devise: Devise, id: string): ArticleBoutique {

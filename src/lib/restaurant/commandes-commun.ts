@@ -596,6 +596,8 @@ export type Panier = {
   // à ce moment ; la commande part sans seconde confirmation tant qu'ils
   // n'ont pas changé.
   validation_demandee?: string | null;
+  // Commande ni payée ni acceptée que ce panier complète (migration 088).
+  commande_reprise_id?: string | null;
 };
 
 // Devis retenu au récapitulatif. quote_id : identifiant du devis chez Uber

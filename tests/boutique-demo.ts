@@ -30,6 +30,7 @@ export class BaseBoutique extends BaseMemoire {
     super(uniques, {
       restaurant_numero_commande: () => ({ data: ++numero }),
       commerce_reserver: lire((b, a) => b.reserver(a.p_reference as string, a.p_articles as { variante_id: string; quantite: number }[])),
+      commerce_remplacer_reservation: lire((b, a) => b.remplacer(a.p_reference as string, a.p_articles as { variante_id: string; quantite: number }[])),
       commerce_cloturer_reservation: lire((b, a) => b.cloturer(a.p_reference as string, a.p_statut as string)),
       commerce_rayons_disponibles: lire((b) => {
         const vendables = b.vendables();
@@ -73,6 +74,13 @@ export class BaseBoutique extends BaseMemoire {
       super.inserer("commerce_reservations", { gestionnaire_id: G, reference, ...a, statut: "active" });
     }
     return { ok: true, manquants: [] };
+  }
+  private remplacer(reference: string, articles: { variante_id: string; quantite: number }[]) {
+    const avant = this.reservations.filter((r) => r.reference === reference && r.statut === "active").map((r) => ({ variante_id: r.variante_id, quantite: r.quantite }));
+    if (!this.cloturer(reference, "liberee")) return { ok: false, ferme: true, manquants: [] };
+    const r = this.reserver(reference, articles);
+    if (!r.ok) this.reserver(reference, avant);
+    return r;
   }
   private cloturer(reference: string, statut: string) {
     const l = this.reservations.filter((r) => r.reference === reference && r.statut === "active");

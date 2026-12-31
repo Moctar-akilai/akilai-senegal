@@ -1,4 +1,4 @@
--- Essai des migrations 082 à 087 sur une base vide (tests/sql/essai.sh).
+-- Essai des migrations 082 à 088 sur une base vide (tests/sql/essai.sh).
 \set ON_ERROR_STOP 1
 create role anon; create role authenticated; create role service_role;
 create schema auth; create function auth.uid() returns uuid language sql as 'select null::uuid';
@@ -28,6 +28,8 @@ $$;
 \i supabase/migration_085_commerce_commandes.sql
 \i supabase/migration_087_commerce_flow.sql
 \i supabase/migration_087_commerce_flow.sql
+\i supabase/migration_088_completer_commande.sql
+\i supabase/migration_088_completer_commande.sql
 
 insert into profils values ('00000000-0000-4000-8000-000000000001'), ('00000000-0000-4000-8000-000000000002');
 insert into restaurant_etablissements(id, gestionnaire_id, nom, metier) values
@@ -133,6 +135,18 @@ begin
   assert (select stock = 5 and reserve = 0 from commerce_variantes where id = v), 'paiement non reçu';
   update restaurant_commandes set statut = 'refusee' where id = c1;
   assert (select stock = 5 and reserve = 0 from commerce_variantes where id = v), 'libérée une seule fois';
+  -- Commande complétée : réservation remplacée, tout ou rien ; plus rien à
+  -- remplacer une fois la commande annulée.
+  assert (commerce_remplacer_reservation(g, c1, jsonb_build_array(jsonb_build_object('variante_id', v, 'quantite', 1))) ->> 'ferme')::boolean;
+  c1 := gen_random_uuid();
+  perform commerce_reserver(g, 'commande', c1, jsonb_build_array(jsonb_build_object('variante_id', v, 'quantite', 2)), now() + interval '10 minutes');
+  insert into restaurant_commandes(id, gestionnaire_id, etablissement_id, statut) values (c1, g, b, 'attente_paiement');
+  assert (commerce_remplacer_reservation(g, c1, jsonb_build_array(jsonb_build_object('variante_id', v, 'quantite', 5))) ->> 'ok')::boolean;
+  assert (select stock = 5 and reserve = 5 from commerce_variantes where id = v) and (select count(*) = 1 and bool_and(expire_le is null) from commerce_reservations where reference = c1 and statut = 'active'), 'complétée';
+  assert commerce_remplacer_reservation(g, c1, jsonb_build_array(jsonb_build_object('variante_id', v, 'quantite', 6))) = jsonb_build_object('ok', false, 'manquants', jsonb_build_array(jsonb_build_object('variante_id', v, 'disponible', 5)));
+  assert (select reserve from commerce_variantes where id = v) = 5 and (select sum(quantite) from commerce_reservations where reference = c1 and statut = 'active') = 5, 'réservation gardée';
+  update restaurant_commandes set statut = 'annulee' where id = c1;
+  assert (select stock = 5 and reserve = 0 from commerce_variantes where id = v);
   -- Payée, acceptée, prête : toujours réservée ; partie : sortie du stock.
   perform commerce_reserver(g, 'commande', c2, jsonb_build_array(jsonb_build_object('variante_id', v, 'quantite', 3)), now() + interval '10 minutes');
   insert into restaurant_commandes(id, gestionnaire_id, etablissement_id, statut) values (c2, g, b, 'attente_paiement');

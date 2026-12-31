@@ -7,6 +7,7 @@ import { jourBoutique } from "@/lib/commerce/catalogue";
 import { exigerProduits, produitsDisponibles, rayonsDisponibles, type RayonDisponible } from "@/lib/commerce/vitrine";
 import {
   actualiserArticles,
+  rendreReserve,
   aReglerALaRemise,
   articlePour,
   bienvenue,
@@ -106,7 +107,7 @@ import { couper, formaterPrix } from "@/lib/commandes/prix-commun";
 import { enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
 import { lireMemoire, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { modulesActifs } from "@/lib/publication/modules";
-import { adresseEtablissement, alerterLienPaiementImpossible, creerCommande, etablissementsCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
+import { adresseEtablissement, alerterLienPaiementImpossible, creerCommande, etablissementsCommande, lireCommande, verifierReprise, type EtablissementCommande } from "@/lib/restaurant/commandes";
 import {
   adresseComplete,
   COLONNES_COMMANDE,
@@ -130,6 +131,8 @@ import {
   type ZoneLivraison,
 } from "@/lib/restaurant/commandes-commun";
 import { terminerFlow } from "@/lib/restaurant/flows/flows";
+import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
+import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import {
   choixInteractif,
@@ -159,6 +162,7 @@ export type DependancesCommerce = {
   creer?: typeof creerCommande;
   annulerNonPayee?: typeof annulerCommandeNonPayee;
   commandesSuspendues?: (s: SupabaseClient, g: string) => Promise<boolean>;
+  fournisseurs?: DependancesFournisseurs;
 };
 
 export type EntreeCommerce = {
@@ -232,6 +236,36 @@ export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCo
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id).eq("gestionnaire_id", g);
     existant = null;
   }
+  // Compléter une commande ni payée ni acceptée : même code que le Restaurant.
+  const veutAjouter = !choix && dernier?.metadonnees?.flow_fin !== true && demandeAjout(dernier?.contenu);
+  let reprise: Etat["reprise"] = null;
+  let repriseFermee: string | null = null;
+  let ajoutImpossible = false;
+  const texteFermee = (c: Commande) => texteRepriseFermee(c, numeroCourt(c.numero), { tu: true, mots: MOTS });
+  if (existant?.commande_reprise_id) {
+    const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", existant.commande_reprise_id).eq("gestionnaire_id", g).maybeSingle();
+    const c = data ? lireCommande(data as unknown as Record<string, unknown>) : null;
+    const etat = etatReprise(c);
+    if (etat === "ouverte") reprise = { commande: c!, ouverte: veutAjouter };
+    else {
+      const articles = etat === "fermee" ? seulementAjouts(existant.articles ?? [], c!.articles) : (existant.articles ?? []);
+      const maj = { articles, commande_reprise_id: null, recap_empreinte: null, recap_le: null, validation_demandee: null };
+      await supabase.from("restaurant_paniers").update({ ...maj, ...(articles.length ? {} : { statut: "expire" }) }).eq("id", existant.id).eq("gestionnaire_id", g);
+      if (articles.length && etat === "fermee") repriseFermee = texteFermee(c!);
+      existant = articles.length ? { ...existant, ...maj } : null;
+    }
+  } else if (veutAjouter && derniere && !existant?.articles?.length) {
+    const c = lireCommande(derniere as unknown as Record<string, unknown>);
+    const etat = etatReprise(c);
+    if (etat === "fermee" && c.statut !== "terminee") ajoutImpossible = true;
+    if (etat === "ouverte" && c.conversation_id === conversation.id && c.etablissement_id === boutique.id && !enPause(boutique, maintenant)) {
+      const rouvert = await rouvrirCommande(supabase, g, c, existant?.id ?? null, maintenant);
+      if (rouvert) {
+        existant = rouvert as unknown as typeof existant;
+        reprise = { commande: c, ouverte: true };
+      }
+    }
+  }
   const [adresse, { data: ligneReglages }] = await Promise.all([
     adresseEtablissement(supabase, g, boutique),
     supabase.from("restaurant_etablissements").select("reglages_commerce").eq("id", boutique.id).eq("gestionnaire_id", g).maybeSingle(),
@@ -248,7 +282,10 @@ export async function chargerCommerce(supabase: SupabaseClient, entree: EntreeCo
     derniereCommande: derniere ? (derniere as unknown as Commande) : null,
     dernier: dernier ?? null,
     choix,
+    reprise,
+    ajoutImpossible,
   });
+  if (repriseFermee) conduite.prevenir(repriseFermee);
   await conduite.actualiserPanier();
   return conduite.extension();
 }
@@ -263,6 +300,9 @@ type Etat = {
   derniereCommande: Commande | null;
   dernier: MessageHisto | null;
   choix: string | null;
+  // Commande que le panier complète (ouverte : demandé par ce message).
+  reprise: { commande: Commande; ouverte: boolean } | null;
+  ajoutImpossible: boolean;
 };
 
 type Question = { etape: Etape; texte: string; rappel: string; explication: string; interactif: Interactif | null; localisation: { latitude: number; longitude: number; label: string; adresse: string } | null };
@@ -343,8 +383,13 @@ class Conduite {
 
   private async lireProduits(ids: string[]) {
     const manquants = [...new Set(ids)].filter((id) => !this.produits.has(id));
-    for (const p of await exigerProduits(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, manquants)) this.produits.set(p.id, p);
+    for (const p of await exigerProduits(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, manquants)) this.produits.set(p.id, rendreReserve(p, this.e.reprise?.commande.articles));
     return ids.map((id) => this.produits.get(id)).filter((p): p is Produit => !!p);
+  }
+
+  // Phrase dite avant la prochaine réponse.
+  prevenir(texte: string) {
+    this.avis.push(texte);
   }
 
   // Prix, nom et disponibilité relus en base : un article épuisé est retiré,
@@ -385,6 +430,7 @@ class Conduite {
       nom_demande_le: p.nom_demande_le ?? null,
       adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
       validation_demandee: p.validation_demandee ?? null,
+      commande_reprise_id: p.commande_reprise_id ?? null,
       produit_en_cours: p.produit_en_cours ?? null,
       derniere_activite_le: this.entree.maintenant.toISOString(),
       updated_at: this.entree.maintenant.toISOString(),
@@ -895,16 +941,27 @@ class Conduite {
     if (this.pause()) return this.enAttente();
     if (this.question() || p.recap_empreinte !== this.empreinte() || this.avis.length) return this.suite();
     const g = this.entree.gestionnaireId;
+    // Commande complétée : relue (l'ancien lien vient peut-être d'être payé).
+    let reprise: Commande | null = null;
+    try {
+      if (p.commande_reprise_id) reprise = await verifierReprise(this.supabase, g, p.commande_reprise_id, { fournisseurs: this.deps.fournisseurs, maintenant: () => this.entree.maintenant });
+    } catch (erreur) {
+      if (!(erreur instanceof ErreurRepriseFermee)) throw erreur;
+      return this.fermerReprise();
+    }
     // Un seul message confirme ce panier (double appui, deux messages ensemble).
     const { data: pris } = await this.supabase.from("restaurant_paniers").update({ statut: "valide", updated_at: this.entree.maintenant.toISOString() }).eq("id", p.id).eq("gestionnaire_id", g).eq("statut", "actif").select("id");
     if (!pris?.length) return "Ta commande est déjà partie, je m'en occupe 😊";
     const rouvrir = () => this.supabase.from("restaurant_paniers").update({ statut: "actif" }).eq("id", p.id!).eq("gestionnaire_id", g);
-    const id = crypto.randomUUID();
-    const { data: reservation, error } = await this.supabase.rpc("commerce_reserver", {
+    const id = reprise?.id ?? crypto.randomUUID();
+    const variantes = (articles: ArticleBoutique[]) => articles.map((a) => ({ variante_id: a.variante_id, quantite: a.quantite }));
+    // Commande complétée : son stock réservé est remplacé, tout ou rien.
+    const remplacer = (articles: ArticleBoutique[]) => this.supabase.rpc("commerce_remplacer_reservation", { p_gestionnaire: g, p_reference: id, p_articles: variantes(articles) });
+    const { data: reservation, error } = reprise ? await remplacer(p.articles) : await this.supabase.rpc("commerce_reserver", {
       p_gestionnaire: g,
       p_origine: "commande",
       p_reference: id,
-      p_articles: p.articles.map((a) => ({ variante_id: a.variante_id, quantite: a.quantite })),
+      p_articles: variantes(p.articles),
       p_expire_le: new Date(this.entree.maintenant.getTime() + VALIDITE_RESERVATION_MS).toISOString(),
     });
     const res = reservation as { ok: boolean; manquants?: { variante_id: string; disponible: number }[] } | null;
@@ -955,10 +1012,19 @@ class Conduite {
           remarque: null,
           frais: this.frais(),
           email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+          ...(reprise ? { reprise } : {}),
         },
-        { maintenant: () => this.entree.maintenant }
+        { maintenant: () => this.entree.maintenant, ...(this.deps.fournisseurs ? { fournisseurs: this.deps.fournisseurs } : {}) }
       );
     } catch (erreur) {
+      if (reprise) {
+        // Commande inchangée : elle retrouve son stock réservé.
+        await remplacer(reprise.articles as ArticleBoutique[]);
+        await rouvrir();
+        if (erreur instanceof ErreurRepriseFermee) return this.fermerReprise();
+        console.error("[commerce] Commande non complétée", { commande: id, erreur: (erreur as Error)?.name });
+        return this.panne();
+      }
       console.error("[commerce] Commande non enregistrée", { conversation: this.entree.conversation.id, erreur: (erreur as Error)?.name });
       // Enregistrée malgré l'erreur (notification en panne) : elle garde son stock.
       const { data: existe } = await this.supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", id).maybeSingle();
@@ -987,7 +1053,35 @@ class Conduite {
       this.pieces.paiementLien = lp.code && lp.url.endsWith(`/${lp.code}`) ? { url: lp.url, chemin: lp.code } : null;
       this.pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: total, minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, boutique: true });
     }
+    if (reprise) return avec(texteCommandeMiseAJour(numero, !!lp?.obligatoire, { tu: true, mots: MOTS }));
     return avec(messageCommandeEnvoyee(numero, { paiementObligatoire: !!lp?.obligatoire, langue: "fr", tutoiement: true, perso: this.r.experience.messages, mode: p.mode, mots: MOTS }));
+  }
+
+  // Commande payée ou acceptée pendant que le client la complétait : seuls ses
+  // ajouts restent, pour une commande neuve.
+  private async fermerReprise(): Promise<string> {
+    const p = this.p;
+    const { data } = await this.supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", p.commande_reprise_id!).maybeSingle();
+    const c = lireCommande(data as unknown as Record<string, unknown>);
+    p.articles = seulementAjouts(p.articles, c.articles);
+    Object.assign(p, { commande_reprise_id: null, recap_empreinte: null, recap_le: null, validation_demandee: null });
+    this.e.reprise = null;
+    if (!p.articles.length) {
+      await this.sauver("expire");
+      return this.etat(c, false);
+    }
+    return this.suite(texteRepriseFermee(c, numeroCourt(c.numero), { tu: true, mots: MOTS }));
+  }
+
+  // « Je veux rajouter des articles ». null : article nommé, l'IA l'ajoute.
+  private async repondreReprise(t: string): Promise<string | null> {
+    const { reprise, ajoutImpossible, derniereCommande: c } = this.e;
+    if (ajoutImpossible && c) {
+      this.boutons({ id: "CATALOGUE:1", titre: "Nouvelle commande" });
+      return texteAjoutImpossible(c, numeroCourt(c.numero), { tu: true, mots: MOTS });
+    }
+    if (!reprise?.ouverte || motsAjoutes(t).length) return null;
+    return this.vitrine(1, texteRepriseOuverte(numeroCourt(reprise.commande.numero), this.p.articles.reduce((s, a) => s + a.quantite, 0), { tu: true, mots: MOTS }));
   }
 
   private panne(): string {
@@ -1245,6 +1339,15 @@ class Conduite {
       return texte(await this.suite());
     }
     if (!t) return null;
+    const rep = this.e.reprise;
+    // Renoncer pendant les ajouts : la commande impayée est annulée avec eux.
+    if (rep && intentionAnnulation(t) && !t.includes("?")) {
+      await this.sauver("expire");
+      this.p.articles = [];
+    }
+    const ajout = await this.repondreReprise(t);
+    if (ajout) return { texte: ajout };
+    if (reponseOui(t) && !this.p.articles.length && this.dernierEnvoi().includes(QUESTION_NOUVELLE_COMMANDE.tu)) return { texte: await this.vitrine(1) };
     if (intentionAnnulation(t) && !t.includes("?")) {
       if (this.p.articles.length) {
         await this.sauver("expire");
@@ -1325,6 +1428,7 @@ class Conduite {
             break;
           }
         }
+        trouves = trouves.map((p) => rendreReserve(p, this.e.reprise?.commande.articles));
         for (const p of trouves) this.produits.set(p.id, p);
         if (!trouves.length) return sortie({ succes: true, produits: [], consigne: "Rien de tel dans le catalogue. Dis-le simplement et propose de voir les produits. N'invente aucun article." });
         return sortie({ succes: true, ...(approche ? { attention: "Aucun article ne correspond exactement : voici les plus proches, dis-le." } : {}), produits: trouves.map((p) => this.pourIA(p)), consigne: "Pour présenter ces articles, appelle montrer_produits (photos, prix et boutons envoyés par le serveur). Pour une question précise, réponds avec ces informations seulement." });
@@ -1443,7 +1547,8 @@ class Conduite {
       `- Paiement : ${paiements}.`,
       ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». N'invite jamais à commander. S'il demande à voir les articles ou pose une question, réponds-lui.`] : []),
       `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
-      ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${this.etat(c, false)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
+      ...(this.e.reprise ? [`- Le client complète sa commande ${numeroCourt(this.e.reprise.commande.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande, ne redemande rien d'autre.`] : []),
+      ...(c && !this.e.reprise ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${this.etat(c, false)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
     ];
   }
 

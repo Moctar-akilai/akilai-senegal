@@ -27,7 +27,11 @@ import {
 } from "@/lib/assistant/outils-restaurant";
 import { CAPACITES_WHATSAPP, messageCommunDepuisTwilio } from "@/lib/canaux/whatsapp";
 import { MESSAGE_NUMERO_REQUIS, REGLAGES_DEFAUT, lireReglages, livraisonSansPaiement, modesProposes, paiementsPossibles, panierVide, regrouperArticles, separerAdresse, texteRecapitulatif, validerReglagesCommande } from "@/lib/restaurant/commandes-commun";
-import { relancerLiensPaiement, type EtablissementCommande } from "@/lib/restaurant/commandes";
+import { creerCommande, relancerLiensPaiement, type EtablissementCommande } from "@/lib/restaurant/commandes";
+import { randomBytes } from "node:crypto";
+import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
+import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
+import { demandeAjout, motsAjoutes } from "@/lib/commandes/reprise-commande";
 
 // Rejeu du test réel du 22 décembre 2026 (vers 23 h 42 UTC) : mêmes messages
 // du client, mêmes réponses et appels d'outils de l'IA. Ce jour-là, l'IA
@@ -1800,5 +1804,183 @@ describe("parcours de commande du 25 décembre", () => {
     expect(resultats[2].texte).toMatch(/^Très bon choix ! 😋\n\n\*Ta commande\*/);
     expect(resultats[2].texte).not.toContain("Je lance ta commande ?");
     expect(resultats[2].interactif).toBeNull();
+  });
+});
+
+// Test réel du 31/12 à 15:29 : #013 (30,10 €) enregistrée et pas payée, « Je
+// veux rajouter des articles » recommençait une commande neuve (question du
+// mode, menu vide) et la relance de la #013 tombait au milieu : deux commandes.
+describe("rejeu du 31 décembre à 15:29 : rajouter des articles à une commande pas encore payée", () => {
+  process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? randomBytes(32).toString("base64");
+  const MIDI = new Date("2026-12-31T12:00:00Z");
+  const sansIA: Script = () => {
+    throw new Error("OpenAI ne doit pas être appelé");
+  };
+  // Stripe simulé : une session par lien, payée ou expirée à la demande.
+  function stripe() {
+    const sessions: { id: string; montant: number; etat: "open" | "expired" | "complete" }[] = [];
+    let rembourses = 0;
+    const fetch = (async (url: string, init?: RequestInit) => {
+      const chemin = String(url).replace("https://api.stripe.com/v1", "");
+      const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+      if (chemin === "/refunds") return json({ id: `re_${++rembourses}` });
+      if (chemin === "/checkout/sessions" && init?.method === "POST") {
+        const c = new URLSearchParams(String(init.body));
+        const id = `cs_test_${sessions.length + 1}`;
+        sessions.push({ id, montant: Number([...c].find(([k]) => k.endsWith("[unit_amount]"))?.[1]), etat: "open" });
+        return json({ id, url: `https://checkout.stripe.com/c/pay/${id}` });
+      }
+      const x = sessions.find((y) => chemin.includes(y.id))!;
+      if (chemin.endsWith("/expire")) x.etat = "expired";
+      return json({ id: x.id, status: x.etat, payment_status: x.etat === "complete" ? "paid" : "unpaid", amount_total: x.montant, currency: "eur", payment_intent: x.etat === "complete" ? { id: "pi_1", payment_method: { type: "card", card: {} } } : null });
+    }) as unknown as typeof globalThis.fetch;
+    return { sessions, fetch, rembourses: () => rembourses };
+  }
+  const envoyes: string[] = [];
+  const envoi = (s: ReturnType<typeof stripe>, maintenant: Date) =>
+    ({ fournisseurs: { fetch: s.fetch }, paiements: { fetch: s.fetch }, maintenant: () => maintenant, envoyer: async (_c: unknown, p: { corps?: string; contentVariables?: Record<string, string> }) => (envoyes.push(p.corps ?? p.contentVariables?.["1"] ?? ""), { sid: `SM${envoyes.length}`, status: "queued" }), creerContenu: async () => "HX", notifierEquipe: async () => ({ envoyes: 0 }) }) as never;
+
+  async function commande013(o: { surPlace?: boolean } = {}) {
+    envoyes.length = 0;
+    const s = stripe();
+    const creer: typeof creerCommande = async (c, e, d) => {
+      const r = await creerCommande(c, e, { ...d, maintenant: () => new Date(MIDI.getTime() + 60_000), fournisseurs: { fetch: s.fetch }, notifierEquipe: (async () => ({ envoyes: 0 })) as never });
+      // Valeurs par défaut des colonnes en base.
+      for (const l of b.table("restaurant_commandes")) l.paiement_statut ??= "a_payer";
+      for (const l of b.table("restaurant_paiements")) l.statut ??= "en_attente";
+      return r;
+    };
+    const b = base();
+    const e = b.table("restaurant_etablissements")[0];
+    if (!o.surPlace) {
+      e.paiement = { sur_place: true, a_la_livraison: false, en_ligne: { sur_place: "obligatoire", a_emporter: "obligatoire", livraison: "obligatoire" } };
+      e.paiement_connecte = "stripe";
+      b.inserer("restaurant_comptes_paiement", { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", gestionnaire_id: G, etablissement_id: E, fournisseur: "stripe", mode_test: true, cles_chiffrees: chiffrerCleApi(JSON.stringify({ cle: "rk_test_x", webhook_secret: "whsec" })), cle_apercu: "rk_test_…", notification: "webhook" });
+    }
+    b.inserer("conversations", { id: CONV, gestionnaire_id: G, contact_id: CONTACT, canal: "whatsapp", channel_account_id: NUMERO, dernier_entrant_le: MIDI.toISOString(), statut: "ouvert", ia_active: true });
+    b.inserer("contacts", { id: CONTACT, gestionnaire_id: G, nom: "Mohamed", telephone: "+33600000001" });
+    b.inserer("channel_accounts", { id: NUMERO, gestionnaire_id: G, canal: "whatsapp", numero_e164: "+33600000000", twilio_sous_compte_sid: null, statut: "en_ligne", numero_interne: false });
+    const dire = async (tours: Tour[], minutes: number) => {
+      const r = await rejouer(tours, { base: b, debut: new Date(MIDI.getTime() + minutes * 60_000), deps: { creer, fournisseurs: { fetch: s.fetch } } });
+      for (const l of b.table("restaurant_commandes")) l.created_at = MIDI.toISOString();
+      for (const l of b.table("restaurant_paiements")) l.created_at = l.expire_le ? new Date(Date.parse(String(l.expire_le)) - 30 * 60_000).toISOString() : l.created_at;
+      return r.resultats;
+    };
+    const mode = o.surPlace ? { client: "Sur place", choix: "Sur place (MODE:sur_place)" } : { client: "À emporter", choix: "À emporter (MODE:a_emporter)" };
+    await dire(
+      [
+        { client: "Je veux commander", script: sansIA },
+        { ...mode, script: sansIA },
+        { client: "Burger Royal", choix: "Burger Royal (P2)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+      ],
+      0
+    );
+    return { b, s, dire, cmd: () => b.table("restaurant_commandes")[0] };
+  }
+
+  it("la commande est rouverte avec ses articles, sans question ; même numéro, nouveau total, ancien lien annulé, aucune relance au milieu", async () => {
+    const { b, s, dire, cmd } = await commande013();
+    expect(cmd()).toMatchObject({ numero: 1, statut: "attente_paiement", total: 12.5 });
+    const [ouvert] = await dire([{ client: "Je veux rajouter des articles", script: sansIA }], 10);
+    expect(ouvert.texte).toBe("Bien sûr ! 😊 Je rouvre ta commande #001 (1 plat). Ajoute ce que tu veux dans le menu 👇");
+    expect(ouvert.interactif).toMatchObject({ type: "liste" });
+    expect(b.table("restaurant_paniers").find((p) => p.statut === "actif")).toMatchObject({ mode: "a_emporter", paiement: "en_ligne", commande_reprise_id: cmd().id, articles: [{ nom: "Burger Royal", quantite: 1 }] });
+    // La relance de paiement et l'expiration du lien attendent la fin des ajouts.
+    await traiterPaiementsEnAttente(b.client(), envoi(s, new Date(MIDI.getTime() + 25 * 60_000)));
+    expect(envoyes).toEqual([]);
+    const r = await dire(
+      [
+        { client: "Coca-cola", choix: "Coca-cola (P3)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+      ],
+      26
+    );
+    expect(r[1].texte.replace(/[\u00a0\u202f]/g, " ")).toMatch(/1 × Burger Royal[^]*1 × Coca-cola[^]*🛍️ À emporter[^]*\*Total 15,00 €\*|Total[^]*15,00 €/);
+    expect(r[1].texte).toMatch(/Ta commande #001 est à jour\. Je la lance en cuisine dès que tu l'as payée avec ce nouveau lien\.$/);
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(cmd()).toMatchObject({ numero: 1, statut: "attente_paiement", total: 15 });
+    expect(b.table("restaurant_paiements").map((p) => [p.statut, p.montant])).toEqual([["annulee", 12.5], ["en_attente", 15]]);
+    expect(s.sessions).toEqual([{ id: "cs_test_1", montant: 1250, etat: "expired" }, { id: "cs_test_2", montant: 1500, etat: "open" }]);
+    // Nouveau lien payé : une seule commande en cuisine.
+    s.sessions[1].etat = "complete";
+    await traiterPaiementsEnAttente(b.client(), envoi(s, new Date(MIDI.getTime() + 40 * 60_000)));
+    expect(cmd()).toMatchObject({ statut: "nouvelle", paiement_statut: "payee", total: 15 });
+    // Payée : règle des ajouts après confirmation.
+    const [trop, oui] = await dire([{ client: "J'ai oublié des boissons", script: sansIA }, { client: "Oui", script: sansIA }], 41);
+    expect(trop.texte).toBe("Ta commande #001 est déjà payée, je ne peux plus la modifier. Tu veux passer une nouvelle commande ?");
+    expect(trop.interactif).toMatchObject({ boutons: [{ id: "NOUVELLE_COMMANDE", titre: "Nouvelle commande" }] });
+    expect(oui.texte).toMatch(/^Avec plaisir/);
+    const [nomme] = await dire([{ client: "Rajoute un Tiramisu", script: sansIA }], 43);
+    expect(nomme.interactif).toMatchObject({ boutons: [{ id: "NOUVELLE_AVEC:P1" }] });
+  });
+
+  it("menu WhatsApp : « Valider ma commande » met à jour la commande", async () => {
+    const { b, dire, cmd } = await commande013();
+    await dire([{ client: "je veux compléter ma commande", script: sansIA }], 5);
+    const p = b.table("restaurant_paniers").find((x) => x.statut === "actif")!;
+    p.articles = [...(p.articles as object[]), { id: "l9", type: "produit", ref_id: "00000000-0000-4000-8000-0000000000a1", nom: "Tiramisu", prix_unitaire: 5, quantite: 1, options: [], choix: [], remarque: null }];
+    const [r] = await dire([{ client: "(commande enregistrée depuis le menu WhatsApp)", metadonnees: { flow_fin: true }, script: sansIA }], 6);
+    expect(r.texte).toMatch(/Ta commande #001 est à jour/);
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(cmd()).toMatchObject({ total: 17.5 });
+  });
+
+  it("plat nommé (« ajoute aussi un coca ») : l'assistant l'ajoute au panier de la commande", async () => {
+    const { b, dire } = await commande013();
+    const [r] = await dire([{ client: "ajoute aussi un coca", script: (req, n) => (n === 0 ? (expect(String(req.messages[0].content)).toContain("Le client complète sa commande #001"), appelIA("gerer_panier", { action: "ajouter", articles: [{ ref: "P3", quantite: 1 }] })) : texteIA("C'est ajouté !")) }], 5);
+    expect(r.texte).toMatch(/1 × Burger Royal[^]*1 × Coca-cola/);
+    expect(b.table("restaurant_paniers").filter((p) => p.statut === "actif")).toHaveLength(1);
+  });
+
+  it("payée sur l'ancien lien à la validation : seuls les ajouts font une nouvelle commande", async () => {
+    const { b, s, dire, cmd } = await commande013();
+    await dire([{ client: "Je veux rajouter des articles", script: sansIA }, { client: "Coca-cola", choix: "Coca-cola (P3)", script: sansIA }], 5);
+    s.sessions[0].etat = "complete";
+    const [r] = await dire([{ client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA }], 7);
+    expect(r.texte).toMatch(/^Ta commande #001 est déjà payée : je mets tes ajouts dans une nouvelle commande\.\n\n/);
+    expect(r.texte).toContain("1 × Coca-cola");
+    expect(r.texte).not.toContain("Burger Royal");
+    expect(cmd()).toMatchObject({ statut: "nouvelle", paiement_statut: "payee", total: 12.5 });
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+  });
+
+  it("ajout abandonné : l'ancien lien reste valable et la relance part", async () => {
+    const { b, s, dire, cmd } = await commande013();
+    await dire([{ client: "Je veux rajouter des articles", script: sansIA }], 2);
+    await traiterPaiementsEnAttente(b.client(), envoi(s, new Date(MIDI.getTime() + 24 * 60_000)));
+    expect(envoyes).toHaveLength(1);
+    expect(envoyes[0].replace(/[\u00a0\u202f]/g, " ")).toMatch(/^Ta commande #001 \(12,50 €\) n'est pas encore payée/);
+    expect(cmd()).toMatchObject({ statut: "attente_paiement", total: 12.5 });
+  });
+
+  it("commande réglée sur place, pas encore acceptée : complétée aussi, l'équipe est prévenue ; « annule » arrête tout", async () => {
+    const { b, dire, cmd } = await commande013({ surPlace: true });
+    expect(cmd()).toMatchObject({ statut: "nouvelle", total: 12.5 });
+    const r = await dire(
+      [
+        { client: "Je veux rajouter des articles", script: sansIA },
+        { client: "Coca-cola", choix: "Coca-cola (P3)", script: sansIA },
+        { client: "Valider la commande", choix: "Valider la commande (VALIDER)", script: sansIA },
+      ],
+      1
+    );
+    expect(r[2].texte).toMatch(/Ta commande #001 est à jour\. Je te confirme très vite\.$/);
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(cmd()).toMatchObject({ statut: "nouvelle", total: 15 });
+    expect(b.table("notifications").filter((n) => n.type === "commande_modifiee")).toHaveLength(1);
+    // Commande en ligne : « annule » pendant l'ajout annule la commande et le panier.
+    const x = await commande013();
+    await x.dire([{ client: "Je veux rajouter des articles", script: sansIA }], 2);
+    const [a] = await x.dire([{ client: "annule", script: sansIA }], 3);
+    expect(a.texte).toMatch(/^Pas de souci, ta commande n'est pas payée/);
+    expect(x.cmd()).toMatchObject({ statut: "annulee" });
+    expect(x.b.table("restaurant_paniers").filter((p) => p.statut === "actif")).toHaveLength(0);
+  });
+
+  it("demandes d'ajout reconnues", () => {
+    for (const t of ["Je veux rajouter des articles", "ajoute aussi un coca", "J'ai oublié les boissons", "je peux ajouter un truc ?", "encore une frite stp", "je veux modifier ma commande", "Rajoutez des frites"]) expect(demandeAjout(t), t).toBe(true);
+    for (const t of ["Je veux passer une nouvelle commande", "j'ai oublié de donner le code de la porte", "ajoute mon adresse", "j'ai oublié de payer", "merci", "où en est ma commande ?", "encore une heure ?", "annule ma commande"]) expect(demandeAjout(t), t).toBe(false);
+    expect([motsAjoutes("Je veux rajouter des articles"), motsAjoutes("ajoute aussi un coca")]).toEqual([[], ["coca"]]);
   });
 });

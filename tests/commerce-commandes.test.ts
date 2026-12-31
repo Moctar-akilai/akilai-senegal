@@ -304,6 +304,57 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     expect(envoyes.at(-1)).toBe("Désolé Fatou, je n'ai plus de Robe Awa (M, Rouge) en ce moment 😔 Tu veux que je te propose autre chose ? Le remboursement est en cours.\n\n[Voir les articles]");
   });
 
+  it("« Je veux rajouter des articles » avant de payer : même commande complétée, nouveau lien, ancien annulé, stock ajusté", async () => {
+    const { b, s, c } = await commandeFrance();
+    const ouvert = await c.dire("Je veux rajouter des articles");
+    expect(ouvert.texte).toMatch(/^Bien sûr ! 😊 Je rouvre ta commande #001 \(1 article\)\. Découvre nos articles/);
+    expect(ouvert.texte).not.toMatch(/livr|retrait|adresse/i);
+    // Client qui s'arrête là : la commande et son lien restent valables.
+    expect(commandeDe(b)).toMatchObject({ statut: "attente_paiement", total: 34.9 });
+    // La dernière pièce qu'il a réservée lui reste disponible.
+    b.variante(V(1)).stock = 1;
+    await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
+    const fin = await c.dire("Valider la commande", { choix: "VALIDER" });
+    expect(fin.texte).toMatch(/1 × Robe Awa[^]*1 × Sac cabas[^]*📍 Livraison[^]*Ta commande #001 est à jour\. Je la prépare dès que tu l'as payée avec ce nouveau lien\.$/);
+    expect(fin.interactif).toMatchObject({ type: "cta", bouton: expect.stringMatching(/^Payer 54,90/) });
+    expect(b.table("restaurant_commandes")).toHaveLength(1);
+    expect(commandeDe(b)).toMatchObject({ numero: 1, statut: "attente_paiement", total: 54.9 });
+    expect(b.table("restaurant_paiements").map((p) => [p.statut ?? "en_attente", p.montant])).toEqual([["annulee", 34.9], ["en_attente", 54.9]]);
+    expect(s.etat.montant).toBe(5490);
+    expect([b.stock(V(1)), b.stock(idVariante(SAC, 0))]).toEqual(["1/1", "3/1"]);
+    b.table("restaurant_paiements")[1].statut ??= "en_attente";
+    // Page de l'ancien bouton « Payer » : renvoie vers le nouveau lien.
+    const [ancien, nouveau] = b.table("restaurant_paiements") as { code: string }[];
+    expect((await lirePageCheckout(b.client(), ancien.code, c.maintenant())).nouveauLien).toMatch(new RegExp(`/${nouveau.code}$`));
+  });
+
+  it("rajouter plus que le stock : la commande garde ses articles, le client le sait", async () => {
+    const { b, c } = await commandeFrance();
+    await c.dire("j'ai oublié des articles");
+    (panierDe(b)!.articles[0] as { quantite: number }).quantite = 5;
+    const r = await c.dire("Valider la commande", { choix: "VALIDER" });
+    expect(r.texte).toMatch(/Il ne me reste que 2 × Robe Awa/);
+    expect(commandeDe(b)).toMatchObject({ total: 34.9 });
+    expect(b.stock(V(1))).toBe("2/1");
+  });
+
+  it("ancien lien payé pendant l'ajout : seuls les ajouts font une nouvelle commande ; ensuite « rajouter » ne modifie plus", async () => {
+    const { b, s, c, deps } = await commandeFrance();
+    await c.dire("Je veux rajouter des articles");
+    await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
+    s.etat.paye = true;
+    await traiterNotification(b.client(), (await compteAvecCles(b.client(), { etablissementId: B }))!, ["cs_test_1"], deps as never);
+    expect(commandeDe(b)).toMatchObject({ statut: "nouvelle", paiement_statut: "payee", total: 34.9 });
+    const r = await c.dire("Valider la commande", { choix: "VALIDER" });
+    expect(r.texte).toMatch(/^Ta commande #001 est déjà payée : je mets tes ajouts dans une nouvelle commande\./);
+    expect(panierDe(b)!.articles.map((a) => a.nom)).toEqual(["Sac cabas"]);
+    expect(commandeDe(b)).toMatchObject({ total: 34.9 });
+    b.table("restaurant_paniers").forEach((p) => (p.statut = "expire"));
+    const trop = await c.dire("rajoute aussi un sac");
+    expect(trop.texte).toBe("Ta commande #001 est déjà payée, je ne peux plus la modifier. Tu veux passer une nouvelle commande ?");
+    expect((await c.dire("oui")).texte).toContain("Découvre nos articles");
+  });
+
   it("« annule » avant de payer : commande annulée, stock rendu", async () => {
     const { b, c } = await commandeFrance();
     expect((await c.dire("annule ma commande")).texte).toBe("Pas de souci, ta commande n'est pas payée, donc je ne l'ai pas encore préparée.");

@@ -14,6 +14,8 @@ import {
   adresseEtablissement,
   chargerContexteCreneaux,
   creerCommande,
+  lireCommande,
+  verifierReprise,
   ajouterACommande,
   ErreurLienPaiement,
   alerterLienPaiementImpossible,
@@ -26,6 +28,8 @@ import {
   type EvaluationCreneaux,
 } from "@/lib/restaurant/commandes";
 import {
+  COLONNES_COMMANDE,
+  type Commande,
   EXPIRATION_PANIER_MS,
   ajouterArticle,
   regrouperArticles,
@@ -128,6 +132,9 @@ import {
 } from "@/lib/commandes/etapes-commande";
 export { boutonsApresAjout, commandeEnCoursDepuis, empreinteArticles, incomprehension, messageAbandon, messageCommandeEnvoyee, messageLienEnAttente, messagePaiementIndisponible, questionMode, questionModePosee, recapSansQuestion, remerciement, validationDemandee, type CommandeRecente } from "@/lib/commandes/etapes-commande";
 import { MOTS_METIER } from "@/lib/commandes/mots-metier";
+import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
+import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
+import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
 export { adresseGeocodee, auTutoiement, estComplementAdresse, infoZoneManquante, numeroRue, questionAdresse, reponseModeLibre, reponseNon, reponseOui, ressembleAdresse, type ReponseMode } from "@/lib/commandes/etape-adresse";
 import { geocodageDisponible, geocoderAdresse, geocoderAdresseVerifiee, rueSaisie, paysEtablissement, type ResultatGeocodage } from "@/lib/restaurant/geocodage";
 import { ANNONCE_DEMO } from "@/lib/restaurant/demo-commun";
@@ -221,6 +228,14 @@ export type ContexteRestaurant = {
   // Commande de cette conversation en cours (ou terminée depuis moins de
   // 30 min) : un « Merci » reçoit son état, jamais une nouvelle commande.
   commandeEnCours?: CommandeRecente | null;
+  // « Je veux rajouter des articles » (reprise-commande.ts) : commande ni
+  // payée ni acceptée que le panier complète ; ouverte = le message vient de
+  // le demander.
+  reprise?: { numero: number; ouverte: boolean } | null;
+  // Payée ou acceptée pendant les ajouts : phrase dite avant la suite.
+  repriseFermee?: string | null;
+  // Ajout demandé pour une commande qui ne se modifie plus.
+  ajoutImpossible?: CommandeRecente | null;
   // Menu WhatsApp (Flow) actif sur ce numéro, et le numéro.
   flowId?: string | null;
   channelAccountId?: string | null;
@@ -292,6 +307,10 @@ export type PiecesRestaurant = {
   // habituelle remise, dernières commandes, récapitulatif suivi de la vente
   // additionnelle…), chacun avec ses boutons ou sa liste.
   avant?: { texte: string; interactif: Interactif | null }[];
+  // Commande existante complétée (même numéro, nouveau lien) ; phrase dite si
+  // elle vient d'être payée ou acceptée.
+  commandeMiseAJour?: boolean;
+  repriseFermee?: string | null;
   // Boutique : photo du produit envoyée avant le texte.
   photo?: { chemin: string; legende: string } | null;
 };
@@ -364,7 +383,7 @@ export async function chargerContexteRestaurant(
     // bienvenue) et codes promo déjà utilisés (codes à usage unique, R4).
     supabase
       .from("restaurant_commandes")
-      .select("remises")
+      .select("id, remises")
       .eq("gestionnaire_id", entree.gestionnaireId)
       .eq("contact_id", entree.conversation.contact_id)
       .not("statut", "in", "(refusee,annulee)")
@@ -387,6 +406,44 @@ export async function chargerContexteRestaurant(
     await supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", existant.id);
     panierAbandonne = inactif < EXPIRATION_PANIER_MS && existant.articles?.length > 0;
     existant = null;
+  }
+  // Compléter une commande ni payée ni acceptée : le panier est rouvert avec
+  // ses articles, son mode et son adresse. Panier déjà lié à une commande
+  // payée ou acceptée depuis : seuls les ajouts restent.
+  const recenteLue = enAttente as CommandeRecente | null;
+  const libre = !choixInteractif(dernier?.metadonnees) && !finFlow && !existant?.articles?.length;
+  const veutAjouter = !finFlow && !choixInteractif(dernier?.metadonnees) && demandeAjout(dernier?.contenu);
+  let reprise: ContexteRestaurant["reprise"] = null;
+  let repriseFermee: string | null = null;
+  let ajoutImpossible: CommandeRecente | null = null;
+  const lireReprise = async (id: string) => {
+    const { data } = await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", id).eq("gestionnaire_id", entree.gestionnaireId).maybeSingle();
+    return data ? lireCommande(data as Record<string, unknown>) : null;
+  };
+  const optionsTexte = (etabId: string) => ({ tu: actifs.find((e) => e.id === etabId)?.reglages.experience.ton !== "vouvoiement", mots: MOTS_METIER.restaurant });
+  if (existant?.commande_reprise_id) {
+    const c = await lireReprise(existant.commande_reprise_id);
+    const etat = etatReprise(c);
+    if (etat === "ouverte") reprise = { numero: c!.numero, ouverte: veutAjouter };
+    else {
+      const articles = etat === "fermee" ? seulementAjouts(existant.articles ?? [], c!.articles) : (existant.articles ?? []);
+      const maj = { articles, commande_reprise_id: null, recap_empreinte: null, recap_le: null, validation_demandee: null, ...(articles.length ? {} : { statut: "expire" }) };
+      await supabase.from("restaurant_paniers").update(maj).eq("id", existant.id);
+      if (articles.length && etat === "fermee") repriseFermee = texteRepriseFermee(c!, numeroCourt(c!.numero), optionsTexte(c!.etablissement_id));
+      existant = articles.length ? { ...existant, ...maj, statut: undefined } as typeof existant : null;
+    }
+  } else if (veutAjouter && libre && recenteLue) {
+    const etat = etatReprise(recenteLue);
+    if (etat === "fermee" && recenteLue.statut !== "terminee") ajoutImpossible = recenteLue;
+    const c = etat === "ouverte" ? await lireReprise(recenteLue.id) : null;
+    const etab = c && actifs.find((e) => e.id === c.etablissement_id);
+    if (c && etab && !(etab.reglages.pause_jusqu_au && Date.parse(etab.reglages.pause_jusqu_au) > maintenant.getTime())) {
+      const rouvert = await rouvrirCommande(supabase, entree.gestionnaireId, c, existant?.id ?? null, maintenant);
+      if (rouvert) {
+        existant = rouvert as unknown as typeof existant;
+        reprise = { numero: c.numero, ouverte: true };
+      }
+    }
   }
   // Plusieurs établissements sur ce numéro : le client choisit (liste
   // « ETAB:<id> », proposée par choisir_etablissement, le plus proche
@@ -572,6 +629,10 @@ export async function chargerContexteRestaurant(
     if (choixApplique?.succes && ref) ajoutsMessage.push(ref);
   }
 
+  // La commande complétée ne compte pas comme une commande passée (remise de
+  // bienvenue, code ou geste déjà appliqués à cette même commande).
+  const anciennes = ((passees ?? []) as { id: string; remises: { type?: string; code?: string }[] | null }[]).filter((c) => !panier.commande_reprise_id || c.id !== panier.commande_reprise_id);
+
   const ctx: ContexteRestaurant = {
     gestionnaireId: entree.gestionnaireId,
     conversationId: entree.conversation.id,
@@ -616,10 +677,10 @@ export async function chargerContexteRestaurant(
     ajoutsMessage,
     panierAbandonne,
     tutoiement: etablissement.reglages.experience.ton === "tutoiement",
-    premiereCommande: (passees ?? []).length === 0,
+    premiereCommande: anciennes.length === 0,
     derniereCommande,
     dernieresCommandes,
-    codesUtilises: ((passees ?? []) as { remises: { type?: string; code?: string }[] | null }[]).flatMap((c) => (c.remises ?? []).filter((r) => (r.type === "code" || r.type === "geste") && r.code).map((r) => r.code as string)),
+    codesUtilises: anciennes.flatMap((c) => (c.remises ?? []).filter((r) => (r.type === "code" || r.type === "geste") && r.code).map((r) => r.code as string)),
     gestes: gestesLus,
     flowId,
     channelAccountId: entree.conversation.channel_account_id,
@@ -629,10 +690,14 @@ export async function chargerContexteRestaurant(
       const c = enAttente as CommandeRecente | null;
       return c && (c.statut ?? "attente_paiement") === "attente_paiement" && maintenant.getTime() - Date.parse(c.created_at ?? maintenant.toISOString()) <= EXPIRATION_PANIER_MS ? { id: c.id, numero: c.numero } : null;
     })(),
-    commandeEnCours: commandeEnCoursDepuis(enAttente as CommandeRecente | null, maintenant),
+    commandeEnCours: reprise ? null : commandeEnCoursDepuis(enAttente as CommandeRecente | null, maintenant),
+    reprise,
+    repriseFermee,
+    ajoutImpossible,
     photos: Object.fromEntries([...donnees.produits, ...donnees.formules].filter((x) => x.photo_chemin).map((x) => [x.id, x.photo_chemin as string])),
     candidats,
-    choix: choix && !dejaTraite && !tableDetectee ? choix : null,
+    // « Oui » écrit à « Tu veux passer une nouvelle commande ? » = le bouton.
+    choix: choix && !dejaTraite && !tableDetectee ? choix : !choix && !panier.articles.length && reponseOui(dernier?.contenu ?? "") && Object.values(QUESTION_NOUVELLE_COMMANDE).some((q) => dernierSortant?.includes(q)) ? "NOUVELLE_COMMANDE" : null,
     boutonAncien,
   };
   if (choisi && !choixApplique) ctx.choixApplique = { type: "etablissement", succes: true, texte: `Établissement choisi : ${choisi.nom}` };
@@ -743,6 +808,7 @@ export async function sauverPanier(supabase: SupabaseClient, ctx: ContexteRestau
     nom_demande_le: p.nom_demande_le ?? null,
     adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
     validation_demandee: p.validation_demandee ?? null,
+    commande_reprise_id: p.commande_reprise_id ?? null,
     derniere_activite_le: maintenant.toISOString(),
     rappel_envoye_le: null,
     updated_at: maintenant.toISOString(),
@@ -1042,6 +1108,7 @@ export function consignesRestaurant(ctx: ContexteRestaurant, maintenant: Date, t
   const st = sousTotal(ctx.panier.articles);
   if (ctx.panier.articles.length > 0) lignes.push(`- Panier : ${ctx.panier.articles.map((a) => `${a.quantite} × ${a.nom}`).join(", ")} (${formaterPrix(st, devise)}).`);
   if (ctx.commandeEnCours) lignes.push(`- Commande ${numeroCourt(ctx.commandeEnCours.numero)} en cours (statut : ${ctx.commandeEnCours.statut}) : ne propose pas de recommander ; nouvelle commande seulement si le client la demande clairement.`);
+  if (ctx.reprise) lignes.push(`- Le client complète sa commande ${numeroCourt(ctx.reprise.numero)}, pas encore payée ni acceptée : ses articles, son mode et son adresse sont déjà dans le panier. Ajoute ce qu'il demande avec gerer_panier, ne redemande rien d'autre.`);
   if (ctx.tableDetectee) lignes.push(`- Table ${ctx.tableDetectee} (QR code) : sur place.`);
   if (ctx.candidats && ctx.candidats.length > 1 && !ctx.panier.etablissement_choisi) lignes.push(`- Plusieurs restaurants (${ctx.candidats.map((c) => c.nom).join(", ")}) : demande l'adresse ou la ville du client, puis choisir_etablissement ; aucun plat avant ce choix.`);
   if (!ctx.interactifs) lignes.push("- Pas de boutons sur ce canal : présente les plats en liste courte numérotée.");
@@ -1194,7 +1261,7 @@ export type ContexteExecutionRestaurant = {
   ctx: ContexteRestaurant;
   pieces: PiecesRestaurant;
   maintenant: Date;
-  deps?: { creerSessionFlow?: typeof creerSessionFlow; creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier; geocoder?: typeof geocoderAdresse; geocodage?: boolean; classerMode?: (question: string, message: string) => Promise<ReponseMode | null> };
+  deps?: { fournisseurs?: DependancesFournisseurs; creerSessionFlow?: typeof creerSessionFlow; creer?: typeof creerCommande; devisLivraison?: typeof devisPourPanier; geocoder?: typeof geocoderAdresse; geocodage?: boolean; classerMode?: (question: string, message: string) => Promise<ReponseMode | null> };
 };
 
 function resoudreCreneau(ctx: ContexteRestaurant, valeur: string, mode: ModeCommande, maintenant: Date): { creneau: string } | { erreur: string } {
@@ -1664,6 +1731,11 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             .gte("created_at", new Date(maintenant.getTime() - EXPIRATION_PANIER_MS - 3600_000).toISOString()),
         ]);
         const email = (contactLigne as { email: string | null } | null)?.email ?? null;
+        // Commande complétée : même commande mise à jour. Autre établissement
+        // entre-temps (nouvelle adresse) : commande neuve, l'ancienne annulée.
+        const reprise = p.commande_reprise_id ? await verifierReprise(supabase, ctx.gestionnaireId, p.commande_reprise_id, { fournisseurs: x.deps?.fournisseurs, maintenant: () => maintenant }) : null;
+        const ailleurs = reprise && reprise.etablissement_id !== ctx.etablissement.id ? reprise : null;
+        if (ailleurs?.statut === "nouvelle") throw new ErreurRepriseFermee();
         const commande = await (x.deps?.creer ?? creerCommande)(supabase, {
           gestionnaireId: ctx.gestionnaireId,
           etablissement: ctx.etablissement,
@@ -1689,7 +1761,10 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           venteAdditionnelle: resultatVente(p.vente_detail, p.articles, p.mode, r.livraison.seuil_gratuit, !!p.vente_detail?.menu_vu),
           interventionHumaine: typeof humains === "number" ? humains > 0 : null,
           email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+          ...(reprise && !ailleurs ? { reprise } : {}),
         });
+        if (ailleurs) await annulerCommandeNonPayee(supabase, ctx.gestionnaireId, ailleurs.id);
+        pieces.commandeMiseAJour = !!reprise && !ailleurs;
         // Mémoire client : la dernière adresse de livraison confirmée devient
         // l'adresse habituelle du contact.
         if (p.mode === "livraison" && p.adresse?.texte && p.adresse.confirmee !== false && ctx.contactId) {
@@ -1725,6 +1800,15 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
             : "Remercie le client, donne le numéro et dis, à la première personne, que tu confirmes la commande très vite (il recevra un message à l'acceptation)." + (p.paiement === "lien" ? ` Rappelle le paiement : ${r.paiement.lien_texte}.` : ""),
         });
       } catch (erreur) {
+        if (erreur instanceof ErreurRepriseFermee) {
+          // Payée ou acceptée à l'instant : les ajouts font une commande neuve.
+          const c = p.commande_reprise_id ? ((await supabase.from("restaurant_commandes").select(COLONNES_COMMANDE).eq("id", p.commande_reprise_id).maybeSingle()).data as unknown as Commande | null) : null;
+          p.articles = seulementAjouts(p.articles, c?.articles);
+          Object.assign(p, { commande_reprise_id: null, recap_empreinte: null, recap_le: null, validation_demandee: null } satisfies Partial<Panier>);
+          await sauverPanier(supabase, ctx, maintenant);
+          pieces.repriseFermee = c ? texteRepriseFermee(c, numeroCourt(c.numero), { tu: !!ctx.tutoiement, en: pieces.langue === "en", mots: MOTS_METIER.restaurant }) : " ";
+          return sortie({ succes: false, reprise_fermee: true, erreur: "Cette commande vient d'être payée ou acceptée : le serveur répond lui-même au client." });
+        }
         if (erreur instanceof ErreurLienPaiement) {
           pieces.paiementIndisponible = true;
           await alerterLienPaiementImpossible(supabase, { gestionnaireId: ctx.gestionnaireId, etablissementId: ctx.etablissement.id, etablissementNom: ctx.etablissement.nom, conversationId: ctx.conversationId, raison: erreur.raison }, maintenant).catch((e) =>
@@ -3104,6 +3188,10 @@ export async function reponseChoixServeur(x: ContexteExecutionRestaurant): Promi
   if (estChoixRecommander(choix)) return recommanderPareil(x, run);
   const commandeChoisie = commandeDuChoixRecommander(choix);
   if (commandeChoisie) return recommanderPareil(x, run, commandeChoisie);
+  if (choix === "NOUVELLE_COMMANDE") {
+    if ((ctx.candidats?.length ?? 0) > 1 && !p.etablissement_choisi) return fin(questionPositionEtablissement(tu, pieces.langue));
+    return debutCommande(x);
+  }
   if (choix === "MENU") {
     await exec("consulter_menu");
     if (!pieces.interactif) return null;
@@ -3241,6 +3329,30 @@ async function reponseBoutonAncien(x: ContexteExecutionRestaurant, run: Executio
   return run.fin(T(`Ta commande ${n} est déjà transmise en cuisine 👨‍🍳`, `Votre commande ${n} est déjà transmise en cuisine 👨‍🍳`, `Your order ${n} has already been sent to the kitchen 👨‍🍳`));
 }
 
+// « Je veux rajouter des articles » : panier rouvert, menu envoyé avec les
+// articles déjà dedans. null : le client nomme un plat, l'assistant l'ajoute.
+export async function reponseReprise(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, pieces } = x;
+  const o = { tu: !!ctx.tutoiement, en: pieces.langue === "en", mots: MOTS_METIER.restaurant };
+  const run = execution(x);
+  if (ctx.repriseFermee) return ctx.panier.articles.length ? suiteCommande(x, ctx.repriseFermee, run) : null;
+  const msg = ctx.dernierMessage ?? "";
+  if (ctx.ajoutImpossible) {
+    // Un plat nommé : même réponse que le bouton « Ajouter » touché trop tard.
+    const n = ` ${normaliser(msg)} `;
+    const plats = [...ctx.menu.categories.flatMap((c) => c.produits), ...ctx.menu.formules].filter((y) => n.includes(` ${normaliser(y.nom)} `));
+    if (plats.length === 1) return reponseBoutonAncien(x, run, `AJOUTER:${plats[0].ref}`, ctx.ajoutImpossible);
+    pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: "NOUVELLE_COMMANDE", titre: o.en ? "New order" : "Nouvelle commande" }] } : null;
+    return run.fin(texteAjoutImpossible(ctx.ajoutImpossible, numeroCourt(ctx.ajoutImpossible.numero), o));
+  }
+  if (!ctx.reprise?.ouverte) return null;
+  const categories = ctx.menu.categories.flatMap((c) => normaliser(c.nom).split(" ")).map((m) => m.replace(/s$/, ""));
+  if (motsAjoutes(msg).some((m) => !categories.includes(m.replace(/s$/, "")))) return null;
+  await run.exec("consulter_menu");
+  pieces.etapePosee = "articles";
+  return run.fin(texteRepriseOuverte(numeroCourt(ctx.reprise.numero), ctx.panier.articles.reduce((s, a) => s + a.quantite, 0), o));
+}
+
 async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Execution, ref: string): Promise<ReponseServeur | null> {
   const { ctx, pieces, supabase } = x;
   const T = ton(ctx, pieces.langue);
@@ -3287,6 +3399,13 @@ async function validerDirectement(x: ContexteExecutionRestaurant, run: Execution
 async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution, avant = ""): Promise<ReponseServeur | null> {
   const { ctx, pieces } = x;
   const r = await run.exec("valider_commande", { confirmation_client: true });
+  if (pieces.repriseFermee) {
+    const phrase = pieces.repriseFermee.trim();
+    pieces.repriseFermee = null;
+    pieces.recap = null;
+    pieces.validationDirecte = false;
+    return ctx.panier.articles.length ? suiteCommande(x, phrase, run) : null;
+  }
   if (pieces.paiementIndisponible) {
     pieces.etapePosee = null;
     pieces.interactif = null;
@@ -3296,6 +3415,8 @@ async function confirmerCommande(x: ContexteExecutionRestaurant, run: Execution,
     pieces.etapePosee = null;
     const message = pieces.lienEnAttente
       ? messageLienEnAttente(pieces.commande.numero, pieces.langue, ctx.tutoiement)
+      : pieces.commandeMiseAJour
+      ? texteCommandeMiseAJour(pieces.commande.numero, pieces.paiementObligatoire, { tu: !!ctx.tutoiement, en: pieces.langue === "en", mots: MOTS_METIER.restaurant })
       : messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode });
     return run.fin(avant.trim() ? `${avant.trim()}\n\n${message}` : message);
   }
@@ -3587,6 +3708,11 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
     pieces.etapePosee = "confirmation";
     return pieces.recap;
   }
+  if (pieces.repriseFermee) {
+    pieces.interactif = ctx.interactifs && ctx.panier.articles.length ? boutonsApresAjout(pieces.langue) : null;
+    return pieces.repriseFermee.trim();
+  }
+  if (pieces.validee && pieces.commandeMiseAJour && pieces.commande && !pieces.lienEnAttente) return texteCommandeMiseAJour(pieces.commande.numero, pieces.paiementObligatoire, { tu: !!ctx.tutoiement, en: pieces.langue === "en", mots: MOTS_METIER.restaurant });
   if (pieces.validee && pieces.commande) return messageCommandeEnvoyee(pieces.commande.numero, { paiementObligatoire: pieces.paiementObligatoire, langue: pieces.langue, tutoiement: ctx.tutoiement, perso: ctx.etablissement.reglages.experience.messages, mode: ctx.panier.mode });
   if (pieces.paiementIndisponible) {
     pieces.interactif = null;

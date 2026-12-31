@@ -4,10 +4,10 @@ import { lireConversation } from "@/lib/canaux/conversations";
 import { lireFuseauEtablissement } from "../fuseau-etablissement";
 import type { notifierEquipeCommande } from "@/lib/assistant/notification-equipe";
 import { formaterPrix } from "../menu-commun";
-import { COLONNES_COMMANDE, libelleCreneau, messageSuivi, modelesPourSuivi, numeroCourt, type Commande } from "../commandes-commun";
+import { cheminCommandes, COLONNES_COMMANDE, libelleCreneau, messageSuivi, modelesPourSuivi, numeroCourt, type Commande } from "../commandes-commun";
 import { preparerEnvoiCaisse } from "../hubrise/commandes-caisse";
 import { accepterSiAutomatique, annoncerCommande, envoyerTexteConversation, envoyerTexteOuModele, ErreurHorsFenetre, lireCommande, optionsSuivi, rembourserOuSignaler, type DependancesSuivi } from "../commandes";
-import { annulerLien, ErreurFournisseur, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
+import { annulerLien, ErreurFournisseur, rembourserPaiement, verifierHashFlutterwave, verifierHashPaydunya, verifierPaiement, verifierSignatureStripe, type DependancesFournisseurs, type EtatPaiement } from "./fournisseurs";
 import { compteAvecCles, marquerCompteFonctionnel, signalerErreurCompte, type CompteAvecCles } from "./paiements";
 import { instantRappelPaiement, nomFournisseur, STATUTS_RAPPEL_PAIEMENT, type Fournisseur } from "./paiements-commun";
 import { texteMessageSuivi, type MessagesSuiviPerso } from "../suivi-messages-commun";
@@ -15,6 +15,7 @@ import { lireReglagesPaiement } from "../commandes-commun";
 import { lireExperience } from "../experience-commun";
 import { libelleBoutonPayer, type Interactif } from "../interactifs";
 import { urlApplication } from "@/lib/url-application";
+import { commandesEnReprise } from "@/lib/commandes/reprise-commande";
 import { MOTS_METIER, motsMetier, type MotsMetier } from "@/lib/commandes/mots-metier";
 
 // ============================================================================
@@ -129,6 +130,10 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
 
   const c = await lireCommandeParId(supabase, p.commande_id);
   if (!c) return "commande_introuvable" as const;
+  // Ancien lien d'une commande complétée depuis (migration 088), payé quand
+  // même : son montant n'est plus le bon, il est rendu et la commande attend
+  // toujours le paiement du nouveau lien.
+  if (p.statut === "annulee" && c.statut !== "refusee" && c.statut !== "annulee") return rendreAncienPaiement(supabase, p, c, deps);
   const champs = {
     paiement_fournisseur: p.fournisseur,
     paiement_moyen: etat.moyen ?? nomFournisseur(p.fournisseur),
@@ -193,6 +198,39 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     await accepterSiAutomatique(supabase, p.gestionnaire_id, cm.id, deps);
   }
   return "payee" as const;
+}
+
+async function rendreAncienPaiement(supabase: SupabaseClient, p: PaiementLigne, c: Commande, deps: DependancesPaiements) {
+  // « echouee » : ne compte jamais comme le paiement de la commande.
+  await supabase.from("restaurant_paiements").update({ statut: "echouee" }).eq("id", p.id);
+  const n = numeroCourt(c.numero);
+  const montant = formaterPrix(p.montant, p.devise);
+  const compte = p.compte_id ? await compteAvecCles(supabase, { id: p.compte_id }) : null;
+  const r = compte
+    ? await rembourserPaiement(p.fournisseur, compte.cles, p.reference_externe, { montant: p.montant, idempotence: p.id }, deps.fournisseurs).catch(() => ({ ok: false as const, raison: "Remboursement automatique impossible." }))
+    : { ok: false as const, raison: "Compte de paiement déconnecté." };
+  await supabase.from("notifications").insert({
+    gestionnaire_id: p.gestionnaire_id,
+    type: "commande_a_rembourser",
+    titre: r.ok ? `Commande ${n} : ancien paiement remboursé` : `Commande ${n} : ancien paiement à rembourser`,
+    message: `Votre client a payé ${montant} sur l'ancien lien de cette commande, complétée depuis. ${r.ok ? "Ce montant a été remboursé automatiquement" : `Remboursez ${montant} depuis votre compte ${nomFournisseur(p.fournisseur)} (${r.raison.replace(/[.\s]+$/, "")})`} ; la commande suit son nouveau lien.`,
+    lien: `${cheminCommandes(c.metier, c.etablissement_id)}&vue=historique&q=${c.numero}`,
+  });
+  const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
+  const tu = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null).tutoiement;
+  const suite = c.statut === "attente_paiement" ? (tu ? " Pour la lancer, touche le dernier bouton « Payer »." : " Pour la lancer, touchez le dernier bouton « Payer ».") : "";
+  await prevenirClient(supabase, c, "ancien_paiement", `J'ai reçu ${tu ? "ton" : "votre"} paiement de ${montant} sur l'ancien lien de ${tu ? "ta" : "votre"} commande ${n}. Le remboursement est en cours.${suite}`, deps);
+  return "ancien_lien" as const;
+}
+
+// Liens encore ouverts d'une commande, relus chez le fournisseur avant de la
+// compléter (le client vient peut-être de payer).
+export async function verifierPaiementsCommande(supabase: SupabaseClient, commandeId: string, deps: DependancesPaiements = {}) {
+  const { data } = await supabase.from("restaurant_paiements").select(COLONNES_PAIEMENT).eq("commande_id", commandeId).eq("statut", "en_attente");
+  for (const brut of (data ?? []) as Record<string, unknown>[]) {
+    const p = lirePaiement(brut);
+    if (p.compte_id) await verifierEtAppliquer(supabase, p, await compteAvecCles(supabase, { id: p.compte_id }), deps);
+  }
 }
 
 // Relit le paiement chez le fournisseur et applique le résultat.
@@ -275,7 +313,7 @@ export async function traiterNotification(supabase: SupabaseClient, compte: Comp
       .maybeSingle();
     if (!data) continue;
     const p = lirePaiement(data as Record<string, unknown>);
-    if (p.statut === "payee") continue;
+    if (p.statut === "payee" || p.statut === "echouee") continue;
     await verifierEtAppliquer(supabase, p, compte, deps);
   }
 }
@@ -290,6 +328,9 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
   const { data } = await supabase.from("restaurant_paiements").select(COLONNES_PAIEMENT).eq("statut", "en_attente").order("expire_le").limit(40);
   const comptes = new Map<string, CompteAvecCles | null>();
   const cacheReglages = new Map<string, ReglagesRappel>();
+  // Commande que le client est en train de compléter : ni relance ni
+  // expiration au milieu de ses ajouts (l'ancien lien reste vérifié).
+  const enReprise = await commandesEnReprise(supabase, ((data ?? []) as { commande_id: string }[]).map((l) => l.commande_id), maintenant);
   for (const brut of (data ?? []) as Record<string, unknown>[]) {
     const p = lirePaiement(brut);
     if (p.compte_id && !comptes.has(p.compte_id)) comptes.set(p.compte_id, await compteAvecCles(supabase, { id: p.compte_id }));
@@ -309,6 +350,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
       }
     }
 
+    if (enReprise.has(p.commande_id)) continue;
     if (expire) {
       const { data: fermes } = await supabase
         .from("restaurant_paiements")

@@ -29,6 +29,8 @@ export type PageCheckout = {
   integre: { publiable: string; clientSecret: string } | null;
   // Page du fournisseur (Stripe sans clé publiable, Flutterwave, PayDunya).
   redirection: string | null;
+  // Ancien lien d'une commande complétée : page du nouveau lien.
+  nouveauLien: string | null;
   // Paiement simulé du restaurant de démonstration (migration 081).
   demo: boolean;
   // Boutique (module Commerce) : textes sans cuisine.
@@ -61,7 +63,7 @@ async function lirePaiementParCode(supabase: SupabaseClient, code: string): Prom
   return data ? ({ ...(data as LignePaiement), montant: Number((data as LignePaiement).montant) } as LignePaiement) : null;
 }
 
-const VIDE = (code: string): PageCheckout => ({ etat: "introuvable", code, restaurant: { nom: "AkilAI", logo: null }, recap: null, tu: true, whatsapp: null, fournisseur: null, modeTest: false, integre: null, redirection: null, demo: false });
+const VIDE = (code: string): PageCheckout => ({ etat: "introuvable", code, restaurant: { nom: "AkilAI", logo: null }, recap: null, tu: true, whatsapp: null, fournisseur: null, modeTest: false, integre: null, redirection: null, nouveauLien: null, demo: false });
 
 export async function lirePageCheckout(supabase: SupabaseClient, code: string, maintenant = new Date()): Promise<PageCheckout> {
   const p = await lirePaiementParCode(supabase, code);
@@ -114,9 +116,15 @@ export async function lirePageCheckout(supabase: SupabaseClient, code: string, m
     modeTest: p.mode_test,
     integre: null,
     redirection: null,
+    nouveauLien: null,
     demo: (p.fournisseur as string) === "demo",
     ...(c?.metier === "commerce" ? { commerce: true } : {}),
   };
+  if (p.statut === "annulee" && c?.statut === "attente_paiement") {
+    const { data: suivant } = await supabase.from("restaurant_paiements").select("code").eq("commande_id", p.commande_id).eq("statut", "en_attente").limit(1).maybeSingle();
+    const code = (suivant as { code: string | null } | null)?.code;
+    if (code) page.nouveauLien = urlCheckout(code, p.devise, urlApplication());
+  }
   if (etat !== "a_payer") return page;
   if (p.interface === "integre" && p.client_secret_chiffre && p.compte_id) {
     const compte = await compteAvecCles(supabase, { id: p.compte_id });

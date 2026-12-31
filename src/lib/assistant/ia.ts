@@ -43,6 +43,7 @@ import {
   demandeMenuSeule,
   intentionCommande,
   intentionAnnulation,
+  reponseReprise,
   messageAbandon,
   remerciement,
   texteEtatCommande,
@@ -600,8 +601,25 @@ async function genererReponseInterne(
   if (restaurant?.commandeEnAttente && contexte.supabase && intentionAnnulation(dernierClient?.contenu)) {
     const annulee = await (contexte.annulerNonPayee ?? annulerCommandeNonPayee)(contexte.supabase, restaurant.gestionnaireId, restaurant.commandeEnAttente.id);
     if (annulee != null) {
+      // Panier qui complétait cette commande : abandonné avec elle.
+      if (restaurant.reprise && restaurant.panier.id) {
+        await contexte.supabase.from("restaurant_paniers").update({ statut: "expire" }).eq("id", restaurant.panier.id);
+        restaurant.panier.articles = [];
+        restaurant.panier.etape_attendue = null;
+      }
       traces.push({ outil: "annuler_commande_non_payee", succes: true });
       return avecTraces({ texte: messageAbandon(!!restaurant.tutoiement, piecesResto.langue) });
+    }
+  }
+  // Compléter une commande ni payée ni acceptée (« je veux rajouter des
+  // articles »), avant tout nouveau parcours.
+  if (restaurant && contexte.supabase && (restaurant.reprise?.ouverte || restaurant.repriseFermee || restaurant.ajoutImpossible)) {
+    const r = await reponseReprise({ supabase: contexte.supabase, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant });
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:reprise";
+      return avecTraces({ texte: r.texte });
     }
   }
   // Commande déjà passée et en cours, panier vide : « Merci », « ok super »

@@ -6055,6 +6055,7 @@ export type Database = {
           adresse_habituelle_refusee: boolean
           articles: NonNullable<Json>
           code_promo: string | null
+          commande_reprise_id: string | null
           contact_id: string | null
           conversation_id: string
           created_at: string
@@ -6091,6 +6092,7 @@ export type Database = {
           adresse_habituelle_refusee?: boolean
           articles?: NonNullable<Json>
           code_promo?: string | null
+          commande_reprise_id?: string | null
           contact_id?: string | null
           conversation_id: string
           created_at?: string
@@ -6126,6 +6128,7 @@ export type Database = {
           adresse_habituelle_refusee?: boolean
           articles?: NonNullable<Json>
           code_promo?: string | null
+          commande_reprise_id?: string | null
           contact_id?: string | null
           conversation_id?: string
           created_at?: string
@@ -7152,6 +7155,10 @@ export type Database = {
           nombre: number
           rayon_id: string
         }[]
+      }
+      commerce_remplacer_reservation: {
+        Args: { p_articles: Json; p_gestionnaire: string; p_reference: string }
+        Returns: Json
       }
       commerce_reserver: {
         Args: {
