@@ -15,7 +15,7 @@ import { lireReglagesPaiement } from "../commandes-commun";
 import { lireExperience } from "../experience-commun";
 import { libelleBoutonPayer, type Interactif } from "../interactifs";
 import { urlApplication } from "@/lib/url-application";
-import { messagePaiementExpireBoutique, messagePaiementRecuBoutique, messageRelancePaiementBoutique } from "@/lib/commerce/commande-commun";
+import { MOTS_METIER, motsMetier, type MotsMetier } from "@/lib/commandes/mots-metier";
 
 // ============================================================================
 // Module Restaurant, R1-c : suivi des paiements en ligne. Notification du
@@ -109,8 +109,8 @@ async function etablissementNom(supabase: SupabaseClient, id: string) {
 // Message au client quand son paiement est reçu : première personne, au ton
 // de l'établissement. enCuisine = la commande attendait ce paiement pour
 // partir en cuisine (sinon elle y était déjà).
-export function messagePaiementRecu(montant: string, numero: string, tu: boolean, enCuisine: boolean): string {
-  if (enCuisine) return tu ? `Paiement de ${montant} reçu, merci ! C'est parti, ta commande ${numero} est transmise en cuisine 👨‍🍳` : `Paiement de ${montant} reçu, merci ! C'est parti, votre commande ${numero} est transmise en cuisine 👨‍🍳`;
+export function messagePaiementRecu(montant: string, numero: string, tu: boolean, enCuisine: boolean, mots: MotsMetier = MOTS_METIER.restaurant): string {
+  if (enCuisine) return tu ? `Paiement de ${montant} reçu, merci ! C'est parti, ta commande ${numero} est ${mots.transmise}` : `Paiement de ${montant} reçu, merci ! C'est parti, votre commande ${numero} est ${mots.transmise}`;
   return tu ? `Paiement de ${montant} reçu pour ta commande ${numero}, merci !` : `Paiement de ${montant} reçu pour votre commande ${numero}, merci !`;
 }
 
@@ -173,7 +173,7 @@ export async function appliquerPaiementConfirme(supabase: SupabaseClient, p: Pai
     if (data) {
       const cm = lireCommande(data as Record<string, unknown>);
       await annoncerCommande(supabase, p.gestionnaire_id, cm, etab, deps);
-      await prevenirClient(supabase, cm, "paiement_recu", c.metier === "commerce" ? messagePaiementRecuBoutique(montant, numeroCourt(c.numero)) : messagePaiementRecu(montant, numeroCourt(c.numero), tu, true), deps);
+      await prevenirClient(supabase, cm, "paiement_recu", messagePaiementRecu(montant, numeroCourt(c.numero), tu, true, motsMetier(c.metier)), deps);
       await accepterSiAutomatique(supabase, p.gestionnaire_id, cm.id, deps);
     }
     return "envoyee_en_cuisine" as const;
@@ -331,7 +331,7 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
           const c = lireCommande(annulee as Record<string, unknown>);
           const { data: etab } = await supabase.from("restaurant_etablissements").select("experience, livraison").eq("id", c.etablissement_id).maybeSingle();
           const opts = optionsSuivi(etab as { experience?: unknown; livraison?: unknown } | null);
-          const texte = c.metier === "commerce" ? messagePaiementExpireBoutique(numeroCourt(c.numero)) :
+          const texte =
             messageSuivi("annulee", c, "", maintenant, "UTC", opts) +
             (opts.tutoiement ? " Le délai de paiement est dépassé, rien ne t'a été débité. Écris-moi si tu veux commander à nouveau." : " Le délai de paiement est dépassé, rien ne vous a été débité. Écrivez-moi si vous souhaitez commander à nouveau.");
           await prevenirClient(supabase, c, "paiement_expire", texte, deps);
@@ -357,10 +357,10 @@ export async function traiterPaiementsEnAttente(supabase: SupabaseClient, deps: 
         const lien = p.code ? urlCheckout(p.code, p.devise, urlApplication()) : `${urlApplication()}/api/restaurant/payer/${p.id}`;
         const numero = numeroCourt(c.numero);
         const montant = formaterPrix(p.montant, p.devise);
-        const texte = c.metier === "commerce" ? messageRelancePaiementBoutique(numero, montant, libelleCreneau(p.expire_le, maintenant, fuseau)) : texteMessageSuivi(
+        const texte = texteMessageSuivi(
           "relance_paiement",
           { numero, mode: c.mode, heure: null, montant, lienPaiement: lien, obligatoire: p.obligatoire, jusqua: libelleCreneau(p.expire_le, maintenant, fuseau) },
-          { tutoiement: reglages.tutoiement, perso: reglages.perso }
+          { tutoiement: reglages.tutoiement, perso: reglages.perso, mots: motsMetier(c.metier) }
         );
         await prevenirClient(supabase, c, "rappel_paiement", texte, deps, { type: "cta", bouton: libelleBoutonPayer(montant), chemin: p.code ?? p.id, url: lien }, {
           noms: modelesPourSuivi("relance_paiement", c, reglages.tutoiement),

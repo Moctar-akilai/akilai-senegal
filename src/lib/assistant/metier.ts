@@ -1,4 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import type { ReponseMode } from "@/lib/commandes/etape-adresse";
 import type { PiecesRestaurant } from "./outils-restaurant";
 import type { RaisonTransfert } from "./ia";
 
@@ -20,7 +21,8 @@ export type ExtensionMetier = {
   // Panier non vide : pas d'outils de rendez-vous.
   commandeEnCours: () => boolean;
   // Réponse du serveur au dernier message ; null : l'IA répond.
-  avantIA: () => Promise<ReponseMetier | null>;
+  // classerMode : l'IA lit une réponse floue à « livraison ou retrait ? ».
+  avantIA: (o?: { classerMode?: (question: string, message: string) => Promise<ReponseMode | null> }) => Promise<ReponseMetier | null>;
   outils: ChatCompletionTool[];
   executer: (nom: string, args: string) => Promise<string>;
   // Texte fixé par les outils de ce tour ; null : l'IA rédige.

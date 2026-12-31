@@ -7,6 +7,8 @@
 // Réglages → Expérience ; les textes ci-dessous servent par défaut.
 // ============================================================================
 
+import { MOTS_METIER, type MotsMetier } from "@/lib/commandes/mots-metier";
+
 export type TypeMessageSuivi = "envoyee" | "acceptee" | "refusee" | "prete" | "en_livraison" | "livree" | "annulee" | "reception" | "relance_paiement" | "rappel_panier" | "heure_modifiee";
 // Textes personnalisables : les types de suivi, plus les variantes du refus
 // selon le motif (le refus « libre » garde la clé « refusee »).
@@ -121,17 +123,20 @@ export type DonneesSuivi = {
   produit?: string | null;
   horaires?: string | null;
   moment?: string | null;
+  // Boutique : délai annoncé à l'acceptation, en texte libre (« 24 à 48 h »).
+  delaiAnnonce?: string | null;
 };
 
 // Contexte des textes par défaut qui ne dépend pas d'une variable.
-export type ContexteDefaut = { obligatoire?: boolean; jusqua?: string | null; moment?: string | null; avecHoraires?: boolean };
+export type ContexteDefaut = { obligatoire?: boolean; jusqua?: string | null; moment?: string | null; avecHoraires?: boolean; mots?: MotsMetier };
 
 // Texte par défaut, avec variables entre accolades.
 export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boolean, avecHeure = true, ctx: ContexteDefaut = {}): string {
   const t = (a: string, b: string) => (tu ? a : b);
+  const mots = ctx.mots ?? MOTS_METIER.restaurant;
   switch (type) {
     case "envoyee":
-      return t("C'est parti, ta commande {numero} est transmise en cuisine 👨‍🍳", "C'est parti, votre commande {numero} est transmise en cuisine 👨‍🍳");
+      return t(`C'est parti, ta commande {numero} est ${mots.transmise}`, `C'est parti, votre commande {numero} est ${mots.transmise}`);
     case "acceptee": {
       const debut = t("Bonne nouvelle, j'ai lancé la préparation de ta commande {numero} !", "Bonne nouvelle, j'ai lancé la préparation de votre commande {numero} !");
       // Sans heure connue : aucun message « prête » n'est garanti, rien n'est promis.
@@ -149,11 +154,11 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
     }
     case "refusee_affluence":
       return t(
-        "Désolé {prenom}, je ne peux pas prendre ta commande {numero} tout de suite : j'ai trop de commandes en ce moment 😔 Tu peux réessayer d'ici une trentaine de minutes.",
-        "Désolé {prenom}, je ne peux pas prendre votre commande {numero} tout de suite : j'ai trop de commandes en ce moment 😔 Vous pouvez réessayer d'ici une trentaine de minutes."
+        `Désolé {prenom}, je ne peux pas prendre ta commande {numero} tout de suite : j'ai trop de commandes en ce moment 😔 Tu peux réessayer ${mots.reessayer}.`,
+        `Désolé {prenom}, je ne peux pas prendre votre commande {numero} tout de suite : j'ai trop de commandes en ce moment 😔 Vous pouvez réessayer ${mots.reessayer}.`
       );
     case "refusee_rupture": {
-      const moment = ctx.moment ?? "aujourd'hui";
+      const moment = mots.momentRupture ?? ctx.moment ?? "aujourd'hui";
       return t(`Désolé {prenom}, je n'ai plus de {produit} ${moment} 😔 Tu veux que je te propose autre chose ?`, `Désolé {prenom}, je n'ai plus de {produit} ${moment} 😔 Voulez-vous que je vous propose autre chose ?`);
     }
     case "refusee_fermeture":
@@ -171,7 +176,7 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
         ? t("Ta commande vient de partir avec le livreur 🛵 Elle arrive vers {heure}.", "Votre commande vient de partir avec le livreur 🛵 Elle arrive vers {heure}.")
         : t("Ta commande vient de partir avec le livreur 🛵 Elle arrive bientôt.", "Votre commande vient de partir avec le livreur 🛵 Elle arrive bientôt.");
     case "livree":
-      return t("Ta commande a été livrée. Bon appétit ! 😋", "Votre commande a été livrée. Bon appétit ! 😋");
+      return t(`Ta commande a été livrée. ${mots.finLivraison}`, `Votre commande a été livrée. ${mots.finLivraison}`);
     case "annulee":
       return t("J'ai annulé ta commande {numero}.", "J'ai annulé votre commande {numero}.");
     case "reception": {
@@ -191,8 +196,8 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
         ctx.obligatoire === false
           ? t("Petit rappel : le paiement en ligne de ta commande {numero} ({montant}) n'est pas encore fait.", "Petit rappel : le paiement en ligne de votre commande {numero} ({montant}) n'est pas encore fait.")
           : t(
-              "Ta commande {numero} ({montant}) n'est pas encore payée, donc rien n'est parti en cuisine. Elle t'attend quand tu veux !",
-              "Votre commande {numero} ({montant}) n'est pas encore payée, donc rien n'est parti en cuisine. Elle vous attend quand vous voulez !"
+              `Ta commande {numero} ({montant}) n'est pas encore payée, donc ${mots.rienParti}. Elle t'attend quand tu veux !`,
+              `Votre commande {numero} ({montant}) n'est pas encore payée, donc ${mots.rienParti}. Elle vous attend quand vous voulez !`
             );
       const jusqua = ctx.jusqua ? ` (lien valable jusqu'à ${ctx.jusqua})` : "";
       return `${attente} ${t("Touche", "Touchez")} « Payer » ci-dessous${jusqua}.`;
@@ -237,7 +242,7 @@ const phrase = (s: string) => s.trim().replace(/[.\s]+$/, "");
 // n'a pas de valeur (heure inconnue, pas de motif…) est remplacé par le texte
 // par défaut. Le motif, le remboursement, le livreur et le lien de suivi sont
 // ajoutés quand le texte ne les place pas lui-même.
-export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts: { tutoiement: boolean; perso?: MessagesSuiviPerso | null }): string {
+export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts: { tutoiement: boolean; perso?: MessagesSuiviPerso | null; mots?: MotsMetier }): string {
   const tu = opts.tutoiement;
   const valeurs = {
     numero: d.numero,
@@ -256,7 +261,7 @@ export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts:
   // Refus : variante selon le motif ; rupture sans plat connu → texte libre.
   const motifType = type === "refusee" ? (d.motifType === "rupture" && !valeurs.produit ? "libre" : d.motifType) : null;
   const cle: CleMessagePerso = type === "refusee" ? cleRefus(motifType) : type;
-  const ctx: ContexteDefaut = { obligatoire: d.obligatoire, jusqua: d.jusqua, moment: d.moment, avecHoraires: !!valeurs.horaires };
+  const ctx: ContexteDefaut = { obligatoire: d.obligatoire, jusqua: d.jusqua, moment: d.moment, avecHoraires: !!valeurs.horaires, mots: opts.mots };
   // Prénom inconnu : « Désolé {prenom}, » devient « Désolé, » (jamais un trou).
   const prenomOuRien = (m: string) => (valeurs.prenom ? m : m.replace(/ ?\{prenom\}/g, ""));
   const prepare = (m: string) => prenomOuRien(type === "reception" && !valeurs.lien_avis ? sansPhraseLienAvis(m) : m);
@@ -274,6 +279,7 @@ export function texteMessageSuivi(type: TypeMessageSuivi, d: DonneesSuivi, opts:
   if ((type === "refusee" || type === "annulee") && d.rembourse) {
     texte += ` ${PHRASE_REMBOURSEMENT}`;
   }
+  if (type === "acceptee" && d.delaiAnnonce?.trim()) texte += ` ${d.mode === "livraison" ? "Livraison" : "Retrait"} : ${phrase(d.delaiAnnonce)}.`;
   if (type === "en_livraison") {
     if (valeurs.livreur && !place("livreur")) texte += tu ? ` Ton livreur : ${valeurs.livreur}.` : ` Votre livreur : ${valeurs.livreur}.`;
     if (valeurs.lien_suivi && !place("lien_suivi")) texte += `\n${tu ? "Suis ton livreur en direct" : "Suivez votre livreur en direct"} : ${valeurs.lien_suivi}`;

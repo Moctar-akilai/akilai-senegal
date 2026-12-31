@@ -193,11 +193,11 @@ describe("parcours dans le menu WhatsApp", () => {
 
     // Retour dans la conversation, sans appel à l'IA.
     const suite = await c.dire("(commande enregistrée depuis le menu WhatsApp)", { metadonnees: { flow_fin: true, flow_reponse: { jeton: flow.jeton, retirer: [] } } });
-    expect(suite.texte).toBe("Très bon choix ! 😊\n\nTu veux te faire livrer, ou venir récupérer ta commande en boutique ?");
+    expect(suite.texte).toBe("1 Robe Awa et 1 Basket Dakar, c'est noté ! Tu veux te faire livrer ou passer récupérer ?");
     // Menu refermé : son jeton ne sert plus.
     expect((await etape("PANIER_D", { valider: "1" })).screen).toBe("427");
-    await c.toucher("Retrait en boutique");
-    expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
+    // « Valider ma commande » dans le catalogue vaut confirmation.
+    expect((await c.toucher("Retrait en boutique")).texte).toMatch(/#001 est bien enregistrée/);
     expect(b.stock(idVariante(ROBE, 1))).toBe("2/1");
   });
 
@@ -205,7 +205,7 @@ describe("parcours dans le menu WhatsApp", () => {
     const b = boutiqueAvecFlow();
     const { c } = await ouvrir(b);
     const r = await c.dire("je veux un sac cabas", { ia: [{ outils: [{ nom: "chercher_produits", args: { recherche: "sac cabas" } }] }, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: [] } }] }] });
-    expect(r.texte).toMatch(/^Sac cabas ajouté/);
+    expect(r.texte).toMatch(/^Sac cabas : c'est ajouté/);
     expect(panierDe(b)[0]).toMatchObject({ nom: "Sac cabas", quantite: 1 });
   });
 

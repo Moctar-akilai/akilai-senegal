@@ -12,7 +12,7 @@ import { creerEtSoumettreModele, ErreurModele, type DependancesContent } from "@
 import { variablesDuCorps } from "@/lib/whatsapp/modeles-commun";
 import { lireExperience } from "./experience-commun";
 import { CLES_MODELES_SUIVI, CORPS_MODELES_SUIVI, nomModeleSuivi, type CleModeleSuivi } from "./suivi-messages-commun";
-import { MODELES_BOUTIQUE, nomModeleBoutique, type CleModeleBoutique } from "@/lib/commerce/commande-commun";
+import { MODELES_BOUTIQUE, MODELES_COMMUNS_BOUTIQUE, nomModeleBoutique, type CleModeleBoutique } from "@/lib/commerce/commande-commun";
 import { lireFidelisation, modeleAvis, type DefinitionFidelisation } from "./fidelisation-commun";
 
 type DefinitionCree = ReturnType<typeof definitionModeleSuivi>;
@@ -110,14 +110,14 @@ export async function assurerModelesSuiviTous(supabase: SupabaseClient, deps: De
   return { crees };
 }
 
-// Boutiques (module Commerce) : modèles « boutique_commande_* », pour les
-// messages envoyés plus de 24 h après le dernier message du client.
+// Boutiques (module Commerce) : modèles de suivi communs, et
+// « boutique_commande_* » où le contenu diffère, pour les messages envoyés plus de 24 h après le dernier message du client.
 export async function assurerModelesBoutique(supabase: SupabaseClient, entree: { gestionnaireId: string; channelAccountId: string }, deps: DependancesContent = {}) {
   const definitions = (Object.keys(MODELES_BOUTIQUE) as CleModeleBoutique[]).map((cle) => {
     const { corps, exemples } = MODELES_BOUTIQUE[cle];
     return { nom: nomModeleBoutique(cle), langue: "fr", categorie: "utilitaire", corps, variables: variablesDuCorps(corps).map((n) => ({ nom: n, exemple: exemples[n] ?? "" })), entete: null, pied: null, boutons: [] };
   });
-  return assurerModeles(supabase, entree, definitions, deps);
+  return assurerModeles(supabase, entree, [...MODELES_COMMUNS_BOUTIQUE.map((c) => definitionModeleSuivi(c, true)), ...definitions], deps);
 }
 
 export async function assurerModelesBoutiqueTous(supabase: SupabaseClient, deps: DependancesContent = {}) {

@@ -1,4 +1,5 @@
 import { lireExperience, validerExperience } from "./experience-commun";
+import { motsMetier } from "@/lib/commandes/mots-metier";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { texteLienAbandon, texteLienCree, texteMessageSuivi } from "./suivi-messages-commun";
 import { envoyerInteractifWhatsApp, libelleBoutonPayer, type Interactif } from "./interactifs";
@@ -29,7 +30,7 @@ import { nomFournisseur } from "./paiements/paiements-commun";
 import { genererCodePaiement, urlCheckout } from "./paiements/checkout-commun";
 import { MESSAGE_LIMITE_DEMO } from "./demo-commun";
 import type { Planificateur } from "./demo";
-import { dureeCourte, EXPIRATION_PANIER_BOUTIQUE_MS, lireReglagesCommerce, messageSuiviBoutique, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
+import { dureeCourte, EXPIRATION_PANIER_BOUTIQUE_MS, lireReglagesCommerce, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
 import { etatCommande, formaterPrix, type Etablissement } from "./menu-commun";
 import { prenomPlausible } from "@/lib/contacts/memoire-commun";
 import { changementPossible, DELAI_ALERTE_NEW_MS, livraisonDepuisHubrise } from "./hubrise/hubrise-commun";
@@ -1370,7 +1371,7 @@ export function valeursSuivi(corps: string, c: Commande, etablissement: string, 
 }
 
 // Ton, textes personnalisés et délai de livraison de l'établissement.
-export function optionsSuivi(ligne: { experience?: unknown; livraison?: unknown } | null): Required<OptionsSuivi> {
+export function optionsSuivi(ligne: { experience?: unknown; livraison?: unknown } | null): Required<Omit<OptionsSuivi, "mots">> {
   const exp = lireExperience(ligne?.experience);
   return { tutoiement: exp.ton !== "vouvoiement", perso: exp.messages, delaiLivraisonMinutes: lireReglagesLivraisonSuivi(ligne?.livraison).delai_minutes };
 }
@@ -1523,11 +1524,11 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const conversation = await lireConversation(supabase, c.conversation_id);
     const maintenant = deps.maintenant?.() ?? new Date();
     const [{ data: etab }, fuseauCompte, { data: contact }] = await Promise.all([
-      supabase.from("restaurant_etablissements").select("nom, experience, livraison, fuseau_horaire, adresse_id").eq("id", c.etablissement_id).maybeSingle(),
+      supabase.from("restaurant_etablissements").select("nom, experience, livraison, fuseau_horaire").eq("id", c.etablissement_id).maybeSingle(),
       lireFuseau(supabase, conversation.gestionnaire_id),
       supabase.from("contacts").select("nom, telephone").eq("id", conversation.contact_id).maybeSingle(),
     ]);
-    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown; fuseau_horaire?: unknown; adresse_id?: string | null } | null;
+    const ligneEtab = etab as { nom: string; experience?: unknown; livraison?: unknown; fuseau_horaire?: unknown } | null;
     const boutique = c.metier === "commerce";
     const fuseau = fuseauDe(ligneEtab, fuseauCompte);
     const nomEtab = ligneEtab?.nom ?? "Le restaurant";
@@ -1535,14 +1536,14 @@ export async function envoyerSuiviClient(supabase: SupabaseClient, c: Commande, 
     const refus = type === "refusee";
     const horaires = !boutique && refus && c.motif_refus_type === "fermeture" ? await reouvertureEtablissement(supabase, conversation.gestionnaire_id, c.etablissement_id, maintenant).catch(() => null) : null;
     const prenom = prenomPlausible((contact as { nom: string | null } | null)?.nom?.trim().split(/\s+/)[0] ?? null);
-    const adresseBoutique = boutique && type === "prete" ? ((await adresseEtablissement(supabase, conversation.gestionnaire_id, { adresse_id: ligneEtab?.adresse_id ?? null }))?.adresse ?? null) : null;
-    const texte = boutique ? messageSuiviBoutique(type, c, { prenom, adresseBoutique }) : messageSuivi(type, c, nomEtab, maintenant, fuseau, { ...options, prenom, horaires });
+    // Boutique : délai en texte libre à l'acceptation, aucune heure calculée.
+    const texte = messageSuivi(type, c, nomEtab, maintenant, fuseau, { ...options, ...(boutique ? { mots: motsMetier(c.metier), delaiLivraisonMinutes: null } : {}), prenom, horaires });
     const metadonnees = { restaurant: { commande_id: c.id, suivi: type } };
     if (estDansFenetre24h(conversation.dernier_entrant_le, maintenant)) {
       // Rupture : « Tu veux que je te propose autre chose ? » + bouton du menu.
       const interactif: Interactif | null =
         refus && c.motif_refus_type === "rupture" && c.motif_refus_produit && conversation.canal === "whatsapp"
-          ? { type: "boutons", boutons: [boutique ? { id: "CATALOGUE:1", titre: "Voir les produits" } : { id: "MENU", titre: options.tutoiement ? "Voir le menu" : "Voir le menu" }] }
+          ? { type: "boutons", boutons: [{ id: "MENU", titre: motsMetier(c.metier).voir }] }
           : null;
       await envoyerTexteConversation(supabase, conversation, texte, metadonnees, deps, interactif);
       return await enregistrer("session", null);
@@ -1718,7 +1719,7 @@ export async function traiterTachesRestaurant(supabase: SupabaseClient, deps: De
     .eq("metier", "restaurant")
     .lt("derniere_activite_le", new Date(maintenant.getTime() - SEUIL_RAPPEL_PANIER_MS).toISOString())
     .limit(100);
-  const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<OptionsSuivi>; pause: Date | null }>();
+  const etabsRappel = new Map<string, { devise: Etablissement["devise"]; options: Required<Omit<OptionsSuivi, "mots">>; pause: Date | null }>();
   for (const p of (paniers ?? []) as { id: string; conversation_id: string; etablissement_id: string; articles: ArticlePanier[]; derniere_activite_le: string; rappel_envoye_le: string | null }[]) {
     const inactif = maintenant.getTime() - new Date(p.derniere_activite_le).getTime();
     if (inactif >= EXPIRATION_PANIER_MS) {

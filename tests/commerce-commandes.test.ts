@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { chargerCommerce, montantsEcrits } from "@/lib/assistant/commerce";
-import { dureeCourte, MODELES_BOUTIQUE } from "@/lib/commerce/commande-commun";
+import { dureeCourte, MODELES_BOUTIQUE, MODELES_COMMUNS_BOUTIQUE, modelesSuiviBoutique } from "@/lib/commerce/commande-commun";
 import { enregistrerReglagesBoutique } from "@/lib/commerce/reglages";
 import { accepterCommande, changerStatutCommande, creerCommande, refuserCommande, traiterTachesBoutiques } from "@/lib/restaurant/commandes";
+import { CORPS_MODELES_SUIVI } from "@/lib/restaurant/suivi-messages-commun";
 import { lirePageCheckout } from "@/lib/restaurant/paiements/checkout";
 import { compteAvecCles, connecterComptePaiement } from "@/lib/restaurant/paiements/paiements";
 import { traiterNotification, traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
@@ -39,10 +40,10 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     const taille = await c.toucher("M");
     expect(taille.texte).toBe("Robe Awa (M) : quelle couleur veux-tu ?");
     const ajout = await c.toucher("Bleu");
-    expect(ajout.texte).toBe("Robe Awa (M, Bleu) ajouté à ton panier ✓\nTotal : 15 000 F CFA");
+    expect(ajout.texte).toBe("Robe Awa (M, Bleu) : c'est ajouté à ton panier. Tu veux autre chose ?");
     // Rien n'est bloqué avant la confirmation.
     expect(b.stock(V(2))).toBe("1/0");
-    expect((await c.toucher("Commander")).texte).toBe("Tu veux te faire livrer, ou venir récupérer ta commande en boutique ?");
+    expect((await c.dire("c'est tout")).texte).toBe("Tu veux te faire livrer ou passer récupérer ?");
     expect((await c.toucher("Livraison")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
     // Quartier nommé dans l'adresse : pas redemandé.
     const recap = await c.dire("Rue 10 villa 4, Médina");
@@ -51,15 +52,15 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     expect(recap.texte).toMatch(/2 000 F CFA/);
     expect(recap.texte).toMatch(/17 000 F CFA/);
     expect(recap.texte).toMatch(/24 à 48 h/);
-    expect(recap.texte).toMatch(/Je lance ta commande \?$/);
+    expect(recap.texte).toMatch(/Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     const fin = await c.toucher("Je confirme");
-    expect(fin.texte).toBe("C'est noté, ta commande #001 est bien enregistrée ! 🙌 Je te confirme tout ça ici.");
+    expect(fin.texte).toBe("C'est parti, ta commande #001 est bien enregistrée 🛍️ Je te confirme tout ça ici.");
     expect(b.stock(V(2))).toBe("1/1");
     expect(commandeDe(b)).toMatchObject({ metier: "commerce", statut: "nouvelle", mode: "livraison", total: 17000, frais_livraison: 2000, paiement_mode: "livraison", articles: [{ variante_id: V(2), sku: "AWA-M-B", quantite: 1 }] });
     expect(b.table("notifications").find((n) => n.type === "nouvelle_commande")).toMatchObject({ lien: `/dashboard/commerce/commandes?e=${B}` });
 
     // Appui sur un ancien bouton : aucune seconde commande.
-    expect((await c.dire("Je confirme", { choix: "CONFIRMER" })).texte).toMatch(/^J'ai bien ta commande #001/);
+    expect((await c.dire("Je confirme", { choix: "CONFIRMER" })).texte).toMatch(/^J'ai bien reçu ta commande #001/);
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     expect((await c.dire("Merci !")).texte).toMatch(/^Avec plaisir/);
 
@@ -73,9 +74,9 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     await changerStatutCommande(b.client(), G, { id: commandeDe(b).id, statut: "terminee" }, s.deps);
     expect(b.stock(V(2))).toBe("0/0");
     expect(s.envoyes).toEqual([
-      "Bonne nouvelle Fatou, ta commande #001 est confirmée ! 🎉 Livraison : demain dans la journée.",
-      "Ta commande #001 est en route 🛵 Prévois 17 000 F CFA à régler à la livraison.",
-      "Ta commande #001 est livrée. Merci Fatou et à bientôt ! 😊",
+      "Bonne nouvelle, j'ai lancé la préparation de ta commande #001 ! Livraison : demain dans la journée.",
+      "Ta commande vient de partir avec le livreur 🛵 Elle arrive bientôt.",
+      "Ta commande a été livrée. À bientôt ! 😊",
     ]);
   });
 
@@ -83,10 +84,10 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     await c.dire("Robe", { choix: `PRODUIT:${ROBE}` });
-    expect((await c.dire("en M rouge stp")).texte).toMatch(/^Robe Awa \(M, Rouge\) ajouté/);
+    expect((await c.dire("en M rouge stp")).texte).toMatch(/^Robe Awa \(M, Rouge\) : c'est ajouté/);
     await c.dire("c'est tout");
     const recap = await c.dire("je passe la chercher");
-    expect(recap.texte).toMatch(/Je lance ta commande \?$/);
+    expect(recap.texte).toMatch(/Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     expect(recap.texte).toMatch(/dès demain/);
     expect((await c.dire("oui")).texte).toMatch(/#001 est bien enregistrée/);
     expect(commandeDe(b)).toMatchObject({ mode: "a_emporter", total: 15000, paiement_mode: "sur_place" });
@@ -108,14 +109,14 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     const p1 = (r.interactif as { items: { titre: string }[] }).items.map((x) => x.titre);
     const p2 = ((await c.toucher("Voir la suite")).interactif as { items: { titre: string }[] }).items.map((x) => x.titre);
     expect([...p1.slice(0, -1), ...p2]).toEqual(Array.from({ length: 14 }, (_, i) => String(35 + i)));
-    expect((await c.toucher("48")).texte).toMatch(/Basket Dakar \(48\) ajouté/);
+    expect((await c.toucher("48")).texte).toMatch(/Basket Dakar \(48\) : c'est ajouté/);
   });
 
   it("quartier hors zone : retrait proposé ; quantité et retrait d'article depuis « Modifier »", async () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Livraison");
     expect((await c.dire("Cité Mixta, porte 12")).texte).toBe("Dans quel quartier faut-il livrer ?");
     expect((await c.dire("Ngor")).texte).toMatch(/Je ne livre pas encore à cette adresse/);
@@ -138,7 +139,7 @@ describe("stock : jamais de survente", () => {
     const [x, y] = [conversation(b), conversation(b, { conv: conv2 })];
     for (const c of [x, y]) {
       await c.dire("Robe", { choix: `VARIANTE:${ROBE}:m|bleu` });
-      await c.dire("Commander", { choix: "VALIDER" });
+      await c.dire("c'est tout");
       await c.toucher("Retrait en boutique");
     }
     const [r1, r2] = await Promise.all([x.toucher("Je confirme"), y.toucher("Je confirme")]);
@@ -153,7 +154,7 @@ describe("stock : jamais de survente", () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     await Promise.all([c.dire("Je confirme", { choix: "CONFIRMER" }), c.dire("Je confirme", { choix: "CONFIRMER" })]);
     expect(b.table("restaurant_commandes")).toHaveLength(1);
@@ -167,7 +168,7 @@ describe("stock : jamais de survente", () => {
     await c.dire("Modifier", { choix: "MODIFIER" });
     await c.toucher("1 × Sac cabas");
     await c.toucher("3");
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     b.variante(idVariante(SAC, 0)).stock = 2;
     const r = await c.toucher("Je confirme");
@@ -178,11 +179,35 @@ describe("stock : jamais de survente", () => {
     expect(commandeDe(b)).toMatchObject({ total: 20000 });
   });
 
+  it("une seule confirmation : la commande part après « Valider la commande », sauf si le stock ou le panier a changé", async () => {
+    const jusquAuMode = async () => {
+      const b = boutiqueDemo();
+      const c = conversation(b);
+      await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
+      await c.dire("finalement 3");
+      await c.toucher("Valider la commande");
+      return { b, c };
+    };
+    const direct = await jusquAuMode();
+    expect((await direct.c.toucher("Retrait en boutique")).texte).toMatch(/^\*Ta commande\*[^]*Total : 30 000 F CFA\*\n\nC'est parti, ta commande #001/);
+    // Stock réduit après la validation : récapitulatif à confirmer.
+    const reduit = await jusquAuMode();
+    reduit.b.variante(idVariante(SAC, 0)).stock = 2;
+    const r = await reduit.c.toucher("Retrait en boutique");
+    expect(r.texte).toMatch(/20 000 F CFA[^]*Je lance ta commande \?/);
+    expect(reduit.b.table("restaurant_commandes")).toHaveLength(0);
+    // Panier modifié après la validation : récapitulatif à confirmer.
+    const modifie = await jusquAuMode();
+    await modifie.c.dire("finalement 2");
+    expect((await modifie.c.dire("retrait")).texte).toMatch(/Je lance ta commande \?/);
+    expect(modifie.b.table("restaurant_commandes")).toHaveLength(0);
+  });
+
   it("échec d'enregistrement : stock rendu, panier gardé", async () => {
     const b = boutiqueDemo();
     const c = conversation(b, { deps: { creer: (async () => { throw new Error("panne"); }) as never } });
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     expect((await c.toucher("Je confirme")).texte).toMatch(/Ton panier est gardé/);
     expect(b.stock(idVariante(SAC, 0))).toBe("3/0");
@@ -218,11 +243,10 @@ async function commandeFrance() {
   await c.dire("Robe", { choix: `PRODUIT:${ROBE}` });
   await c.toucher("M");
   await c.toucher("Rouge");
-  await c.toucher("Commander");
+  await c.toucher("Valider la commande");
   await c.toucher("Livraison");
-  const recap = await c.dire("12 rue Oberkampf 75011 Paris");
-  expect(recap.texte).toMatch(/34,90 €/);
-  const fin = await c.toucher("Je confirme");
+  const fin = await c.dire("12 rue Oberkampf 75011 Paris");
+  expect(fin.texte).toMatch(/Total : 34,90 €/);
   b.table("restaurant_paiements")[0].statut ??= "en_attente";
   b.table("conversations")[0].dernier_entrant_le = c.maintenant().toISOString();
   const p = suivi(c.maintenant);
@@ -233,7 +257,7 @@ async function commandeFrance() {
 describe("commande livrée en France : paiement en ligne avant tout", () => {
   it("bouton « Payer », rien chez la boutique avant le paiement, puis paiement test → acceptation → livraison", async () => {
     const { b, s, c, fin, envoyes, deps } = await commandeFrance();
-    expect(fin.texte).toBe("C'est noté ! Il ne reste que le paiement de ta commande #001. Je te la garde 30 minutes 👇");
+    expect(fin.texte).toMatch(/^\*Ta commande\*[^]*💳 Paiement en ligne[^]*Ta commande #001 est enregistrée\. Je la prépare dès que tu l'as payée\.$/);
     expect(fin.interactif).toMatchObject({ type: "cta", bouton: expect.stringMatching(/^Payer 34,90/) });
     expect(commandeDe(b)).toMatchObject({ statut: "attente_paiement", paiement_mode: "en_ligne", total: 34.9 });
     expect(s.etat.montant).toBe(3490);
@@ -251,9 +275,9 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     await changerStatutCommande(b.client(), G, { id: commandeDe(b).id, statut: "en_livraison" }, deps as never);
     expect(b.stock(V(1))).toBe("1/0");
     expect(envoyes).toEqual([
-      "Paiement de 34,90 € reçu, merci ! Je prépare la suite de ta commande #001 et je te confirme tout ça ici.",
-      "Bonne nouvelle Fatou, ta commande #001 est confirmée ! 🎉 Livraison : 24 à 48 h.",
-      "Ta commande #001 est en route 🛵",
+      "Paiement de 34,90 € reçu, merci ! C'est parti, ta commande #001 est bien enregistrée 🛍️ Je te confirme tout ça ici.",
+      "Bonne nouvelle, j'ai lancé la préparation de ta commande #001 ! Livraison : 24 à 48 h.",
+      "Ta commande vient de partir avec le livreur 🛵 Elle arrive bientôt.",
     ]);
   });
 
@@ -261,11 +285,11 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     const { b, c, envoyes, deps } = await commandeFrance();
     const apres = (min: number) => ({ ...deps, maintenant: () => new Date(c.maintenant().getTime() + min * 60_000) }) as never;
     await traiterPaiementsEnAttente(b.client(), apres(21));
-    expect(envoyes.at(-1)).toMatch(/^Il ne manque que le paiement de ta commande #001/);
+    expect(envoyes.at(-1)).toMatch(/^Ta commande #001 \(34,90 €\) n'est pas/);
     await traiterPaiementsEnAttente(b.client(), apres(40));
     expect(commandeDe(b)).toMatchObject({ statut: "annulee" });
     expect(b.stock(V(1))).toBe("2/0");
-    expect(envoyes.at(-1)).toBe("Je n'ai pas reçu le paiement de ta commande #001, alors je l'ai annulée. Rien ne t'a été débité. Écris-moi si tu la veux toujours.");
+    expect(envoyes.at(-1)).toBe("J'ai annulé ta commande #001. Le délai de paiement est dépassé, rien ne t'a été débité. Écris-moi si tu veux commander à nouveau.");
     for (const t of envoyes) expect(t).not.toMatch(INTERDITS);
   });
 
@@ -277,12 +301,12 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     expect(commandeDe(b)).toMatchObject({ statut: "refusee", paiement_statut: "remboursee" });
     expect(s.etat.rembourse).toBe(1);
     expect(b.stock(V(1))).toBe("2/0");
-    expect(envoyes.at(-1)).toBe("Désolé Fatou, je n'ai plus de Robe Awa (M, Rouge) 😔 Je ne peux donc pas préparer ta commande #001. Le remboursement est en cours. Tu veux choisir autre chose ?\n\n[Voir les produits]");
+    expect(envoyes.at(-1)).toBe("Désolé Fatou, je n'ai plus de Robe Awa (M, Rouge) en ce moment 😔 Tu veux que je te propose autre chose ? Le remboursement est en cours.\n\n[Voir les articles]");
   });
 
   it("« annule » avant de payer : commande annulée, stock rendu", async () => {
     const { b, c } = await commandeFrance();
-    expect((await c.dire("annule ma commande")).texte).toBe("Pas de souci, j'ai annulé ta commande #001. Rien ne t'a été débité.");
+    expect((await c.dire("annule ma commande")).texte).toBe("Pas de souci, ta commande n'est pas payée, donc je ne l'ai pas encore préparée.");
     expect(b.stock(V(1))).toBe("2/0");
   });
 
@@ -301,7 +325,6 @@ describe("acceptation par la boutique", () => {
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
     await c.dire("Commander", { choix: "VALIDER" });
     await c.toucher("Retrait en boutique");
-    await c.toucher("Je confirme");
     b.table("conversations")[0].dernier_entrant_le = c.maintenant().toISOString();
     const age = (h: number) => () => new Date(Date.parse(commandeDe(b).created_at as string) + h * 3600_000);
     return { b, c, age };
@@ -327,6 +350,11 @@ describe("acceptation par la boutique", () => {
 
   it("messages hors fenêtre : un modèle par étape, au tutoiement, sans mécanique interne", () => {
     for (const m of Object.values(MODELES_BOUTIQUE)) expect(m.corps).not.toMatch(INTERDITS);
+    for (const m of MODELES_COMMUNS_BOUTIQUE) expect(CORPS_MODELES_SUIVI[m].tu.replace("[Payer]", ""), m).not.toMatch(INTERDITS);
+    // Modèles du Restaurant quand le texte convient, anciens modèles en repli.
+    expect(modelesSuiviBoutique("prete", {})).toEqual(["suivi_prete_tu", "boutique_commande_prete"]);
+    expect(modelesSuiviBoutique("refusee", { paiement_statut: "remboursee" })[0]).toBe("suivi_refusee_rembourse_tu");
+    expect(modelesSuiviBoutique("acceptee", {})).toEqual(["boutique_commande_confirmee"]);
     expect(dureeCourte(150)).toBe("3 h");
   });
 });
@@ -338,7 +366,7 @@ describe("questions libres : l'IA cherche, le serveur écrit", () => {
     const r = await c.dire("tu as une robe en wax ? je prends la M rouge", {
       ia: [{ outils: [{ nom: "chercher_produits", args: { recherche: "robes wax" } }] }, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: ["M", "Rouge"], quantite: 1 } }] }],
     });
-    expect(r.texte).toMatch(/^Robe Awa \(M, Rouge\) ajouté/);
+    expect(r.texte).toMatch(/^Robe Awa \(M, Rouge\) : c'est ajouté/);
     expect(c.invites[0]).toContain("TUTOIEMENT OBLIGATOIRE");
     expect(c.invites[0]).not.toMatch(/restaurant/i);
   });
@@ -373,7 +401,7 @@ describe("questions libres : l'IA cherche, le serveur écrit", () => {
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
     await c.dire("Commander", { choix: "VALIDER" });
     const r = await c.dire("c'est du vrai cuir ?", { ia: [{ texte: "Je n'ai pas cette précision sur la fiche." }] });
-    expect(r.texte).toBe("Je n'ai pas cette précision sur la fiche.\n\nTu veux te faire livrer, ou venir récupérer ta commande en boutique ?");
+    expect(r.texte).toBe("Je n'ai pas cette précision sur la fiche.\n\nIl me manque juste ça : tu veux te faire livrer ou passer récupérer ?");
     expect(r.interactif).toMatchObject({ boutons: [{ id: "MODE:livraison" }, { id: "MODE:a_emporter" }] });
   });
 

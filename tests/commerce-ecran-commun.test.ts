@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FICHES_METIER } from "@/lib/commandes/fiche-metier";
-import { messagePauseBoutique, messageSuiviBoutique } from "@/lib/commerce/commande-commun";
+import { MOTS_METIER } from "@/lib/commandes/mots-metier";
+import { messagePauseBoutique } from "@/lib/commerce/commande-commun";
+import { messageSuivi } from "@/lib/restaurant/commandes-commun";
 import { RUBRIQUES_DASHBOARD } from "@/lib/dashboard/navigation";
 import { accepterSiAutomatique, traiterTachesBoutiques } from "@/lib/restaurant/commandes";
 import { conversation, INTERDITS } from "./boutique-conversation";
@@ -26,8 +28,8 @@ describe("pause des commandes d'une boutique", () => {
     const ajout = await c.toucher("Sac cabas");
     expect(ajout.texte).toContain("Sac cabas");
     const panier = await c.toucher("Ajouter au panier");
-    expect(panier.texte).toMatch(/ajouté à ton panier ✓[^]*Je reprends les commandes à 12 h\.$/);
-    expect((panier.interactif as { boutons: { titre: string }[] }).boutons.map((x) => x.titre)).toEqual(["Autres articles", "Mon panier"]);
+    expect(panier.texte).toMatch(/ajouté à ton panier\.[^]*Je reprends les commandes à 12 h\.$/);
+    expect((panier.interactif as { boutons: { titre: string }[] }).boutons.map((x) => x.titre)).toEqual(["Ajouter autre chose", "Voir le panier"]);
     expect(b.table("restaurant_commandes")).toHaveLength(0);
   });
 
@@ -60,9 +62,9 @@ describe("pause des commandes d'une boutique", () => {
 });
 
 describe("refus d'une commande de boutique", () => {
-  const c = { numero: 7, mode: "livraison", total: 10, devise: "EUR", paiement_mode: "en_ligne", paiement_statut: "a_rembourser", refus_automatique: false } as never as Parameters<typeof messageSuiviBoutique>[1];
+  const c = { numero: 7, mode: "livraison", total: 10, devise: "EUR", paiement_mode: "en_ligne", paiement_statut: "a_rembourser", refus_automatique: false } as never as Parameters<typeof messageSuivi>[1];
   it("un message par motif, remboursement compris, sans mécanique interne", () => {
-    const textes = (["affluence", "rupture", "fermeture", "libre"] as const).map((t) => messageSuiviBoutique("refusee", { ...c, motif_refus_type: t, motif_refus_produit: "Robe (M)" }, { prenom: "Awa" }));
+    const textes = (["affluence", "rupture", "fermeture", "libre"] as const).map((t) => messageSuivi("refusee", { ...c, motif_refus_type: t, motif_refus_produit: "Robe (M)" }, "", new Date("2026-12-31T10:00:00Z"), "Africa/Dakar", { prenom: "Awa", mots: MOTS_METIER.commerce }));
     expect(new Set(textes).size).toBe(4);
     for (const t of textes) {
       expect(t).toMatch(/^Désolé Awa, /);

@@ -13,22 +13,17 @@ import {
   demandeCatalogue,
   demandePanier,
   demandeValidation,
-  etatCommandeBoutique,
   EXPIRATION_PANIER_BOUTIQUE_MS,
   idVariante,
   INVITATION_ARTICLES,
   intentionCommander,
   messagePauseBoutique,
   libelleArticle,
-  ligneBoutique,
   lireReglagesCommerce,
-  messageEnregistree,
   messageStockInsuffisant,
   phraseDisponible,
   presentation,
   questionAxe,
-  recapitulatifBoutique,
-  texteLienBoutique,
   titreLigne,
   valeursCitees,
   valeursPossibles,
@@ -62,15 +57,48 @@ import {
   evaluerAdresse,
   questionEtapeAdresse,
   repondreEtapeAdresse,
-  reponseModeLibre,
   reponseNon,
   reponseOui,
   ressembleAdresse,
   situerAdresse,
   type ContexteEtapeAdresse,
   type EtapeAdresse,
+  type ReponseMode,
 } from "@/lib/commandes/etape-adresse";
+import {
+  adresseHabituelleProposee,
+  BOUTONS,
+  boutonsApresAjout,
+  boutonsRecapitulatif,
+  commandeEnCoursDepuis,
+  empreinteArticles,
+  incomprehension,
+  messageAbandon,
+  messageCommandeEnvoyee,
+  messageLienEnAttente,
+  messagePaiementIndisponible,
+  paiementDepuisTexte,
+  questionEtapeConfirmation,
+  questionEtapeMode,
+  questionEtapeNom,
+  questionEtapePaiement,
+  questionMinimum,
+  recapSansQuestion,
+  remerciement,
+  repondreEtapeMode,
+  resumePanier,
+  sansValider,
+  texteAjout,
+  texteEtat,
+  texteModifier,
+  textePanier,
+  validationDemandee,
+  type CommandeRecente,
+  type ContexteEtapes,
+} from "@/lib/commandes/etapes-commande";
 import type { Interactif } from "@/lib/commandes/interactifs";
+import { MOTS_METIER } from "@/lib/commandes/mots-metier";
+import { texteLienPaiement } from "@/lib/commandes/paiements/paiements-commun";
 import { geocodageDisponible, type geocoderAdresse } from "@/lib/commandes/geocodage";
 import { couper, formaterPrix } from "@/lib/commandes/prix-commun";
 import { enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
@@ -83,6 +111,7 @@ import {
   empreintePanier,
   fraisLivraison,
   idCourt,
+  libellePaiement,
   LIMITES_COMMANDE,
   modesProposes,
   normaliser,
@@ -91,6 +120,7 @@ import {
   panierVide,
   separerAdresse,
   sousTotal,
+  texteRecapitulatif,
   type Commande,
   type ModeCommande,
   type ModePaiement,
@@ -102,10 +132,8 @@ import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paieme
 import {
   choixInteractif,
   ETAPE_VALIDITE_MS,
-  incomprehension,
   intentionAnnulation,
   piecesRestaurantVides,
-  remerciement,
   type EtapeAttendue,
 } from "./outils-restaurant";
 import type { ExtensionMetier, ReponseMetier } from "./metier";
@@ -139,15 +167,16 @@ export type EntreeCommerce = {
   maintenant: Date;
 };
 
+const MOTS = MOTS_METIER.commerce;
 const PAR_LISTE = 9;
 const VALIDITE_RESERVATION_MS = 10 * 60_000;
-const BOUTON_CATALOGUE = { id: "CATALOGUE:1", titre: "Voir les produits" };
-const BOUTON_PANIER = { id: "PANIER", titre: "Mon panier" };
-const BOUTON_COMMANDER = { id: "VALIDER", titre: "Commander" };
+const BOUTON_CATALOGUE = { id: "CATALOGUE:1", titre: MOTS.voir };
+const BOUTON_PANIER = { id: "PANIER", titre: BOUTONS.fr.panier };
+const BOUTON_COMMANDER = { id: "VALIDER", titre: BOUTONS.fr.valider };
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 const ETAPES_LIEU: (Etape | null)[] = ["mode", ...(ETAPES_ADRESSE as EtapeAdresse[])];
-const QUESTION_CHANGER = "Qu'est-ce que tu veux changer ?";
+const QUESTION_CHANGER = "Qu'est-ce que tu veux modifier ?";
 
 // Zone « quartiers » remplie avec des codes postaux seulement : ce sont des
 // codes postaux (le quartier n'est pas demandé pour rien).
@@ -234,7 +263,7 @@ type Etat = {
   choix: string | null;
 };
 
-type Question = { etape: Etape; texte: string; rappel?: string; explication?: string; interactif?: Interactif | null; localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null };
+type Question = { etape: Etape; texte: string; rappel: string; explication: string; interactif: Interactif | null; localisation: { latitude: number; longitude: number; label: string; adresse: string } | null };
 
 class Conduite {
   private pieces = piecesRestaurantVides();
@@ -353,6 +382,7 @@ class Conduite {
       etape_posee_le: p.etape_posee_le ?? null,
       nom_demande_le: p.nom_demande_le ?? null,
       adresse_habituelle_refusee: p.adresse_habituelle_refusee ?? false,
+      validation_demandee: p.validation_demandee ?? null,
       produit_en_cours: p.produit_en_cours ?? null,
       derniere_activite_le: this.entree.maintenant.toISOString(),
       updated_at: this.entree.maintenant.toISOString(),
@@ -514,23 +544,26 @@ class Conduite {
     this.agi = true;
     await this.sauver();
     const pause = this.pause();
-    this.boutons(...(pause ? [] : [BOUTON_COMMANDER]), { ...BOUTON_CATALOGUE, titre: "Autres articles" }, BOUTON_PANIER);
-    const limite = voulu > max ? ` Je n'en ai que ${max}, je les ai tous mis.` : article.quantite > 1 ? ` Tu en as ${article.quantite}.` : "";
-    const n = this.p.articles.length;
-    return this.dire(`${libelleArticle(article)} ajouté à ton panier ✓${limite}\n${n > 1 ? "Total des articles" : "Total"} : ${this.prix(sousTotal(this.p.articles))}${pause ? `\n\n${pause}` : ""}`);
+    this.pieces.interactif = pause ? sansValider(boutonsApresAjout("fr")) : boutonsApresAjout("fr");
+    if (voulu > max) this.avis.push(`Je n'en ai que ${max}, je les ai tous mis.`);
+    return this.dire(texteAjout(libelleArticle(article), true, "fr", pause));
   }
 
   private async voirPanier(debut?: string): Promise<string> {
     if (!this.p.articles.length) return this.vitrine(1, debut ?? "Ton panier est vide.");
     const pause = this.pause();
-    this.boutons(...(pause ? [] : [BOUTON_COMMANDER]), { id: "MODIFIER", titre: "Modifier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
-    return this.dire(`${debut ? `${debut}\n\n` : ""}*Ton panier*\n${this.p.articles.map((a) => ligneBoutique(a, this.devise)).join("\n")}\n\n*Total des articles : ${this.prix(sousTotal(this.p.articles))}*${pause ? `\n\n${pause}` : ""}`);
+    this.boutons(...(pause ? [] : [BOUTON_COMMANDER]), { id: "MODIFIER", titre: BOUTONS.fr.modifier }, { id: "MENU", titre: BOUTONS.fr.autre });
+    return this.dire(`${debut ? `${debut}\n\n` : ""}${textePanier(this.p.articles, this.prix(sousTotal(this.p.articles)), this.devise, true, "fr", pause)}`);
   }
 
+  // Question du Restaurant ; la liste sert à choisir l'article dont la taille,
+  // la couleur ou la quantité change.
   private modifier(): string {
+    this.p.validation_demandee = null;
     const articles = this.p.articles;
     const autres = [
-      ...(this.p.mode ? [{ id: "CHANGER:mode", titre: "Livraison ou retrait", description: this.p.mode === "livraison" ? couper(adresseComplete(this.p.adresse) || "Livraison", 72) : "Retrait en boutique" }] : []),
+      { id: "MENU", titre: `Ajouter ${MOTS.article}` },
+      ...(this.p.mode ? [{ id: "CHANGER:mode", titre: "Livraison ou retrait", description: this.p.mode === "livraison" ? couper(adresseComplete(this.p.adresse) || "Livraison", 72) : MOTS.retrait }] : []),
       ...(this.p.paiement && paiementsPossibles(this.p.mode, this.r.paiement, !!this.r.paiement_connecte).length > 1 ? [{ id: "CHANGER:paiement", titre: "Paiement" }] : []),
     ];
     this.pieces.interactif = {
@@ -538,7 +571,7 @@ class Conduite {
       bouton: "Choisir",
       items: [...articles.slice(0, 10 - autres.length).map((a) => ({ id: `ARTICLE:${a.id}`, titre: titreLigne(`${a.quantite} × ${a.nom}`), description: couper(a.options.map((o) => o.nom).join(", ") || "Changer la quantité", 72) })), ...autres],
     };
-    return this.dire(QUESTION_CHANGER);
+    return this.dire(texteModifier(true, "fr", MOTS));
   }
 
   private async quantiteArticle(id: string): Promise<string> {
@@ -614,7 +647,7 @@ class Conduite {
     this.pieces.interactif = {
       type: "liste",
       bouton: "Choisir",
-      items: [...liste.slice(0, PAR_LISTE).map(({ v }) => ({ id: `REMPLACER:${a.id}:${cleVariante(v.valeurs)}`, titre: titreLigne(seulAxe ? v.valeurs[axe] : v.valeurs.join(", ")) })), { id: "VALIDER", titre: "Garder mon choix", description: couper(libelleArticle(a), 72) }],
+      items: [...liste.slice(0, PAR_LISTE).map(({ v }) => ({ id: `REMPLACER:${a.id}:${cleVariante(v.valeurs)}`, titre: titreLigne(seulAxe ? v.valeurs[axe] : v.valeurs.join(", ")) })), { id: "GARDER", titre: "Garder mon choix", description: couper(libelleArticle(a), 72) }],
     };
     return this.dire([debut, seulAxe ? questionAxe(p.axes[axe].nom) : "Voici ce que j'ai 👇"].filter(Boolean).join(" "));
   }
@@ -643,19 +676,22 @@ class Conduite {
     return (await this.appliquerChoix("MODE:a_emporter"))!;
   }
 
+  private dernierEnvoi(): string {
+    return ([...this.entree.historique].reverse().find((m) => m.direction === "sortant")?.contenu ?? "").replace(/(\s*\[[^\]]+\])+\s*$/, "").trim();
+  }
+
   // Le client écrit ce qu'il veut changer au lieu de toucher un bouton : au
   // récapitulatif comme pendant les étapes. null : ce n'est pas un changement.
   private async changement(t: string): Promise<string | null> {
     const p = this.p;
     if (!p.articles.length || (this.etapeEnCours === "variante" && p.produit_en_cours)) return null;
     const etape = this.etapeEnCours;
-    const dernierEnvoi = [...this.entree.historique].reverse().find((m) => m.direction === "sortant")?.contenu ?? "";
     // Récapitulatif ou « Qu'est-ce que tu veux changer ? » : « en M » suffit.
-    const attendu = etape === "confirmation" || dernierEnvoi.includes(QUESTION_CHANGER);
+    const attendu = etape === "confirmation" || this.dernierEnvoi().includes(QUESTION_CHANGER);
     const recap = attendu || !!p.mode;
 
     if (p.mode && parlePaiement(t) && etape !== "paiement") {
-      const m = paiementEcrit(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
+      const m = paiementDepuisTexte(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
       if (m) return this.appliquerChoix(`PAIEMENT:${m}`);
     }
     const mode = modeEcrit(t);
@@ -737,8 +773,12 @@ class Conduite {
       geocodage: !!this.deps.geocoder || geocodageDisponible(),
       nomEtablissement: null,
       villeProche: this.e.adresseBoutique ? separerAdresse(this.e.adresseBoutique).ville : null,
-      mots: { retrait: "Retrait en boutique", lieu: "ma boutique" },
+      mots: MOTS,
     };
+  }
+
+  private etapes(): ContexteEtapes {
+    return { ...this.etapeAdresse(), dernierMode: this.e.derniereCommande?.mode ?? null };
   }
 
   private async preciserAdresse(args: { adresse?: string; code_postal?: string; quartier?: string }, position?: { latitude: number; longitude: number; adresse?: string }) {
@@ -758,72 +798,96 @@ class Conduite {
   private question(): Question | null {
     const p = this.p;
     if (!p.articles.length) return null;
-    const retrait = this.modes.includes("a_emporter");
-    const boutonRetrait = retrait ? [{ id: "MODE:a_emporter", titre: "Retrait en boutique" }] : [];
-    const choixBoutons = (b: { id: string; titre: string }[]): Interactif | null => (b.length ? { type: "boutons", boutons: b } : null);
-    if (!p.mode && this.modes.length === 1) p.mode = this.modes[0];
-    if (!p.mode) return { etape: "mode", texte: "Tu veux te faire livrer, ou venir récupérer ta commande en boutique ?", explication: "Dis-moi comment tu veux recevoir ta commande : touche « Livraison » ou « Retrait en boutique ».", interactif: choixBoutons([{ id: "MODE:livraison", titre: "Livraison" }, ...boutonRetrait]) };
+    const c = this.etapes();
+    // Un seul mode proposé : rien à demander (sauf l'adresse habituelle).
+    if (!p.mode && this.modes.length === 1 && !adresseHabituelleProposee(c)) p.mode = this.modes[0];
+    const mode = questionEtapeMode(c);
+    if (mode) return mode;
     if (p.mode === "livraison") {
-      const adresse = questionEtapeAdresse(this.etapeAdresse());
+      const adresse = questionEtapeAdresse(c);
       if (adresse) return adresse;
       if (p.adresse) p.adresse.zone = evaluerAdresse(this.etapeAdresse()).zone?.nom ?? null;
       const st = sousTotal(p.articles);
       const min = this.r.livraison.minimum;
-      if (st < min) return { etape: "minimum", texte: `La livraison est possible à partir de ${this.prix(min)} : il te manque ${this.prix(min - st)}. Tu veux ajouter un article${retrait ? ", ou venir récupérer ta commande en boutique" : ""} ?`, interactif: choixBoutons([{ ...BOUTON_CATALOGUE, titre: "Autres articles" }, ...boutonRetrait]) };
+      if (st < min) {
+        const m = questionMinimum({ minimum: min, sousTotal: st, devise: this.devise, retrait: this.modes.includes("a_emporter"), tutoiement: true, interactifs: true, autres: [{ id: "MENU", titre: `Ajouter ${MOTS.article}` }] });
+        return { etape: "minimum", texte: m.texte, rappel: m.texte, explication: m.texte, interactif: m.interactif, localisation: null };
+      }
     }
     const paiements = paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte);
     if (p.paiement && !paiements.includes(p.paiement)) p.paiement = null;
     if (!p.paiement && paiements.length === 1) p.paiement = paiements[0];
-    if (!p.paiement) return { etape: "paiement", texte: "Comment veux-tu payer ?", interactif: choixBoutons(paiements.slice(0, 3).map((m) => ({ id: `PAIEMENT:${m}`, titre: TITRES_PAIEMENT[m] }))) };
-    if (!p.nom_client && !this.entree.contact.nom && !p.nom_demande_le) return { etape: "nom", texte: "C'est à quel nom ?" };
+    if (!p.paiement) return questionEtapePaiement(c, paiements);
+    if (!p.nom_client && !this.entree.contact.nom && !p.nom_demande_le) return questionEtapeNom(c);
     return null;
   }
 
   private poser(q: Question, texte = q.texte): string {
     this.etapePosee = q.etape;
-    this.pieces.interactif = q.interactif ?? null;
-    this.pieces.localisation = q.localisation ?? null;
+    this.pieces.interactif = q.interactif;
+    this.pieces.localisation = q.localisation;
     if (q.etape === "nom") this.p.nom_demande_le = this.entree.maintenant.toISOString();
     return this.dire(texte);
   }
 
-  // Suite de la commande : question manquante, sinon récapitulatif.
-  private async suite(): Promise<string> {
+  // Suite de la commande : question manquante, sinon récapitulatif ; après
+  // « Valider la commande », la commande part avec lui, sans seconde
+  // confirmation (sauf si un article a changé entre-temps).
+  private async suite(prefixe = ""): Promise<string> {
     if (!this.p.articles.length) return this.vitrine(1);
     if (this.pause()) return this.enAttente();
     // Adresse reprise d'une commande passée, jamais placée sur la carte.
     if (this.p.mode === "livraison") await situerAdresse(this.etapeAdresse(), { geocoder: this.deps.geocoder });
     const q = this.question();
     if (q) {
-      const t = this.poser(q);
+      const t = this.poser(q, prefixe ? `${prefixe} ${q.texte}` : q.texte);
       await this.sauver();
       return t;
     }
-    const t = this.recapitulatif();
+    const direct = validationDemandee(this.p as Panier) && !this.avis.length;
+    const recap = this.recapitulatif(prefixe);
     await this.sauver();
-    return t;
+    return direct ? this.confirmer(recapSansQuestion(recap)) : recap;
+  }
+
+  // « Valider la commande », dans la conversation ou dans le catalogue.
+  private async valider(prefixe = ""): Promise<string> {
+    this.p.validation_demandee = empreinteArticles(this.p.articles);
+    return this.suite(prefixe);
   }
 
   private empreinte() {
     return `${empreintePanier(this.p as Panier)}:${sousTotal(this.p.articles)}:${this.frais()}`;
   }
 
-  private recapitulatif(): string {
+  private recapitulatif(prefixe = ""): string {
     const p = this.p;
     const frais = this.frais();
-    const st = sousTotal(p.articles);
     p.recap_empreinte = this.empreinte();
     p.recap_le = this.entree.maintenant.toISOString();
     this.etapePosee = "confirmation";
-    this.boutons({ id: "CONFIRMER", titre: "Je confirme" }, { id: "MODIFIER", titre: "Modifier" });
-    const nom = p.nom_client && p.nom_client !== this.entree.contact.nom ? p.nom_client : null;
-    return this.dire(
-      `${recapitulatifBoutique({ articles: p.articles, devise: this.devise, mode: p.mode!, adresse: p.adresse, adresseBoutique: this.e.adresseBoutique, frais, sousTotal: st, total: st + frais, paiement: p.paiement!, lienTexte: this.r.paiement.lien_texte, delai: this.delai(p.mode), nom })}\n\nJe lance ta commande ?`
-    );
+    this.pieces.interactif = boutonsRecapitulatif("fr");
+    const { maintenant, contact } = this.entree;
+    const recap = texteRecapitulatif(p as Panier, {
+      devise: this.devise,
+      frais,
+      zoneOfferte: frais === 0,
+      creneau: null,
+      paiementTexte: this.r.paiement.lien_texte,
+      maintenant,
+      fuseau: this.e.boutique.fuseau_horaire,
+      adresseRetrait: this.e.adresseBoutique,
+      afficherNom: !!p.nom_client && p.nom_client !== contact.nom,
+      tutoiement: true,
+      mots: MOTS,
+      delaiTexte: this.delai(p.mode),
+    });
+    return this.dire(prefixe ? `${prefixe}\n\n${recap}` : recap);
   }
 
   // Confirmation du client : réservation du stock, puis commande.
-  private async confirmer(): Promise<string> {
+  // recap : récapitulatif envoyé avec la confirmation.
+  private async confirmer(recap = ""): Promise<string> {
     const p = this.p;
     if (!p.articles.length || !p.id) return this.apresCommande() ?? this.vitrine(1);
     if (this.pause()) return this.enAttente();
@@ -911,28 +975,34 @@ class Conduite {
     this.pieces.interactif = null;
     this.etapePosee = null;
     const lp = commande.lien_paiement;
+    const avec = (t: string) => (recap ? `${recap}\n\n${t}` : t);
     if (commande.lien_en_attente) {
       await alerterLienPaiementImpossible(this.supabase, { gestionnaireId: g, etablissementId: this.e.boutique.id, etablissementNom: this.e.boutique.nom, conversationId: this.entree.conversation.id, raison: commande.lien_en_attente.raison, metier: "commerce" }, this.entree.maintenant).catch(() => undefined);
-      return `Ta commande ${numero} est bien enregistrée, mais le paiement en ligne a un petit souci 😕 Je réessaie dans une minute et je t'envoie le lien de paiement ici dès qu'il est prêt.`;
+      return avec(messageLienEnAttente(numero, "fr", true));
     }
     if (lp) {
       this.pieces.paiementId = lp.id ?? null;
       this.pieces.paiementLien = lp.code && lp.url.endsWith(`/${lp.code}`) ? { url: lp.url, chemin: lp.code } : null;
-      this.pieces.lienPaiement = texteLienBoutique(lp.url, total);
+      this.pieces.lienPaiement = texteLienPaiement({ url: lp.url, montant: total, minutes: lp.minutes, obligatoire: lp.obligatoire, test: lp.test, boutique: true });
     }
-    return messageEnregistree(numero, lp ? { minutes: lp.minutes } : null, p.paiement === "lien" ? this.r.paiement.lien_texte : null, total);
+    return avec(messageCommandeEnvoyee(numero, { paiementObligatoire: !!lp?.obligatoire, langue: "fr", tutoiement: true, perso: this.r.experience.messages, mode: p.mode, mots: MOTS }));
   }
 
   private panne(): string {
     this.boutons({ id: "CONFIRMER", titre: "Réessayer" });
     this.etapePosee = "confirmation";
-    return "Désolé, un problème technique m'empêche d'enregistrer ta commande 😕 Ton panier est gardé : réessaie dans quelques minutes.";
+    return messagePaiementIndisponible("fr", true);
+  }
+
+  // État d'une commande ; merci : réponse à un remerciement.
+  private etat(c: Commande, merci: boolean): string {
+    return texteEtat(c as CommandeRecente, this.entree.maintenant, "fr", { tutoiement: true, delaiLivraisonMinutes: null, fuseau: this.e.boutique.fuseau_horaire, mots: MOTS, delaiAnnonce: c.delai_annonce, merci });
   }
 
   // Bouton d'un ancien message alors que la commande est déjà passée.
   private apresCommande(): string | null {
     const c = this.e.derniereCommande;
-    return c && this.entree.maintenant.getTime() - Date.parse(c.created_at) < 86_400_000 ? etatCommandeBoutique(c, this.e.adresseBoutique) : null;
+    return c && commandeEnCoursDepuis(c as CommandeRecente, this.entree.maintenant) ? this.etat(c, false) : null;
   }
 
   // --- Choix de liste ou de bouton ------------------------------------------------------
@@ -992,14 +1062,16 @@ class Conduite {
           p.paiement = null;
         }
         return this.suite();
+      case "GARDER":
+        return this.suite();
       case "VALIDER":
-        return p.articles.length ? this.suite() : (this.apresCommande() ?? this.vitrine(1));
+        return p.articles.length ? this.valider() : (this.apresCommande() ?? this.vitrine(1));
       case "RETRAIT_SUR_PLACE":
         // Lien de paiement impossible : retrait payé en boutique.
         if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
         p.mode = "a_emporter";
         p.paiement = "sur_place";
-        return this.suite();
+        return this.valider();
       case "CONFIRMER":
         return this.confirmer();
       case "MODE":
@@ -1041,9 +1113,9 @@ class Conduite {
   private async repondreEtape(etape: Etape, t: string): Promise<string | null> {
     const p = this.p;
     if (incomprehension(t)) {
-      const q = p.articles.length ? this.question() : null;
-      if (q && q.etape === etape) return this.poser(q, q.explication ?? q.texte);
-      return null;
+      if (!p.articles.length || etape === "variante") return null;
+      const q = this.question() ?? (p.recap_empreinte === this.empreinte() ? questionEtapeConfirmation(this.etapes(), "fr", MOTS) : null);
+      return q ? this.poser(q, q.explication) : null;
     }
     if (etape === "variante" && p.produit_en_cours) {
       const [x] = await this.lireProduits([p.produit_en_cours.produit_id]);
@@ -1076,38 +1148,47 @@ class Conduite {
       if (r === "ia") return null;
       const q = r === "rappel" || r === "refusee" ? this.question() : null;
       if (!q) return this.suite();
-      const texte = this.poser(q, r === "refusee" ? `Pas de souci. ${q.texte}` : (q.rappel ?? q.texte));
+      const texte = this.poser(q, r === "refusee" ? `Pas de souci. ${q.texte}` : q.rappel);
       await this.sauver();
       return texte;
     }
-    if (horsSujet(t)) return null;
+    const hors = horsSujet(t);
+    const rappel = async () => {
+      const q = this.question();
+      if (!q) return this.suite();
+      const texte = this.poser(q, q.rappel);
+      await this.sauver();
+      return texte;
+    };
     switch (etape) {
       case "mode": {
-        const m = reponseModeLibre(t, false);
-        if (m === "a_emporter") return this.appliquerChoix("MODE:a_emporter");
-        if (m === "livraison") return this.appliquerChoix("MODE:livraison");
-        if (m === "autre_adresse") {
-          if (!this.modes.includes("livraison")) return null;
-          p.mode = "livraison";
-          p.adresse_habituelle_refusee = true;
-          if (/\d/.test(t) || normaliser(t).split(" ").length > 3) await this.preciserAdresse({ adresse: t });
-          return this.suite();
-        }
-        return null;
+        const r = await repondreEtapeMode(this.etapes(), t, hors, {
+          classer: this.classerMode,
+          preciser: async ({ mode, adresse }) => {
+            if (p.mode !== mode) p.paiement = null;
+            p.mode = mode;
+            if (mode === "a_emporter") p.adresse = null;
+            p.recap_empreinte = null;
+            if (adresse) await this.preciserAdresse({ adresse });
+          },
+        });
+        if (r === "ia") return null;
+        if (r === "rappel") return rappel();
+        return r === "habituelle" ? this.appliquerChoix("ADRESSE_HABITUELLE") : this.suite();
       }
       case "paiement": {
-        const m = paiementEcrit(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
-        return m ? this.appliquerChoix(`PAIEMENT:${m}`) : null;
+        const m = paiementDepuisTexte(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
+        return m ? this.appliquerChoix(`PAIEMENT:${m}`) : hors ? null : rappel();
       }
       case "nom": {
         const nom = nomDepuisReponse(t);
-        if (nom) {
-          p.nom_client = nom;
-          await nommerContact(this.supabase, this.entree.gestionnaireId, this.entree.conversation.contact_id, nom, "client").catch(() => null);
-        }
-        return this.suite();
+        if (!nom) return hors ? null : this.suite();
+        p.nom_client = nom;
+        await nommerContact(this.supabase, this.entree.gestionnaireId, this.entree.conversation.contact_id, nom, "client").catch(() => null);
+        return this.suite(`Merci ${nom}.`);
       }
       case "confirmation":
+        if (hors) return null;
         if (reponseOui(t) || demandeValidation(t)) return this.confirmer();
         // « Non » suivi d'une vraie demande que je n'ai pas lue : l'IA la comprend.
         if (reponseNon(t)) return normaliser(t).split(" ").length <= 4 ? this.modifier() : null;
@@ -1119,10 +1200,12 @@ class Conduite {
 
   // --- Avant l'IA -------------------------------------------------------------------------------
 
+  private classerMode?: (question: string, message: string) => Promise<ReponseMode | null>;
+
   private async avantIA(): Promise<ReponseMetier | null> {
     const t = this.e.dernier?.contenu?.trim() ?? "";
     const c = this.e.derniereCommande;
-    const heures = c ? (this.entree.maintenant.getTime() - Date.parse(c.created_at)) / 3600_000 : Infinity;
+
     const texte = (r: string | null) => (r ? { texte: r } : null);
     // « Valider ma commande » dans le catalogue WhatsApp : le panier est déjà
     // enregistré, la commande continue ici.
@@ -1139,7 +1222,9 @@ class Conduite {
         .eq("contenu", "(commande enregistrée depuis le menu WhatsApp)")
         .gte("created_at", new Date(this.entree.maintenant.getTime() - 10 * 60_000).toISOString());
       if (!this.p.articles.length) return texte(this.apresCommande() ?? (await this.vitrine(1, "Ton panier est vide.")));
-      return { texte: this.pause() ? await this.enAttente() : `Très bon choix ! 😊\n\n${await this.suite()}` };
+      if (this.pause()) return { texte: await this.enAttente() };
+      // Le récapitulatif liste déjà les articles : une phrase courte avant lui.
+      return { texte: await this.valider(this.question() ? `${resumePanier(this.p.articles, "fr")}, c'est noté !` : MOTS.bonChoix) };
     }
     if (this.e.choix) {
       const r = await this.appliquerChoix(this.e.choix);
@@ -1158,12 +1243,12 @@ class Conduite {
         this.p.articles = [];
         return { texte: "Pas de souci, j'ai vidé ton panier. Écris-moi quand tu veux 😊" };
       }
-      if (c?.statut === "attente_paiement" && (await (this.deps.annulerNonPayee ?? annulerCommandeNonPayee)(this.supabase, this.entree.gestionnaireId, c.id)) !== null) return { texte: `Pas de souci, j'ai annulé ta commande ${numeroCourt(c.numero)}. Rien ne t'a été débité.` };
+      if (c?.statut === "attente_paiement" && (await (this.deps.annulerNonPayee ?? annulerCommandeNonPayee)(this.supabase, this.entree.gestionnaireId, c.id)) !== null) return { texte: messageAbandon(true, "fr", MOTS) };
       // Déjà transmise : c'est l'équipe qui décide.
       if (c && !["refusee", "annulee", "terminee"].includes(c.statut)) return { texte: PHRASE_TRANSFERT, transfert: { raison: "demande_client", resume: `Le client demande l'annulation de la commande ${numeroCourt(c.numero)}.` } };
     }
-    if (c && !this.p.articles.length && heures < 48 && remerciement(t)) return { texte: ["refusee", "annulee", "terminee"].includes(c.statut) ? "Avec plaisir ! 😊" : `Avec plaisir ! 😊 ${etatCommandeBoutique(c, this.e.adresseBoutique)}` };
-    if (c && demandeSuivi(t)) return { texte: etatCommandeBoutique(c, this.e.adresseBoutique) };
+    if (c && !this.p.articles.length && remerciement(t) && commandeEnCoursDepuis(c as CommandeRecente, this.entree.maintenant)) return { texte: this.etat(c, true) };
+    if (c && demandeSuivi(t)) return { texte: this.etat(c, false) };
     if (demandePanier(t)) return texte(await this.voirPanier());
     const change = await this.changement(t);
     if (change) return { texte: change };
@@ -1171,7 +1256,9 @@ class Conduite {
       const r = await this.repondreEtape(this.etapeEnCours, t);
       if (r) return { texte: r };
     }
-    if (this.p.articles.length && (demandeValidation(t) || /^commander$/.test(normaliser(t)))) return texte(await this.suite());
+    // « Non » à « Tu veux autre chose ? » : la commande continue.
+    const autreChose = this.dernierEnvoi().endsWith("Tu veux autre chose ?") && reponseNon(t) && normaliser(t).split(" ").length <= 4;
+    if (this.p.articles.length && (autreChose || demandeValidation(t) || /^commander$/.test(normaliser(t)))) return texte(await (/\bvalid(e|er|ons)\b/.test(normaliser(t)) ? this.valider() : this.suite()));
     if (this.pause() && intentionCommander(t)) return texte(await this.enAttente());
     if (demandeCatalogue(t)) return texte(await this.vitrine(1));
     return null;
@@ -1319,10 +1406,9 @@ class Conduite {
     }
     if (etape && etape !== "articles") {
       const q = this.question();
-      if (q) return `${contenu}\n\n${this.poser(q)}`;
-      this.etapePosee = "confirmation";
-      this.boutons({ id: "CONFIRMER", titre: "Je confirme" }, { id: "MODIFIER", titre: "Modifier" });
-      return this.p.recap_empreinte === this.empreinte() ? `${contenu}\n\nJe lance ta commande ?` : contenu;
+      if (q) return `${contenu}\n\n${this.poser(q, q.rappel)}`;
+      if (this.p.recap_empreinte !== this.empreinte()) return contenu;
+      return `${contenu}\n\n${this.poser(questionEtapeConfirmation(this.etapes(), "fr", MOTS), "Je lance ta commande ?")}`;
     }
     this.boutons(BOUTON_COMMANDER, BOUTON_PANIER);
     return contenu;
@@ -1335,7 +1421,7 @@ class Conduite {
     const p = this.p;
     const c = this.e.derniereCommande;
     const zones = r.livraison.zones.map((z) => `${z.nom} (${z.type === "rayon" ? `${z.rayon_km} km` : z.valeurs.slice(0, 15).join(", ")}) : ${z.frais ? this.prix(z.frais) : "offerte"}`).join(" ; ");
-    const paiements = [...new Set(this.modes.flatMap((m) => paiementsPossibles(m, r.paiement, !!r.paiement_connecte).map((x) => `${m === "livraison" ? "livraison" : "retrait"} : ${TITRES_PAIEMENT[x].toLowerCase()}`)))].join(" ; ");
+    const paiements = [...new Set(this.modes.flatMap((m) => paiementsPossibles(m, r.paiement, !!r.paiement_connecte).map((x) => `${m === "livraison" ? "livraison" : "retrait"} : ${libellePaiement(x).toLowerCase()}`)))].join(" ; ");
     return [
       "- Parle toujours à la première personne (« je »), comme la personne qui tient la boutique. Ne parle jamais d'équipe, de système, de stock réservé, de validation, d'outil ni de tableau de bord. N'écris jamais « on » ni « nous ». Ne dis jamais « menu » : dis « articles ».",
       "- Tu ne connais les articles, prix, tailles, couleurs et disponibilités que par chercher_produits : appelle-le AVANT de parler d'un article, à chaque message. N'invente jamais un article, un prix, une remise, une matière ou une disponibilité.",
@@ -1349,7 +1435,7 @@ class Conduite {
       `- Paiement : ${paiements}.`,
       ...(this.pause() ? [`- COMMANDES EN PAUSE : ne prends et n'annonce aucune commande. Si le client veut commander, dis : « ${this.pause()} ». N'invite jamais à commander. S'il demande à voir les articles ou pose une question, réponds-lui.`] : []),
       `- Panier actuel : ${p.articles.length ? `${p.articles.map((a) => `${a.quantite} × ${libelleArticle(a)} à ${this.prix(a.prix_unitaire)}`).join(" ; ")} (total des articles ${this.prix(sousTotal(p.articles))})` : "vide"}.`,
-      ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${etatCommandeBoutique(c, this.e.adresseBoutique)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
+      ...(c ? [`- Dernière commande du client : ${numeroCourt(c.numero)}, ${this.etat(c, false)}${aReglerALaRemise(c) ? ` Reste à régler : ${aReglerALaRemise(c)}.` : ""}`] : []),
     ];
   }
 
@@ -1363,7 +1449,10 @@ class Conduite {
       regles: () => this.regles(),
       phraseTransfert: PHRASE_TRANSFERT,
       commandeEnCours: () => this.p.articles.length > 0,
-      avantIA: () => this.avantIA(),
+      avantIA: (o) => {
+        this.classerMode = o?.classerMode;
+        return this.avantIA();
+      },
       outils: OUTILS_COMMERCE,
       executer: (nom, args) => this.executer(nom, args),
       apresOutils: () => this.reponse,
@@ -1387,7 +1476,7 @@ class Conduite {
   }
 }
 
-const TITRES_PAIEMENT: Record<ModePaiement, string> = { sur_place: "En boutique", livraison: "À la livraison", lien: "Lien ou numéro", en_ligne: "En ligne" };
+
 
 // Question ou demande sans rapport avec l'étape : l'IA répond.
 function horsSujet(t: string): boolean {
@@ -1397,14 +1486,6 @@ function horsSujet(t: string): boolean {
 export function demandeSuivi(t: string): boolean {
   const n = normaliser(t);
   return n.length <= 90 && /\b(ou en est|suivi|des nouvelles|statut|etat|elle arrive quand|arrive quand|pas (encore )?(recu|arrivee?)|quand (est ce que )?(je recois|elle arrive|tu livres|vous livrez))\b/.test(n) && /\b(commande|colis|livraison|elle|recois|recu)\b/.test(n);
-}
-
-function paiementEcrit(t: string, possibles: ModePaiement[]): ModePaiement | null {
-  const n = normaliser(t);
-  const oui = possibles.filter((m) =>
-    m === "en_ligne" ? /\b(en ligne|carte|cb|maintenant)\b/.test(n) : m === "livraison" ? /\b(livraison|livreur|especes|cash|liquide)\b/.test(n) : m === "sur_place" ? /\b(boutique|sur place|retrait|especes|cash|liquide)\b/.test(n) : /\b(lien|numero|wave|orange money|virement)\b/.test(n)
-  );
-  return oui.length === 1 ? oui[0] : null;
 }
 
 const MOTS_VIDES = new Set("je tu il un une des le la les du de d l en et ou pour avec est ce que qu as avez vous ai cherche cherches veux voudrais aimerais svp stp bonjour salut c a au aux mon ma mes ton ta tes quel quelle quels quelles y sur il n pas plus me te".split(" "));

@@ -48,9 +48,10 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     const c = conversation(b);
     expect((await c.dire("Je voudrais commander")).texte).toBe(`Bienvenue chez AkilAi ! ${INVITATION}`);
     await c.dire("S", MANTEAU_S);
-    const recap = await c.dire("Commander", { choix: "VALIDER" });
-    expect(recap.texte).toMatch(/Manteau \(S, Rouge\) : 30,00 €[^]*Retrait en boutique/);
-    expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
+    // Une seule confirmation : le récapitulatif part avec la commande.
+    const recap = await c.toucher("Valider la commande");
+    expect(recap.texte).toMatch(/^\*Ta commande\*\n1 × Manteau — S, Rouge : 30,00 €\n\n🛍️ Retrait en boutique[^]*#001 est bien enregistrée/);
+    expect(recap.texte).not.toMatch(/Je lance ta commande/);
 
     const encore = await c.dire("Je voudrai commander");
     expect(encore.texte).toBe(INVITATION);
@@ -58,9 +59,9 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     expect((await c.dire("Faite moi voir le menu")).texte).toBe(INVITATION);
 
     await c.dire("S", MANTEAU_S);
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     const r = await c.dire("Non en livraison au 56 rue alsace lorraine");
-    expect(r.texte).toMatch(/^Je ne livre pas pour le moment, mais tu peux venir récupérer ta commande en boutique 😊\n\n\*Ta commande\*[^]*Retrait en boutique[^]*Je lance ta commande \?$/);
+    expect(r.texte).toMatch(/^Je ne livre pas pour le moment, mais tu peux venir récupérer ta commande en boutique 😊\n\n\*Ta commande\*[^]*Retrait en boutique[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     expect(r.interactif).toMatchObject({ boutons: [{ id: "CONFIRMER" }, { id: "MODIFIER" }] });
     expect((await c.toucher("Je confirme")).texte).toMatch(/#002 est bien enregistrée/);
   });
@@ -70,13 +71,13 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     const g = carte((t) => (t.includes("Toulouse") ? lieu({}) : null));
     const c = conversation(b, { deps: { geocoder: g.geocoder } });
     await c.dire("S", MANTEAU_S);
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     const carteEnvoyee = await c.dire("Non en livraison au 56 rue alsace lorraine");
     expect(carteEnvoyee.texte).toBe("Voici ton adresse sur la carte : 56 Rue d'Alsace-Lorraine 31000 Toulouse. C'est bien ça ?");
     const r = await c.toucher("C'est bien ça");
     expect(g.demandes).toEqual(["56 rue alsace lorraine, Toulouse"]);
-    expect(r.texte).toMatch(/^\*Ta commande\*[^]*📍 Livraison : 56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Frais de livraison : 2,50 €[^]*Paiement à la livraison[^]*Total : 32,50 €[^]*Je lance ta commande \?$/);
+    expect(r.texte).toMatch(/^\*Ta commande\*[^]*📍 Livraison au 56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Livraison 2,50 €[^]*Paiement à la livraison[^]*Total : 32,50 €[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
     expect(b.table("restaurant_commandes")[0]).toMatchObject({ mode: "livraison", total: 32.5 });
   });
@@ -86,13 +87,13 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     const g = carte((t) => (/paix/.test(t) ? (t.includes("Toulouse") ? null : lieu({ adresse: "3 Rue de la Paix 75002 Paris", rue: "3 Rue de la Paix", nom_rue: "Rue de la Paix", code_postal: "75002", ville: "Paris" })) : t.includes("Toulouse") ? lieu({ adresse: "5 Rue Haute 31400 Toulouse", rue: "5 Rue Haute", nom_rue: "Rue Haute", code_postal: "31400" }) : null));
     const c = conversation(b, { deps: { geocoder: g.geocoder } });
     await c.dire("S", MANTEAU_S);
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     const r = await c.dire("finalement livre moi au 5 rue haute stp");
     expect(r.texte).toBe("Je ne livre pas encore à cette adresse 😔 Tu peux me donner une autre adresse, partager ta position, ou venir chercher ta commande.");
-    expect((await c.toucher("Retrait en boutique")).texte).toMatch(/Je lance ta commande \?$/);
+    expect((await c.toucher("Retrait en boutique")).texte).toMatch(/Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
     expect((await c.dire("non, livraison au 3 rue de la paix")).texte).toMatch(/Je ne livre pas encore/);
-    expect((await c.dire("plutôt en retrait")).texte).toMatch(/Retrait en boutique[^]*Je lance ta commande \?$/);
+    expect((await c.dire("plutôt en retrait")).texte).toMatch(/Retrait en boutique[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
   });
 
   it("adresse introuvable : jamais une autre rue à la place", async () => {
@@ -101,12 +102,12 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     const g = carte((t) => (/alsace/.test(t) ? lieu({}) : lieu({ nom_rue: "Rue de la Chapelle", rue: "10 Rue de la Chapelle" })));
     const c = conversation(b, { deps: { geocoder: g.geocoder } });
     await c.dire("S", MANTEAU_S);
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     expect((await c.dire("en livraison au 10 rue de la pomme")).texte).toBe("Je ne trouve pas « 10 rue de la pomme » 🤔 Tu peux me donner la ville ou le code postal ?");
     await c.dire("je passe la chercher");
     expect((await c.dire("Non en livraison au 56 rue alsace lorraine")).texte).toMatch(/^Voici ton adresse sur la carte/);
-    expect((await c.toucher("C'est bien ça")).texte).toMatch(/56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Je lance ta commande \?$/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/56 Rue d'Alsace-Lorraine, 31000 Toulouse[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
   });
 });
 
@@ -140,23 +141,18 @@ describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle a
     expect(r.interactif).toBeUndefined();
     // 02:02:37 : reprise, avant la commande #005.
     pause(null);
-    expect((await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30)).texte).toMatch(/^Très bon choix ! 😊\n\nTu veux te faire livrer/);
-    expect((await c.toucher("Livraison")).texte).toBe("Livrer au 56 Rue d'Alsace Lorraine, 31000 Toulouse ?");
-    expect((await c.toucher("Autre adresse")).texte).toBe("Quelle est ton adresse de livraison complète, avec le code postal ?");
+    expect((await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30)).texte).toBe("1 Manteau, c'est noté ! Je te livre au 56 Rue d'Alsace Lorraine comme d'habitude, ou tu passes la récupérer ?");
     const adresse = await c.dire("30 rue jules amilhau");
     expect(g.demandes).toEqual(["30 rue jules amilhau, Toulouse"]);
     // La carte d'abord, puis la question avec les deux boutons du Restaurant.
     expect(adresse.envois.map((e) => e.carte ?? e.texte)).toEqual(["30 Rue Jules Amilhau 31100 Toulouse", "Voici ton adresse sur la carte : 30 Rue Jules Amilhau 31100 Toulouse. C'est bien ça ?"]);
     expect(adresse.interactif).toMatchObject({ boutons: [{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }] });
-    expect((await c.toucher("C'est bien ça")).texte).toMatch(/30 Rue Jules Amilhau, 31100 Toulouse[^]*Total : 32,50 €[^]*Je lance ta commande \?$/);
-    expect((await c.toucher("Je confirme")).texte).toMatch(/#001 est bien enregistrée/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/30 Rue Jules Amilhau, 31100 Toulouse[^]*Total : 32,50 €[^]*#001 est bien enregistrée/);
     expect(b.table("restaurant_commandes")).toHaveLength(1);
     // 02:05:46 : seconde commande, adresse déjà confirmée : pas de nouvelle carte.
     expect((await c.dire("Je voudrai commander")).texte).toMatch(/Découvre nos articles/);
     await catalogue(SAC, "chaussure", ["beige", "34"], 78);
-    expect((await c.toucher("Livraison")).texte).toBe("Livrer au 30 Rue Jules Amilhau, 31100 Toulouse ?");
-    expect((await c.toucher("Oui, livrer ici")).texte).toMatch(/Total : 80,50 €[^]*Je lance ta commande \?$/);
-    expect((await c.toucher("Je confirme")).texte).toMatch(/#002 est bien enregistrée/);
+    expect((await c.toucher("Livraison")).texte).toMatch(/30 Rue Jules Amilhau, 31100 Toulouse[^]*Total : 80,50 €[^]*#002 est bien enregistrée/);
   });
 
   it("la même pendant la pause : aucun chemin ne prend de commande, le panier est gardé jusqu'à la reprise", async () => {
@@ -178,18 +174,17 @@ describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle a
     await changerPause(b.client(), G, { etablissement_id: B, minutes: "reprendre" }, c.maintenant());
     // Adresse donnée pendant la pause : confirmée sur la carte à la reprise.
     expect((await c.dire("Commander", { choix: "VALIDER" })).texte).toMatch(/^Voici ton adresse sur la carte : 30 Rue Jules Amilhau/);
-    expect((await c.toucher("C'est bien ça")).texte).toMatch(/Je lance ta commande \?$/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/#001 est bien enregistrée/);
   });
 
   it("« Corriger » redemande l'adresse ; code postal écrit : carte aussi ; position partagée : pas de carte", async () => {
     const { c, catalogue } = reelle();
     await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30);
-    await c.toucher("Livraison");
-    await c.toucher("Autre adresse");
+    await c.dire("Autre adresse", { choix: "ADRESSE_AUTRE" });
     await c.dire("30 rue jules amilhau");
     expect((await c.toucher("Corriger")).texte).toBe("Quelle est ton adresse de livraison complète, avec le code postal ?");
     expect((await c.dire("30 rue jules amilhau 31100 Toulouse")).texte).toMatch(/^Voici ton adresse sur la carte/);
-    expect((await c.dire("oui c'est ça")).texte).toMatch(/Je lance ta commande \?$/);
+    expect((await c.dire("oui c'est ça")).texte).toMatch(/#001 est bien enregistrée/);
   });
 });
 
@@ -206,18 +201,18 @@ describe("rejeu du test réel du 31/12 de 02:31 à 02:34 (#007) : l'étape adres
     const c = conversation(b, { deps: { geocoder: g.geocoder }, debut: Date.parse("2026-12-31T02:31:40Z") });
     await c.dire("Je veux commander");
     await c.dire("S", MANTEAU_S);
-    await c.dire("Commander", { choix: "VALIDER" });
-    return { b, c, g, question: await c.toucher("Livraison") };
+    // Adresse déjà livrée : proposée avec le mode, comme au Restaurant.
+    return { b, c, g, question: habituelle ? await c.dire("commander") : await c.toucher("Livraison") };
   }
   const attendreCarte = async (c: ReturnType<typeof conversation>, r: Awaited<ReturnType<typeof c.dire>>) => {
     expect(r.envois.map((e) => e.carte ?? e.texte)).toEqual(["10 Rue de la Faourette 31100 Toulouse", CARTE]);
     expect(r.interactif).toMatchObject({ boutons: [{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }] });
-    expect((await c.toucher("C'est bien ça")).texte).toMatch(/📍 Livraison : 10 Rue de la Faourette, 31100 Toulouse\n[^]*Je lance ta commande \?$/);
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/📍 Livraison au 10 Rue de la Faourette, 31100 Toulouse\n[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
   };
 
   it("la conversation : « Non au 10 rue de la faourette » → carte → récapitulatif", async () => {
     const { b, c, g, question } = await aLAdresse();
-    expect(question.texte).toBe("Livrer au 30 Rue Jules Amilhau, 31100 Toulouse ?");
+    expect(question.texte).toBe("Je te livre au 30 Rue Jules Amilhau comme d'habitude, ou tu passes la récupérer ?");
     await attendreCarte(c, await c.dire("Non au 10 rue de la faourette"));
     expect(g.demandes).toEqual(["10 rue de la faourette, Toulouse"]);
     await c.toucher("Je confirme");
@@ -239,7 +234,7 @@ describe("rejeu du test réel du 31/12 de 02:31 à 02:34 (#007) : l'étape adres
       const direct = await aLAdresse();
       await attendreCarte(direct.c, await direct.c.dire(t));
       const autre = await aLAdresse();
-      await autre.c.toucher("Autre adresse");
+      await autre.c.dire("Autre adresse", { choix: "ADRESSE_AUTRE" });
       await attendreCarte(autre.c, await autre.c.dire(t));
       const corrige = await aLAdresse((x) => (/alsace/.test(x) ? lieu({}) : propre(x)));
       await corrige.c.dire("non au 56 rue alsace lorraine");
@@ -255,12 +250,13 @@ describe("rejeu du test réel du 31/12 de 02:31 à 02:34 (#007) : l'étape adres
     expect((await c.dire("Je confirme", { choix: "CONFIRMER" })).texte).toMatch(/^Je ne trouve pas/);
     expect(b.table("restaurant_commandes")).toHaveLength(0);
     // Position partagée : exacte, sans carte ; l'adresse écrite reste pour le livreur.
-    expect((await c.dire("", { position: { latitude: 43.5789, longitude: 1.4102 } })).texte).toMatch(/Livraison : 10 rue de la faourette, 31100[^]*Je lance ta commande \?$/);
+    expect((await c.dire("", { position: { latitude: 43.5789, longitude: 1.4102 } })).texte).toMatch(/Livraison au 10 rue de la faourette, 31100[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
   });
 
   it("adresse habituelle enregistrée brute et jamais placée (#007) : nettoyée et confirmée sur la carte", async () => {
     const { c, question } = await aLAdresse(propre, { ...HABITUELLE, texte: "Non au 10 rue de la faourette", ville: null, latitude: null, longitude: null });
-    expect(question.texte).toBe("Livrer au 10 rue de la faourette, 31100 ?");
+    expect(question.texte).toBe("Tu veux te faire livrer ou passer récupérer ?");
+    expect((await c.toucher("Livraison")).texte).toBe("Livrer au 10 rue de la faourette, 31100 ?");
     await attendreCarte(c, await c.toucher("Oui, livrer ici"));
   });
 });
@@ -270,7 +266,7 @@ describe("changements écrits au récapitulatif", () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     await c.dire("S", { choix: `VARIANTE:${ROBE}:s|rouge` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     if (o.mode === "livraison") {
       await c.toucher("Livraison");
       expect((await c.dire("Rue 10, Médina")).texte).toMatch(/Je lance ta commande/);
@@ -282,7 +278,7 @@ describe("changements écrits au récapitulatif", () => {
     for (const t of ["change la taille en M", "Non en M", "plutôt en M s'il te plaît", "je préfère la M", "M au lieu de S", "tu peux changer la taille en M ?", "taille M stp"]) {
       const { b, c } = await auRecap();
       const r = await c.dire(t);
-      expect(r.texte, t).toMatch(/^C'est changé ✓\n\n\*Ta commande\*\n• 1 × Robe Awa \(M, Rouge\)[^]*Je lance ta commande \?$/);
+      expect(r.texte, t).toMatch(/^C'est changé ✓\n\n\*Ta commande\*\n1 × Robe Awa — M, Rouge[^]*Je lance ta commande \? Pour modifier, écris-moi \(même en vocal\)\.$/);
       expect(panierDe(b).articles).toMatchObject([{ variante_id: idVariante(ROBE, 1), quantite: 1 }]);
     }
   });
@@ -293,10 +289,10 @@ describe("changements écrits au récapitulatif", () => {
     expect(r.texte).toBe("Je n'ai plus de Robe Awa en S, Bleu 😔 Voici ce que j'ai 👇");
     expect((r.interactif as { items: { titre: string }[] }).items.map((x) => x.titre)).toEqual(["M, Bleu", "Garder mon choix"]);
     expect(panierDe(b).articles[0].variante_id).toBe(idVariante(ROBE, 0));
-    expect((await c.toucher("M, Bleu")).texte).toMatch(/^C'est changé ✓[^]*Robe Awa \(M, Bleu\)[^]*Je lance/);
+    expect((await c.toucher("M, Bleu")).texte).toMatch(/^C'est changé ✓[^]*Robe Awa — M, Bleu[^]*Je lance/);
     const inconnue = await c.dire("change la taille en XXL");
     expect(inconnue.texte).toMatch(/^Je n'ai pas de Robe Awa en XXL\./);
-    expect((await c.toucher("Garder mon choix")).texte).toMatch(/Robe Awa \(M, Bleu\)[^]*Je lance/);
+    expect((await c.toucher("Garder mon choix")).texte).toMatch(/Robe Awa — M, Bleu[^]*Je lance/);
   });
 
   it("quantité limitée à ce que j'ai, retrait d'un article, mode, paiement", async () => {
@@ -306,10 +302,10 @@ describe("changements écrits au récapitulatif", () => {
     // 4 en S, 2 seulement en M.
     expect((await c.dire("change la taille en M")).texte).toMatch(/^Je n'ai que 2 × Robe Awa \(M, Rouge\)\. C'est changé ✓/);
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     expect((await c.dire("retire la robe")).texte).toMatch(/^C'est changé ✓[^]*1 × Sac cabas[^]*Je lance/);
     expect(panierDe(b).articles).toHaveLength(1);
-    expect((await c.dire("en livraison à Médina, rue 6")).texte).toMatch(/Livraison : Médina, rue 6[^]*2 000 F CFA[^]*Je lance/);
+    expect((await c.dire("en livraison à Médina, rue 6")).texte).toMatch(/Livraison à Médina, rue 6[^]*2 000 F CFA[^]*Je lance/);
     expect((await c.dire("non plutôt en retrait")).texte).toMatch(/Retrait en boutique[^]*Je lance/);
     expect((await c.dire("pas de retrait, livraison svp")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
   });
@@ -318,15 +314,15 @@ describe("changements écrits au récapitulatif", () => {
     const { b, c } = await auRecap({ mode: "livraison" });
     expect((await c.dire("change l'adresse")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
     expect((await c.dire("Rue 22, Plateau")).texte).toMatch(/Rue 22, Plateau[^]*Je lance/);
-    expect((await c.dire("non")).texte).toBe("Qu'est-ce que tu veux changer ?");
-    expect((await c.dire("la taille en M")).texte).toMatch(/Robe Awa \(M, Rouge\)[^]*Je lance/);
+    expect((await c.dire("non")).texte).toMatch(/^Qu'est-ce que tu veux modifier \? Tu peux ajouter ou retirer un article, changer la taille, la couleur/);
+    expect((await c.dire("la taille en M")).texte).toMatch(/Robe Awa — M, Rouge[^]*Je lance/);
     expect(panierDe(b).mode).toBe("livraison");
   });
 
   it("deux articles concernés : lequel ? ; demande non lue : l'IA, jamais la liste", async () => {
     const { b, c } = await auRecap();
     await c.dire("M", { choix: `VARIANTE:${ROBE}:m|bleu` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     const r = await c.dire("change la taille");
     expect(r.texte).toBe("Pour quel article ?");
     expect((r.interactif as { items: unknown[] }).items).toHaveLength(2);
@@ -366,7 +362,7 @@ describe("envie de commander et lecture des phrases", () => {
     b.inserer("commerce_flows", { gestionnaire_id: G, channel_account_id: NUMERO, statut: "actif", flow_id: "222", flow_version: 1, accueil: { rayons: [] }, publie_le: "2026-12-30T09:00:00Z" });
     const c = conversation(b);
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
-    await c.dire("Commander", { choix: "VALIDER" });
+    await c.dire("c'est tout");
     await c.toucher("Retrait en boutique");
     await c.toucher("Je confirme");
     expect((await c.dire("Je voudrai commander")).interactif).toMatchObject({ type: "flow", bouton: "Voir les articles" });

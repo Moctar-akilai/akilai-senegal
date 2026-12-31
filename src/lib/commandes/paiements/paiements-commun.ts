@@ -219,7 +219,7 @@ export function montantStripe(montant: number, devise: "XOF" | "EUR") {
 }
 
 // Paragraphe fixe ajouté par le serveur à la réponse de l'assistant.
-export function texteLienPaiement(e: { url: string; montant: string; minutes: number; obligatoire: boolean; test: boolean; langue?: "fr" | "en" }) {
+export function texteLienPaiement(e: { url: string; montant: string; minutes: number; obligatoire: boolean; test: boolean; langue?: "fr" | "en"; boutique?: boolean }) {
   if (e.langue === "en") {
     return [
       `To pay ${e.montant} online: ${e.url}`,
@@ -229,7 +229,7 @@ export function texteLienPaiement(e: { url: string; montant: string; minutes: nu
   }
   return [
     `Pour payer ${e.montant} en ligne : ${e.url}`,
-    e.obligatoire ? `Le lien est valable ${e.minutes} minutes. Votre commande part en cuisine dès que le paiement est confirmé.` : `Le lien est valable ${e.minutes} minutes.`,
+    e.obligatoire ? `Le lien est valable ${e.minutes} minutes. ${e.boutique ? "Je prépare la commande" : "Votre commande part en cuisine"} dès que le paiement est confirmé.` : `Le lien est valable ${e.minutes} minutes.`,
     ...(e.test ? ["(Mode test : aucun vrai paiement.)"] : []),
   ].join("\n");
 }

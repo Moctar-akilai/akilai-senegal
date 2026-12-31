@@ -1,4 +1,5 @@
 import { lireExperience, EXPERIENCE_DEFAUT, type ReglagesExperience, type Remise } from "./experience-commun";
+import { MOTS_METIER, type MotsMetier } from "@/lib/commandes/mots-metier";
 import { nomModeleSuivi, texteMessageSuivi, type CleModeleSuivi, type MessagesSuiviPerso, type TypeMessageSuivi } from "./suivi-messages-commun";
 import { utcVersLocal, FUSEAU_PAR_DEFAUT } from "@/lib/fuseau";
 import { normaliserTelephone } from "@/lib/crm/import";
@@ -1002,6 +1003,10 @@ export function texteRecapitulatif(
     tutoiement?: boolean;
     // Vente additionnelle intégrée (« Une boisson avec ça ? Coca-cola (2,50 €) »).
     vente?: string | null;
+    // Mots du métier, et délai annoncé en texte libre (boutique) à la place
+    // d'une heure.
+    mots?: MotsMetier;
+    delaiTexte?: string | null;
   }
 ) {
   const l = entree.langue ?? "fr";
@@ -1036,10 +1041,11 @@ export function texteRecapitulatif(
       lignes.push(`📍 ${en ? `Delivery to ${adr}` : `Livraison ${/^\d/.test(adr) ? "au" : "à"} ${adr}`}`);
     }
     const tarif = frais > 0 ? `${en ? "Delivery" : "Livraison"} ${prix(frais)}` : en ? "Free delivery" : "Livraison offerte";
-    lignes.push(`🕒 ${tarif}, ${quand(true)}`);
+    lignes.push(`🕒 ${tarif}${entree.delaiTexte === undefined ? `, ${quand(true)}` : entree.delaiTexte ? `, délai : ${entree.delaiTexte}` : ""}`);
   } else if (p.mode === "a_emporter") {
-    lignes.push(`🛍️ ${en ? "Takeaway" : "À emporter"}${entree.adresseRetrait ? ` ${en ? "at" : "au"} ${entree.adresseRetrait}` : ""}`);
-    lignes.push(`🕒 ${en ? "Ready" : "Prête"} ${quand(false)}`);
+    lignes.push(`🛍️ ${en ? "Takeaway" : (entree.mots ?? MOTS_METIER.restaurant).retrait}${entree.adresseRetrait ? ` ${en ? "at" : "au"} ${entree.adresseRetrait}` : ""}`);
+    if (entree.delaiTexte === undefined) lignes.push(`🕒 ${en ? "Ready" : "Prête"} ${quand(false)}`);
+    else if (entree.delaiTexte) lignes.push(`🕒 Délai : ${entree.delaiTexte}`);
   } else if (p.mode === "sur_place") {
     lignes.push(`🍽️ ${en ? "Dine in" : "Sur place"}${p.table_nom ? `, table ${p.table_nom}` : ""}`);
     lignes.push(`🕒 ${en ? "Served" : "Servie"} ${quand(false)}`);
@@ -1267,9 +1273,10 @@ type CommandeSuivi = Pick<Commande, "numero" | "mode" | "pret_estime_le" | "temp
   livreur_telephone?: string | null;
   motif_annulation?: string | null;
   heure_confirmee_caisse?: string | null;
+  delai_annonce?: string | null;
 };
 
-export type OptionsSuivi = { tutoiement?: boolean; perso?: MessagesSuiviPerso | null; delaiLivraisonMinutes?: number | null };
+export type OptionsSuivi = { mots?: MotsMetier; tutoiement?: boolean; perso?: MessagesSuiviPerso | null; delaiLivraisonMinutes?: number | null };
 
 // Heure annoncée au client : à l'acceptation, heure où la commande sera
 // prête (retrait), servie (sur place) ou livrée (préparation + trajet, ou
@@ -1336,8 +1343,9 @@ export function messageSuivi(type: TypeSuiviCommande, c: CommandeSuivi, _etablis
       produit: c.motif_refus_produit ?? null,
       horaires: opts.horaires ?? null,
       moment: momentJournee(maintenant, fuseau),
+      delaiAnnonce: c.delai_annonce ?? null,
     },
-    { tutoiement: opts.tutoiement !== false, perso: opts.perso }
+    { tutoiement: opts.tutoiement !== false, perso: opts.perso, mots: opts.mots }
   );
 }
 
