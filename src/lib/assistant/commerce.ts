@@ -131,6 +131,7 @@ import {
   type ZoneLivraison,
 } from "@/lib/restaurant/commandes-commun";
 import { terminerFlow } from "@/lib/restaurant/flows/flows";
+import { articleAConfirmer, controlerArticle, demandeSimple, lireArticlesEcrits, nomPartiel, texteConfirmerArticle, type ArticleCatalogue, type ArticleEcrit } from "@/lib/commandes/articles-ecrits";
 import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
 import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
@@ -385,6 +386,76 @@ class Conduite {
     const manquants = [...new Set(ids)].filter((id) => !this.produits.has(id));
     for (const p of await exigerProduits(this.supabase, this.entree.gestionnaireId, this.e.boutique.id, manquants)) this.produits.set(p.id, rendreReserve(p, this.e.reprise?.commande.articles));
     return ids.map((id) => this.produits.get(id)).filter((p): p is Produit => !!p);
+  }
+
+  // --- Articles écrits librement (src/lib/commandes/articles-ecrits.ts) ---------
+
+  private noms: ArticleCatalogue[] | null = null;
+  private async catalogueEcrit(): Promise<ArticleCatalogue[]> {
+    if (this.noms) return this.noms;
+    const { data } = await this.supabase.from("commerce_produits").select("id, nom").eq("gestionnaire_id", this.entree.gestionnaireId).eq("etablissement_id", this.e.boutique.id).eq("statut", "en_vente").limit(1000);
+    return (this.noms = (data ?? []) as ArticleCatalogue[]);
+  }
+
+  // Produit ajouté, ou sa fiche quand il reste une taille ou une couleur à
+  // choisir.
+  private async ajouterProduit(p: Produit, valeurs: string, quantite: number): Promise<string> {
+    const choix: number[] = [];
+    for (const c of valeursCitees(p, valeurs)) {
+      if (c === null) break;
+      choix.push(c);
+    }
+    const v = varianteChoisie(p, completerChoix(p, choix));
+    let texte: string;
+    if (v && (choix.length === p.axes.length || completerChoix(p, []).length === p.axes.length)) texte = await this.ajouter(p, v.id, quantite);
+    else if (choix.length === p.axes.length) texte = await this.choisirVariante(p.id, choix);
+    else texte = this.fiche(p, choix, choix.length ? "suite" : "presentation");
+    if (this.p.produit_en_cours) await this.sauver();
+    return texte;
+  }
+
+  // « Tu veux dire Robe Awa ? »
+  private confirmerArticle(articles: ArticleEcrit[]): string {
+    if (articles.length === 1) this.boutons({ id: `PRODUIT:${articles[0].id}`, titre: "Oui" }, BOUTON_CATALOGUE);
+    else this.pieces.interactif = { type: "liste", bouton: "Choisir", items: articles.slice(0, 10).map((a) => ({ id: `PRODUIT:${a.id}`, titre: titreLigne(a.nom) })) };
+    return this.dire(texteConfirmerArticle(articles, { tu: true }));
+  }
+
+  // « Tu peux rajouter un sac cabas », « 1 robe awa rouge en M » : sans l'IA ;
+  // au moindre doute, le client confirme.
+  private async articlesEcrits(t: string): Promise<string | null> {
+    if (this.pause() || this.e.ajoutImpossible || (this.e.boutiques.length > 1 && !this.p.etablissement_choisi)) return null;
+    const etape = this.etapeEnCours;
+    if (etape && !["articles", "variante", "confirmation"].includes(etape) && !demandeAjout(t)) return null;
+    if (normaliser(t).split(" ").length > 20) return null;
+    const catalogue = await this.catalogueEcrit();
+    const l = lireArticlesEcrits(t, catalogue);
+    const attendu = articleAConfirmer(this.dernierEnvoi(), catalogue);
+    if (attendu && !l.certains.length) {
+      const [p] = await this.lireProduits([attendu.id]);
+      if (p && reponseOui(t)) return this.ajouterProduit(p, "", attendu.quantite);
+      if (reponseNon(t)) return this.vitrine(1, "D'accord !");
+    }
+    if (l.certains.length + l.doutes.length === 0) return null;
+    const [p] = l.certains.length === 1 ? await this.lireProduits([l.certains[0].id]) : [];
+    // Taille, couleur : mots de cet article.
+    const siens = new Set((p?.axes ?? []).flatMap((x) => [x.nom, ...x.valeurs]).flatMap((v) => normaliser(v).split(" ")).concat("en", "taille", "couleur", "pointure"));
+    const lu = { ...l, reste: p ? l.reste.filter((m) => !siens.has(m)) : l.reste };
+    if (!demandeSimple(t, lu)) return null;
+    if (l.doutes.length) {
+      if (l.certains.length) return null;
+      // « Je veux la robe » : sa fiche (nom, photo, prix), rien n'est ajouté
+      // avant le choix du client.
+      const [seul] = l.doutes.length === 1 && nomPartiel(t, l.doutes[0].nom) ? await this.lireProduits([l.doutes[0].id]) : [];
+      if (!seul) return this.confirmerArticle(l.doutes);
+      const fiche = this.fiche(seul, []);
+      await this.sauver();
+      return fiche;
+    }
+    if (!p) return null;
+    // Article déjà au panier, écrit seul : pas forcément un de plus.
+    if (this.p.articles.some((a) => a.ref_id === p.id) && !demandeAjout(t) && !/^(\d|un\b|une\b)/.test(normaliser(t))) return null;
+    return this.ajouterProduit(p, t, l.certains[0].quantite);
   }
 
   // Phrase dite avant la prochaine réponse.
@@ -1361,8 +1432,12 @@ class Conduite {
     if (c && !this.p.articles.length && remerciement(t) && commandeEnCoursDepuis(c as CommandeRecente, this.entree.maintenant)) return { texte: this.etat(c, true) };
     if (c && demandeSuivi(t)) return { texte: this.etat(c, false) };
     if (demandePanier(t)) return texte(await this.voirPanier());
+    const ajoutEcrit = demandeAjout(t) ? await this.articlesEcrits(t) : null;
+    if (ajoutEcrit) return { texte: ajoutEcrit };
     const change = await this.changement(t);
     if (change) return { texte: change };
+    const ecrit = await this.articlesEcrits(t);
+    if (ecrit) return { texte: ecrit };
     if (this.etapeEnCours) {
       const r = await this.repondreEtape(this.etapeEnCours, t);
       if (r) return { texte: r };
@@ -1442,19 +1517,25 @@ class Conduite {
         return sortie({ succes: true });
       }
       case "ajouter_au_panier": {
-        const p = await produit(a.ref);
+        let p = await produit(a.ref);
         if (!p) return sortie({ succes: false, erreur: "Référence inconnue : appelle d'abord chercher_produits." });
-        const citees = valeursCitees(p, (Array.isArray(a.valeurs) ? a.valeurs : []).map(String).join(" "));
-        const choix: number[] = [];
-        for (const c of citees) {
-          if (c === null) break;
-          choix.push(c);
+        // Jamais un article à la place de celui que le client a écrit.
+        const t = this.e.dernier?.contenu ?? "";
+        if (t && !this.e.choix && this.p.produit_en_cours?.produit_id !== p.id) {
+          const h = this.entree.historique;
+          const siens = new Set(p.axes.flatMap((x) => [x.nom, ...x.valeurs]).flatMap((v) => normaliser(v).split(" ")).concat("en", "taille", "couleur", "pointure"));
+          const c = controlerArticle({ id: p.id, nom: p.nom, quantite }, t, await this.catalogueEcrit(), {
+            echanges: h.slice(0, this.e.dernier ? h.lastIndexOf(this.e.dernier) : undefined).slice(-6).reverse().map((m) => m.contenu ?? ""),
+            connus: (m) => siens.has(m),
+            partiel: true,
+          });
+          if ("confirmer" in c) {
+            this.reponse = this.confirmerArticle(c.confirmer);
+            return sortie({ succes: false, erreur: "Article à confirmer par le client." });
+          }
+          if ("remplacer" in c) p = (await this.lireProduits([c.remplacer.id]))[0] ?? p;
         }
-        const v = varianteChoisie(p, completerChoix(p, choix));
-        if (v && (choix.length === p.axes.length || completerChoix(p, []).length === p.axes.length)) this.reponse = await this.ajouter(p, v.id, quantite);
-        else if (choix.length === p.axes.length) this.reponse = await this.choisirVariante(p.id, choix);
-        else this.reponse = this.fiche(p, choix, choix.length ? "suite" : "presentation");
-        if (this.p.produit_en_cours) await this.sauver();
+        this.reponse = await this.ajouterProduit(p, (Array.isArray(a.valeurs) ? a.valeurs : []).map(String).join(" "), quantite);
         return sortie({ succes: true });
       }
       case "modifier_panier": {

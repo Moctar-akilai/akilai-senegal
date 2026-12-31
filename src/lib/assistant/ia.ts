@@ -44,6 +44,7 @@ import {
   intentionCommande,
   intentionAnnulation,
   reponseReprise,
+  reponseArticlesEcrits,
   messageAbandon,
   remerciement,
   texteEtatCommande,
@@ -739,6 +740,17 @@ async function genererReponseInterne(
       return null;
     }
   };
+  // Plat écrit librement (« 1 crispy chicken ») : ajouté par le serveur, ou
+  // confirmé par le client au moindre doute, sans appel à OpenAI.
+  if (restaurant && contexte.supabase && !restaurant.choix) {
+    const r = await mesurer("serveur:plat", () => reponseArticlesEcrits({ supabase: contexte.supabase!, ctx: restaurant, pieces: piecesResto, maintenant, deps: contexte.depsRestaurant }));
+    if (r) {
+      for (const o of r.outils) traces.push({ outil: o, succes: true });
+      const chrono = chronoActuel();
+      if (chrono) chrono.chemin = "serveur:plat";
+      return avecTraces({ texte: r.texte });
+    }
+  }
   // Message libre : réponse à l'étape posée par le serveur (adresse, mode,
   // paiement, heure…) ou explication de l'étape au client qui ne comprend
   // pas, sans appel à OpenAI.

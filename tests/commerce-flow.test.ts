@@ -214,7 +214,7 @@ describe("parcours dans le menu WhatsApp", () => {
   it("le client peut écrire à la place du menu", async () => {
     const b = boutiqueAvecFlow();
     const { c } = await ouvrir(b);
-    const r = await c.dire("je veux un sac cabas", { ia: [{ outils: [{ nom: "chercher_produits", args: { recherche: "sac cabas" } }] }, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: [] } }] }] });
+    const r = await c.dire("je veux un sac cabas");
     expect(r.texte).toMatch(/^Sac cabas : c'est ajouté/);
     expect(panierDe(b)[0]).toMatchObject({ nom: "Sac cabas", quantite: 1 });
   });

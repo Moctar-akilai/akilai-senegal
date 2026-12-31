@@ -310,7 +310,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     // L'IA ajoute à la relance.
     const ok = await rejouer([
       {
-        client: "Un burger royal svp",
+        client: "Un burger royal bien cuit svp",
         script: (r, n) => {
           if (n === 0) return texteIA("Le Burger Royal a été ajouté à votre panier !");
           if (impose(r) === "gerer_panier") return appelIA("gerer_panier", { action: "ajouter", ref: "P2" });
@@ -325,7 +325,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
     expect(ok.resultats[0].requetes).toHaveLength(2);
 
     // L'IA insiste sans outil : réponse neutre, rien d'annoncé.
-    const ko = await rejouer([{ client: "Un burger royal svp", script: () => texteIA("Le Burger Royal a été ajouté à votre panier !") }]);
+    const ko = await rejouer([{ client: "Un burger royal bien cuit svp", script: () => texteIA("Le Burger Royal a été ajouté à votre panier !") }]);
     expect(ko.resultats[0].texte).toMatch(/^Je n'ai pas pu mettre à jour ton panier\. Tu veux te faire livrer, passer récupérer ou manger sur place \?/);
     expect(ko.resultats[0].requetes).toHaveLength(2);
   });
@@ -354,7 +354,7 @@ describe("rejeu de la conversation du 22 décembre (module Restaurant)", () => {
       gestionnaireId: G,
       conversation: { id: CONV, canal: "whatsapp", contact_id: CONTACT, channel_account_id: NUMERO, dernier_entrant_le: maintenant.toISOString() },
       contact: { nom: "Mohamed", telephone: "+33600000001" },
-      historique: [{ direction: "entrant", contenu: "oui", created_at: maintenant.toISOString() }],
+      historique: [{ direction: "entrant", contenu: "un burger royal à emporter", created_at: maintenant.toISOString() }],
       maintenant,
     }))!;
     const pieces = piecesRestaurantVides();
@@ -1135,7 +1135,7 @@ describe("consigne du module Restaurant", () => {
         maj_le: DEBUT.toISOString(),
         created_at: DEBUT.toISOString(),
       });
-    const commande = await premierPrompt(["Et un coca aussi"], avecPanier);
+    const commande = await premierPrompt(["Et un coca aussi, bien frais"], avecPanier);
     expect(commande.outils).not.toContain("prendre_rendez_vous");
     expect(commande.outils).toContain("gerer_panier");
     expect(commande.prompt).not.toMatch(/prendre_rendez_vous/);
@@ -1926,11 +1926,28 @@ describe("rejeu du 31 décembre à 15:29 : rajouter des articles à une commande
     expect(cmd()).toMatchObject({ total: 17.5 });
   });
 
-  it("plat nommé (« ajoute aussi un coca ») : l'assistant l'ajoute au panier de la commande", async () => {
+  it("plat nommé (« ajoute aussi un coca ») : ajouté au panier de la commande, sans l'IA", async () => {
     const { b, dire } = await commande013();
-    const [r] = await dire([{ client: "ajoute aussi un coca", script: (req, n) => (n === 0 ? (expect(String(req.messages[0].content)).toContain("Le client complète sa commande #001"), appelIA("gerer_panier", { action: "ajouter", articles: [{ ref: "P3", quantite: 1 }] })) : texteIA("C'est ajouté !")) }], 5);
+    const [r] = await dire([{ client: "ajoute aussi un coca", script: sansIA }], 5);
+    expect(r.texte).toBe("Coca-cola : c'est ajouté à ton panier. Tu veux autre chose ?");
+    const p = b.table("restaurant_paniers").filter((x) => x.statut === "actif") as { articles: { nom: string }[] }[];
+    expect(p).toHaveLength(1);
+    expect(p[0].articles.map((a) => a.nom)).toEqual(["Burger Royal", "Coca-cola"]);
+  });
+
+  it("« Je voudrai rajouter un article » (31/12 à 19:10) ouvre le menu avec le panier de la commande, sans l'IA", async () => {
+    for (const client of ["Je voudrai rajouter un article", "je voudrais rajouté 1 article svp", "JE VEUX RAJOUTER UN PLAT"]) {
+      const { b, dire, cmd } = await commande013();
+      const [r] = await dire([{ client, script: sansIA }], 5);
+      expect(r.texte, client).toBe("Bien sûr ! 😊 Je rouvre ta commande #001 (1 plat). Ajoute ce que tu veux dans le menu 👇");
+      expect(b.table("restaurant_paniers").find((p) => p.statut === "actif")).toMatchObject({ commande_reprise_id: cmd().id, articles: [{ nom: "Burger Royal" }] });
+    }
+  });
+
+  it("message plus long : l'IA l'ajoute au panier de la commande", async () => {
+    const { dire } = await commande013();
+    const [r] = await dire([{ client: "ajoute aussi un coca bien frais", script: (req, n) => (n === 0 ? (expect(String(req.messages[0].content)).toContain("Le client complète sa commande #001"), appelIA("gerer_panier", { action: "ajouter", articles: [{ ref: "P3", quantite: 1 }] })) : texteIA("C'est ajouté !")) }], 5);
     expect(r.texte).toMatch(/1 × Burger Royal[^]*1 × Coca-cola/);
-    expect(b.table("restaurant_paniers").filter((p) => p.statut === "actif")).toHaveLength(1);
   });
 
   it("payée sur l'ancien lien à la validation : seuls les ajouts font une nouvelle commande", async () => {

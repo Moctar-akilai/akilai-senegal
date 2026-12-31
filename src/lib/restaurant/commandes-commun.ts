@@ -1405,7 +1405,7 @@ export function ajoutCommandePossible(c: { statut?: string | null; paiement_mode
 
 // Bouton d'un message déjà dépassé (récapitulatif confirmé, proposition faite
 // avant la confirmation…) : ne relance jamais un parcours.
-export const CHOIX_PARCOURS = /^(?:VALIDER|VENTE_NON|CONFIRMER|MODIFIER|ADRESSE_(?:OK|KO|HABITUELLE|AUTRE)|(?:MODE|PAIEMENT):[a-z_]+|(?:AJOUTER|VENTE):[PF]\d+(?:~\d+(?:\.\d+)*)?)$/i;
+export const CHOIX_PARCOURS = /^(?:VALIDER|VENTE_NON|CONFIRMER|MODIFIER|ADRESSE_(?:OK|KO|HABITUELLE|AUTRE)|(?:MODE|PAIEMENT):[a-z_]+|(?:AJOUTER|VENTE):[PF]\d+(?:x\d+)?(?:~\d+(?:\.\d+)*)?)$/i;
 
 // Plat ajouté d'un appui (groupe obligatoire à une seule option pris d'office) ;
 // null s'il faut demander une option au client ou s'il est indisponible. Écran « Un petit extra ? »

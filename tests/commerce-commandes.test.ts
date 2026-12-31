@@ -328,6 +328,13 @@ describe("commande livrée en France : paiement en ligne avant tout", () => {
     expect((await lirePageCheckout(b.client(), ancien.code, c.maintenant())).nouveauLien).toMatch(new RegExp(`/${nouveau.code}$`));
   });
 
+  it("« je voudrai rajouter un article » ouvre le catalogue ; « tu peux rajouter un sac cabas » complète la commande", async () => {
+    const { b, c } = await commandeFrance();
+    expect((await c.dire("Je voudrai rajouter un article")).texte).toMatch(/^Bien sûr ! 😊 Je rouvre ta commande #001/);
+    expect((await c.dire("Tu peux rajouter un sac cabas")).texte).toMatch(/^Sac cabas : c'est ajouté/);
+    expect(panierDe(b)).toMatchObject({ commande_reprise_id: commandeDe(b).id, articles: [{ nom: "Robe Awa" }, { nom: "Sac cabas" }] });
+  });
+
   it("rajouter plus que le stock : la commande garde ses articles, le client le sait", async () => {
     const { b, c } = await commandeFrance();
     await c.dire("j'ai oublié des articles");
@@ -426,10 +433,34 @@ describe("questions libres : l'IA cherche, le serveur écrit", () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     const cherche = { outils: [{ nom: "chercher_produits", args: { recherche: "robe" } }] };
-    expect((await c.dire("je veux la robe", { ia: [cherche, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: [] } }] }] })).texte).toMatch(/Quelle taille veux-tu \?$/);
+    expect((await c.dire("je veux la robe")).texte).toMatch(/Quelle taille veux-tu \?$/);
     const r = await c.dire("ajoute la L bleue, je l'adore vraiment beaucoup celle-là, merci", { ia: [cherche, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: ["L", "Bleu"] } }] }] });
     expect(r.texte).toMatch(/Je n'ai plus de Robe Awa en L, Bleu/);
     expect(panierDe(b)?.articles ?? []).toHaveLength(0);
+  });
+
+  // Test réel du 31/12 à 19:12 (Restaurant, #015) : même code.
+  it("article écrit : le bon, sans l'IA ; faute → « Tu veux dire … ? » ; référence fausse de l'IA corrigée", async () => {
+    const articles = (b: BaseBoutique) => (panierDe(b)?.articles ?? []).map((a) => `${a.quantite} ${a.nom}`);
+    for (const t of ["1 sac cabas", "Je voudrai un SAC CABAS", "Tu peux rajouter un sac cabas", "sac cabas svp"]) {
+      const b = boutiqueDemo();
+      expect((await conversation(b).dire(t)).texte, t).toMatch(/^Sac cabas : c'est ajouté/);
+      expect(articles(b), t).toEqual(["1 Sac cabas"]);
+    }
+    const b = boutiqueDemo();
+    const c = conversation(b);
+    expect((await c.dire("2 sac kabas")).texte).toBe("Tu veux dire 2 × Sac cabas ?");
+    expect(articles(b)).toEqual([]);
+    expect((await c.dire("oui")).texte).toMatch(/^Sac cabas : c'est ajouté/);
+    expect(articles(b)).toEqual(["2 Sac cabas"]);
+    expect((await c.dire("encore un sac cabas")).texte).toMatch(/c'est ajouté/);
+    expect(articles(b)).toEqual(["3 Sac cabas"]);
+    expect((await c.dire("1 robe awa rouge en M")).texte).toMatch(/^Robe Awa \(M, Rouge\) : c'est ajouté/);
+    // L'IA se trompe d'article.
+    const b2 = boutiqueDemo();
+    const r = await conversation(b2).dire("un sac cabas bien solide", { ia: [{ outils: [{ nom: "chercher_produits", args: { recherche: "robe" } }] }, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: ["M", "Rouge"], quantite: 1 } }] }] });
+    expect(r.texte).toMatch(/^Sac cabas : c'est ajouté/);
+    expect(articles(b2)).toEqual(["1 Sac cabas"]);
   });
 
   it("prix inventé ou ajout annoncé sans action : jamais envoyés", async () => {

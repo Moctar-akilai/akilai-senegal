@@ -132,6 +132,7 @@ import {
 } from "@/lib/commandes/etapes-commande";
 export { boutonsApresAjout, commandeEnCoursDepuis, empreinteArticles, incomprehension, messageAbandon, messageCommandeEnvoyee, messageLienEnAttente, messagePaiementIndisponible, questionMode, questionModePosee, recapSansQuestion, remerciement, validationDemandee, type CommandeRecente } from "@/lib/commandes/etapes-commande";
 import { MOTS_METIER } from "@/lib/commandes/mots-metier";
+import { articleAConfirmer, controlerArticle, demandeSimple, lireArticlesEcrits, texteConfirmerArticle, type ArticleCatalogue, type ArticleEcrit } from "@/lib/commandes/articles-ecrits";
 import { demandeAjout, ErreurRepriseFermee, etatReprise, motsAjoutes, QUESTION_NOUVELLE_COMMANDE, rouvrirCommande, seulementAjouts, texteAjoutImpossible, texteCommandeMiseAJour, texteRepriseFermee, texteRepriseOuverte } from "@/lib/commandes/reprise-commande";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import type { DependancesFournisseurs } from "@/lib/restaurant/paiements/fournisseurs";
@@ -192,6 +193,8 @@ export type ContexteRestaurant = {
   dernierMessage?: string | null;
   // Dernier message envoyé au client avant ce message (question posée).
   dernierSortant?: string | null;
+  // Messages échangés juste avant, du plus récent au plus ancien.
+  echanges?: string[];
   // Références déjà ajoutées pour CE message (choix de liste, appel
   // précédent) : jamais ajoutées une seconde fois sans quantité explicite.
   ajoutsMessage?: string[];
@@ -310,6 +313,8 @@ export type PiecesRestaurant = {
   // Commande existante complétée (même numéro, nouveau lien) ; phrase dite si
   // elle vient d'être payée ou acceptée.
   commandeMiseAJour?: boolean;
+  // « Tu veux dire Crispy Chicken ? » : plat non reconnu avec certitude.
+  confirmerArticle?: string | null;
   repriseFermee?: string | null;
   // Boutique : photo du produit envoyée avant le texte.
   photo?: { chemin: string; legende: string } | null;
@@ -658,6 +663,7 @@ export async function chargerContexteRestaurant(
     choixApplique,
     dernierMessage: dernier?.contenu ?? null,
     dernierSortant,
+    echanges: entree.historique.slice(0, dernier ? entree.historique.lastIndexOf(dernier) : undefined).slice(-6).reverse().map((m) => m.contenu ?? ""),
     etablissementAuto: auto,
     bascule: bascule ? { vers: etablissement.nom, livre: versLivre && !memeEtab, absents: absentsBascule } : ambigu ? { vers: etablissement.nom, livre: false, absents: [] } : null,
     accueil: (() => {
@@ -732,13 +738,13 @@ export function appliquerChoix(id: string, panier: Panier, etablissement: Etabli
   const prod = plat && /^P/.test(plat.ref) ? trouverProduit(menu, plat.ref) : null;
   if (plat && prod) {
     const o = optionsParBouton(prod, plat.choisis);
-    if ("question" in o) return { type: "article", succes: false, texte: `Option « ${o.question.groupe} » à choisir pour ${prod.nom}.`, question: { prefixe: plat.prefixe, ref: plat.ref, nom: prod.nom, choisis: plat.choisis, ...o.question } };
+    if ("question" in o) return { type: "article", succes: false, texte: `Option « ${o.question.groupe} » à choisir pour ${prod.nom}.`, question: { prefixe: plat.prefixe, ref: plat.ref, ...(plat.quantite > 1 ? { quantite: plat.quantite } : {}), nom: prod.nom, choisis: plat.choisis, ...o.question } };
     if (panier.articles.length >= LIMITES_COMMANDE.articles) return { type: "article", succes: false, texte: "Panier plein (30 lignes)." };
-    const article: ArticlePanier = { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite: 1, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque: null };
+    const article: ArticlePanier = { id: idCourt(), type: "produit", ref_id: prod.id, nom: prod.nom, quantite: plat.quantite, prix_unitaire: prod.prix + o.options.reduce((s, x) => s + x.prix, 0), options: o.options, choix: [], remarque: null };
     const ligne = ajouterArticle(panier.articles, article);
     panier.recap_empreinte = null;
     panier.recap_le = null;
-    return { type: "article", succes: true, texte: `1 × ${prod.nom} ajouté (ligne ${panier.articles.indexOf(ligne) + 1} : ${ligne.quantite} × ${ligne.nom})` };
+    return { type: "article", succes: true, texte: `${plat.quantite} × ${prod.nom} ajouté (ligne ${panier.articles.indexOf(ligne) + 1} : ${ligne.quantite} × ${ligne.nom})` };
   }
   const m = plat ? [id, plat.ref] : null;
   if (m) {
@@ -1141,20 +1147,20 @@ function trouverProduit(menu: MenuCompact, ref: string): ProduitMenu | null {
 
 // --- Plat ajouté par un bouton (vente additionnelle, « + Coca »…) ----------------
 //
-// Identifiant : [AJOUTER:|VENTE:|NOUVELLE_AVEC:]<ref>[~i.j…], où i, j… sont
+// Identifiant : [AJOUTER:|VENTE:|NOUVELLE_AVEC:]<ref>[x<quantité>][~i.j…], où i, j… sont
 // les options déjà choisies (une par groupe obligatoire à plusieurs options,
 // dans l'ordre des groupes). Test réel du 29/12 (#002) : « Ajouter ✓ » sur le
 // Thé glacé pêche (taille et glaçons obligatoires) échouait sans option, l'IA
 // reprenait la main et renvoyait le menu.
-export const REGEX_CHOIX_PLAT = /^(AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)(?:~(\d+(?:\.\d+)*))?$/i;
+export const REGEX_CHOIX_PLAT = /^(AJOUTER:|VENTE:|NOUVELLE_AVEC:)?([PF]\d+)(?:x(\d{1,2}))?(?:~(\d+(?:\.\d+)*))?$/i;
 
-export function lireChoixPlat(id: string | null | undefined): { prefixe: string; ref: string; choisis: number[] } | null {
+export function lireChoixPlat(id: string | null | undefined): { prefixe: string; ref: string; quantite: number; choisis: number[] } | null {
   const m = id ? REGEX_CHOIX_PLAT.exec(id.trim()) : null;
   if (!m) return null;
-  return { prefixe: (m[1] ?? "").toUpperCase(), ref: m[2].toUpperCase(), choisis: m[3] ? m[3].split(".").map(Number) : [] };
+  return { prefixe: (m[1] ?? "").toUpperCase(), ref: m[2].toUpperCase(), quantite: Math.min(LIMITES_COMMANDE.quantite, Math.max(1, Number(m[3]) || 1)), choisis: m[4] ? m[4].split(".").map(Number) : [] };
 }
 
-export type QuestionOption = { prefixe: string; ref: string; nom: string; choisis: number[]; groupe: string; options: { nom: string; prix: number }[] };
+export type QuestionOption = { prefixe: string; ref: string; quantite?: number; nom: string; choisis: number[]; groupe: string; options: { nom: string; prix: number }[] };
 
 // Option demandée ; `groupe` : rang du groupe dans la fiche du plat quand il
 // est connu (menu WhatsApp, commande refaite), sinon écrite librement.
@@ -1532,8 +1538,21 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
         // Quantité 1 par défaut : une quantité plus grande exige un nombre
         // écrit par le client dans son message.
         const explicite = ctx.dernierMessage == null ? true : quantiteExplicite(ctx.dernierMessage);
+        const aConfirmer: ArticleEcrit[] = [];
+        const refsDemandees = demandes.map((d) => (typeof d.ref === "string" ? d.ref.trim().toUpperCase() : ""));
         const vus = ctx.ajoutsMessage ?? (ctx.ajoutsMessage = []);
-        for (const d of demandes) {
+        for (const demandee of demandes) {
+          // Jamais un plat à la place de celui que le client a écrit.
+          const controle = controlerDemande(ctx, demandee, refsDemandees);
+          if ("erreur" in controle) {
+            erreurs.push(controle.erreur);
+            continue;
+          }
+          if ("confirmer" in controle) {
+            for (const a of controle.confirmer) if (!aConfirmer.some((y) => y.id === a.id)) aConfirmer.push(a);
+            continue;
+          }
+          const d = controle.demande;
           if (p.articles.length >= LIMITES_COMMANDE.articles) {
             erreurs.push("Panier plein (30 lignes).");
             break;
@@ -1559,11 +1578,21 @@ export async function executerOutilRestaurant(nom: string, argumentsJson: string
           if (ctx.interactifs) pieces.interactif = boutonsApresAjout(pieces.langue);
           return sortie({ succes: true, deja_ajoute: dejaAjoutes, consigne: "Ce plat est déjà dans le panier pour ce message (choix de la liste) : ne l'ajoute pas une seconde fois.", panier: etatPanier(ctx, maintenant) });
         }
-        if (ajoutes.length === 0) return sortie({ succes: false, erreur: erreurs.join(" "), plus_disponible: ctx.menu.ruptures });
+        if (aConfirmer.length) erreurs.push("Plat à confirmer par le client.");
+        const confirmer = () => {
+          if (!aConfirmer.length) return;
+          const debut = ajoutes.length ? (pieces.langue === "en" ? `Added: ${ajoutes.join(", ")}.\n\n` : `C'est ajouté : ${ajoutes.join(", ")}.\n\n`) : "";
+          pieces.confirmerArticle = debut + poserConfirmationArticle(x, aConfirmer);
+        };
+        if (ajoutes.length === 0) {
+          confirmer();
+          return sortie({ succes: false, erreur: erreurs.join(" "), plus_disponible: ctx.menu.ruptures });
+        }
         changer();
         await sauverPanier(supabase, ctx, maintenant);
         noterAction(pieces, ctx, maintenant, "ajouter");
         if (ctx.interactifs) pieces.interactif = boutonsApresAjout(pieces.langue);
+        confirmer();
         return sortie({ succes: true, ajoutes, ...(erreurs.length ? { non_ajoutes: erreurs } : {}), ...(dejaAjoutes.length ? { deja_ajoute: dejaAjoutes } : {}), panier: etatPanier(ctx, maintenant) });
       }
       if (action === "modifier" || action === "retirer") {
@@ -3127,7 +3156,7 @@ async function reponseAjoutPlat(x: ContexteExecutionRestaurant, run: ReturnType<
       const avec = o.prix ? `${o.nom} +${formaterPrix(o.prix, devise)}` : o.nom;
       return avec.length <= LIMITES_INTERACTIF.titreBouton ? avec : couper(o.nom, LIMITES_INTERACTIF.titreBouton);
     };
-    const ids = q.options.map((_, i) => `${q.prefixe}${q.ref}~${[...q.choisis, i].join(".")}`);
+    const ids = q.options.map((_, i) => `${q.prefixe}${q.ref}${q.quantite ? `x${q.quantite}` : ""}~${[...q.choisis, i].join(".")}`);
     if (ctx.interactifs) {
       pieces.interactif =
         q.options.length <= LIMITES_INTERACTIF.boutons
@@ -3141,7 +3170,7 @@ async function reponseAjoutPlat(x: ContexteExecutionRestaurant, run: ReturnType<
   if (!ap?.succes) return null;
   run.outils.push("gerer_panier");
   noterAction(pieces, ctx, maintenant, "ajouter");
-  const nom = /^1 × (.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
+  const nom = /^(?:1 × )?(.+?) ajouté/.exec(ap.texte)?.[1] ?? "";
   const refId = ctx.menu.categories.flatMap((c) => c.produits).find((y) => y.ref === plat.ref)?.id ?? ctx.menu.formules.find((f) => f.ref === plat.ref)?.id;
   // Vente additionnelle acceptée (après le récapitulatif : VENTE: ; avant :
   // AJOUTER: du plat proposé) : nouveau récapitulatif à jour.
@@ -3339,9 +3368,8 @@ export async function reponseReprise(x: ContexteExecutionRestaurant): Promise<Re
   const msg = ctx.dernierMessage ?? "";
   if (ctx.ajoutImpossible) {
     // Un plat nommé : même réponse que le bouton « Ajouter » touché trop tard.
-    const n = ` ${normaliser(msg)} `;
-    const plats = [...ctx.menu.categories.flatMap((c) => c.produits), ...ctx.menu.formules].filter((y) => n.includes(` ${normaliser(y.nom)} `));
-    if (plats.length === 1) return reponseBoutonAncien(x, run, `AJOUTER:${plats[0].ref}`, ctx.ajoutImpossible);
+    const plats = lireArticlesEcrits(msg, catalogueEcrit(ctx.menu)).certains.filter((y) => !y.indisponible);
+    if (plats.length === 1) return reponseBoutonAncien(x, run, `AJOUTER:${plats[0].id}`, ctx.ajoutImpossible);
     pieces.interactif = ctx.interactifs ? { type: "boutons", boutons: [{ id: "NOUVELLE_COMMANDE", titre: o.en ? "New order" : "Nouvelle commande" }] } : null;
     return run.fin(texteAjoutImpossible(ctx.ajoutImpossible, numeroCourt(ctx.ajoutImpossible.numero), o));
   }
@@ -3351,6 +3379,110 @@ export async function reponseReprise(x: ContexteExecutionRestaurant): Promise<Re
   await run.exec("consulter_menu");
   pieces.etapePosee = "articles";
   return run.fin(texteRepriseOuverte(numeroCourt(ctx.reprise.numero), ctx.panier.articles.reduce((s, a) => s + a.quantite, 0), o));
+}
+
+// --- Plats écrits librement (src/lib/commandes/articles-ecrits.ts) -----------------
+
+const tousLesPlats = (menu: MenuCompact) => [...menu.categories.flatMap((c) => c.produits), ...menu.formules];
+function catalogueEcrit(menu: MenuCompact): ArticleCatalogue[] {
+  return [...tousLesPlats(menu).map((y) => ({ id: y.ref, nom: y.nom })), ...menu.ruptures.map((nom) => ({ id: `RUPTURE:${nom}`, nom, indisponible: true }))];
+}
+
+// Référence transmise par l'IA comparée au message du client : corrigée,
+// refusée ou à confirmer.
+function controlerDemande(ctx: ContexteRestaurant, d: DemandeArticle, refs: string[]): { demande: DemandeArticle } | { erreur: string } | { confirmer: ArticleEcrit[] } {
+  const ref = typeof d.ref === "string" ? d.ref.trim().toUpperCase() : "";
+  const plat = tousLesPlats(ctx.menu).find((y) => y.ref === ref);
+  if (!plat || !ctx.dernierMessage || lireChoixPlat(ctx.choix)?.ref === ref) return { demande: d };
+  const catalogue = catalogueEcrit(ctx.menu);
+  const ecrits = lireArticlesEcrits(ctx.dernierMessage, catalogue).certains;
+  const formule = ctx.menu.formules.find((f) => f.ref === ref);
+  if (formule && Array.isArray(d.choix)) {
+    // Choix de la formule : ceux que le client a écrits.
+    const choix = d.choix.map((c) => String(c).trim().toUpperCase());
+    for (const etape of formule.etapes) {
+      const possibles = etape.choix.map((c) => c.ref);
+      for (const voulu of ecrits.filter((e) => possibles.includes(e.id) && !choix.includes(e.id))) {
+        const i = choix.findIndex((c) => possibles.includes(c) && !ecrits.some((e) => e.id === c));
+        if (i >= 0) choix[i] = voulu.id;
+      }
+    }
+    // « Le menu avec un Classic Burger ».
+    if (/\b(menu|formule)\b/.test(normaliser(ctx.dernierMessage)) && !ecrits.some((e) => /^F/.test(e.id)) && ecrits.some((e) => choix.includes(e.id))) return { demande: { ...d, choix } };
+    d = { ...d, choix };
+  }
+  const prod = trouverProduit(ctx.menu, ref);
+  const options = new Set(["sans", "avec", "taille", "grand", "grande", "petit", "petite", "moyen", "moyenne", ...(prod?.options ?? []).flatMap((g) => [g.nom, ...g.options.map((o) => o.nom)]).flatMap((n) => normaliser(n).split(" "))]);
+  const quantite = Math.max(1, Number(d.quantite) || 1);
+  const c = controlerArticle({ id: ref, nom: plat.nom, quantite }, ctx.dernierMessage, catalogue, { echanges: ctx.echanges ?? (ctx.dernierSortant ? [ctx.dernierSortant] : []), connus: (m) => options.has(m), dejaPris: refs });
+  if ("ok" in c) return { demande: d };
+  console.warn("[assistant] Plat transmis par l'IA différent de celui écrit", { ref, ...("remplacer" in c ? { corrige: c.remplacer.id } : {}) });
+  if ("indisponible" in c) return { erreur: `${c.indisponible} n'est plus disponible aujourd'hui. Dis-le au client, n'ajoute aucun autre plat à la place.` };
+  if ("confirmer" in c) return { confirmer: c.confirmer };
+  return { demande: { ...d, ref: c.remplacer.id, quantite: c.remplacer.quantite } };
+}
+
+function poserConfirmationArticle(x: Pick<ContexteExecutionRestaurant, "ctx" | "pieces">, articles: ArticleEcrit[]): string {
+  const { ctx, pieces } = x;
+  const en = pieces.langue === "en";
+  const id = (a: ArticleEcrit) => `AJOUTER:${a.id}${a.quantite > 1 ? `x${a.quantite}` : ""}`;
+  if (ctx.interactifs)
+    pieces.interactif =
+      articles.length === 1
+        ? { type: "boutons", boutons: [{ id: id(articles[0]), titre: en ? "Yes, add it" : "Oui, l'ajouter" }, { id: "MENU", titre: en ? "See the menu" : "Voir le menu" }] }
+        : { type: "liste", bouton: en ? "Choose" : "Choisir", items: articles.slice(0, LIMITES_INTERACTIF.lignes).map((a) => ({ id: id(a), titre: couper(a.nom, LIMITES_INTERACTIF.titreLigne) })) };
+  const texteQuestion = texteConfirmerArticle(articles, { tu: !!ctx.tutoiement, en });
+  return ctx.interactifs || articles.length === 1 ? texteQuestion : `${texteQuestion}\n${articles.map((a) => `• ${a.nom}`).join("\n")}`;
+}
+
+// « Tu peux rajouter un crispy chicken », « 1 crispy chicken » : plat ajouté
+// par le serveur, sans l'IA ; au moindre doute, le client confirme. null :
+// message plus long, plusieurs plats ou formule à composer (IA, contrôlée par
+// controlerDemande).
+export async function reponseArticlesEcrits(x: ContexteExecutionRestaurant): Promise<ReponseServeur | null> {
+  const { ctx, pieces, maintenant, supabase } = x;
+  const msg = ctx.dernierMessage?.trim() ?? "";
+  if (!msg || !ctx.interactifs || ctx.choix || ctx.choixApplique || ctx.flowTermine || ctx.tableDetectee || ctx.panierAbandonne || ctx.commandeEnCours || ctx.ajoutImpossible) return null;
+  if ((ctx.candidats?.length ?? 0) > 1 && !ctx.panier.etablissement_choisi) return null;
+  if (messagePauseRestaurant(ctx, maintenant, pieces.langue)) return null;
+  const etape = etapeAttendueValide(ctx.panier, maintenant) ?? (!ctx.panier.mode && questionModePosee(ctx.dernierSortant) ? "mode" : null);
+  if (etape && !["articles", "vente", "confirmation"].includes(etape) && !demandeAjout(msg)) return null;
+  const run = execution(x);
+  const catalogue = catalogueEcrit(ctx.menu);
+  const attendu = articleAConfirmer(ctx.dernierSortant, catalogue);
+  const lecture = lireArticlesEcrits(msg, catalogue);
+  let article: ArticleEcrit | null = null;
+  if (attendu && !lecture.certains.length) {
+    if (reponseOui(msg)) article = attendu;
+    else if (reponseNon(msg)) {
+      await run.exec("consulter_menu");
+      return run.fin(ton(ctx, pieces.langue)("D'accord ! Écris-moi le plat que tu veux, ou choisis-le dans le menu 👇", "D'accord ! Écrivez-moi le plat que vous voulez, ou choisissez-le dans le menu 👇", "Okay! Write me the dish you want, or pick it from the menu 👇"));
+    }
+  }
+  if (!article) {
+    if (!demandeSimple(msg, lecture) || demandeMenuSeule(msg, ctx.menu)) return null;
+    if (lecture.doutes.length) {
+      // « Une boisson », « un burger » : une catégorie, pas un plat mal écrit.
+      const categories = ctx.menu.categories.flatMap((c) => normaliser(c.nom).split(" ")).map((m) => m.replace(/s$/, ""));
+      if (lecture.certains.length || lecture.doutes.some((d) => d.indisponible) || motsAjoutes(msg).every((m) => categories.includes(m.replace(/s$/, "")))) return null;
+      return run.fin(poserConfirmationArticle(x, lecture.doutes));
+    }
+    if (lecture.certains.length !== 1) return null;
+    article = lecture.certains[0];
+    // Plat déjà au panier, écrit seul (« Burger royal ») : pas forcément un
+    // de plus.
+    const deja = tousLesPlats(ctx.menu).find((y) => y.ref === article!.id)?.id;
+    if (ctx.panier.articles.some((a) => a.ref_id === deja) && !demandeAjout(msg) && !quantiteExplicite(msg) && !/^(un|une)\b/.test(normaliser(msg))) return null;
+  }
+  if (article.indisponible || !/^P/.test(article.id)) return null;
+  const choix = `AJOUTER:${article.id}${article.quantite > 1 ? `x${article.quantite}` : ""}`;
+  const ap = appliquerChoix(choix, ctx.panier, ctx.etablissement, ctx.menu, ctx.contact.memoire);
+  if (!ap || (!ap.succes && !ap.question)) return null;
+  if (ap.succes) {
+    ctx.ajoutsMessage?.push(article.id);
+    await sauverPanier(supabase, ctx, maintenant);
+  }
+  return reponseAjoutPlat(x, run, choix, ap);
 }
 
 async function ajouterACommandeEnCours(x: ContexteExecutionRestaurant, run: Execution, ref: string): Promise<ReponseServeur | null> {
@@ -3708,6 +3840,7 @@ export function reponseDirecteApresOutils(ctx: ContexteRestaurant, pieces: Piece
     pieces.etapePosee = "confirmation";
     return pieces.recap;
   }
+  if (pieces.confirmerArticle) return pieces.confirmerArticle;
   if (pieces.repriseFermee) {
     pieces.interactif = ctx.interactifs && ctx.panier.articles.length ? boutonsApresAjout(pieces.langue) : null;
     return pieces.repriseFermee.trim();

@@ -348,7 +348,7 @@ const geocoder = (async (t: string) => {
 }) as never;
 const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
 
-type Tour = { client: string; metadonnees?: Record<string, unknown> };
+type Tour = { client: string; metadonnees?: Record<string, unknown>; ia?: { nom: string; args: unknown }[] };
 async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean; pause?: string; seul?: boolean } = {}) {
   const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
   remplirDemo(b, { paiementConnecte: opts.stripe === false ? null : "stripe" });
@@ -384,7 +384,9 @@ async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?
       { gestionnaireId: G, contactId: CONTACT, googleCalendarConnecte: false, capacites: CAPACITES_WHATSAPP, fuseau: "Europe/Paris", maintenant, supabase: b.client(), restaurant: ctx ?? undefined, depsRestaurant: deps },
       {
         creerCompletion: async () => {
-          throw new Error("aucun appel à OpenAI attendu");
+          const a = t.ia?.shift();
+          if (!a) throw new Error("aucun appel à OpenAI attendu");
+          return { choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: a.nom, arguments: JSON.stringify(a.args) } }] } }] } as never;
         },
       }
     );
@@ -450,6 +452,57 @@ describe("rejeu du 31/12 à 13:00 : adresse écrite dans une phrase", () => {
       expect(sorties[1].texte, client).toMatch(/restaurant de Toulouse Capitole/);
       expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE, mode: "livraison" });
     }
+  });
+});
+
+// Test réel du 31/12 de 19:10 à 19:12 (#015) : l'IA a transmis la référence du
+// Double Cheese pour « 1 crispy chicken », le serveur l'a ajouté tel quel.
+describe("rejeu du 31/12 à 19:12 : le plat écrit, jamais un autre", () => {
+  const debut: Tour[] = [{ client: "je veux commander" }, { client: "À emporter", metadonnees: { interactif_choix: "À emporter (MODE:a_emporter)" } }];
+  const articles = (b: BaseMemoire) => ((b.table("restaurant_paniers").find((p) => p.statut === "actif")?.articles ?? []) as { nom: string; quantite: number }[]).map((a) => `${a.quantite} ${a.nom}`);
+  const ecrire = async (...t: (string | Tour)[]) => {
+    const r = await converser([...debut, ...t.map((x) => (typeof x === "string" ? { client: x } : x))], { seul: true });
+    return { articles: articles(r.b), sorties: r.sorties.slice(2) };
+  };
+
+  it("les trois phrases et leurs variantes : Crispy Chicken ajouté sans l'IA", async () => {
+    for (const t of ["1 crispy chicken", "un crispy chicken", "CRISPY CHICKEN", "Tu peux rajouter un crispy chicken", "tu peux rajouté 1 Crispy chicken ?", "encore un crispy chicken stp"]) {
+      const r = await ecrire(t);
+      expect(r.articles, t).toEqual(["1 Crispy Chicken"]);
+      expect(r.sorties[0].texte, t).toBe("Crispy Chicken : c'est ajouté à ton panier. Tu veux autre chose ?");
+    }
+    expect((await ecrire("1 crispy chicken", "encore un crispy chicken")).articles).toEqual(["2 Crispy Chicken"]);
+    expect((await ecrire("deux crispy chicken")).articles).toEqual(["2 Crispy Chicken"]);
+  });
+
+  it("faute ou nom incomplet : « Tu veux dire … ? », rien n'est ajouté avant le oui", async () => {
+    const doute = await ecrire("2 cripsy chiken");
+    expect(doute.articles).toEqual([]);
+    expect(doute.sorties[0]).toMatchObject({ texte: "Tu veux dire 2 × Crispy Chicken ?", interactif: { boutons: [{ id: expect.stringMatching(/^AJOUTER:P\d+x2$/), titre: "Oui, l'ajouter" }, { id: "MENU" }] } });
+    const id = (doute.sorties[0].interactif as { boutons: { id: string }[] }).boutons[0].id;
+    expect((await ecrire("2 cripsy chiken", "oui")).articles).toEqual(["2 Crispy Chicken"]);
+    expect((await ecrire("2 cripsy chiken", { client: "Oui, l'ajouter", metadonnees: { interactif_choix: `Oui, l'ajouter (${id})` } })).articles).toEqual(["2 Crispy Chicken"]);
+    const non = await ecrire("1 cripsy chiken", "non");
+    expect(non.articles).toEqual([]);
+    expect(non.sorties[1].texte).toMatch(/^D'accord ! Écris-moi le plat/);
+    const plusieurs = await ecrire("un cheese");
+    expect(plusieurs.sorties[0]).toMatchObject({ interactif: { type: "liste", items: [{ titre: "Cheese Burger" }, { titre: "Double Cheese" }] } });
+  });
+
+  it("plat à options : la question d'abord, la quantité est gardée", async () => {
+    const r = await ecrire("2 cola zéro");
+    expect(r.articles).toEqual([]);
+    expect(r.sorties[0].texte).toMatch(/pour ton Cola zéro \?$/);
+    expect((r.sorties[0].interactif as { boutons: { id: string }[] }).boutons[0].id).toMatch(/^AJOUTER:P\d+x2~0$/);
+  });
+
+  it("l'IA transmet la référence d'un autre plat ou d'une formule : corrigée, ou confirmation demandée", async () => {
+    const ajout = (ref: string, plus = {}) => [{ nom: "gerer_panier", args: { action: "ajouter", ref, quantite: 1, ...plus } }];
+    expect((await ecrire({ client: "1 crispy chicken bien croustillant", ia: ajout("P3") })).articles).toEqual(["1 Crispy Chicken"]);
+    expect((await ecrire({ client: "1 crispy chicken bien croustillant", ia: ajout("F2") })).articles).toEqual(["1 Crispy Chicken"]);
+    const kebab = await ecrire({ client: "un kebab bien garni", ia: ajout("P3") });
+    expect(kebab.articles).toEqual([]);
+    expect(kebab.sorties[0].texte).toBe("Tu veux dire Double Cheese ?");
   });
 });
 

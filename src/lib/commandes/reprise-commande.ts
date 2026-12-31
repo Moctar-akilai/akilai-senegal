@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ajoutCommandePossible, idCourt, memeArticle, normaliser, type ArticlePanier, type Commande, type StatutCommande } from "@/lib/restaurant/commandes-commun";
 import { nombreEt } from "@/lib/pluriel";
+import { motsHorsDemande } from "./articles-ecrits";
 import type { MotsMetier } from "./mots-metier";
 
 // ============================================================================
@@ -43,19 +44,16 @@ export function demandeAjout(t: string | null | undefined): boolean {
   // Autre chose que des articles : adresse, code, heure, nom, paiement…
   if (/\b(adresse|codes?|etage|digicode|interphone|telephone|numero|payer|paye|paiement|heures?|minutes?|allergi\w*|prenom|mon nom|recu|facture|annul\w*)\b/.test(n)) return false;
   return (
-    /\b(r?ajoute[rsz]?|j ai (juste )?oublie|j avais oublie|i forgot|add)\b/.test(n) ||
+    /\b(r?aj+out+\w*|j ai (juste )?oubli\w*|j avais oubli\w*|i forgot|add)\b/.test(n) ||
     /\b(completer?|modifier|changer) (ma|la) commande\b/.test(n) ||
-    /^(ah |et |oui |ok |stp )*(encore|aussi) (un|une|des|du|de la|\d+)\b/.test(n) ||
-    /\bje (veux|voudrais|prends|prendrais|prendrai|voulais) (aussi|encore|en plus)\b/.test(n)
+    /^(ah |et |oui |ok |stp )*(encore|aussi) (un|une|des|du|de la|deux|trois|\d+)\b/.test(n) ||
+    /\bje (veux|voudrais?|prends|prendrais|prendrai|voulais) (aussi|encore|en plus)\b/.test(n)
   );
 }
 
-const MOTS_AJOUT = new Set(
-  "je j ai avais veux voudrais voulais aimerais souhaite peux on peut est ce que qu il possible de d du des la le les l un une deux et ah oh oui ok non stp svp s te vous plait bonjour bonsoir salut merci mince zut juste aussi encore en plus a au ma mon mes cette commande panier dedans dessus rajouter rajoute rajoutes rajoutez ajouter ajoute ajoutes ajoutez oublie oublier completer complete modifier changer prendre prends prendrais prendrai mettre article articles produit produits plat plats chose choses truc trucs autre autres quelque quelques me tu i forgot add to my order something some items please".split(" ")
-);
 // Ce que le client nomme, une fois la demande d'ajout retirée ; [] : il veut
 // voir les articles.
-export const motsAjoutes = (t: string) => normaliser(t).split(" ").filter((m) => m && !MOTS_AJOUT.has(m));
+export const motsAjoutes = motsHorsDemande;
 
 const estOffert = (a: ArticlePanier) => a.prix_unitaire === 0 && / \(offert\)$/.test(a.nom);
 export const articlesPayants = (articles: ArticlePanier[] | null | undefined) => (articles ?? []).filter((a) => !estOffert(a));
