@@ -6,7 +6,7 @@
 // ============================================================================
 
 import { couper, formaterPrix, type Devise } from "@/lib/commandes/prix-commun";
-import { adresseComplete, numeroCourt, type AdresseLivraison, type ArticlePanier, type Commande, type ModeCommande, type ModePaiement, type OptionChoisie } from "@/lib/restaurant/commandes-commun";
+import { adresseComplete, LIMITES_COMMANDE, numeroCourt, type AdresseLivraison, type ArticlePanier, type Commande, type ModeCommande, type ModePaiement, type OptionChoisie } from "@/lib/restaurant/commandes-commun";
 import { PHRASE_REMBOURSEMENT, type TypeMessageSuivi } from "@/lib/restaurant/suivi-messages-commun";
 import { cleVariante, disponible, normaliser, prixVariante, type Produit, type Variante } from "./catalogue-commun";
 
@@ -96,6 +96,14 @@ export function varianteChoisie(p: Produit, choix: number[]): Variante | null {
   return variantesVendables(p).find((v) => (p.axes.length ? cleVariante(v.valeurs) === cle : true)) ?? null;
 }
 
+// Choix gardé dans l'identifiant d'un bouton : les valeurs elles-mêmes, pas
+// leur rang (un bouton d'un ancien message reste juste si l'ordre change).
+export const idVariante = (p: Produit, choix: number[]) => `VARIANTE:${p.id}:${cleVariante(choix.map((i, a) => p.axes[a].valeurs[i]))}`;
+export function choixDepuisId(p: Produit, cle: string): number[] | null {
+  const choix = cle ? cle.split("|").map((c, a) => p.axes[a]?.valeurs.findIndex((v) => cleVariante([v]) === c) ?? -1) : [];
+  return choix.includes(-1) ? null : choix;
+}
+
 // Valeurs écrites librement (« rouge en 42 », « la M ») : les
 // caractéristiques reconnues, null pour les autres. Une valeur n'est retenue
 // que si une seule valeur de la caractéristique correspond (la plus longue
@@ -114,6 +122,47 @@ export function valeursCitees(p: Produit, texte: string): (number | null)[] {
       });
     return trouvees.length === 1 ? trouvees[0].i : null;
   });
+}
+
+// --- Présentation d'un article ---------------------------------------------------
+
+// Description de quelques mots sans ponctuation (« slim ») : elle complète le
+// nom (« Manteau slim ») ; plus longue, elle s'affiche en dessous.
+export function presentation(p: Pick<Produit, "nom" | "description">): { titre: string; description: string | null } {
+  const d = p.description?.trim() || null;
+  const courte = !!d && d.length <= 24 && d.split(/\s+/).length <= 3 && !/[.,;:!?()\n]/.test(d);
+  if (!courte) return { titre: p.nom, description: d };
+  return { titre: ` ${normaliser(p.nom)} `.includes(` ${normaliser(d)} `) ? p.nom : `${p.nom} ${d}`, description: null };
+}
+
+export function questionAxe(nom: string): string {
+  const n = nom.trim().toLowerCase();
+  if (/^(taille|pointure|couleur|matière|matiere|longueur|largeur|capacité|capacite|version|finition|coupe|forme|contenance|senteur)$/.test(n)) return `Quelle ${n} veux-tu ?`;
+  if (/^(modèle|modele|format|parfum|motif|style|poids|coloris)$/.test(n)) return `Quel ${n} veux-tu ?`;
+  return `Quel choix veux-tu pour « ${nom.trim()} » ?`;
+}
+
+// « Bienvenue chez Awa Mode ! » (nom déjà écrit « Chez Awa Mode » compris).
+export const bienvenue = (boutique: string) => `Bienvenue chez ${boutique.trim().replace(/^chez\s+/i, "")} !`;
+
+// --- Panier -----------------------------------------------------------------------
+
+// Prix, nom et disponibilité relus en base : un article épuisé est retiré,
+// une quantité trop grande est ramenée à ce qui reste ; avis = à dire au client.
+export function actualiserArticles(articles: ArticlePanier[], produits: Map<string, Produit>, jour: string, devise: Devise): { articles: ArticleBoutique[]; avis: string[] } {
+  const avis: string[] = [];
+  const restants = articles.filter(estArticleBoutique).flatMap((a) => {
+    const produit = produits.get(a.ref_id);
+    const v = produit?.statut === "en_vente" ? produit.variantes.find((x) => x.id === a.variante_id && vendable(produit, x)) : undefined;
+    if (!produit || !v) {
+      avis.push(`Je n'ai plus de ${libelleArticle(a)}, je l'ai retiré de ton panier.`);
+      return [];
+    }
+    const max = produit.suivi_stock ? disponible(v) : LIMITES_COMMANDE.quantite;
+    if (a.quantite > max) avis.push(`Il ne me reste que ${max} × ${libelleArticle(a)}, j'ai ajusté ton panier.`);
+    return [articlePour(produit, v, Math.min(a.quantite, max), jour, devise, a.id)];
+  });
+  return { articles: restants, avis };
 }
 
 // Article du panier pour une variante. Le prix est toujours relu en base.
@@ -143,8 +192,8 @@ export function demandeCatalogue(t: string | null | undefined): boolean {
   if (/\bma commande\b/.test(n) && !/\b(passer|faire) ma commande\b/.test(n)) return false;
   return (
     /\b(je (veux|voudrais|souhaite|souhaiterais|aimerais) (commander|acheter)|passer (une |ma )?commande|faire (une |ma )?commande|j aimerais (commander|acheter))$/.test(n) ||
-    /\b(voir|montre|montrez|envoie|envoyez)\b.*\b(catalogue|produits|articles|collection|boutique|nouveautes)\b/.test(n) ||
-    /^(le |votre |ton )?(catalogue|produits|articles|collection|boutique)$/.test(n) ||
+    /\b(voir|montre|montrez|envoie|envoyez)\b.*\b(catalogue|produits|articles|collection|boutique|nouveautes|menu)\b/.test(n) ||
+    /^(le |votre |ton )?(catalogue|produits|articles|collection|boutique|menu)$/.test(n) ||
     /\b(vous vendez quoi|tu vends quoi|vous avez quoi|t as quoi|qu est ce que (vous|tu) (avez|as|vendez|vends|proposez|proposes))\b/.test(n)
   );
 }

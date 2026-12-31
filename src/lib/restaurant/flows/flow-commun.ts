@@ -113,11 +113,11 @@ const libelleGroupe = (nom: string, suffixe: string) => `${couperFlow(nom, LIMIT
 // Image transparente 1 × 1 (Image cachée quand le plat n'a pas de photo).
 export const IMAGE_VIDE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-const couperFlow = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
+export const couperFlow = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 
-type Option = { id: string; title: string; description?: string; image?: string };
-const champ = (type: string, exemple: unknown) => ({ type, __example__: exemple });
-const tableau = (exemple: Option[]) => ({
+export type Option = { id: string; title: string; description?: string; image?: string };
+export const champ = (type: string, exemple: unknown) => ({ type, __example__: exemple });
+export const tableau = (exemple: Option[]) => ({
   type: "array",
   items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, description: { type: "string" }, image: { type: "string" } } },
   __example__: exemple,
@@ -195,7 +195,7 @@ const EXEMPLE_LISTE: ElementListe[] = [
 // Écran fait d'une seule liste de navigation (Meta : aucun autre composant,
 // pas de Footer, jamais terminal) ; le libellé de la liste sert de titre et de
 // confirmation (« ✓ Burger Royal ajouté »).
-function ecranListeJson(id: string, titre: string) {
+export function ecranListeJson(id: string, titre: string) {
   return {
     id,
     title: titre,
@@ -528,7 +528,7 @@ export type CommandeFlow = { ref: string; titre: string; description: string };
 export const CATEGORIE_DERNIERES = "dernieres";
 export const estRefDerniere = (ref: string) => /^D\d{1,2}$/i.test(ref);
 
-function element(id: string, titre: string, payload: Record<string, string>, opts: { description?: string; metadata?: string; image?: string; fin?: string; finDescription?: string } = {}): ElementListe {
+export function element(id: string, titre: string, payload: Record<string, string>, opts: { description?: string; metadata?: string; image?: string; fin?: string; finDescription?: string } = {}): ElementListe {
   const L = LIMITES_FLOW.liste;
   const fin = { ...(opts.fin ? { title: couperFlow(opts.fin, L.fin) } : {}), ...(opts.finDescription ? { description: couperFlow(opts.finDescription, L.fin) } : {}) };
   return {
@@ -563,12 +563,12 @@ export function contientEmoji(texte: string): boolean {
 // Bloc « start » d'une ligne sans photo : icône des couverts (verte, PNG
 // embarqué) plutôt qu'une image vide, que WhatsApp affiche en carré blanc
 // (test du 29/12).
-export function harmoniserListe(elements: ElementListe[]): ElementListe[] {
+export function harmoniserListe(elements: ElementListe[], icone: string = ICONE_COUVERTS): ElementListe[] {
   const avecDebut = elements.some((e) => e.start);
   const avecFin = elements.some((e) => e.end);
   return elements.map((e) => ({
     ...e,
-    ...(avecDebut && !e.start ? { start: { image: ICONE_COUVERTS } } : {}),
+    ...(avecDebut && !e.start ? { start: { image: icone } } : {}),
     ...(avecFin && !e.end ? { end: { title: FIN_NEUTRE } } : {}),
   }));
 }

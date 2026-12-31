@@ -217,6 +217,16 @@ export function exempleValeurs(axe: { nom: string; libre?: boolean }): string {
   return nom ? EXEMPLES_AXES[nom] : "Valeur 1, Valeur 2";
 }
 
+// Tailles en lettres, de la plus petite à la plus grande.
+const RANG_TAILLE = new Map([["xxxs", "3xs"], ["xxs", "2xs"], ["xs"], ["s"], ["m"], ["l"], ["xl"], ["xxl", "2xl"], ["xxxl", "3xl"], ["xxxxl", "4xl"], ["5xl"], ["6xl"]].flatMap((noms, i) => noms.map((n) => [n, i] as const)));
+
+// Ordre d'affichage des valeurs : S, M, L, XL quand toutes sont des tailles en
+// lettres, sinon l'ordre saisi. Jamais l'ordre alphabétique.
+export function ordonnerValeurs(valeurs: string[]): string[] {
+  const rang = (v: string) => RANG_TAILLE.get(normaliser(v).replace(/ /g, ""));
+  return valeurs.every((v) => rang(v) !== undefined) ? [...valeurs].sort((a, b) => rang(a)! - rang(b)!) : valeurs;
+}
+
 // Toutes les combinaisons des caractéristiques, dans l'ordre (la dernière
 // varie le plus vite). Une variante existante garde ses réglages.
 export function combinaisons(axes: Axe[]): string[][] {

@@ -21,6 +21,8 @@ import {
 } from "@/lib/commerce/catalogue";
 import { enregistrerReglagesBoutique, soumettreModelesBoutique } from "@/lib/commerce/reglages";
 import { accepterCommande, changerStatutCommande, enregistrerLivreur, ErreurCommande, marquerPayee, marquerRemboursee, refuserCommande, renvoyerCourse } from "@/lib/restaurant/commandes";
+import { apercuFlowBoutique, numeroBoutique, publierFlowBoutique } from "@/lib/commerce/flow";
+import { ErreurFlow } from "@/lib/restaurant/flows/flows";
 import { ErreurMenu } from "@/lib/restaurant/menu";
 import { connecterComptePaiement, deconnecterComptePaiement, enregistrerClePubliable, ErreurPaiement } from "@/lib/restaurant/paiements/paiements";
 import { exigerBoutique } from "@/lib/commerce/catalogue";
@@ -41,6 +43,7 @@ export async function traiterActionCommerce(action: string, body: Record<string,
   } catch (e) {
     if (e instanceof ErreurCatalogue) return NextResponse.json({ ok: false, error: e.message, details: e.champ ? { champ: e.champ } : undefined }, { status: e.statut });
     if (e instanceof ErreurCommande || e instanceof ErreurPaiement || e instanceof ErreurMenu) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
+    if (e instanceof ErreurFlow) return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
     console.error("[commerce] Action en erreur", { action, erreur: (e as Error)?.message });
     return NextResponse.json({ ok: false, error: "Une erreur est survenue. Réessayez." }, { status: 500 });
   }
@@ -62,6 +65,10 @@ async function executer(action: string, body: Record<string, unknown>, g: string
       if (numero) after(() => soumettreModelesBoutique(s, g, numero));
       return undefined;
     }
+    case "commerce.flow.publier":
+      return publierFlowBoutique(s, g, await numeroBoutique(s, g, body.etablissement_id));
+    case "commerce.flow.apercu":
+      return apercuFlowBoutique(s, g, await numeroBoutique(s, g, body.etablissement_id));
     case "commerce.commande.accepter":
       return accepterCommande(s, g, body);
     case "commerce.commande.refuser":

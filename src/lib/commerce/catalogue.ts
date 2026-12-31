@@ -21,6 +21,8 @@ import {
   type ProduitSaisi,
   type Rayon,
   type Variante,
+  ordonnerValeurs,
+  type Axe,
 } from "./catalogue-commun";
 import { DELAI_ACCEPTATION_BOUTIQUE } from "./commande-commun";
 import { analyserImport, csvCatalogue, lireCorrespondance, lireTableau } from "./import-commun";
@@ -147,11 +149,19 @@ export async function lireRayons(supabase: SupabaseClient, gestionnaireId: strin
 
 const nombre = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 function versProduit(l: Record<string, unknown>, variantes: Variante[]): Produit {
+  const axes = ((l.axes ?? []) as Axe[]).map((a) => ({ ...a, valeurs: ordonnerValeurs(a.valeurs) }));
+  // Même ordre pour les variantes : celui des valeurs, caractéristique par caractéristique.
+  const rangs = (v: Variante) => axes.map((a, i) => a.valeurs.findIndex((x) => memeTexte(x, v.valeurs[i] ?? "")));
+  const comparer = (a: Variante, b: Variante) => {
+    const rb = rangs(b);
+    return rangs(a).map((r, i) => r - rb[i]).find((d) => d !== 0) ?? a.position - b.position;
+  };
   return {
     ...(l as unknown as Produit),
+    axes,
     prix: Number(l.prix),
     prix_barre: nombre(l.prix_barre),
-    variantes: variantes.map((v) => ({ ...v, prix: nombre(v.prix) })).sort((a, b) => a.position - b.position),
+    variantes: variantes.map((v) => ({ ...v, prix: nombre(v.prix) })).sort(comparer),
   };
 }
 

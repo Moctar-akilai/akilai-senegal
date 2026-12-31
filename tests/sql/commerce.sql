@@ -1,9 +1,10 @@
--- Essai des migrations 082 à 085 sur une base vide (tests/sql/essai.sh).
+-- Essai des migrations 082 à 087 sur une base vide (tests/sql/essai.sh).
 \set ON_ERROR_STOP 1
 create role anon; create role authenticated; create role service_role;
 create schema auth; create function auth.uid() returns uuid language sql as 'select null::uuid';
 create schema storage; create table storage.buckets(id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
 create table profils(id uuid primary key);
+create table channel_accounts(id uuid primary key);
 create table restaurant_etablissements(id uuid primary key default gen_random_uuid(), gestionnaire_id uuid, nom text, channel_account_id uuid, commandes_actives boolean not null default false, preparation_minutes int default 20, intervalle_retrait_minutes int default 15, delai_acceptation_minutes int not null default 10, cadence_max_par_creneau int, livraison jsonb default '{}', paiement jsonb default '{}', paiement_connecte text);
 create table restaurant_paniers(id uuid primary key default gen_random_uuid(), statut text default 'actif', derniere_activite_le timestamptz default now(), etape_attendue text);
 create table mouvements_credits(id uuid primary key default gen_random_uuid(), module text);
@@ -25,6 +26,8 @@ create function restaurant_a_traiter() returns boolean language sql as $$
 $$;
 \i supabase/migration_085_commerce_commandes.sql
 \i supabase/migration_085_commerce_commandes.sql
+\i supabase/migration_087_commerce_flow.sql
+\i supabase/migration_087_commerce_flow.sql
 
 insert into profils values ('00000000-0000-4000-8000-000000000001'), ('00000000-0000-4000-8000-000000000002');
 insert into restaurant_etablissements(id, gestionnaire_id, nom, metier) values

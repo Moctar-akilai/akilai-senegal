@@ -1,101 +1,19 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { CAPACITES_WHATSAPP } from "@/lib/canaux/whatsapp";
-import type { Conversation } from "@/lib/canaux/conversations";
-import { chargerCommerce, montantsEcrits, type DependancesCommerce } from "@/lib/assistant/commerce";
-import { genererReponseAssistant } from "@/lib/assistant/ia";
-import { repondreAuClient, type AutomatisationAssistant } from "@/lib/assistant/repondre";
+import { chargerCommerce, montantsEcrits } from "@/lib/assistant/commerce";
 import { dureeCourte, MODELES_BOUTIQUE } from "@/lib/commerce/commande-commun";
 import { enregistrerReglagesBoutique } from "@/lib/commerce/reglages";
-import type { Interactif } from "@/lib/commandes/interactifs";
 import { accepterCommande, changerStatutCommande, creerCommande, refuserCommande, traiterTachesBoutiques } from "@/lib/restaurant/commandes";
 import { lirePageCheckout } from "@/lib/restaurant/paiements/checkout";
 import { compteAvecCles, connecterComptePaiement } from "@/lib/restaurant/paiements/paiements";
 import { traiterNotification, traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
+import { conversation, DEBUT, INTERDITS, net } from "./boutique-conversation";
 import { B, BASKET, BaseBoutique, boutiqueDemo, CONTACT, CONV, G, idVariante, NUMERO, ROBE, SAC } from "./boutique-demo";
 
 // Module Commerce, étape C2 : la vraie chaîne de l'assistant (repondreAuClient
 // → chargerCommerce → ia.ts), avec une IA simulée ou interdite.
 
 process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? randomBytes(32).toString("base64");
-const DEBUT = Date.parse("2026-12-30T10:00:00Z");
-const AUTOMATISATION = {
-  id: "88888888-8888-4888-8888-888888888888", gestionnaire_id: G, statut: "actif", nom: "Awa", prompt: "", ton: "amical",
-  outil_faq_actif: true, outil_prise_rdv_actif: false, outil_transfert_humain_actif: true, outil_infos_pratiques_actif: false, sujets_sensibles: [], delai_reprise_ia_minutes: 120,
-} satisfies AutomatisationAssistant;
-
-type Appel = { outils?: { nom: string; args: unknown }[]; texte?: string };
-const net = (t: string) => t.replace(/[\u00a0\u202f]/g, " ");
-// Mots qu'un client ne doit jamais lire.
-const INTERDITS = /\b(vous|votre|vos|nous|notre|l'équipe|équipe|stock|réserv\w*|tableau de bord|système|valid\w*|outil|cuisine|commerçant)\b/i;
-
-function conversation(b: BaseBoutique, opts: { deps?: DependancesCommerce; conv?: string } = {}) {
-  let instant = DEBUT;
-  const envois: { texte: string; interactif?: Interactif; photo?: string; carte?: string }[] = [];
-  const invites: string[] = [];
-  async function dire(texte: string, o: { choix?: string; position?: { latitude: number; longitude: number }; ia?: Appel[]; plusTard?: number } = {}) {
-    instant += (o.plusTard ?? 0) + 20_000;
-    const le = new Date(instant);
-    const conv = opts.conv ?? CONV;
-    b.inserer("messages", { conversation_id: conv, gestionnaire_id: G, direction: "entrant", auteur: "client", type: "texte", contenu: texte, metadonnees: { ...(o.choix ? { interactif_choix: `${texte} (${o.choix})` } : {}), ...(o.position ? { localisation_client: o.position } : {}) }, media_url: null, created_at: le.toISOString() });
-    const debut = envois.length;
-    const garder = (t: string, x: object = {}) => {
-      envois.push({ texte: net(t), ...x });
-      b.inserer("messages", { conversation_id: conv, gestionnaire_id: G, direction: "sortant", auteur: "ia", type: "texte", contenu: t, metadonnees: {}, media_url: null, created_at: new Date((instant += 1000)).toISOString() });
-      return Promise.resolve(null);
-    };
-    const appels = [...(o.ia ?? [])];
-    const resultat = await repondreAuClient({
-      supabase: b.client(),
-      conversation: { ...(b.table("conversations").find((c) => c.id === conv) as object), ia_reprise_prevue_le: null, dernier_entrant_le: le.toISOString() } as unknown as Conversation,
-      automatisation: AUTOMATISATION,
-      contactNom: "Fatou Sow",
-      capacites: CAPACITES_WHATSAPP,
-      envoyer: (t) => garder(t),
-      envoyerInteractif: (t, interactif) => garder(t, { interactif }),
-      envoyerMedia: (m, legende) => garder(legende, { photo: m.url }),
-      envoyerPosition: (p) => garder("", { carte: p.adresse }),
-      preparerPhotoBoutique: async (_s, _g, _c, chemin) => ({ chemin, url: `https://photo.invalid/${chemin}`, type: "image", typeMime: "image/jpeg", nomFichier: null }),
-      chargerCommerce: (s, e) => chargerCommerce(s, e, { commandesSuspendues: async () => false, ...opts.deps }),
-      commandesSuspendues: async () => false,
-      genererReponse: ((p: never, n: never, h: never, c: never) =>
-        genererReponseAssistant(p, n, h, c, {
-          creerCompletion: (async (r: { messages: { content: string }[] }) => {
-            const a = appels.shift();
-            if (!a) throw new Error("aucun appel à OpenAI attendu");
-            invites.push(r.messages[0].content);
-            return { choices: [{ finish_reason: "stop", message: { role: "assistant", content: a.texte ?? null, tool_calls: a.outils?.map((x, i) => ({ id: `t${i}`, type: "function", function: { name: x.nom, arguments: JSON.stringify(x.args) } })) } }] };
-          }) as never,
-        })) as never,
-      googleCalendarConnecte: async () => false,
-      notifierEquipe: (async () => ({ envoyes: 1 })) as never,
-      maintenant: le,
-    });
-    expect(appels, "réponses d'IA prévues non utilisées").toHaveLength(0);
-    const nouveaux = envois.slice(debut);
-    for (const e of nouveaux) expect(e.texte).not.toMatch(INTERDITS);
-    // Limites de WhatsApp.
-    for (const { interactif: i } of nouveaux) {
-      if (i?.type === "boutons") expect(i.boutons.every((x) => x.titre.length <= 20) && i.boutons.length <= 3).toBe(true);
-      if (i?.type === "liste") {
-        expect(i.items.length).toBeLessThanOrEqual(10);
-        expect(new Set(i.items.map((x) => x.id)).size).toBe(i.items.length);
-        for (const x of i.items) expect(x.titre.length <= 24 && (x.description ?? "").length <= 72, x.titre).toBe(true);
-      }
-    }
-    return { resultat, envois: nouveaux, texte: nouveaux.at(-1)?.texte ?? "", interactif: nouveaux.at(-1)?.interactif };
-  }
-  // Appui sur un bouton ou une ligne du dernier message.
-  async function toucher(titre: string) {
-    const i = envois.at(-1)?.interactif;
-    const liste = i?.type === "boutons" ? i.boutons : i?.type === "liste" ? i.items : [];
-    const x = liste.find((l) => l.titre === titre);
-    if (!x) throw new Error(`« ${titre} » absent de : ${liste.map((l) => l.titre).join(", ")}`);
-    return dire(titre, { choix: x.id });
-  }
-  return { dire, toucher, envois, invites, maintenant: () => new Date(instant) };
-}
-
 const commandeDe = (b: BaseBoutique, i = 0) => b.table("restaurant_commandes")[i] as Record<string, unknown> & { id: string };
 const panierDe = (b: BaseBoutique) => b.table("restaurant_paniers").find((p) => p.statut === "actif") as { articles: { nom: string; quantite: number }[] } | undefined;
 const V = (n: number) => idVariante(ROBE, n);
@@ -110,16 +28,16 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
   it("rayon → robe avec photo → taille → couleur → panier → quartier → récapitulatif → confirmation → acceptation → suivi", async () => {
     const b = boutiqueDemo();
     const c = conversation(b);
-    expect((await c.dire("Bonjour, je veux voir vos produits")).texte).toBe("Avec plaisir Fatou ! 😊 Choisis un rayon, ou écris-moi ce que tu cherches 👇");
+    expect((await c.dire("Bonjour, je veux voir vos produits")).texte).toBe("Bienvenue chez Awa Mode ! Choisis un rayon, ou écris-moi ce que tu cherches 👇");
     const articles = await c.toucher("Mode femme");
     expect(articles.interactif).toMatchObject({ items: [{ titre: "Robe Awa", description: expect.stringMatching(/15.000 F CFA · S, M/) }] });
     const fiche = await c.toucher("Robe Awa");
     expect(fiche.envois[0].photo).toContain("robe.jpg");
-    expect(fiche.texte).toBe("*Robe Awa* : 15 000 F CFA\nRobe longue en wax\n\nQuelle taille ?");
+    expect(fiche.texte).toBe("*Robe Awa* — 15 000 F CFA\nRobe longue en wax\n\nQuelle taille veux-tu ?");
     // L (épuisée) n'est pas proposée.
     expect(fiche.interactif).toMatchObject({ boutons: [{ titre: "S" }, { titre: "M" }] });
     const taille = await c.toucher("M");
-    expect(taille.texte).toBe("Robe Awa (M) : quelle couleur ?");
+    expect(taille.texte).toBe("Robe Awa (M) : quelle couleur veux-tu ?");
     const ajout = await c.toucher("Bleu");
     expect(ajout.texte).toBe("Robe Awa (M, Bleu) ajouté à ton panier ✓\nTotal : 15 000 F CFA");
     // Rien n'est bloqué avant la confirmation.
@@ -219,7 +137,7 @@ describe("stock : jamais de survente", () => {
     b.inserer("conversations", { id: conv2, gestionnaire_id: G, contact_id: "40000000-0000-4000-8000-000000000002", canal: "whatsapp", channel_account_id: NUMERO, statut: "ouvert", ia_active: true });
     const [x, y] = [conversation(b), conversation(b, { conv: conv2 })];
     for (const c of [x, y]) {
-      await c.dire("Robe", { choix: `VARIANTE:${ROBE}:1.1` });
+      await c.dire("Robe", { choix: `VARIANTE:${ROBE}:m|bleu` });
       await c.dire("Commander", { choix: "VALIDER" });
       await c.toucher("Retrait en boutique");
     }
@@ -429,7 +347,7 @@ describe("questions libres : l'IA cherche, le serveur écrit", () => {
     const b = boutiqueDemo();
     const c = conversation(b);
     const cherche = { outils: [{ nom: "chercher_produits", args: { recherche: "robe" } }] };
-    expect((await c.dire("je veux la robe", { ia: [cherche, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: [] } }] }] })).texte).toMatch(/Quelle taille \?$/);
+    expect((await c.dire("je veux la robe", { ia: [cherche, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: [] } }] }] })).texte).toMatch(/Quelle taille veux-tu \?$/);
     const r = await c.dire("ajoute la L bleue, je l'adore vraiment beaucoup celle-là, merci", { ia: [cherche, { outils: [{ nom: "ajouter_au_panier", args: { ref: "P1", valeurs: ["L", "Bleu"] } }] }] });
     expect(r.texte).toMatch(/Je n'ai plus de Robe Awa en L, Bleu/);
     expect(panierDe(b)?.articles ?? []).toHaveLength(0);

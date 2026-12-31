@@ -4,20 +4,25 @@ import { commandesSuspendues } from "@/lib/abonnements/factures";
 import { jourBoutique } from "@/lib/commerce/catalogue";
 import { exigerProduits, produitsDisponibles, rayonsDisponibles, type RayonDisponible } from "@/lib/commerce/vitrine";
 import {
+  actualiserArticles,
   aReglerALaRemise,
   articlePour,
+  bienvenue,
+  choixDepuisId,
   completerChoix,
   demandeCatalogue,
   demandePanier,
   demandeValidation,
-  estArticleBoutique,
   etatCommandeBoutique,
   EXPIRATION_PANIER_BOUTIQUE_MS,
+  idVariante,
   libelleArticle,
   ligneBoutique,
   lireReglagesCommerce,
   messageEnregistree,
   messageStockInsuffisant,
+  presentation,
+  questionAxe,
   recapitulatifBoutique,
   texteLienBoutique,
   titreLigne,
@@ -28,6 +33,7 @@ import {
   type ArticleBoutique,
   type ReglagesCommerce,
 } from "@/lib/commerce/commande-commun";
+import { ouvrirFlowBoutique } from "@/lib/commerce/flow";
 import { disponible, fourchettePrix, prixVariante, type Produit } from "@/lib/commerce/catalogue-commun";
 import type { Interactif } from "@/lib/commandes/interactifs";
 import { geocoderAdresseVerifiee, paysEtablissement, type geocoderAdresse } from "@/lib/commandes/geocodage";
@@ -58,6 +64,7 @@ import {
   type Panier,
   type ZoneLivraison,
 } from "@/lib/restaurant/commandes-commun";
+import { terminerFlow } from "@/lib/restaurant/flows/flows";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import {
   adresseGeocodee,
@@ -249,17 +256,9 @@ class Conduite {
     }
     await this.lireProduits(p.articles.map((a) => a.ref_id));
     const avant = JSON.stringify(p.articles);
-    p.articles = p.articles.filter(estArticleBoutique).flatMap((a) => {
-      const produit = this.produits.get(a.ref_id);
-      const v = produit?.statut === "en_vente" ? produit.variantes.find((x) => x.id === a.variante_id && vendable(produit, x)) : undefined;
-      if (!produit || !v) {
-        this.avis.push(`Je n'ai plus de ${libelleArticle(a)}, je l'ai retiré de ton panier.`);
-        return [];
-      }
-      const max = produit.suivi_stock ? disponible(v) : LIMITES_COMMANDE.quantite;
-      if (a.quantite > max) this.avis.push(`Il ne me reste que ${max} × ${libelleArticle(a)}, j'ai ajusté ton panier.`);
-      return [articlePour(produit, v, Math.min(a.quantite, max), this.jour, this.devise, a.id)];
-    });
+    const { articles, avis } = actualiserArticles(p.articles, this.produits, this.jour, this.devise);
+    p.articles = articles;
+    this.avis.push(...avis);
     if (JSON.stringify(p.articles) !== avant) await this.sauver();
   }
 
@@ -323,10 +322,26 @@ class Conduite {
     const rayons = await rayonsDisponibles(this.supabase, this.entree.gestionnaireId, this.e.boutique.id);
     if (!rayons.length) return this.dire("Je n'ai rien de disponible à la vente en ce moment 😔 Dis-moi ce que tu cherches si tu as une question.");
     this.etapePosee = "articles";
-    if (rayons.length === 1) return this.rayon(rayons[0], 1, debut);
-    const items = this.paginer(rayons, page, (n) => `CATALOGUE:${n}`, (x) => ({ id: `RAYON:${x.id ?? "aucun"}:1`, titre: titreLigne(x.nom), description: `${x.nombre} article${x.nombre > 1 ? "s" : ""}` }));
-    this.pieces.interactif = { type: "liste", bouton: "Voir les rayons", items };
-    return this.dire(`${debut ?? `Avec plaisir${this.prenom ? ` ${this.prenom}` : ""} ! 😊`} Choisis un rayon, ou écris-moi ce que tu cherches 👇`);
+    let texte: string;
+    if (rayons.length === 1) texte = await this.rayon(rayons[0], 1, debut);
+    else {
+      const items = this.paginer(rayons, page, (n) => `CATALOGUE:${n}`, (x) => ({ id: `RAYON:${x.id ?? "aucun"}:1`, titre: titreLigne(x.nom), description: `${x.nombre} article${x.nombre > 1 ? "s" : ""}` }));
+      this.pieces.interactif = { type: "liste", bouton: "Voir les rayons", items };
+      texte = this.dire(`${debut ?? this.accueil()} Choisis un rayon, ou écris-moi ce que tu cherches 👇`.trim());
+    }
+    // Menu WhatsApp publié : il s'ouvre à la place de la liste, gardée en repli.
+    const repli = this.pieces.interactif;
+    const flow = page === 1 && repli ? await ouvrirFlowBoutique(this.supabase, this.entree, this.e.boutique.id).catch(() => null) : null;
+    if (!flow || !repli) return texte;
+    this.pieces.interactif = { type: "flow", ...flow, bouton: "Voir les articles", repli };
+    return rayons.length === 1 ? texte : texte.replace("Choisis un rayon, ou écris-moi ce que tu cherches 👇", "Voici nos articles, choisis ce qui te plaît 👇");
+  }
+
+  // Accueil au nom de la boutique, pas répété dans la même journée ni en
+  // pleine commande.
+  private accueil(): string {
+    const recent = this.entree.historique.some((m) => m.direction === "sortant" && m.contenu?.includes("Bienvenue chez") && (!m.created_at || this.entree.maintenant.getTime() - Date.parse(m.created_at) < 12 * 3600_000));
+    return recent || this.p.articles.length ? "" : bienvenue(this.e.boutique.nom);
   }
 
   // 10 lignes au plus dans une liste WhatsApp : 9 et « Voir la suite ».
@@ -342,7 +357,7 @@ class Conduite {
     const prix = f.min === f.max ? this.prix(f.min) : `Dès ${this.prix(f.min)}`;
     const axe = p.axes[0];
     const valeurs = axe ? valeursPossibles(p, []).map((i) => axe.valeurs[i]).join(", ") : "";
-    return { id: `PRODUIT:${p.id}`, titre: titreLigne(p.nom), description: couper([prix, f.barre ? `au lieu de ${this.prix(f.barre)}` : "", valeurs].filter(Boolean).join(" · "), 72) };
+    return { id: `PRODUIT:${p.id}`, titre: titreLigne(presentation(p).titre), description: couper([prix, f.barre ? `au lieu de ${this.prix(f.barre)}` : "", valeurs].filter(Boolean).join(" · "), 72) };
   }
 
   private async rayon(rayon: RayonDisponible, page: number, debut?: string): Promise<string> {
@@ -355,14 +370,14 @@ class Conduite {
     const items = (seule ? produits : produits.slice(0, PAR_LISTE)).map((p) => this.ligneProduit(p));
     if (!seule && page * PAR_LISTE < total) items.push({ id: `RAYON:${rayon.id ?? "aucun"}:${page + 1}`, titre: "Voir la suite", description: `${total - page * PAR_LISTE} autres articles` });
     this.pieces.interactif = { type: "liste", bouton: "Voir les articles", items };
-    return this.dire(`${debut ? `${debut} ` : ""}Voici ce que j'ai${rayon.id ? ` en *${rayon.nom}*` : ""} 👇`);
+    return this.dire(`${debut ?? this.accueil()} Voici nos articles${rayon.id ? ` en *${rayon.nom}*` : ""}, choisis ce qui te plaît 👇`.trim());
   }
 
   private montrer(produits: Produit[]): string {
     if (produits.length === 1) return this.fiche(produits[0], []);
     this.etapePosee = "articles";
     this.pieces.interactif = { type: "liste", bouton: "Voir les articles", items: produits.slice(0, 10).map((p) => this.ligneProduit(p)) };
-    return this.dire("Voici ce que j'ai pour toi 👇");
+    return this.dire("Voici ce que j'ai trouvé pour toi 👇");
   }
 
   // Produit : photo, prix, puis la prochaine caractéristique à choisir.
@@ -375,11 +390,12 @@ class Conduite {
     if (photo) this.pieces.photo = { chemin: photo.chemin, legende: p.nom };
     const f = fourchettePrix({ ...p, variantes: v ? [v] : p.variantes.filter((x) => vendable(p, x)) }, this.jour, this.devise);
     const prix = `${f.min === f.max ? this.prix(f.min) : `de ${this.prix(f.min)} à ${this.prix(f.max)}`}${f.barre ? ` (au lieu de ${this.prix(f.barre)})` : ""}`;
-    const entete = presente ? [`*${p.nom}* : ${prix}`, p.description ? couper(p.description, 300) : ""].filter(Boolean).join("\n") : "";
+    const { titre, description } = presentation(p);
+    const entete = presente ? [`*${titre}* — ${prix}`, description ? couper(description, 300) : ""].filter(Boolean).join("\n") : "";
     this.etapePosee = "variante";
     if (v) {
       const precision = p.axes.length ? `Il me reste ${p.axes.map((a, i) => `${a.nom.toLowerCase()} ${v.valeurs[i]}`).join(", ")}.` : "";
-      this.boutons({ id: `VARIANTE:${p.id}:${fait.join(".")}`, titre: "Ajouter au panier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
+      this.boutons({ id: idVariante(p, fait), titre: "Ajouter au panier" }, { ...BOUTON_CATALOGUE, titre: "Autres articles" });
       return this.dire([entete, precision].filter(Boolean).join("\n\n") || `Je te mets ${p.nom} ?`);
     }
     const possibles = valeursPossibles(p, fait);
@@ -390,7 +406,7 @@ class Conduite {
       return this.dire(`Je n'ai plus de ${p.nom} en ce moment 😔`);
     }
     const axe = p.axes[fait.length];
-    const id = (i: number) => `VARIANTE:${p.id}:${[...fait, i].join(".")}`;
+    const id = (i: number) => idVariante(p, [...fait, i]);
     if (possibles.length <= 3 && possibles.every((i) => axe.valeurs[i].length <= 20)) this.boutons(...possibles.map((i) => ({ id: id(i), titre: axe.valeurs[i] })));
     else this.pieces.interactif = { type: "liste", bouton: "Choisir", items: this.paginer(possibles, 1, () => `PRODUIT:${p.id}:2`, (i) => ({ id: id(i), titre: titreLigne(axe.valeurs[i]) })) };
     const deja = fait.length ? `${p.nom} (${fait.map((i, a) => p.axes[a].valeurs[i]).join(", ")}) : ` : "";
@@ -751,7 +767,9 @@ class Conduite {
         return t;
       }
       case "VARIANTE": {
-        const t = await this.choisirVariante(a, b ? b.split(".").map(Number) : []);
+        const [x] = await this.lireProduits([a]);
+        // Valeur retirée depuis : la fiche à jour.
+        const t = await this.choisirVariante(a, (x && choixDepuisId(x, id.split(":").slice(2).join(":"))) ?? []);
         if (p.produit_en_cours) await this.sauver();
         return t;
       }
@@ -823,7 +841,7 @@ class Conduite {
     if (!possibles.length) return this.fiche(p, fait, "suite");
     const axe = p.axes[fait.length];
     this.etapePosee = "variante";
-    this.pieces.interactif = { type: "liste", bouton: "Choisir", items: possibles.map((i) => ({ id: `VARIANTE:${p.id}:${[...fait, i].join(".")}`, titre: titreLigne(axe.valeurs[i]) })) };
+    this.pieces.interactif = { type: "liste", bouton: "Choisir", items: possibles.map((i) => ({ id: idVariante(p, [...fait, i]), titre: titreLigne(axe.valeurs[i]) })) };
     return questionAxe(axe.nom);
   }
 
@@ -930,6 +948,15 @@ class Conduite {
     const c = this.e.derniereCommande;
     const heures = c ? (this.entree.maintenant.getTime() - Date.parse(c.created_at)) / 3600_000 : Infinity;
     const texte = (r: string | null) => (r ? { texte: r } : null);
+    // « Valider ma commande » dans le menu WhatsApp : le panier est déjà
+    // enregistré, la commande continue ici.
+    if (this.e.dernier?.metadonnees?.flow_fin === true) {
+      const jeton = (this.e.dernier.metadonnees.flow_reponse as { jeton?: unknown } | undefined)?.jeton;
+      await terminerFlow(this.supabase, this.entree.gestionnaireId, this.entree.conversation.id, typeof jeton === "string" ? { jeton, retirer: [] } : null, this.entree.maintenant);
+      this.viderChoix();
+      if (!this.p.articles.length) return texte(this.apresCommande() ?? (await this.vitrine(1, "Ton panier est vide.")));
+      return { texte: `Très bon choix ! 😊\n\n${await this.suite()}` };
+    }
     if (this.e.choix) {
       const r = await this.appliquerChoix(this.e.choix);
       if (r) return { texte: r };
@@ -1078,7 +1105,7 @@ class Conduite {
     const annonce = !this.agi && (/\b(ajoute|mis|retire|enleve|mets)\b.*\bpanier\b/.test(n) || /\bcommande\b.{0,20}\b(enregistree|confirmee|validee|passee|prise en compte)\b/.test(n));
     if (annonce) {
       if (!dejaRelance) return { relance: "Rien n'a été enregistré : tu ne changes le panier ou la commande qu'avec un outil. Appelle maintenant chercher_produits puis ajouter_au_panier (ou modifier_panier, continuer_commande), sans rien annoncer toi-même." };
-      return { texte: this.p.articles.length ? await this.voirPanier("Voici où nous en sommes :") : await this.vitrine(1, "Je te montre ce que j'ai :") };
+      return { texte: this.p.articles.length ? await this.voirPanier("Voici où nous en sommes :") : await this.vitrine(1, "Le plus simple est de regarder directement.") };
     }
     const connus = new Set(sources.flatMap((s) => nombres(s)));
     const inconnu = montantsEcrits(contenu).find((m) => !connus.has(m));
@@ -1171,11 +1198,6 @@ class Conduite {
 }
 
 const TITRES_PAIEMENT: Record<ModePaiement, string> = { sur_place: "En boutique", livraison: "À la livraison", lien: "Lien ou numéro", en_ligne: "En ligne" };
-
-const questionAxe = (nom: string) => {
-  const n = nom.trim().toLowerCase();
-  return /^(taille|pointure|couleur|matiere|matière|longueur|largeur|capacite|capacité|version|finition|coupe|forme|contenance|senteur)$/.test(n) ? `Quelle ${n} ?` : `Quel choix pour « ${nom} » ?`;
-};
 
 // Question ou demande sans rapport avec l'étape : l'IA répond.
 function horsSujet(t: string): boolean {

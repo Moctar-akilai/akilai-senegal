@@ -155,18 +155,18 @@ export function jetonMetaDisponible() {
   return !!process.env.META_SYSTEM_USER_TOKEN;
 }
 
-type DepsGraph = { fetch?: typeof fetch; jeton?: string };
+export type DepsGraph = { fetch?: typeof fetch; jeton?: string };
 
 // Jeton de gestion du numéro : celui du client (Embedded Signup, chiffré en
 // base) s'il est valide, sinon le jeton système d'AkilAI (comptes de notre
 // portefeuille). Un jeton fourni (tests) l'emporte.
-async function depsDuCompte(supabase: SupabaseClient, channelAccountId: string, deps: DepsGraph): Promise<DepsGraph> {
+export async function depsDuCompte(supabase: SupabaseClient, channelAccountId: string, deps: DepsGraph): Promise<DepsGraph> {
   if (deps.jeton) return deps;
   const j = await jetonGestionCompte(supabase, channelAccountId);
   return j ? { ...deps, jeton: j.jeton } : deps;
 }
 
-async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
+export async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
   if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
   const rep = await (deps.fetch ?? fetch)(`${GRAPH}/${VERSION_GRAPH}/${chemin}`, {
@@ -185,13 +185,13 @@ async function appelGraph(chemin: string, corps: Record<string, unknown>, deps: 
 }
 
 // Remplace le Flow JSON d'un brouillon (POST /{flow}/assets, multipart).
-async function envoyerJsonFlow(flowId: string, version: VersionFlow, deps: DepsGraph = {}, accueil: AccueilFlow = ACCUEIL_PAR_DEFAUT): Promise<void> {
+export async function envoyerJsonFlow(flowId: string, flowJson: unknown, deps: DepsGraph = {}): Promise<void> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
   if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
   const form = new FormData();
   form.set("name", "flow.json");
   form.set("asset_type", "FLOW_JSON");
-  form.set("file", new Blob([JSON.stringify(flowJsonVersion(version, accueil))], { type: "application/json" }), "flow.json");
+  form.set("file", new Blob([JSON.stringify(flowJson)], { type: "application/json" }), "flow.json");
   const rep = await (deps.fetch ?? fetch)(`${GRAPH}/${VERSION_GRAPH}/${flowId}/assets`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jeton}` },
@@ -209,7 +209,7 @@ async function envoyerJsonFlow(flowId: string, version: VersionFlow, deps: DepsG
 }
 
 // Lecture Graph (GET), jeton en en-tête seulement.
-async function lireGraph(chemin: string, champs: string, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
+export async function lireGraph(chemin: string, champs: string, deps: DepsGraph = {}): Promise<Record<string, unknown>> {
   const jeton = deps.jeton ?? process.env.META_SYSTEM_USER_TOKEN;
   if (!jeton) throw new ErreurFlow("Jeton Meta non configuré.");
   const url = new URL(`${GRAPH}/${VERSION_GRAPH}/${chemin}`);
@@ -232,13 +232,13 @@ export type DiagnosticFlow = {
   cle_publique?: Record<string, unknown> | { erreur: string };
 };
 
-const CHAMPS_FLOW = ["id", "name", "status", "categories", "validation_errors", "json_version", "data_api_version", "endpoint_uri", "health_status", "preview"];
+export const CHAMPS_FLOW = ["id", "name", "status", "categories", "validation_errors", "json_version", "data_api_version", "endpoint_uri", "health_status", "preview"];
 const CHAMPS_WABA = ["id", "name", "account_review_status", "business_verification_status", "ownership_type", "health_status"];
 const CHAMPS_NUMERO = ["display_phone_number", "verified_name", "name_status", "quality_rating", "status", "code_verification_status", "platform_type", "messaging_limit_tier", "health_status"];
 
 // Lit les champs demandés ; un champ inconnu de cette version de l'API
 // (code 100) est retiré et la lecture recommencée.
-async function lireChamps(chemin: string, champs: string[], deps: DepsGraph): Promise<Record<string, unknown> | { erreur: string }> {
+export async function lireChamps(chemin: string, champs: string[], deps: DepsGraph): Promise<Record<string, unknown> | { erreur: string }> {
   let liste = [...champs];
   for (let essai = 0; essai < 4; essai++) {
     try {
@@ -370,7 +370,7 @@ export async function configurerFlow(supabase: SupabaseClient, gestionnaireId: s
       if (erreurs.length) throw new ErreurFlow(messageValidationMeta(erreurs));
     } else {
       // Brouillon existant : Flow JSON et adresse du point de terminaison remis à jour.
-      await envoyerJsonFlow(flowId, version, deps, accueil);
+      await envoyerJsonFlow(flowId, flowJsonVersion(version, accueil), deps);
       await appelGraph(flowId, { endpoint_uri: `${urlApplication()}/api/restaurant/flow/${c.id}` }, deps);
     }
     await appelGraph(`${flowId}/publish`, {}, deps);

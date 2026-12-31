@@ -3,11 +3,11 @@ import { createCipheriv, createDecipheriv, publicEncrypt, randomBytes, constants
 import { genererClesFlow } from "@/lib/restaurant/flows/chiffrement-flow";
 import { flowAJour, flowJsonVersion, traiterRequeteFlow, versionDeRequete } from "@/lib/restaurant/flows/flows";
 import * as v3 from "@/lib/restaurant/flows/flow-v3";
-import { ACCUEIL_PAR_DEFAUT, champsDeclares, contientEmoji, construireFlowJson, ecranCategories, ecranExtra, extrasPanier, optionsAccueil, empreinteAccueil, type AccueilFlow, ecranProduits, ecranRecap, FIN_NEUTRE, FLOW_VERSION, IDENTIFIANT_ECRAN_VALIDE, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
+import { ACCUEIL_PAR_DEFAUT, champsDeclares, construireFlowJson, ecranCategories, ecranExtra, extrasPanier, optionsAccueil, empreinteAccueil, type AccueilFlow, ecranProduits, ecranRecap, FIN_NEUTRE, FLOW_VERSION, lireVersionFlow, nomEcran, TAILLE_MAX_FLOW_JSON, TOURS_FLOW } from "@/lib/restaurant/flows/flow-commun";
 import { completerSelonModele } from "@/lib/restaurant/flows/modele-donnees";
 import { chiffrerCleApi } from "@/lib/integrations/chiffrement";
 import { creerFauxSupabase } from "./faux-supabase";
-import { verifierComposants, verifierContreFlow, verifierModeleStrict, type Ecran } from "./flow-regles-meta";
+import { identifiantEcranValide, verifierFlowJson, verifierComposants, verifierContreFlow, verifierModeleStrict } from "./flow-regles-meta";
 import type { MenuCompact } from "@/lib/restaurant/menu-commun";
 import { panierVide } from "@/lib/restaurant/commandes-commun";
 
@@ -103,89 +103,6 @@ describe("menu WhatsApp : aperçu du Gestionnaire WhatsApp", () => {
 });
 
 // --- Règles de Meta (doc « Flow JSON », « Components », codes d'erreur) ---------
-
-const identifiantEcranValide = (id: string) => IDENTIFIANT_ECRAN_VALIDE.test(id);
-
-// Vérifie le Flow JSON publié contre les règles de validation de Meta.
-function verifierFlowJson(f: { routing_model: Record<string, string[]>; screens: unknown[] } = construireFlowJson()) {
-  const ecrans = f.screens as unknown as Ecran[];
-  const routes = f.routing_model as Record<string, string[]>;
-  const ids = ecrans.map((e) => e.id);
-  expect(ids.length).toBeLessThanOrEqual(100); // MAX_SCREENS_NUMBER
-  // Identifiants d'écrans : lettres et « _ » seulement (refus Meta du 29/12 sur « CATEGORIES_1 »).
-  for (const id of [...ids, ...Object.keys(f.routing_model), ...Object.values(f.routing_model).flat()]) expect(identifiantEcranValide(id), id).toBe(true);
-  expect(new Set(ids).size).toBe(ids.length);
-  expect(Object.keys(routes).sort()).toEqual([...ids].sort());
-  // Routes : écrans existants, jamais l'écran lui-même, 10 branches au plus par écran.
-  for (const [de, vers] of Object.entries(routes)) {
-    expect(vers.length, de).toBeLessThanOrEqual(10);
-    for (const v of vers) {
-      expect(ids).toContain(v);
-      expect(v).not.toBe(de);
-    }
-  }
-  // Graphe sans cycle (« Loop detected in the routing model »).
-  const etat = new Map<string, number>();
-  const visiter = (n: string): void => {
-    expect(etat.get(n), `cycle par ${n}`).not.toBe(1);
-    if (etat.get(n) === 2) return;
-    etat.set(n, 1);
-    for (const v of routes[n] ?? []) visiter(v);
-    etat.set(n, 2);
-  };
-  visiter("ACCUEIL");
-  // Un seul écran d'entrée (sans arête entrante), tous atteignables, chaque chemin finit sur un terminal.
-  const entrants = new Set(Object.values(routes).flat());
-  expect(ids.filter((i) => !entrants.has(i))).toEqual(["ACCUEIL"]);
-  expect([...etat.keys()].sort()).toEqual([...ids].sort());
-  for (const e of ecrans) if (!(routes[e.id] ?? []).length) expect(e.terminal, `${e.id} sans route doit être terminal`).toBe(true);
-  for (const e of ecrans) {
-    const enfants = e.layout.children;
-    const compte = (t: string) => enfants.filter((c) => c.type === t).length;
-    expect(enfants.length).toBeLessThanOrEqual(50);
-    expect(compte("Footer")).toBeLessThanOrEqual(1);
-    expect(compte("EmbeddedLink")).toBeLessThanOrEqual(2);
-    expect(compte("Image")).toBeLessThanOrEqual(3);
-    if (e.terminal) expect(compte("Footer"), `${e.id} : Footer obligatoire`).toBe(1);
-    // Longueurs des textes fixes (doc Meta « Components »).
-    for (const c of enfants) {
-      const fixe = (v: unknown) => typeof v === "string" && !v.includes("${");
-      const max: Record<string, [string, number][]> = {
-        Footer: [["label", 35]],
-        TextHeading: [["text", 80]],
-        TextSubheading: [["text", 80]],
-        TextBody: [["text", 4096]],
-        TextCaption: [["text", 409]],
-        TextInput: [["label", 20], ["helper-text", 80]],
-        Dropdown: [["label", 20]],
-        RadioButtonsGroup: [["label", 30]],
-        CheckboxGroup: [["label", 30]],
-        NavigationList: [["label", 80], ["description", 300]],
-      };
-      if ((c.type === "Footer" || c.type === "EmbeddedLink") && fixe(c[c.type === "Footer" ? "label" : "text"]))
-        expect(contientEmoji(String(c[c.type === "Footer" ? "label" : "text"])), `${e.id}.${c.type} sans émoji`).toBe(false);
-      for (const [cle, n] of max[c.type] ?? []) if (fixe(c[cle])) expect((c[cle] as string).length, `${e.id}.${c.type}.${cle}`).toBeLessThanOrEqual(n);
-      if (c.type === "Dropdown" && Array.isArray(c["data-source"])) expect((c["data-source"] as unknown[]).length).toBeLessThanOrEqual(200);
-    }
-    // NavigationList : seule sur l'écran, 2 au plus, jamais sur un terminal.
-    if (compte("NavigationList")) {
-      expect(enfants.every((c) => c.type === "NavigationList"), e.id).toBe(true);
-      expect(compte("NavigationList")).toBeLessThanOrEqual(2);
-      expect(e.terminal).toBeFalsy();
-    }
-    const texte = JSON.stringify(enfants);
-    // « complete » seulement sur un écran terminal ; jamais de clé « action » dans une charge.
-    if (texte.includes('"complete"')) expect(e.terminal, e.id).toBe(true);
-    expect(texte).not.toContain('"action":');
-    // Chaque ${data.x} est déclaré ; chaque ${form.x} est un composant de l'écran.
-    for (const m of texte.matchAll(/\$\{data\.([a-z0-9_]+)\}/gi)) expect(Object.keys(e.data ?? {}), `${e.id} : data.${m[1]}`).toContain(m[1]);
-    const noms = enfants.map((c) => c.name).filter(Boolean);
-    for (const m of texte.matchAll(/\$\{form\.([a-z0-9_]+)\}/gi)) expect(noms, `${e.id} : form.${m[1]}`).toContain(m[1]);
-    // Données déclarées avec un exemple.
-    for (const [nom, def] of Object.entries(e.data ?? {})) expect(def, `${e.id}.${nom}`).toHaveProperty("__example__");
-  }
-  return f;
-}
 
 describe("menu WhatsApp v4 : Flow JSON conforme aux règles de Meta", () => {
   it("identifiants d'écrans : l'ancien nommage à chiffres (refusé par Meta le 29/12) est rejeté", () => {

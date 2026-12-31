@@ -734,6 +734,78 @@ export type Database = {
           },
         ]
       }
+      commerce_flows: {
+        Row: {
+          accueil: Json | null
+          channel_account_id: string
+          cle_privee_chiffree: string | null
+          cle_publique: string | null
+          created_at: string
+          erreur: string | null
+          erreur_code: number | null
+          flow_brouillon_id: string | null
+          flow_id: string | null
+          flow_version: number | null
+          gestionnaire_id: string
+          id: string
+          meta_diagnostic: Json | null
+          publie_le: string | null
+          statut: string
+          updated_at: string
+        }
+        Insert: {
+          accueil?: Json | null
+          channel_account_id: string
+          cle_privee_chiffree?: string | null
+          cle_publique?: string | null
+          created_at?: string
+          erreur?: string | null
+          erreur_code?: number | null
+          flow_brouillon_id?: string | null
+          flow_id?: string | null
+          flow_version?: number | null
+          gestionnaire_id: string
+          id?: string
+          meta_diagnostic?: Json | null
+          publie_le?: string | null
+          statut?: string
+          updated_at?: string
+        }
+        Update: {
+          accueil?: Json | null
+          channel_account_id?: string
+          cle_privee_chiffree?: string | null
+          cle_publique?: string | null
+          created_at?: string
+          erreur?: string | null
+          erreur_code?: number | null
+          flow_brouillon_id?: string | null
+          flow_id?: string | null
+          flow_version?: number | null
+          gestionnaire_id?: string
+          id?: string
+          meta_diagnostic?: Json | null
+          publie_le?: string | null
+          statut?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commerce_flows_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: true
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commerce_flows_gestionnaire_id_fkey"
+            columns: ["gestionnaire_id"]
+            isOneToOne: false
+            referencedRelation: "profils"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       commerce_mouvements_stock: {
         Row: {
           auteur_id: string | null

@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { traiterTachesRestaurant } from "@/lib/restaurant/commandes";
 import { traiterPaiementsEnAttente } from "@/lib/restaurant/paiements/suivi-paiements";
 import { diagnostiquerFlow } from "@/lib/restaurant/flows/flows";
+import { publierFlowBoutique } from "@/lib/commerce/flow";
 import { traiterAvis } from "@/lib/restaurant/fidelisation";
 import { rappelerValidations } from "@/lib/restaurant/reclamations";
 
@@ -47,6 +48,18 @@ async function traiter(request: NextRequest) {
     let lus = 0;
     for (const f of (data ?? []) as { channel_account_id: string }[]) if (await diagnostiquerFlow(supabase, f.channel_account_id).catch(() => null)) lus++;
     return NextResponse.json({ ok: true, data: { diagnostics: lus } });
+  }
+  // Publication du menu WhatsApp d'une boutique (?menu-boutique=<numéro>) :
+  // même traitement que le bouton « Publier » de ses réglages.
+  const menu = request.nextUrl.searchParams.get("menu-boutique");
+  if (menu !== null) {
+    const { data } = /^[0-9a-f-]{36}$/i.test(menu) ? await supabase.from("restaurant_etablissements").select("gestionnaire_id").eq("channel_account_id", menu).eq("metier", "commerce").limit(1).maybeSingle() : { data: null };
+    if (!data) return NextResponse.json({ ok: false, error: "Boutique introuvable" }, { status: 404 });
+    try {
+      return NextResponse.json({ ok: true, data: await publierFlowBoutique(supabase, (data as { gestionnaire_id: string }).gestionnaire_id, menu) });
+    } catch (e) {
+      return NextResponse.json({ ok: false, error: (e as Error).message.slice(0, 500) }, { status: 409 });
+    }
   }
   try {
     const bilan = await traiterTachesRestaurant(supabase);
