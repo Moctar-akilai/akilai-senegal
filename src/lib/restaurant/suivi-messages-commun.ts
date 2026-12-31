@@ -168,9 +168,9 @@ export function messageSuiviParDefaut(type: CleMessagePerso, mode: Mode, tu: boo
     case "refusee":
       return t("Désolé {prenom}, je ne peux pas prendre ta commande {numero} cette fois-ci 😔", "Désolé {prenom}, je ne peux pas prendre votre commande {numero} cette fois-ci 😔");
     case "prete":
-      if (mode === "sur_place") return t("Ta commande est prête, je te l'apporte à ta table !", "Votre commande est prête, je vous l'apporte à votre table !");
-      if (mode === "livraison") return t("Ta commande est prête, elle part très vite avec le livreur.", "Votre commande est prête, elle part très vite avec le livreur.");
-      return t("Ta commande est prête, tu peux venir la récupérer !", "Votre commande est prête, vous pouvez venir la récupérer !");
+      if (mode === "sur_place") return t("Ta commande {numero} est prête, je te l'apporte à ta table !", "Votre commande {numero} est prête, je vous l'apporte à votre table !");
+      if (mode === "livraison") return t("Ta commande {numero} est prête, elle part très vite avec le livreur.", "Votre commande {numero} est prête, elle part très vite avec le livreur.");
+      return t("Ta commande {numero} est prête, tu peux venir la récupérer !", "Votre commande {numero} est prête, vous pouvez venir la récupérer !");
     case "en_livraison":
       return avecHeure
         ? t("Ta commande vient de partir avec le livreur 🛵 Elle arrive vers {heure}.", "Votre commande vient de partir avec le livreur 🛵 Elle arrive vers {heure}.")

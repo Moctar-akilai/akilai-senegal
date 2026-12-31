@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BaseMemoire } from "./base-memoire";
@@ -188,6 +188,9 @@ describe("établissement normal : le restaurant accepte toujours", () => {
 
 describe("établissement de démonstration : parcours complet sans intervention", () => {
   it("paiement simulé, acceptation, préparation, prête, en route, livrée : chaque message une seule fois, aucun appel externe", async () => {
+    // Horloge figée : sans elle, le test cassait 24 h après la date du scénario.
+    vi.useFakeTimers({ toFake: ["Date"], now: MIDI });
+    onTestFinished(() => void vi.useRealTimers());
     const b = base({ demo: true, livreurs: true });
     const d = dependances();
     const deps = { notifierEquipe: d.notifierEquipe as never, preparerLien: d.preparerLien as never, envoyer: d.envoyer as never, creerContenu: d.creerContenu as never, envoyerCourse: d.envoyerCourse as never };

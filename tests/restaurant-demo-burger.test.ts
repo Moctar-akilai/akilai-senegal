@@ -277,6 +277,13 @@ Object.assign(ADRESSES, {
   "6 rue de la pomme": rue("6", "Rue de la Pomme", "31000", "Toulouse", 43.6006, 1.4465),
   "10 rue de la faourette": rue("10", "Rue de la Faourette", "31100", "Toulouse", 43.5789, 1.4102),
   "10 rue de la faourette 31100": rue("10", "Rue de la Faourette", "31100", "Toulouse", 43.5789, 1.4102),
+  // Test réel du 31/12 à 13:00 : la même rue seule, ou avec la ville de chaque établissement.
+  "15 rue de la faourette": rue("15", "Rue de la Faourette", "31100", "Toulouse", 43.57855, 1.420891),
+  "15 rue de la faourette toulouse": rue("15", "Rue de la Faourette", "31100", "Toulouse", 43.57855, 1.420891),
+  "15 rue de la faourette paris": rue("15", "Rue de la Faourette", "31100", "Toulouse", 43.57855, 1.420891),
+  "rue de la faourette toulouse": rue("", "Rue de la Faourette", "31100", "Toulouse", 43.57855, 1.420891),
+  // La phrase entière : le service trouve quand même la rue.
+  "je suis au 15 rue de la faourette": rue("15", "Rue de la Faourette", "31100", "Toulouse", 43.57855, 1.420891),
   "3 rue de la république 69001 lyon": rue("3", "Rue de la République", "69001", "Lyon", 45.7645, 4.8357),
 });
 const recherches: string[] = [];
@@ -345,6 +352,49 @@ describe("étape adresse commune : réponses libres au Restaurant (31/12, #007)"
         const { sorties } = await converser([{ client: "Je veux commander" }, ...avant, { client }], { seul: true, memoire });
         expect(sorties.at(-1)!.texte, `${client} (${avant.length})`).toBe(CARTE);
       }
+    }
+  });
+});
+
+const bouton = (id: string) => ({ client: "x", metadonnees: { interactif_choix: `x (${id})` } });
+describe("rejeu du 31/12 à 13:00 : adresse écrite dans une phrase", () => {
+  const CARTE = "Voici ton adresse sur la carte : 15 Rue de la Faourette 31100 Toulouse. C'est bien ça ?";
+  const PHRASES = ["Je suis au 15 rue de la faourette", "15 rue de la faourette", "J'habite au 15 rue de la faourette", "Bonjour, on est au 15 rue de la faourette stp", "Mon adresse c'est 15 rue de la faourette", "Salut moi c'est le 15 rue de la faourette"];
+
+  it("choix du restaurant : le plus proche d'office, jamais « Je n'ai pas réussi à situer cette adresse »", async () => {
+    for (const client of PHRASES) {
+      recherches.length = 0;
+      const { b, sorties } = await converser([{ client: "Bonjour je voudrai commander" }, { client }, OK_CARTE]);
+      expect(sorties[1].texte, client).toBe(`C'est noté ! 😊 Je te prépare ça depuis mon restaurant de Toulouse Capitole. ${CARTE}`);
+      // Cherchée dans la ville de chaque établissement.
+      expect(recherches).toEqual(expect.arrayContaining(["15 rue de la faourette, Toulouse", "15 rue de la faourette, Paris"]));
+      expect(sorties[2].texte).toMatch(/Choisis tes plats/);
+      expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE, etablissement_choisi: true, mode: "livraison", adresse: { texte: "15 Rue de la Faourette", confirmee: true } });
+    }
+  });
+
+  it("livraison, restaurant de Paris déjà choisi : passage à Toulouse", async () => {
+    for (const client of PHRASES) {
+      const { b, sorties } = await converser([{ client: "Je veux commander" }, { client }], { memoire: HABITUELLE_PARIS, avant: { contenu: "Merci", il_y_a_jours: 3 } });
+      expect(sorties[1].texte, client).toBe(`Je te prépare ça depuis mon restaurant de Toulouse Capitole. ${CARTE}`);
+      expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE });
+    }
+  });
+
+  it("livraison, un seul restaurant : cherchée d'abord dans sa ville", async () => {
+    for (const client of PHRASES) {
+      recherches.length = 0;
+      const { sorties } = await converser([{ client: "Je veux commander" }, bouton("MODE:livraison"), { client }], { seul: true });
+      expect(sorties[2].texte, client).toBe(CARTE);
+      expect(recherches).toEqual(["15 rue de la faourette, Toulouse"]);
+    }
+  });
+
+  it("rue sans numéro, ville dans une phrase", async () => {
+    for (const client of ["je suis rue de la faourette", "je suis à Toulouse"]) {
+      const { b, sorties } = await converser([{ client: "Je veux commander" }, { client }]);
+      expect(sorties[1].texte, client).toMatch(/restaurant de Toulouse Capitole/);
+      expect(panierDe(b)).toMatchObject({ etablissement_id: TOULOUSE, mode: "livraison" });
     }
   });
 });

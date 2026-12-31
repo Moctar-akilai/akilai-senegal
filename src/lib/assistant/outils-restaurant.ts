@@ -76,6 +76,7 @@ import { ErreurLivraison, NOMS_PRESTATAIRES, NOMS_COURTS, estPrestataire } from 
 import { adresseLivraisonUber } from "@/lib/restaurant/uber/uber-commun";
 import { lireAdresses } from "./outils-module";
 import {
+  adresseDansPhrase,
   appliquerAdresse,
   appliquerChoixAdresse,
   boutonsConfirmationAdresse,
@@ -1781,6 +1782,8 @@ function etapeAdresse(ctx: ContexteRestaurant, deps?: { geocodage?: boolean }): 
     positionClient: ctx.positionClient,
     positionDuMessage: !!ctx.positionDuMessage,
     geocodage: deps?.geocodage ?? ctx.geocodage ?? geocodageDisponible(),
+    // Plusieurs établissements : chercherAutourEtablissements essaie leurs villes.
+    villeProche: (ctx.candidats?.length ?? 0) > 1 || !ctx.adresseRetrait ? null : separerAdresse(ctx.adresseRetrait).ville,
     nomEtablissement: (ctx.candidats?.length ?? 0) > 1 ? nomCourtEtablissement(ctx.etablissement.nom) : null,
     mots: MOTS_METIER.restaurant,
   };
@@ -2132,7 +2135,7 @@ export async function adresseDuMessage(
   // Virgule entre la rue et son complément : la rue écrite reste comparée
   // seule à la rue trouvée (rueSaisie s'arrête à la virgule).
   if (actuelle?.introuvable && actuelle.texte && estComplementAdresse(t)) recherche = `${actuelle.texte}, ${t}`;
-  else if (ressembleAdresse(t)) recherche = t.slice(Math.max(0, t.search(/\d/))).trim();
+  else if (ressembleAdresse(t)) recherche = adresseDansPhrase(t);
   if (!recherche) return null;
   const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
   const pays = paysEtablissement(origine ? { latitude: origine.latitude!, longitude: origine.longitude! } : null, devise);
@@ -2314,7 +2317,7 @@ export async function etablissementAutomatique(args: {
   }
   const lu = (args.choix?.startsWith("VILLE:") ? args.choix.slice(6) : args.dernierTexte)?.trim() ?? "";
   const enAttente = !!args.rueEnAttente && estComplementAdresse(lu);
-  const t = enAttente ? `${args.rueEnAttente}, ${lu}` : lu;
+  const t = enAttente ? `${args.rueEnAttente}, ${lu}` : adresseDansPhrase(lu);
   if (t.length >= 2 && t.length <= 200 && (enAttente || questionPositionPosee(args.dernierSortant)) && (args.geocodage ?? geocodageDisponible())) {
     const origine = candidats.find((c) => c.latitude != null && c.longitude != null);
     const devise = actifs[0]?.devise ?? "EUR";

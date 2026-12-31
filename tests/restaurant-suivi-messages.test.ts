@@ -1,3 +1,5 @@
+import { changerStatutCommande } from "@/lib/restaurant/commandes";
+import { MOTS_METIER } from "@/lib/commandes/mots-metier";
 import { describe, expect, it, vi } from "vitest";
 import { BaseMemoire } from "./base-memoire";
 import { instantSuivi, messageSuivi, modelesPourSuivi, REGLAGES_DEFAUT, texteRecapitulatif, type Panier } from "@/lib/restaurant/commandes-commun";
@@ -56,13 +58,23 @@ describe("1. heure : récapitulatif et acceptation cohérents", () => {
 
 describe("2. messages de suivi : première personne, ton, mode, personnalisation", () => {
   const d = { numero: "#002", heure: "15:20" };
+  it("rejeu du 31/12 à 12:54 : deux commandes prêtes à une seconde d'écart donnent deux messages distincts", () => {
+    for (const mots of [MOTS_METIER.restaurant, MOTS_METIER.commerce])
+      for (const mode of ["a_emporter", "sur_place", "livraison"] as const) {
+        const [a, b] = ["#001", "#002"].map((numero) => texteMessageSuivi("prete", { numero, heure: null, mode }, { tutoiement: true, mots }));
+        expect(a).toMatch(/^Ta commande #001 est prête, /);
+        expect(b).toMatch(/^Ta commande #002 est prête, /);
+      }
+    expect(texteMessageSuivi("prete", { ...d, mode: "a_emporter" }, { tutoiement: false })).toBe("Votre commande #002 est prête, vous pouvez venir la récupérer !");
+  });
+
   it("textes par défaut au tutoiement", () => {
     expect(texteMessageSuivi("envoyee", { ...d, mode: "livraison", heure: null }, { tutoiement: true })).toBe("C'est parti, ta commande #002 est transmise en cuisine 👨‍🍳");
     expect(texteMessageSuivi("acceptee", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Elle sera prête vers 15:20.");
     expect(texteMessageSuivi("acceptee", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Bonne nouvelle, j'ai lancé la préparation de ta commande #002 ! Je te l'apporte à ta table vers 15:20.");
     expect(texteMessageSuivi("refusee", { ...d, mode: "livraison", motif: "plat en rupture" }, { tutoiement: true })).toBe("Désolé, je ne peux pas prendre ta commande #002 cette fois-ci 😔");
-    expect(texteMessageSuivi("prete", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Ta commande est prête, tu peux venir la récupérer !");
-    expect(texteMessageSuivi("prete", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Ta commande est prête, je te l'apporte à ta table !");
+    expect(texteMessageSuivi("prete", { ...d, mode: "a_emporter" }, { tutoiement: true })).toBe("Ta commande #002 est prête, tu peux venir la récupérer !");
+    expect(texteMessageSuivi("prete", { ...d, mode: "sur_place" }, { tutoiement: true })).toBe("Ta commande #002 est prête, je te l'apporte à ta table !");
     expect(texteMessageSuivi("en_livraison", { ...d, mode: "livraison" }, { tutoiement: true })).toBe("Ta commande vient de partir avec le livreur 🛵 Elle arrive vers 15:20.");
     expect(texteMessageSuivi("livree", { ...d, mode: "livraison" }, { tutoiement: true })).toBe("Ta commande a été livrée. Bon appétit ! 😋");
     expect(texteMessageSuivi("annulee", { ...d, mode: "livraison", motif: "le délai de paiement est dépassé" }, { tutoiement: true })).toBe("J'ai annulé ta commande #002.");
@@ -125,6 +137,16 @@ const envois = () => {
 };
 
 describe("2. envoi dans la fenêtre de 24 h : texte libre, ton de l'établissement", () => {
+  it("« Prête » touché deux fois : un seul message, avec le numéro de la commande", async () => {
+    const b = base("2026-12-23T15:04:00Z", { mode: "a_emporter" });
+    const e = envois();
+    const toucher = () => changerStatutCommande(b.client(), G, { id: ID, statut: "prete" }, { envoyer: e.envoyer as never, maintenant: () => ACCEPTEE });
+    const r = await Promise.allSettled([toucher(), toucher()]);
+    expect(r.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await expect(toucher()).rejects.toMatchObject({ status: 409 });
+    expect(e.textes).toEqual(["Ta commande #002 est prête, tu peux venir la récupérer !"]);
+  });
+
   it("acceptation au tutoiement avec l'heure d'arrivée ; au vouvoiement si réglé", async () => {
     const b = base("2026-12-23T15:04:00Z", {});
     const e = envois();

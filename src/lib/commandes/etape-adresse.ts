@@ -93,7 +93,7 @@ export function reponseModeLibre(t: string, habituelle: boolean): ReponseMode | 
 
 // Mots d'une phrase qui ne font pas partie de l'adresse.
 const HORS_ADRESSE = new Set(
-  "non nan no nope oui ok alors bon ben mais en fait finalement plutot plus pas merci desole pardon stp svp je j tu te t me m moi peux veux voudrais prefere aimerais faut faudrait livre livrer livrez livres livraison amene envoie envoyer mets mettre change changer corrige corriger c est ce sera serait cette mon ma mes nouvelle autre une l adresse la-bas chez au aux a sur vers".split(" ")
+  "non nan no nope oui ok alors bon ben mais en fait finalement plutot plus pas merci desole pardon stp svp je j tu te t me m moi peux veux voudrais prefere aimerais faut faudrait livre livrer livrez livres livraison amene envoie envoyer mets mettre change changer corrige corriger c est ce sera serait cette mon ma mes nouvelle autre une l adresse la-bas chez au aux a sur vers suis habite habitons loge trouve on nous sommes est bonjour bonsoir salut coucou hello voici ici dans pres cote".split(" ")
 );
 const NUMERO_ET_VOIE = /(?<![\p{L}\d])\d{1,4}\s*(?:bis|ter|quater|[a-d])?\s*,?\s+(?:rue|r|avenue|av|ave|boulevard|bd|blvd|chemin|ch|all[ée]es?|impasse|place|pl|route|rte|quai|cours|r[ée]sidence|lotissement|villa|cit[ée]|passage|sentier|voie|square|faubourg|esplanade|street|st|road|rd)(?![\p{L}])/iu;
 const FIN_POLIE = /[\s,.!]*(?<![\p{L}\d])(?:stp|svp|s['’ ]?il (?:te|vous) pla[iî]t|merci(?: beaucoup| bien)?|please|plut[oô]t|finalement)[\s.!]*$/iu;
@@ -115,6 +115,15 @@ export function nettoyerAdresse(t: string | null | undefined): string {
     else for (let m = premier(x); inutile(m); m = premier(x)) x = x.slice(m![0].length);
   }
   return x.trim() || brut;
+}
+
+// Adresse à chercher dans une phrase : « Je suis au 15 rue de la faourette »
+// → « 15 rue de la faourette » (test réel du 31/12 à 13:00 : la phrase entière
+// était comparée à la rue trouvée, donc refusée).
+export function adresseDansPhrase(t: string): string {
+  const x = nettoyerAdresse(t);
+  const voie = NUMERO_ET_VOIE.exec(x);
+  return voie ? x.slice(voie.index).trim() : x;
 }
 
 // « 75018 », « 75018 Paris », « Paris », « Toulouse 31000 » : code postal
