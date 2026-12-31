@@ -43,7 +43,7 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     // Rien n'est bloqué avant la confirmation.
     expect(b.stock(V(2))).toBe("1/0");
     expect((await c.toucher("Commander")).texte).toBe("Tu veux te faire livrer, ou venir récupérer ta commande en boutique ?");
-    expect((await c.toucher("Livraison")).texte).toBe("Je te livre où ? Écris-moi ton adresse et ton quartier.");
+    expect((await c.toucher("Livraison")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
     // Quartier nommé dans l'adresse : pas redemandé.
     const recap = await c.dire("Rue 10 villa 4, Médina");
     expect(recap.texte).toMatch(/Robe Awa[^]*M, Bleu/);
@@ -117,7 +117,7 @@ describe("commande livrée au Sénégal, sans aucun appel à l'IA", () => {
     await c.dire("Sac", { choix: `VARIANTE:${SAC}:` });
     await c.dire("Commander", { choix: "VALIDER" });
     await c.toucher("Livraison");
-    expect((await c.dire("Cité Mixta, porte 12")).texte).toBe("C'est dans quel quartier ?");
+    expect((await c.dire("Cité Mixta, porte 12")).texte).toBe("Dans quel quartier faut-il livrer ?");
     expect((await c.dire("Ngor")).texte).toMatch(/Je ne livre pas encore à cette adresse/);
     expect((await c.toucher("Retrait en boutique")).texte).toMatch(/10 000 F CFA/);
     await c.toucher("Modifier");

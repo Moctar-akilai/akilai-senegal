@@ -55,11 +55,26 @@ import {
 } from "@/lib/commerce/changements-commun";
 import { ouvrirFlowBoutique } from "@/lib/commerce/flow";
 import { cleVariante, disponible, fourchettePrix, prixVariante, type Produit } from "@/lib/commerce/catalogue-commun";
+import {
+  appliquerAdresse,
+  appliquerChoixAdresse,
+  ETAPES_ADRESSE,
+  evaluerAdresse,
+  questionEtapeAdresse,
+  repondreEtapeAdresse,
+  reponseModeLibre,
+  reponseNon,
+  reponseOui,
+  ressembleAdresse,
+  situerAdresse,
+  type ContexteEtapeAdresse,
+  type EtapeAdresse,
+} from "@/lib/commandes/etape-adresse";
 import type { Interactif } from "@/lib/commandes/interactifs";
-import { geocodageDisponible, geocoderAdresseVerifiee, paysEtablissement, rueSaisie, type geocoderAdresse } from "@/lib/commandes/geocodage";
+import { geocodageDisponible, type geocoderAdresse } from "@/lib/commandes/geocodage";
 import { couper, formaterPrix } from "@/lib/commandes/prix-commun";
 import { enregistrerAdresseHabituelle, nommerContact } from "@/lib/contacts/memoire";
-import { lireMemoire, memeAdresse, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
+import { lireMemoire, nomDepuisReponse, prenomPlausible, type MemoireContact } from "@/lib/contacts/memoire-commun";
 import { modulesActifs } from "@/lib/publication/modules";
 import { adresseEtablissement, alerterLienPaiementImpossible, creerCommande, etablissementsCommande, type EtablissementCommande } from "@/lib/restaurant/commandes";
 import {
@@ -76,8 +91,6 @@ import {
   panierVide,
   separerAdresse,
   sousTotal,
-  zonePour,
-  type AdresseLivraison,
   type Commande,
   type ModeCommande,
   type ModePaiement,
@@ -87,17 +100,12 @@ import {
 import { terminerFlow } from "@/lib/restaurant/flows/flows";
 import { annulerCommandeNonPayee } from "@/lib/restaurant/paiements/suivi-paiements";
 import {
-  adresseGeocodee,
   choixInteractif,
-  estComplementAdresse,
   ETAPE_VALIDITE_MS,
   incomprehension,
   intentionAnnulation,
   piecesRestaurantVides,
   remerciement,
-  reponseModeLibre,
-  reponseNon,
-  reponseOui,
   type EtapeAttendue,
 } from "./outils-restaurant";
 import type { ExtensionMetier, ReponseMetier } from "./metier";
@@ -138,7 +146,7 @@ const BOUTON_PANIER = { id: "PANIER", titre: "Mon panier" };
 const BOUTON_COMMANDER = { id: "VALIDER", titre: "Commander" };
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-const ETAPES_LIEU: (Etape | null)[] = ["mode", "adresse_habituelle", "adresse", "hors_zone", "position", "confirmation_adresse", "quartier", "code_postal"];
+const ETAPES_LIEU: (Etape | null)[] = ["mode", ...(ETAPES_ADRESSE as EtapeAdresse[])];
 const QUESTION_CHANGER = "Qu'est-ce que tu veux changer ?";
 
 // Zone « quartiers » remplie avec des codes postaux seulement : ce sont des
@@ -226,7 +234,7 @@ type Etat = {
   choix: string | null;
 };
 
-type Question = { etape: Etape; texte: string; explication?: string; interactif?: Interactif | null; localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null };
+type Question = { etape: Etape; texte: string; rappel?: string; explication?: string; interactif?: Interactif | null; localisation?: { latitude: number; longitude: number; label: string; adresse: string } | null };
 
 class Conduite {
   private pieces = piecesRestaurantVides();
@@ -621,7 +629,7 @@ class Conduite {
     }
     if (p.mode !== "livraison") p.paiement = null;
     p.mode = "livraison";
-    if (adresse) await this.noterAdresse(adresse);
+    if (adresse) await this.preciserAdresse({ adresse });
     return this.suite();
   }
 
@@ -654,12 +662,13 @@ class Conduite {
     const lieu = ETAPES_LIEU.includes(etape);
     const adresse = adresseEcrite(t);
     // Pendant la question de l'adresse, une adresse seule est lue par l'étape.
-    if (adresse && mode !== "a_emporter" && (!lieu || mode === "livraison")) return this.versLivraison(adresse);
+    if (adresse && mode !== "a_emporter" && (!lieu || (etape === "mode" && mode === "livraison"))) return this.versLivraison(adresse);
     if (mode === "a_emporter" && (p.mode !== "a_emporter" || attendu)) return this.versRetrait();
     if (mode === "livraison" && adresseHabituelleCitee(t) && lireMemoire(this.entree.contact.memoire).adresse && this.modes.includes("livraison") && !lieu) return this.appliquerChoix("ADRESSE_HABITUELLE");
     if (mode === "livraison" && (!this.modes.includes("livraison") || (p.mode !== "livraison" && etape !== "mode"))) return this.versLivraison(null);
     if (p.mode === "livraison" && !lieu && demandeAutreAdresse(t)) return this.appliquerChoix("ADRESSE_AUTRE");
-    if (lieu && !veutChanger(t)) return null;
+    // « non, plutôt au 10 rue… » : une adresse, pas une quantité.
+    if (lieu && (adresse || ressembleAdresse(t) || !veutChanger(t))) return null;
 
     const mots = normaliser(t).split(" ").length;
     const nommes = articlesNommes(p.articles, t);
@@ -710,22 +719,39 @@ class Conduite {
 
   // --- Livraison, paiement, récapitulatif -----------------------------------------------
 
-  private zone(): { zone: ZoneLivraison } | { manque: "quartier" | "code_postal" | "position" | "hors_zone" } {
-    const a = this.p.adresse!;
-    const zones = this.r.livraison.zones;
-    const z = zonePour(a, zones, this.e.origine);
-    if ("zone" in z) return z;
-    if (z.erreur === "position_requise") return { manque: "position" };
-    const types = new Set(zones.map((x) => x.type));
-    if (types.has("codes_postaux") && !a.code_postal && !/\b\d{5}\b/.test(a.texte ?? "")) return { manque: "code_postal" };
-    if (types.has("quartiers") && !a.quartier) return { manque: "quartier" };
-    return { manque: "hors_zone" };
+  // Étape adresse : celle du Restaurant, commune à tous les métiers
+  // (src/lib/commandes/etape-adresse.ts). Seuls les mots changent.
+  private etapeAdresse(position?: { latitude: number; longitude: number; adresse?: string }): ContexteEtapeAdresse {
+    return {
+      panier: this.p,
+      livraison: this.r.livraison,
+      modes: this.modes,
+      origine: this.e.origine,
+      devise: this.devise,
+      canal: this.entree.conversation.canal,
+      tutoiement: true,
+      interactifs: true,
+      memoire: lireMemoire(this.entree.contact.memoire),
+      positionClient: position ? { latitude: position.latitude, longitude: position.longitude, adresse: position.adresse ?? null } : null,
+      positionDuMessage: !!position,
+      geocodage: !!this.deps.geocoder || geocodageDisponible(),
+      nomEtablissement: null,
+      villeProche: this.e.adresseBoutique ? separerAdresse(this.e.adresseBoutique).ville : null,
+      mots: { retrait: "Retrait en boutique", lieu: "ma boutique" },
+    };
+  }
+
+  private async preciserAdresse(args: { adresse?: string; code_postal?: string; quartier?: string }, position?: { latitude: number; longitude: number; adresse?: string }) {
+    await appliquerAdresse(this.etapeAdresse(position), args, { geocoder: this.deps.geocoder });
+    this.p.adresse_habituelle_refusee = true;
+    this.p.recap_empreinte = null;
+    return true;
   }
 
   private frais(): number {
     if (this.p.mode !== "livraison" || !this.p.adresse) return 0;
-    const z = this.zone();
-    return "zone" in z ? fraisLivraison(z.zone, sousTotal(this.p.articles), this.r.livraison) : 0;
+    const { zone } = evaluerAdresse(this.etapeAdresse());
+    return zone ? fraisLivraison(zone, sousTotal(this.p.articles), this.r.livraison) : 0;
   }
 
   // Prochaine question ; null : tout est connu, récapitulatif.
@@ -738,35 +764,9 @@ class Conduite {
     if (!p.mode && this.modes.length === 1) p.mode = this.modes[0];
     if (!p.mode) return { etape: "mode", texte: "Tu veux te faire livrer, ou venir récupérer ta commande en boutique ?", explication: "Dis-moi comment tu veux recevoir ta commande : touche « Livraison » ou « Retrait en boutique ».", interactif: choixBoutons([{ id: "MODE:livraison", titre: "Livraison" }, ...boutonRetrait]) };
     if (p.mode === "livraison") {
-      const habituelle = lireMemoire(this.entree.contact.memoire).adresse;
-      if (!p.adresse?.texte && !p.adresse?.latitude) {
-        if (habituelle?.texte && !p.adresse_habituelle_refusee) return { etape: "adresse_habituelle", texte: `Je te livre à cette adresse : ${adresseComplete(habituelle)} ?`, interactif: choixBoutons([{ id: "ADRESSE_HABITUELLE", titre: "Oui" }, { id: "ADRESSE_AUTRE", titre: "Autre adresse" }, ...boutonRetrait]) };
-        const types = new Set(this.r.livraison.zones.map((z) => z.type));
-        const quoi = types.has("codes_postaux") ? "ton adresse complète avec le code postal" : types.has("quartiers") ? "ton adresse et ton quartier" : "ton adresse complète, ou partage ta position";
-        return { etape: "adresse", texte: `Je te livre où ? Écris-moi ${quoi}.`, explication: `J'ai besoin de savoir où te livrer : écris-moi ${quoi}.` };
-      }
-      if (p.adresse.introuvable) {
-        return this.devise === "EUR"
-          ? { etape: "adresse", texte: `Je ne trouve pas « ${p.adresse.texte} » 🤔 Tu peux me donner la ville ou le code postal ?` }
-          : { etape: "position", texte: "Partage-moi ta position pour que je vérifie si je livre chez toi : touche le trombone (ou le +), puis « Localisation »." };
-      }
-      const z = this.zone();
-      if ("manque" in z) {
-        if (z.manque === "quartier") return { etape: "quartier", texte: "C'est dans quel quartier ?", explication: "Écris-moi seulement le nom de ton quartier, pour que je vérifie si je livre chez toi." };
-        if (z.manque === "code_postal") return { etape: "code_postal", texte: "Quel est le code postal ?", explication: "Écris-moi seulement ton code postal, pour que je vérifie si je livre chez toi." };
-        if (z.manque === "position") return { etape: "position", texte: "Partage-moi ta position pour que je vérifie si je livre chez toi : touche le trombone (ou le +), puis « Localisation »." };
-        return { etape: "hors_zone", texte: `Je ne livre pas encore à cette adresse 😔 Tu peux m'en donner une autre${retrait ? ", ou venir récupérer ta commande en boutique" : ""}.`, interactif: choixBoutons(boutonRetrait) };
-      }
-      if (p.adresse.confirmee === false) {
-        const adr = p.adresse.adresse_geocodee ?? adresseComplete(p.adresse);
-        return {
-          etape: "confirmation_adresse",
-          texte: `Voici ton adresse sur la carte : ${adr}. C'est bien ça ?`,
-          interactif: choixBoutons([{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }]),
-          localisation: p.adresse.latitude != null && p.adresse.longitude != null ? { latitude: p.adresse.latitude, longitude: p.adresse.longitude, label: "Adresse de livraison", adresse: adr } : null,
-        };
-      }
-      p.adresse.zone = z.zone.nom;
+      const adresse = questionEtapeAdresse(this.etapeAdresse());
+      if (adresse) return adresse;
+      if (p.adresse) p.adresse.zone = evaluerAdresse(this.etapeAdresse()).zone?.nom ?? null;
       const st = sousTotal(p.articles);
       const min = this.r.livraison.minimum;
       if (st < min) return { etape: "minimum", texte: `La livraison est possible à partir de ${this.prix(min)} : il te manque ${this.prix(min - st)}. Tu veux ajouter un article${retrait ? ", ou venir récupérer ta commande en boutique" : ""} ?`, interactif: choixBoutons([{ ...BOUTON_CATALOGUE, titre: "Autres articles" }, ...boutonRetrait]) };
@@ -791,6 +791,8 @@ class Conduite {
   private async suite(): Promise<string> {
     if (!this.p.articles.length) return this.vitrine(1);
     if (this.pause()) return this.enAttente();
+    // Adresse reprise d'une commande passée, jamais placée sur la carte.
+    if (this.p.mode === "livraison") await situerAdresse(this.etapeAdresse(), { geocoder: this.deps.geocoder });
     const q = this.question();
     if (q) {
       const t = this.poser(q);
@@ -933,53 +935,6 @@ class Conduite {
     return c && this.entree.maintenant.getTime() - Date.parse(c.created_at) < 86_400_000 ? etatCommandeBoutique(c, this.e.adresseBoutique) : null;
   }
 
-  // --- Adresse -------------------------------------------------------------------------
-
-  private async noterAdresse(texte: string, position?: { latitude: number; longitude: number }): Promise<void> {
-    const p = this.p;
-    if (position) {
-      p.adresse = { texte: p.adresse?.texte ?? (texte || "Position partagée"), quartier: p.adresse?.quartier ?? null, code_postal: p.adresse?.code_postal ?? null, ville: p.adresse?.ville ?? null, ...position, zone: null, confirmee: true };
-    } else {
-      const complement = p.adresse?.introuvable && estComplementAdresse(texte) ? `${p.adresse.texte}, ${texte}` : texte;
-      const s = separerAdresse(complement);
-      p.adresse = { texte: s.texte, quartier: null, code_postal: s.code_postal, ville: s.ville, latitude: null, longitude: null, zone: null, confirmee: null };
-      await this.situer();
-    }
-    p.adresse_habituelle_refusee = true;
-    p.recap_empreinte = null;
-  }
-
-  // Même règle que le Restaurant : toute adresse écrite et trouvée est
-  // confirmée par le client sur la carte avant le récapitulatif. Seules une
-  // position partagée et l'adresse d'une commande précédente ne le sont pas.
-  // Rue sans ville : cherchée d'abord dans la ville de la boutique.
-  private async situer() {
-    const a = this.p.adresse!;
-    const habituelle = lireMemoire(this.entree.contact.memoire).adresse;
-    if (habituelle && memeAdresse(a, habituelle)) {
-      this.p.adresse = { ...a, texte: habituelle.texte, quartier: a.quartier ?? habituelle.quartier, code_postal: a.code_postal ?? habituelle.code_postal, ville: a.ville ?? habituelle.ville ?? null, latitude: habituelle.latitude, longitude: habituelle.longitude, confirmee: true };
-      return;
-    }
-    const zones = this.r.livraison.zones;
-    const rayon = zones.some((z) => z.type === "rayon");
-    const rue = rueSaisie(a.texte ?? "");
-    if (!this.deps.geocoder && !geocodageDisponible()) return;
-    // Quartier écrit dans l'adresse : gardé, la rue trouvée ne le dit plus.
-    const cite = ` ${normaliser(a.texte ?? "")} `;
-    const quartier = a.quartier ?? zones.flatMap((z) => (z.type === "quartiers" ? z.valeurs : [])).find((x) => normaliser(x) && cite.includes(` ${normaliser(x)} `)) ?? null;
-    const opts = { pays: paysEtablissement(this.e.origine, this.devise), geocoder: this.deps.geocoder };
-    const complete = adresseComplete(a);
-    const ville = this.e.adresseBoutique ? separerAdresse(this.e.adresseBoutique).ville : null;
-    let v: Awaited<ReturnType<typeof geocoderAdresseVerifiee>> | null = null;
-    if (ville && rue && !a.code_postal && !complete.includes(",") && !` ${normaliser(complete)} `.includes(` ${normaliser(ville)} `)) {
-      const pres = await geocoderAdresseVerifiee(`${complete}, ${ville}`, opts);
-      if ("ok" in pres && normaliser(pres.ok.ville ?? "") === normaliser(ville)) v = pres;
-    }
-    v ??= await geocoderAdresseVerifiee(complete, opts);
-    if ("ok" in v) this.p.adresse = { ...adresseGeocodee(a, v.ok), quartier };
-    else if (rayon) this.p.adresse = { ...a, introuvable: v.refus };
-  }
-
   // --- Choix de liste ou de bouton ------------------------------------------------------
 
   private async appliquerChoix(id: string): Promise<string | null> {
@@ -1058,24 +1013,12 @@ class Conduite {
         if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
         if (paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte).includes(a as ModePaiement)) p.paiement = a as ModePaiement;
         return this.suite();
-      case "ADRESSE_HABITUELLE": {
-        const h = lireMemoire(this.entree.contact.memoire).adresse;
-        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
-        if (h) {
-          p.mode = "livraison";
-          p.adresse = { texte: h.texte ?? null, quartier: h.quartier ?? null, code_postal: h.code_postal ?? null, ville: h.ville ?? null, latitude: h.latitude ?? null, longitude: h.longitude ?? null, zone: null, confirmee: true } as AdresseLivraison;
-        }
-        return this.suite();
-      }
+      case "ADRESSE_HABITUELLE":
       case "ADRESSE_AUTRE":
       case "ADRESSE_KO":
-        if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
-        p.adresse = null;
-        p.adresse_habituelle_refusee = true;
-        return this.suite();
       case "ADRESSE_OK":
         if (!p.articles.length) return this.apresCommande() ?? this.vitrine(1);
-        if (p.adresse) p.adresse.confirmee = true;
+        appliquerChoixAdresse(id, p, this.modes, lireMemoire(this.entree.contact.memoire));
         return this.suite();
       default:
         return null;
@@ -1126,52 +1069,32 @@ class Conduite {
       if (p.produit_en_cours) await this.sauver();
       return r;
     }
-    if (!p.articles.length || horsSujet(t)) return null;
+    if (!p.articles.length) return null;
+    if (ETAPES_ADRESSE.includes(etape)) {
+      const hors = horsSujet(t) || articlesNommes(p.articles, t).length > 0;
+      const r = await repondreEtapeAdresse(this.etapeAdresse(), etape as EtapeAdresse, t, hors, (args) => this.preciserAdresse(args));
+      if (r === "ia") return null;
+      const q = r === "rappel" || r === "refusee" ? this.question() : null;
+      if (!q) return this.suite();
+      const texte = this.poser(q, r === "refusee" ? `Pas de souci. ${q.texte}` : (q.rappel ?? q.texte));
+      await this.sauver();
+      return texte;
+    }
+    if (horsSujet(t)) return null;
     switch (etape) {
-      case "mode":
-      case "adresse_habituelle": {
-        const m = reponseModeLibre(t, etape === "adresse_habituelle");
+      case "mode": {
+        const m = reponseModeLibre(t, false);
         if (m === "a_emporter") return this.appliquerChoix("MODE:a_emporter");
-        if (m === "livraison_habituelle") return this.appliquerChoix("ADRESSE_HABITUELLE");
         if (m === "livraison") return this.appliquerChoix("MODE:livraison");
         if (m === "autre_adresse") {
           if (!this.modes.includes("livraison")) return null;
           p.mode = "livraison";
           p.adresse_habituelle_refusee = true;
-          if (/\d/.test(t) || normaliser(t).split(" ").length > 3) await this.noterAdresse(t);
-          return this.suite();
-        }
-        if (etape === "adresse_habituelle" && reponseNon(t)) return this.appliquerChoix("ADRESSE_AUTRE");
-        return null;
-      }
-      case "adresse":
-      case "hors_zone":
-      case "position":
-        if (reponseModeLibre(t, false) === "a_emporter" && this.modes.includes("a_emporter")) return this.appliquerChoix("MODE:a_emporter");
-        if (normaliser(t).length < 4) return null;
-        await this.noterAdresse(t);
-        return this.suite();
-      case "quartier":
-        if (p.adresse) p.adresse.quartier = t.trim().slice(0, 60);
-        return this.suite();
-      case "code_postal": {
-        const code = /\b\d{5}\b/.exec(t)?.[0];
-        if (!code) return null;
-        if (p.adresse) {
-          p.adresse.code_postal = code;
-          await this.situer();
-          p.recap_empreinte = null;
-        }
-        return this.suite();
-      }
-      case "confirmation_adresse":
-        if (reponseOui(t)) return this.appliquerChoix("ADRESSE_OK");
-        if (reponseNon(t)) return this.appliquerChoix("ADRESSE_KO");
-        if (/\d/.test(t)) {
-          await this.noterAdresse(t);
+          if (/\d/.test(t) || normaliser(t).split(" ").length > 3) await this.preciserAdresse({ adresse: t });
           return this.suite();
         }
         return null;
+      }
       case "paiement": {
         const m = paiementEcrit(t, paiementsPossibles(p.mode, this.r.paiement, !!this.r.paiement_connecte));
         return m ? this.appliquerChoix(`PAIEMENT:${m}`) : null;
@@ -1225,7 +1148,7 @@ class Conduite {
     const position = this.e.dernier?.metadonnees?.localisation_client as { latitude?: number; longitude?: number; adresse?: string } | undefined;
     if (position && typeof position.latitude === "number" && typeof position.longitude === "number" && this.p.articles.length && this.modes.includes("livraison")) {
       this.p.mode = "livraison";
-      await this.noterAdresse(position.adresse ?? "", { latitude: position.latitude, longitude: position.longitude });
+      await this.preciserAdresse({}, { latitude: position.latitude, longitude: position.longitude, adresse: position.adresse });
       return texte(await this.suite());
     }
     if (!t) return null;

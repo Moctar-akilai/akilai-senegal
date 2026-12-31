@@ -275,6 +275,8 @@ Object.assign(ADRESSES, {
   "10 rue de la pomme 31000 toulouse": rue("10", "Rue de la Pomme", "31000", "Toulouse", 43.6008, 1.4463),
   "10 rue de la pomme, 31000 toulouse": rue("10", "Rue de la Pomme", "31000", "Toulouse", 43.6008, 1.4463),
   "6 rue de la pomme": rue("6", "Rue de la Pomme", "31000", "Toulouse", 43.6006, 1.4465),
+  "10 rue de la faourette": rue("10", "Rue de la Faourette", "31100", "Toulouse", 43.5789, 1.4102),
+  "10 rue de la faourette 31100": rue("10", "Rue de la Faourette", "31100", "Toulouse", 43.5789, 1.4102),
   "3 rue de la république 69001 lyon": rue("3", "Rue de la République", "69001", "Lyon", 45.7645, 4.8357),
 });
 const recherches: string[] = [];
@@ -286,14 +288,14 @@ const geocoder = (async (t: string) => {
 const deps = { geocodage: true, geocoder } as ContexteExecutionRestaurant["deps"];
 
 type Tour = { client: string; metadonnees?: Record<string, unknown> };
-async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean; pause?: string } = {}) {
+async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?: { contenu: string; il_y_a_jours: number }; stripe?: boolean; pause?: string; seul?: boolean } = {}) {
   const b = new BaseMemoire({}, { restaurant_numero_commande: () => ({ data: 1 }) });
   remplirDemo(b, { paiementConnecte: opts.stripe === false ? null : "stripe" });
-  if (opts.pause) {
-    // Un seul établissement, en pause.
+  if (opts.pause || opts.seul) {
+    // Un seul établissement, en pause ou non.
     const l = b.table("restaurant_etablissements");
     l.splice(0, l.length, ...l.filter((e) => e.id === TOULOUSE));
-    l[0].pause_jusqu_au = opts.pause;
+    l[0].pause_jusqu_au = opts.pause ?? null;
   }
   const historique: (MessageHistorique & { created_at: string })[] = [];
   let instant = MIDI.getTime();
@@ -332,6 +334,20 @@ async function converser(tours: Tour[], opts: { memoire?: MemoireContact; avant?
   return { b, sorties };
 }
 const panierDe = (b: BaseMemoire) => b.table("restaurant_paniers")[0] as { etablissement_id: string; etablissement_choisi: boolean; mode: string | null; adresse: { texte: string | null; confirmee?: boolean } | null };
+
+describe("étape adresse commune : réponses libres au Restaurant (31/12, #007)", () => {
+  const bouton = (id: string) => ({ client: "x", metadonnees: { interactif_choix: `x (${id})` } });
+  const CARTE = "Voici ton adresse sur la carte : 10 Rue de la Faourette 31100 Toulouse. C'est bien ça ?";
+  const memoire = { adresse: { texte: "6 Rue de la Pomme", quartier: null, code_postal: "31000", ville: "Toulouse", latitude: 43.6006, longitude: 1.4465, enregistree_le: "2026-12-28T12:00:00Z" } } as MemoireContact;
+  it("« Non au… », « livre-moi au… » : carte à confirmer, à chaque question d'adresse", async () => {
+    for (const client of ["Non au 10 rue de la faourette", "non, plutôt au 10 rue de la faourette", "livre-moi au 10 rue de la faourette", "10 rue de la faourette 31100"]) {
+      for (const avant of [[], [bouton("ADRESSE_AUTRE")], [bouton("MODE:livraison"), { client: "non au 6 rue de la pomme" }]]) {
+        const { sorties } = await converser([{ client: "Je veux commander" }, ...avant, { client }], { seul: true, memoire });
+        expect(sorties.at(-1)!.texte, `${client} (${avant.length})`).toBe(CARTE);
+      }
+    }
+  });
+});
 
 describe("pause des commandes du Restaurant", () => {
   const bouton = (id: string) => ({ client: "x", metadonnees: { interactif_choix: `x (${id})` } });

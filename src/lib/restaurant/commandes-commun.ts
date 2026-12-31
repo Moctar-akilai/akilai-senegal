@@ -551,6 +551,8 @@ export type AdresseLivraison = {
   // celle écrite, résultat peu sûr) : la ville ou le code postal sont
   // demandés, jamais une autre rue acceptée à la place.
   introuvable?: RefusGeocodage | null;
+  // Ville ou code postal ajoutés après « Je ne trouve pas… ».
+  completee?: boolean;
   // Rue écrite sans ville ni code postal trouvée près de plusieurs
   // établissements du numéro : villes proposées en boutons (« Dans quelle ville ? »).
   villes_possibles?: string[] | null;

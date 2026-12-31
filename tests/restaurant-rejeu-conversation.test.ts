@@ -951,8 +951,8 @@ describe("rejeu du 23 décembre à 14 h 35 : l'étape de l'adresse", () => {
   it("étape du code postal : adresse sans code postal, puis « 31000 »", async () => {
     const { resultats } = await rejouer([...jusquAdresse, { client: "6 rue des lilas", script: sansIA }, { client: "31000", script: sansIA }], { debut: DEBUT_1435, deps });
     expect(resultats[3].texte).toBe("Quel est le code postal de ton adresse de livraison ?");
-    expect(resultats[4].texte).toContain("*Ta commande*");
-    expect(resultats[4].texte).toContain("6 rue des lilas, 31000");
+    // Le code postal ne prouve pas que l'adresse existe : jamais au récapitulatif.
+    expect(resultats[4].texte).toBe("Je ne trouve pas « 6 rue des lilas, 31000 » 🤔 Réécris-moi ton adresse (numéro, rue, code postal et ville), ou partage ta position.");
   });
 
   it("étape du quartier : zones par quartier, réponse libre « Plateau »", async () => {

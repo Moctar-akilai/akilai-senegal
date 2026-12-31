@@ -89,7 +89,7 @@ describe("rejeu de la conversation réelle du 31/12", () => {
     await c.dire("Commander", { choix: "VALIDER" });
     await c.toucher("Retrait en boutique");
     const r = await c.dire("finalement livre moi au 5 rue haute stp");
-    expect(r.texte).toBe("Je ne livre pas encore à cette adresse 😔 Tu peux m'en donner une autre, ou venir récupérer ta commande en boutique.");
+    expect(r.texte).toBe("Je ne livre pas encore à cette adresse 😔 Tu peux me donner une autre adresse, partager ta position, ou venir chercher ta commande.");
     expect((await c.toucher("Retrait en boutique")).texte).toMatch(/Je lance ta commande \?$/);
     expect((await c.dire("non, livraison au 3 rue de la paix")).texte).toMatch(/Je ne livre pas encore/);
     expect((await c.dire("plutôt en retrait")).texte).toMatch(/Retrait en boutique[^]*Je lance ta commande \?$/);
@@ -141,8 +141,8 @@ describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle a
     // 02:02:37 : reprise, avant la commande #005.
     pause(null);
     expect((await catalogue(ROBE, "Manteau", ["S", "Rouge"], 30)).texte).toMatch(/^Très bon choix ! 😊\n\nTu veux te faire livrer/);
-    expect((await c.toucher("Livraison")).texte).toBe("Je te livre à cette adresse : 56 Rue d'Alsace Lorraine, 31000 Toulouse ?");
-    expect((await c.toucher("Autre adresse")).texte).toMatch(/^Je te livre où \?/);
+    expect((await c.toucher("Livraison")).texte).toBe("Livrer au 56 Rue d'Alsace Lorraine, 31000 Toulouse ?");
+    expect((await c.toucher("Autre adresse")).texte).toBe("Quelle est ton adresse de livraison complète, avec le code postal ?");
     const adresse = await c.dire("30 rue jules amilhau");
     expect(g.demandes).toEqual(["30 rue jules amilhau, Toulouse"]);
     // La carte d'abord, puis la question avec les deux boutons du Restaurant.
@@ -154,8 +154,8 @@ describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle a
     // 02:05:46 : seconde commande, adresse déjà confirmée : pas de nouvelle carte.
     expect((await c.dire("Je voudrai commander")).texte).toMatch(/Découvre nos articles/);
     await catalogue(SAC, "chaussure", ["beige", "34"], 78);
-    expect((await c.toucher("Livraison")).texte).toBe("Je te livre à cette adresse : 30 Rue Jules Amilhau, 31100 Toulouse ?");
-    expect((await c.toucher("Oui")).texte).toMatch(/Total : 80,50 €[^]*Je lance ta commande \?$/);
+    expect((await c.toucher("Livraison")).texte).toBe("Livrer au 30 Rue Jules Amilhau, 31100 Toulouse ?");
+    expect((await c.toucher("Oui, livrer ici")).texte).toMatch(/Total : 80,50 €[^]*Je lance ta commande \?$/);
     expect((await c.toucher("Je confirme")).texte).toMatch(/#002 est bien enregistrée/);
   });
 
@@ -187,9 +187,81 @@ describe("rejeu du test réel du 31/12 de 02:02 à 02:07 : pause puis nouvelle a
     await c.toucher("Livraison");
     await c.toucher("Autre adresse");
     await c.dire("30 rue jules amilhau");
-    expect((await c.toucher("Corriger")).texte).toMatch(/^Je te livre où \?/);
+    expect((await c.toucher("Corriger")).texte).toBe("Quelle est ton adresse de livraison complète, avec le code postal ?");
     expect((await c.dire("30 rue jules amilhau 31100 Toulouse")).texte).toMatch(/^Voici ton adresse sur la carte/);
     expect((await c.dire("oui c'est ça")).texte).toMatch(/Je lance ta commande \?$/);
+  });
+});
+
+describe("rejeu du test réel du 31/12 de 02:31 à 02:34 (#007) : l'étape adresse du Restaurant, commune au Commerce", () => {
+  const faourette = lieu({ latitude: 43.5789, longitude: 1.4102, adresse: "10 Rue de la Faourette 31100 Toulouse", rue: "10 Rue de la Faourette", nom_rue: "Rue de la Faourette", code_postal: "31100", score: 0.98 });
+  const HABITUELLE = { texte: "30 Rue Jules Amilhau", quartier: null, code_postal: "31100", ville: "Toulouse", latitude: 43.582, longitude: 1.417, enregistree_le: "2026-12-31T02:06:40Z" };
+  const CARTE = "Voici ton adresse sur la carte : 10 Rue de la Faourette 31100 Toulouse. C'est bien ça ?";
+  // La carte ne trouve la rue que si elle est écrite proprement.
+  const propre = (t: string) => (/^10 rue de la faourette(,? (31100|toulouse))*$/i.test(t) ? faourette : null);
+  async function aLAdresse(reponses: (t: string) => ResultatGeocodage | null = propre, habituelle: object | null = HABITUELLE) {
+    const b = boutiqueReelle(A_LA_LIVRAISON);
+    if (habituelle) b.table("contacts")[0].memoire = { adresse: habituelle };
+    const g = carte(reponses);
+    const c = conversation(b, { deps: { geocoder: g.geocoder }, debut: Date.parse("2026-12-31T02:31:40Z") });
+    await c.dire("Je veux commander");
+    await c.dire("S", MANTEAU_S);
+    await c.dire("Commander", { choix: "VALIDER" });
+    return { b, c, g, question: await c.toucher("Livraison") };
+  }
+  const attendreCarte = async (c: ReturnType<typeof conversation>, r: Awaited<ReturnType<typeof c.dire>>) => {
+    expect(r.envois.map((e) => e.carte ?? e.texte)).toEqual(["10 Rue de la Faourette 31100 Toulouse", CARTE]);
+    expect(r.interactif).toMatchObject({ boutons: [{ id: "ADRESSE_OK", titre: "C'est bien ça" }, { id: "ADRESSE_KO", titre: "Corriger" }] });
+    expect((await c.toucher("C'est bien ça")).texte).toMatch(/📍 Livraison : 10 Rue de la Faourette, 31100 Toulouse\n[^]*Je lance ta commande \?$/);
+  };
+
+  it("la conversation : « Non au 10 rue de la faourette » → carte → récapitulatif", async () => {
+    const { b, c, g, question } = await aLAdresse();
+    expect(question.texte).toBe("Livrer au 30 Rue Jules Amilhau, 31100 Toulouse ?");
+    await attendreCarte(c, await c.dire("Non au 10 rue de la faourette"));
+    expect(g.demandes).toEqual(["10 rue de la faourette, Toulouse"]);
+    await c.toucher("Je confirme");
+    expect(b.table("restaurant_commandes")[0]).toMatchObject({ adresse: { texte: "10 Rue de la Faourette", code_postal: "31100", ville: "Toulouse", confirmee: true, latitude: 43.5789 } });
+  });
+
+  it("trouvée seulement après le code postal : adresse recomposée, puis carte", async () => {
+    for (const reponse of ["31100", "c'est 31100", "le code postal est 31100"]) {
+      const { c, g } = await aLAdresse((t) => (/31100/.test(t) ? propre(t) : null));
+      expect((await c.dire("Non au 10 rue de la faourette")).texte).toBe("Quel est le code postal de ton adresse de livraison ?");
+      await attendreCarte(c, await c.dire(reponse));
+      expect(g.demandes.at(-1), reponse).toBe("10 rue de la faourette, 31100");
+    }
+  });
+
+  it("toutes les façons de l'écrire, à chaque question d'adresse", async () => {
+    for (const t of ["non, plutôt au 10 rue de la faourette", "livre-moi au 10 rue de la faourette", "Non c'est au 10 rue de la faourette stp", "10 rue de la faourette 31100 Toulouse"]) {
+      // Adresse habituelle proposée, puis « Autre adresse », puis carte d'une autre rue.
+      const direct = await aLAdresse();
+      await attendreCarte(direct.c, await direct.c.dire(t));
+      const autre = await aLAdresse();
+      await autre.c.toucher("Autre adresse");
+      await attendreCarte(autre.c, await autre.c.dire(t));
+      const corrige = await aLAdresse((x) => (/alsace/.test(x) ? lieu({}) : propre(x)));
+      await corrige.c.dire("non au 56 rue alsace lorraine");
+      await attendreCarte(corrige.c, await corrige.c.dire(t));
+    }
+  });
+
+  it("jamais trouvée : réécrire ou partager la position, aucun récapitulatif avant", async () => {
+    const { b, c } = await aLAdresse(() => null);
+    await c.dire("Non au 10 rue de la faourette");
+    const r = await c.dire("31100");
+    expect(r.texte).toBe("Je ne trouve pas « 10 rue de la faourette, 31100 » 🤔 Réécris-moi ton adresse (numéro, rue, code postal et ville), ou partage ta position.");
+    expect((await c.dire("Je confirme", { choix: "CONFIRMER" })).texte).toMatch(/^Je ne trouve pas/);
+    expect(b.table("restaurant_commandes")).toHaveLength(0);
+    // Position partagée : exacte, sans carte ; l'adresse écrite reste pour le livreur.
+    expect((await c.dire("", { position: { latitude: 43.5789, longitude: 1.4102 } })).texte).toMatch(/Livraison : 10 rue de la faourette, 31100[^]*Je lance ta commande \?$/);
+  });
+
+  it("adresse habituelle enregistrée brute et jamais placée (#007) : nettoyée et confirmée sur la carte", async () => {
+    const { c, question } = await aLAdresse(propre, { ...HABITUELLE, texte: "Non au 10 rue de la faourette", ville: null, latitude: null, longitude: null });
+    expect(question.texte).toBe("Livrer au 10 rue de la faourette, 31100 ?");
+    await attendreCarte(c, await c.toucher("Oui, livrer ici"));
   });
 });
 
@@ -239,12 +311,12 @@ describe("changements écrits au récapitulatif", () => {
     expect(panierDe(b).articles).toHaveLength(1);
     expect((await c.dire("en livraison à Médina, rue 6")).texte).toMatch(/Livraison : Médina, rue 6[^]*2 000 F CFA[^]*Je lance/);
     expect((await c.dire("non plutôt en retrait")).texte).toMatch(/Retrait en boutique[^]*Je lance/);
-    expect((await c.dire("pas de retrait, livraison svp")).texte).toMatch(/^Je te livre où \?/);
+    expect((await c.dire("pas de retrait, livraison svp")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
   });
 
   it("changer d'adresse, puis « non » seul garde la liste ; la suite écrite est comprise", async () => {
     const { b, c } = await auRecap({ mode: "livraison" });
-    expect((await c.dire("change l'adresse")).texte).toMatch(/^Je te livre où \?/);
+    expect((await c.dire("change l'adresse")).texte).toBe("Dans quel quartier faut-il livrer, et à quelle adresse précise ?");
     expect((await c.dire("Rue 22, Plateau")).texte).toMatch(/Rue 22, Plateau[^]*Je lance/);
     expect((await c.dire("non")).texte).toBe("Qu'est-ce que tu veux changer ?");
     expect((await c.dire("la taille en M")).texte).toMatch(/Robe Awa \(M, Rouge\)[^]*Je lance/);
